@@ -1,0 +1,40 @@
+# stable 갱신 절차 (녹음용 실행 경로 고정, §0.6)
+
+- **stable** = `C:\dev\lecture-hub-stable`. main 저장소(`C:\dev\lecture-hub`)를 원격으로 둔 별도 클론이고, 자기 `.venv`를 가진다.
+- 바탕화면 **"수업 녹음 (새 앱)"** → `C:\dev\lecture-hub-stable\.venv\Scripts\pythonw.exe -m lecturehub.ui.app`(아이콘 `src\lecturehub\ui\assets\app.ico`).
+- 콘솔 **"수업 녹음"**(conhost → `C:\dev\lecture-hub\.venv`)은 사용자가 바꾸라고 할 때까지 그대로 둔다. 이 바로가기는 개발 중인 main을 실행하므로, main의 모든 커밋은 `recorder class --help`가 import되는 상태여야 한다.
+- 갱신은 **테스트가 통과한 main 커밋으로만** 한다. 수업 중에는 갱신하지 않는다(녹음 엔진이 stable 코드를 쓴다).
+
+## 절차
+
+```
+# 1) main에서: 전체 테스트가 통과한 커밋인지 확인
+cd C:\dev\lecture-hub
+.venv\Scripts\python.exe -m pytest -q
+git log --oneline -1                       # 이 커밋 ID를 쓴다
+
+# 2) 녹음 중이 아닌지 확인(녹음 중이면 멈춤)
+#    _lecturehub\recordings\ 에 stop.json 없는 세션의 잠금이 잡혀 있으면 녹음 중이다.
+
+# 3) stable을 그 커밋으로
+cd C:\dev\lecture-hub-stable
+git fetch origin
+git checkout -B stable <커밋ID>
+.venv\Scripts\python.exe -m pip install -e ".[dev,recorder,transcribe,ui]"
+
+# 4) stable의 venv로 다시 전체 테스트(실제 쓰는 조합: 고정 코드 + 설치된 의존성)
+.venv\Scripts\python.exe -m pytest -q
+
+# 5) DB 버전 확인: 앱이 아는 버전 ≥ 실제 DB 버전(D-051). 앱보다 새 DB면 앱이 첫 쓰기 전에 거부한다.
+.venv\Scripts\python.exe -c "from lecturehub.core import db; print(db.known_schema_version())"
+```
+
+- 4)가 실패하면 `git checkout -B stable <이전 커밋>`으로 되돌리고 원인을 main에서 고친다.
+- 되돌리기 쉽도록 갱신할 때마다 아래 기록 표에 한 줄 남긴다.
+
+## 기록
+
+| 날짜 | 커밋 | stable venv 테스트 | 스키마(앱/실제 DB) | 비고 |
+|---|---|---|---|---|
+| 2026-09-29 01:1x | 6df31de (ui-app) | (dev 미설치, 실행만 확인) | 1 / 3 | 첫 "새 앱" 바로가기 |
+| 2026-09-29 | ff39a8f (main) | 397 passed | 3 / 3 | S0: track-b·ui-app 병합, D-051, K1, D-052 |
