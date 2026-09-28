@@ -17,8 +17,11 @@ def _spawn(*args):
     events: list[dict] = []
 
     def read():
-        for line in process.stdout:
-            events.append(json.loads(line))
+        try:
+            for line in process.stdout:
+                events.append(json.loads(line))
+        except (ValueError, OSError):
+            pass  # the test closed the pipe on purpose (the app went away)
 
     thread = threading.Thread(target=read, daemon=True)
     thread.start()

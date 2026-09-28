@@ -36,10 +36,11 @@ def _library(root: Path):
         raise ValueError("DB 경로가 _lecturehub 밖을 가리킵니다.")
     if not path.is_file():
         raise ValueError("색인된 DB가 없습니다. 먼저 lecturehub index <학기 루트>를 실행하세요.")
-    with closing(db.connect(path)) as connection:
-        versions = {row[0] for row in connection.execute("SELECT version FROM schema_version")}
-        if 2 not in versions:
-            raise ValueError("스키마 0002가 필요합니다. lecturehub db init --root <학기 루트>를 실행하세요.")
+    with closing(db.connect(path)) as connection:  # refuses a newer DB (D-051)
+        current = db.check_schema_version(connection)
+        if current < db.known_schema_version():
+            raise ValueError(f"DB 스키마 {current}은 이 앱({db.known_schema_version()})보다 오래됐습니다. "
+                             "lecturehub db init --root <학기 루트>를 실행하세요.")
         yield connection
 
 

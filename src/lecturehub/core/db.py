@@ -16,6 +16,67 @@ _REBUILD_MARKER = "-- lecturehub: rebuild-preserving-data"
 _REBUILD_TABLE = re.compile(r"^-- lecturehub: rebuild-table=([A-Za-z][A-Za-z0-9_]*)$", re.MULTILINE)
 
 
+class SchemaTooNewError(ValueError):
+    """D-051: the database was written by a newer app; refuse before any write."""
+
+
+def _packaged_migrations() -> dict[int, object]:
+    directory = resources.files("lecturehub.core").joinpath("migrations")
+    migrations = {}
+    for file in directory.iterdir():
+        match = _MIGRATION_NAME.fullmatch(file.name)
+        if not match or not file.is_file():
+            continue
+        version = int(match.group(1))
+        if version < 1 or version in migrations:
+            raise ValueError(f"Invalid or duplicate migration version: {file.name}")
+        migrations[version] = file
+    return migrations
+
+
+def known_schema_version() -> int:
+    """Highest schema version this copy of the app knows how to use."""
+    return max(_packaged_migrations(), default=0)
+
+
+def check_schema_version(connection: sqlite3.Connection) -> int:
+    """Read-only check that the database is not newer than this app (D-051).
+
+    Returns the database's highest applied version (0 for a new database).
+    Raises SchemaTooNewError when it holds versions this app does not know.
+    """
+    has_table = connection.execute(
+        "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='schema_version'").fetchone()
+    applied = {row[0] for row in connection.execute("SELECT version FROM schema_version")} if has_table else set()
+    known = set(_packaged_migrations())
+    unknown = sorted(applied - known)
+    if unknown:
+        raise SchemaTooNewError(
+            f"이 데이터베이스는 이 앱보다 새 버전입니다(DB 스키마 {max(applied)}, 앱이 아는 최대 {max(known, default=0)}; "
+            f"모르는 버전 {unknown}). 아무것도 쓰지 않고 멈췄습니다. 앱을 최신 검증 버전으로 바꾸거나, "
+            "이 데이터베이스를 만든 앱으로 여세요. 녹음은 데이터베이스와 무관하게 계속할 수 있습니다.")
+    return max(applied, default=0)
+
+
+def _precheck_file(path: str | Path) -> None:
+    """Check an existing file without creating -wal/-shm or taking locks.
+
+    ``immutable=1`` reads the main file only, so a version recorded solely in an
+    un-checkpointed WAL can slip past; connect() checks again through the real
+    connection before returning, still before any caller can write.
+    """
+    if str(path) == ":memory:" or not Path(path).is_file():
+        return
+    uri = Path(path).resolve().as_uri() + "?mode=ro&immutable=1"
+    probe = sqlite3.connect(uri, uri=True)
+    try:
+        check_schema_version(probe)
+    except sqlite3.DatabaseError:
+        pass  # not readable this way (e.g. not a database): the real open reports it
+    finally:
+        probe.close()
+
+
 def _register_functions(connection: sqlite3.Connection) -> None:
     """Install functions used by additive migrations and automatic row IDs."""
     connection.create_function("new_ulid", 0, new_ulid)
@@ -27,8 +88,11 @@ def connect(path: str | Path) -> sqlite3.Connection:
     The parent directory must already exist. ``:memory:`` is also accepted
     for callers that do not need persistence (SQLite uses its memory journal).
     """
+    _precheck_file(path)  # D-051, leaving the file and its directory untouched
     connection = sqlite3.connect(path, timeout=30)
     try:
+        # D-051 again through the WAL, before anything that could write.
+        check_schema_version(connection)
         _register_functions(connection)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
@@ -159,16 +223,8 @@ def migrate(connection: sqlite3.Connection) -> list[int]:
     if connection.in_transaction:
         raise ValueError("Migrations require a connection with no active transaction")
     _register_functions(connection)
-    directory = resources.files("lecturehub.core").joinpath("migrations")
-    migrations = {}
-    for file in directory.iterdir():
-        match = _MIGRATION_NAME.fullmatch(file.name)
-        if not match or not file.is_file():
-            continue
-        version = int(match.group(1))
-        if version < 1 or version in migrations:
-            raise ValueError(f"Invalid or duplicate migration version: {file.name}")
-        migrations[version] = file
+    check_schema_version(connection)
+    migrations = _packaged_migrations()
 
     scripts = {version: file.read_text(encoding="utf-8-sig") for version, file in migrations.items()}
     has_version_table = connection.execute(
@@ -194,8 +250,8 @@ def migrate(connection: sqlite3.Connection) -> list[int]:
         connection.execute("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY)")
         applied = {row[0] for row in connection.execute("SELECT version FROM schema_version")}
         unknown = applied - migrations.keys()
-        if unknown:
-            raise ValueError(f"Database has unavailable migration versions: {sorted(unknown)}")
+        if unknown:  # a newer app wrote here between the check above and this lock
+            raise SchemaTooNewError(f"Database has unavailable migration versions: {sorted(unknown)}")
         pending = sorted(migrations.keys() - applied)
         if applied and pending and min(pending) < max(applied):
             raise ValueError("An unapplied migration precedes the current schema version")
