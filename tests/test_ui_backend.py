@@ -82,7 +82,9 @@ def test_reopened_app_reattaches_and_stops(semester):
         app = Backend(clock=tuesday, fake_engine=True)  # a new app instance
         state = app.state()
         assert state["attached"] and state["phase"] == "recording" and state["status"]["course"] == "수리학"
-        time.sleep(1.5)
+        end = time.monotonic() + 20  # live.json is refreshed once a second; slow under a busy test run
+        while (app.state()["status"] or {}).get("elapsed_ms", 0) <= 0 and time.monotonic() < end:
+            time.sleep(0.1)
         assert app.state()["status"]["elapsed_ms"] > 0
         assert app.stop()["ok"]
         state = wait_phase(app, "done", timeout=60)
