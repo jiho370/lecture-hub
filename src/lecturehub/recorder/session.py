@@ -1,0 +1,172 @@
+"""Bounded callback queue; one worker owns PCM conversion, WAVs and heartbeat."""
+from __future__ import annotations
+
+import errno
+import os
+import queue
+import threading
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+
+from .capture import AudioSource
+from .heartbeat import SessionLock, now_ms, write_json
+from .levels import QuietTracker, measure_dbfs, mono_pcm
+from .paths import ensure_writable
+from .segments import SegmentWriter
+
+
+class RecordingSession:
+    def __init__(self, source: AudioSource, out: Path, *, mode: str = "mic", course: str = "",
+                 queue_blocks: int = 128, segment_seconds: float = 60,
+                 heartbeat_seconds: float = 5, quiet_dbfs: float = -50):
+        if mode not in ("mic", "loopback") or queue_blocks < 1 or heartbeat_seconds <= 0:
+            raise ValueError("잘못된 녹음 설정입니다.")
+        self.source, self.mode, self.course = source, mode, course
+        self.out = ensure_writable(out)
+        self.queue = queue.Queue(maxsize=queue_blocks)
+        self.segment_seconds, self.heartbeat_seconds = segment_seconds, heartbeat_seconds
+        self.quiet = QuietTracker(quiet_dbfs)
+        self.session_dir = None
+        self.writer = None
+        self.error = None
+        self.peak = self.rms = float("-inf")
+        self.quiet_warning = False
+        self.dropped_samples = self.status_count = self.queue_high_water = 0
+        self._done = threading.Event()
+        self._accepting = False
+        self._thread = None
+        self._lock = None
+        self._stopped = False
+        self._last_pcm_at = time.monotonic()
+
+    def level_snapshot(self) -> tuple[float, float, bool]:
+        """Do not leave a healthy-looking meter on screen when PCM stops arriving."""
+        idle_seconds = time.monotonic() - self._last_pcm_at
+        if idle_seconds >= 1:
+            return float("-inf"), float("-inf"), self.quiet_warning or idle_seconds >= 30
+        return self.peak, self.rms, self.quiet_warning
+
+    def _callback(self, data: bytes, frames: int, status: int) -> None:
+        # No disk IO, numpy, printing, waiting or blocking put in the audio callback.
+        if not self._accepting:
+            return
+        if status:
+            self.status_count += 1
+        if frames <= 0 or len(data) != frames * self.source.channels * 2 or len(data) > 1024 * 1024:
+            self.dropped_samples += max(0, frames)
+            return
+        try:
+            self.queue.put_nowait(data)
+            self.queue_high_water = max(self.queue_high_water, self.queue.qsize())
+        except queue.Full:
+            self.dropped_samples += frames
+
+    def _heartbeat(self):
+        self.writer.flush()
+        write_json(self.session_dir / "heartbeat.json", {
+            "at": now_ms(), "segment_number": self.writer.segment_number,
+            "total_samples": self.writer.total_samples, "pid": os.getpid(),
+            "dropped_samples": self.dropped_samples, "capture_status_count": self.status_count,
+        })
+
+    def _write_loop(self):
+        next_heartbeat = time.monotonic() + self.heartbeat_seconds
+        try:
+            while not self._done.is_set() or not self.queue.empty():
+                try:
+                    data = self.queue.get(timeout=min(0.1, self.heartbeat_seconds))
+                except queue.Empty:
+                    data = None
+                if data is not None:
+                    mono = mono_pcm(data, self.source.channels)
+                    self.writer.write(mono)
+                    self._last_pcm_at = time.monotonic()
+                    self.peak, self.rms = measure_dbfs(mono)
+                    self.quiet_warning = self.quiet.update(
+                        self.rms, len(mono) // 2, self.source.sample_rate)
+                if time.monotonic() >= next_heartbeat:
+                    self._heartbeat()
+                    next_heartbeat = time.monotonic() + self.heartbeat_seconds
+        except Exception as exc:  # noqa: BLE001 - publish worker failure to supervisor
+            self.error = exc
+            self._accepting = False
+        finally:
+            try:
+                self.writer.close()
+            except Exception as exc:  # noqa: BLE001 - retain close failure in stop report
+                self.error = self.error or exc
+
+    def start(self) -> Path:
+        self.out.mkdir(parents=True, exist_ok=True)
+        started = datetime.now(UTC)
+        name = started.astimezone().strftime("%Y%m%d_%H%M%S") + "_" + self.mode
+        self.session_dir = self.out / name
+        # Never combine two sessions started in the same second.
+        self.session_dir.mkdir(exist_ok=False)
+        self._lock = SessionLock(self.session_dir)
+        self._lock.__enter__()
+        try:
+            self.writer = SegmentWriter(self.session_dir, self.source.sample_rate, self.segment_seconds)
+            write_json(self.session_dir / "session.json", {
+                "started_at": int(started.timestamp() * 1000),
+                "started_local": started.astimezone().isoformat(timespec="milliseconds"),
+                "started_utc": started.isoformat(timespec="milliseconds"),
+                "device_name": self.source.device_name, "mode": self.mode,
+                "sample_rate": self.source.sample_rate, "input_channels": self.source.channels,
+                "channels": 1, "wav_format": "pcm_s16le_mono", "course": self.course,
+                "quiet_threshold_dbfs": self.quiet.threshold_dbfs,
+                "quiet_threshold_status": "proposal_D-009", "pid": os.getpid(),
+            })
+            self._heartbeat()
+            self._thread = threading.Thread(target=self._write_loop, name="recorder-writer", daemon=True)
+            self._thread.start()
+            self._accepting = True
+            self._last_pcm_at = time.monotonic()
+            self.source.start(self._callback)
+        except BaseException:
+            self.stop("unknown", "unknown")
+            raise
+        return self.session_dir
+
+    def stop(self, cause: str = "user_stop", certainty: str = "confirmed") -> dict:
+        if self._stopped:
+            return self.stop_report
+        stop_error = None
+        try:
+            self.source.stop()
+        except Exception as exc:  # noqa: BLE001 - cleanup must still drain and release lock
+            stop_error = exc
+        self._accepting = False
+        self._done.set()
+        if self._thread and self._thread.ident is not None:
+            self._thread.join()
+        elif self.writer:
+            try:
+                self.writer.close()
+            except Exception as exc:  # noqa: BLE001 - preserve failed-start cleanup error
+                self.error = self.error or exc
+        error = self.error or stop_error or self.source.error
+        if error:
+            cause, certainty = "unknown", "unknown"
+            if isinstance(self.error, OSError):
+                cause = "disk_full" if error.errno == errno.ENOSPC else "write_error"
+                certainty = "confirmed"
+        total_samples = self.writer.total_samples if self.writer else 0
+        no_pcm = total_samples == 0
+        report = {
+            "cause": cause, "certainty": certainty, "at": now_ms(),
+            "total_ms": total_samples * 1000 // self.source.sample_rate,
+            "total_samples": total_samples, "dropped_samples": self.dropped_samples,
+            "capture_status_count": self.status_count, "queue_high_water": self.queue_high_water,
+            "partial": bool(error or no_pcm or cause == "unknown" or self.dropped_samples or self.status_count),
+            "error": str(error) if error else ("캡처된 PCM 샘플이 없습니다." if no_pcm else None),
+        }
+        try:
+            write_json(self.session_dir / "stop.json", report)
+        finally:
+            if self._lock:
+                self._lock.__exit__()
+            self._stopped = True
+            self.stop_report = report
+        return report
