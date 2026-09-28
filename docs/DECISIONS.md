@@ -61,3 +61,13 @@ B 트랙의 추가 사항은 아래에 기록한다. B-001~004는 사용자 승�
 | B-002 | 모든 테이블의 행에 ULID id를 부여하여 Evidence가 subject_type + subject_id로 어떤 행이든 참조할 수 있게 한다 | 결정 | 사용자 승인. 0002에서 id가 없던 테이블에 추가·백필하고 기존 기본키/복합키를 유지한다. 기존 id는 변경하지 않는다. FTS 검색 사본의 id는 원본 행의 ULID를 사용하며 SQLite 내부 shadow 테이블은 엔진 관리 구조다. 공통 confirmed_by 등의 추가는 이번 승인에 포함하지 않는다. |
 | B-003 | QuizItem.external_blocks를 JSON 배열 컬럼으로 둔다. 항목은 text, confidence, source_kind, source_ref를 담는다 | 결정 | 사용자 승인. 0002에서 기본값 []로 추가한다. 외부 지식 확신도와 출처 종류는 기존 §8.18 및 D-1b 계약을 따른다. |
 | B-004 | started_at NULL = 아직 시작 안 함. ended_at NULL = 진행 중 또는 미완료 | 결정 | 사용자 승인. 시각을 임의 생성하지 않으며 0002에서 이 의미와 시간 순서를 검증한다. |
+
+## B-2 후속 결정
+
+| ID | 결정 | 상태 | 근거 / 검증 조건 |
+|---|---|---|---|
+| B-005 | 0003은 Transcript.media_id의 NOT NULL 해제를 위한 데이터 보존 재구성이며, '추가만' 원칙의 예외다 | 결정 | 사용자 명시 승인. 0001/0002는 그대로 유지한다. SQLite 공식 12단계 절차, 트랜잭션 밖 FK OFF, COMMIT 전 foreign_key_check·integrity_check, 종료 후 FK ON, 자식 행·Transcript ID/sha256·인덱스/불변 트리거 보존, 실제 적용 전 _lecturehub/backup 자동 백업을 요구한다. 테스트 DB → 실제 DB 복사본 → 실제 DB 순서로 검증한다. no_media는 media_id IS NULL에서 계산하며 CHECK(media_id IS NOT NULL OR no_media = 1)을 둔다. |
+
+후속 사용자 입력: 2026-2학기 종료일은 **2026-12-21**이다. 그지계 수요일 대체는
+2026-09-30부터 그 날짜까지 적용한다. 2026-09-24·09-25·10-05·10-09는 전 과목 휴강으로 등록한다.
+이 일정은 사용자 지시를 근거로 하며, 기존 자유 형식 공지에서 적용 범위를 추측한 값이 아니다.

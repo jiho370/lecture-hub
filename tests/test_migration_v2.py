@@ -1,6 +1,7 @@
 """Approved B-001--004 and B-2 migrations, using synthetic v0 records."""
 
 import json
+import re
 import sqlite3
 from contextlib import closing
 from importlib import resources
@@ -54,7 +55,9 @@ def seed_legacy(connection):
 
 
 @pytest.fixture
-def legacy(tmp_path):
+def legacy(tmp_path, monkeypatch):
+    # Keep the v0 -> v2 contract independent of later migrations.
+    monkeypatch.setattr(db, "_MIGRATION_NAME", re.compile(r"(000[12])_.+\.sql\Z"))
     with closing(db.connect(tmp_path / "마이그레이션 (합성).sqlite")) as connection:
         connection.execute("CREATE TABLE schema_version(version INTEGER PRIMARY KEY)")
         script = resources.files("lecturehub.core").joinpath("migrations/0001_init.sql").read_text(encoding="utf-8")

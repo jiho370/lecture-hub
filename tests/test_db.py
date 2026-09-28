@@ -72,7 +72,7 @@ APPROVED_FIELDS = {
 @pytest.fixture
 def connection(tmp_path):
     with closing(db.connect(tmp_path / "lecturehub.sqlite")) as connection:
-        assert db.migrate(connection) == [1, 2]
+        assert db.migrate(connection) == [1, 2, 3]
         yield connection
 
 
@@ -152,7 +152,7 @@ def test_init_db_korean_spaces_parentheses_wal_and_idempotence(tmp_path):
         assert connection.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
         assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
         assert db.migrate(connection) == []
-        assert [row[0] for row in connection.execute("SELECT version FROM schema_version")] == [1, 2]
+        assert [row[0] for row in connection.execute("SELECT version FROM schema_version")] == [1, 2, 3]
         with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
             connection.execute("INSERT INTO Lecture VALUES ('bad', 'missing', '2026-09-28', 1, NULL, NULL)")
 
@@ -187,7 +187,8 @@ def test_event_is_append_only_even_for_replace(connection, sql):
     ("Transcript", "UPDATE Transcript SET source_file = 'other.txt'"),
     ("Transcript", "UPDATE Transcript SET sha256 = 'changed-hash'"),
     ("Transcript", "DELETE FROM Transcript"),
-    ("Transcript", "INSERT OR REPLACE INTO Transcript SELECT * FROM Transcript"),
+    ("Transcript", ("INSERT OR REPLACE INTO Transcript SELECT id,lecture_id,media_id,engine,engine_version,"
+                    "role,role_decided_by,chunk_plan_id,status,source_file,sha256 FROM Transcript")),
     ("TranscriptSegment", "UPDATE TranscriptSegment SET text = 'changed'"),
     ("TranscriptSegment", "DELETE FROM TranscriptSegment"),
     ("TranscriptSegment", "INSERT OR REPLACE INTO TranscriptSegment SELECT * FROM TranscriptSegment"),
