@@ -60,9 +60,12 @@ def candidates(connection: sqlite3.Connection, started: datetime, lead_min: int)
             for c in daily_schedule(connection, started.date()) if c.start_ms - lead <= at <= c.end_ms]
 
 
-def decide(course: str, found: list[dict]) -> tuple[str | None, str, str, str]:
+def decide(course: str, found: list[dict], course_source: str = "user_pick") -> tuple[str | None, str, str, str]:
     """(course folder or None, confidence, decided_by, reason)."""
     folders = sorted({c["course"] for c in found})
+    if course and course in folders and course_source == "timetable_auto":
+        # The app pre-filled the course from this same timetable: agreeing with it proves nothing more.
+        return course, "medium", "policy", "시간표로 자동 채운 과목(사용자가 바꾸지 않음)이 녹음 시각과 일치(추정)"
     if course and course in folders:
         return course, "high", "metadata", "앱에서 고른 과목과 녹음 시작 시각이 시간표와 일치"
     if not course and len(folders) == 1:
@@ -121,9 +124,11 @@ def link_recording(connection: sqlite3.Connection, session_dir: Path, *, lead_mi
         return {"state": "pending", "ingest_id": pending[0], "master": str(master), **json.loads(pending[1])}
     started = datetime.fromisoformat(session["started_local"])
     found = candidates(connection, started, lead_min)
-    course, confidence, decided_by, reason = decide(session.get("course") or "", found)
+    course, confidence, decided_by, reason = decide(session.get("course") or "", found,
+                                                    session.get("course_source") or "user_pick")
     detail = {"session_dir": str(session_dir), "started_local": session["started_local"],
-              "app_course": session.get("course") or "", "candidates": found, "reason": reason, "lead_min": lead_min}
+              "app_course": session.get("course") or "", "course_source": session.get("course_source") or "user_pick",
+              "candidates": found, "reason": reason, "lead_min": lead_min}
     course_row = connection.execute("SELECT id FROM Course WHERE folder_name=?", (course,)).fetchone() if course else None
     if course and course_row:
         try:
@@ -177,10 +182,15 @@ def pending_items(connection: sqlite3.Connection) -> list[dict]:
         "SELECT id, source_path, suggestion FROM IngestItem WHERE state='pending' ORDER BY id")]
 
 
-def register_job_transcript(connection: sqlite3.Connection, job_state: dict) -> dict:
-    """Register a finished Google job's output as a Transcript of the recording's lecture, then refresh the pointer."""
+def register_job_transcript(connection: sqlite3.Connection, job_state: dict, *, allow_mock: bool = False) -> dict:
+    """Register a finished Google job's output as a Transcript of the recording's lecture, then refresh the pointer.
+
+    Mock jobs (verification transport) are refused unless explicitly allowed for a synthetic library.
+    """
     if job_state.get("state") not in ("done", "qa_warning") or not job_state.get("output"):
         return {"state": "not_ready"}
+    if job_state.get("mock") and not allow_mock:
+        return {"state": "refused_mock", "reason": "모의 전사는 실제 전사본으로 등록하지 않습니다"}
     output = Path(job_state["output"])
     digest = _sha256(output)
     existing = connection.execute("SELECT id, lecture_id FROM Transcript WHERE sha256=?", (digest,)).fetchone()
@@ -214,7 +224,7 @@ def register_job_transcript(connection: sqlite3.Connection, job_state: dict) -> 
             "in_use_changed": bool(changed)}
 
 
-def sync_jobs(connection: sqlite3.Connection, jobs_dir: Path) -> list[dict]:
+def sync_jobs(connection: sqlite3.Connection, jobs_dir: Path, *, allow_mock: bool = False) -> list[dict]:
     """Register every finished job whose recording is linked (idempotent; used at app start)."""
     results = []
     if not Path(jobs_dir).is_dir():
@@ -227,7 +237,7 @@ def sync_jobs(connection: sqlite3.Connection, jobs_dir: Path) -> list[dict]:
         if state.get("dry_run_1min"):
             continue
         try:
-            result = register_job_transcript(connection, state)
+            result = register_job_transcript(connection, state, allow_mock=allow_mock)
         except (OSError, ValueError, MediaProbeError) as exc:
             result = {"state": "error", "reason": str(exc)}
         results.append({"job_id": state.get("job_id"), **result})

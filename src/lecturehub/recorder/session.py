@@ -18,11 +18,13 @@ from .segments import SegmentWriter
 
 class RecordingSession:
     def __init__(self, source: AudioSource, out: Path, *, mode: str = "mic", course: str = "",
+                 course_source: str = "user_pick",
                  queue_blocks: int = 2048, segment_seconds: float = 60,
                  heartbeat_seconds: float = 5, quiet_dbfs: float = -50):
         if mode not in ("mic", "loopback") or queue_blocks < 1 or heartbeat_seconds <= 0:
             raise ValueError("잘못된 녹음 설정입니다.")
         self.source, self.mode, self.course = source, mode, course
+        self.course_source = course_source  # user_pick | timetable_auto (D-052: an auto-fill is not a user choice)
         self.out = ensure_writable(out)
         self.queue = queue.Queue(maxsize=queue_blocks)
         self.segment_seconds, self.heartbeat_seconds = segment_seconds, heartbeat_seconds
@@ -117,7 +119,7 @@ class RecordingSession:
                 "started_utc": started.isoformat(timespec="milliseconds"),
                 "device_name": self.source.device_name, "mode": self.mode,
                 "sample_rate": self.source.sample_rate, "input_channels": self.source.channels,
-                "channels": 1, "wav_format": "pcm_s16le_mono", "course": self.course,
+                "channels": 1, "wav_format": "pcm_s16le_mono", "course": self.course, "course_source": self.course_source,
                 "quiet_threshold_dbfs": self.quiet.threshold_dbfs,
                 "quiet_threshold_status": "proposal_D-009", "pid": os.getpid(),
             })

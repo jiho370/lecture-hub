@@ -353,7 +353,7 @@
   }
 
   /* ---------- actions ---------- */
-  async function syncSelection() { await api.set_selection(ui.course, ui.pc ? "loopback" : "mic", ui.device); }
+  async function syncSelection() { await api.set_selection(ui.course, ui.pc ? "loopback" : "mic", ui.device, ui.courseSource); }
   function probe() { api.probe(ui.pc ? "loopback" : "mic", ui.pc ? null : ui.device); }
 
   async function onRec() {
@@ -366,7 +366,7 @@
     if (["starting", "stopping", "finalizing"].includes(st.phase)) return;
     ui.levels = []; ui.view = "live"; renderTop(); renderSide();
     await syncSelection();
-    const r = await api.start(ui.course, ui.pc ? "loopback" : "mic", ui.pc ? null : ui.device);
+    const r = await api.start(ui.course, ui.pc ? "loopback" : "mic", ui.pc ? null : ui.device, ui.courseSource);
     if (!r.ok) toast(r.reason || "시작하지 못했습니다");
   }
 
@@ -422,7 +422,7 @@
       menu($("courseBtn"), [
         { label: "과목", items: ui.info.courses.map((c) => ({ value: c.folder, text: c.folder, note: today.has(c.folder) ? "오늘 " + ui.info.today.find((s) => s.folder === c.folder).start : c.name !== c.folder ? c.name : "", sel: c.folder === ui.course })) },
         { items: [{ value: "", text: "과목 없음", sel: !ui.course }] },
-      ], (v) => { ui.course = v; renderAll(); syncSelection(); });
+      ], (v) => { ui.course = v; ui.courseSource = "user_pick"; renderAll(); syncSelection(); });
     };
     $("micBtn").onclick = (e) => {
       e.stopPropagation();
@@ -443,9 +443,9 @@
       const lecture = e.target.closest("[data-lecture]");
       if (lecture) { openLecture(lecture.dataset.lecture); return; }
       const it = e.target.closest("[data-course]"); if (!it) return;
-      const folder = it.dataset.course, inCourseList = !!it.closest("#courseList");
-      if (inCourseList) ui.filter = ui.filter === folder ? null : folder;  // folder = filter the lecture list
-      if (!["starting", "recording", "stopping", "finalizing"].includes((ui.state || {}).phase)) { ui.course = folder; syncSelection(); }
+      const folder = it.dataset.course;
+      // Sidebar = browsing only. The recording course changes only in the dock's course menu (review S2-3).
+      if (it.closest("#courseList")) ui.filter = ui.filter === folder ? null : folder;
       renderAll();
     });
     $("searchBox").onclick = openSearch;
@@ -519,6 +519,7 @@
     api = window.pywebview.api;
     ui.info = await api.init();
     ui.course = ui.info.course || "";
+    ui.courseSource = ui.course ? "timetable_auto" : "user_pick";  // D-052: a timetable pre-fill is not a user pick
     const mics = ui.info.devices.mic || [], want = ui.info.device_name;
     const pick = mics.find((d) => want && d.name.toLowerCase().includes(want.toLowerCase())) || mics.find((d) => d.default) || mics[0];
     ui.device = pick ? pick.name : null;

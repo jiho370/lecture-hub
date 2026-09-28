@@ -350,7 +350,8 @@ class Backend:
         self.probe_engine.spawn(self._engine_args(mode, device_name) + ["--probe", str(seconds)])
         return {"ok": True}
 
-    def start(self, course: str, mode: str = "mic", device_name: str | None = None) -> dict:
+    def start(self, course: str, mode: str = "mic", device_name: str | None = None,
+              course_source: str = "user_pick") -> dict:
         with self._lock:
             if self._state["phase"] in ("starting", "recording", "stopping", "finalizing"):
                 return {"ok": False, "reason": "이미 녹음 중입니다."}
@@ -362,17 +363,21 @@ class Backend:
         quiet = self.config.quiet_dbfs if self.config else -50.0
         self.engine = EngineLink(self._on_event)
         self.engine.spawn(self._engine_args(mode, device_name) + [
-            "--course", course or "", "--out", str(self.out_dir), "--quiet-dbfs", str(quiet)])
+            "--course", course or "", "--course-source",
+            course_source if course_source in ("user_pick", "timetable_auto") else "user_pick",
+            "--out", str(self.out_dir), "--quiet-dbfs", str(quiet)])
         return {"ok": True}
 
-    def set_selection(self, course: str, mode: str, device_name: str | None) -> dict:
+    def set_selection(self, course: str, mode: str, device_name: str | None,
+                      course_source: str = "user_pick") -> dict:
         """The main window's choices; the mini window starts recordings with them."""
         self.selection = {"course": course or "", "mode": mode if mode in ("mic", "loopback") else "mic",
-                          "device_name": device_name}
+                          "device_name": device_name, "course_source": course_source}
         return {"ok": True}
 
     def start_selected(self) -> dict:
-        return self.start(self.selection["course"], self.selection["mode"], self.selection["device_name"])
+        return self.start(self.selection["course"], self.selection["mode"], self.selection["device_name"],
+                          self.selection.get("course_source", "user_pick"))
 
     def _attach(self, session_dir: Path) -> None:
         meta = _read_json(session_dir / "session.json") or {}
@@ -527,7 +532,8 @@ class Backend:
 
     def _register_finished_jobs(self) -> None:
         try:
-            results = self._cli("lecture", "sync-jobs") or []
+            extra = ("--allow-mock",) if os.environ.get("LECTUREHUB_FAKE_GEMINI") else ()  # synthetic verification only
+            results = self._cli("lecture", "sync-jobs", *extra) or []
         except Exception as exc:  # noqa: BLE001 - retried at next start
             with self._lock:
                 (self._state.get("transcription") or {})["register_error"] = str(exc)

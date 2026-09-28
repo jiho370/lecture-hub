@@ -55,11 +55,11 @@ class Api:
     def probe(self, mode="mic", device_name=None):
         return self._backend.probe(mode, device_name)
 
-    def start(self, course, mode="mic", device_name=None):
-        return self._backend.start(course, mode, device_name)
+    def start(self, course, mode="mic", device_name=None, course_source="user_pick"):
+        return self._backend.start(course, mode, device_name, course_source)
 
-    def set_selection(self, course, mode="mic", device_name=None):
-        return self._backend.set_selection(course, mode, device_name)
+    def set_selection(self, course, mode="mic", device_name=None, course_source="user_pick"):
+        return self._backend.set_selection(course, mode, device_name, course_source)
 
     def start_selected(self):
         return self._backend.start_selected()

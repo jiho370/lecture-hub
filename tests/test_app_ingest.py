@@ -140,3 +140,37 @@ def test_S2_fake_gemini_transcribes_offline_in_the_real_response_shape(tmp_path)
     master = next(folder.glob("master_*.m4a"))
     result = FakeGeminiClient().transcribe(master)
     assert result.raw["mock"] is True and paragraphs(result)[0][0] == 0
+
+
+def test_review_S2_1_mock_transcripts_are_never_registered_for_real(library, tmp_path):
+    folder = make_session(tmp_path, "수리학", "2026-09-29T10:05:00+09:00")
+    linked = app_ingest.link_recording(library, folder)
+    job = {"job_id": "mock", "state": "done", "mock": True, "audio": linked["master"],
+           "output": str(_job_output(tmp_path, "mock.txt"))}
+    assert app_ingest.register_job_transcript(library, job)["state"] == "refused_mock"
+    assert library.execute("SELECT count(*) FROM Transcript").fetchone()[0] == 0
+    assert app_ingest.register_job_transcript(library, job, allow_mock=True)["state"] == "registered"
+
+
+def test_review_S2_1_mock_transport_refuses_the_real_semester_folder(tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+
+    from lecturehub import cli
+    cli._register_all()
+    audio = tmp_path / "합성.m4a"
+    audio.write_bytes(b"x")
+    monkeypatch.setenv("LECTUREHUB_FAKE_GEMINI", "1")
+    result = CliRunner().invoke(cli.app, ["transcribe", "run", str(audio), "--course", "합성",
+                                          "--root", r"C:\Users\JH\Documents\대학\26-2"])
+    assert result.exit_code == 1 and "모의 전사" in result.output
+
+
+def test_review_S2_2_a_timetable_prefill_is_not_a_user_pick(library, tmp_path):
+    folder = make_session(tmp_path, "수리학", "2026-09-29T10:05:00+09:00")
+    meta = json.loads((folder / "session.json").read_text(encoding="utf-8"))
+    assert meta["course_source"] == "user_pick"
+    meta["course_source"] = "timetable_auto"
+    (folder / "session.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    result = app_ingest.link_recording(library, folder)
+    assert (result["state"], result["confidence"], result["decided_by"]) == ("linked", "medium", "policy")
+    assert "자동 채운" in result["reason"]

@@ -88,7 +88,9 @@ def register(app: typer.Typer) -> None:
         typer.echo(json.dumps(items, ensure_ascii=False))
 
     @lecture_app.command("sync-jobs")
-    def sync_jobs(root: RootOption = Path(".")) -> None:
+    def sync_jobs(root: RootOption = Path("."),
+                  allow_mock: bool = typer.Option(False, "--allow-mock", hidden=True,
+                                                  help="합성 검증용: 모의 전사도 등록")) -> None:
         """끝난 Google 전사 작업을 회차의 전사본으로 등록하고 사용본을 갱신한다(여러 번 해도 같음). JSON 한 줄."""
         import json
 
@@ -96,7 +98,7 @@ def register(app: typer.Typer) -> None:
 
         try:
             with _library(root) as connection, connection:
-                results = app_ingest.sync_jobs(connection, Path(root) / "_lecturehub" / "jobs")
+                results = app_ingest.sync_jobs(connection, Path(root) / "_lecturehub" / "jobs", allow_mock=allow_mock)
         except (OSError, ValueError, sqlite3.Error) as exc:
             _fail(exc)
         typer.echo(json.dumps(results, ensure_ascii=False))

@@ -149,6 +149,7 @@ def record(args, emit: Emitter) -> int:
     try:
         source = _make_source(args)
         session = RecordingSession(source, Path(args.out), mode=args.mode, course=args.course,
+                                   course_source=args.course_source,
                                    quiet_dbfs=args.quiet_dbfs)
     except Exception as exc:  # noqa: BLE001 - report every start failure to the app
         emit("error", stage="open", message=str(exc))
@@ -243,6 +244,7 @@ def parse_args(argv=None):
     parser.add_argument("--mode", choices=["mic", "loopback"], default="mic")
     parser.add_argument("--device-name", default="")
     parser.add_argument("--course", default="")
+    parser.add_argument("--course-source", choices=["user_pick", "timetable_auto"], default="user_pick")
     parser.add_argument("--out", default="")
     parser.add_argument("--quiet-dbfs", type=float, default=-50.0)
     parser.add_argument("--duration", type=float, default=None)

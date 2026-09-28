@@ -32,6 +32,15 @@ def _course_for(audio: Path, course: str | None) -> str:
     return ""
 
 
+def _is_real_semester(root: Path) -> bool:
+    """The user's real semester folder (default root), where synthetic/mock data must never land."""
+    real = Path(r"C:\Users\JH\Documents\대학\26-2")
+    try:
+        return Path(root).resolve() == real.resolve()
+    except OSError:
+        return False
+
+
 def _recording_in_progress(root: Path) -> str | None:
     """AGENTS §2.7: no heavy work while a recorder session holds its lock."""
     from lecturehub.recorder.heartbeat import SessionLock
@@ -108,10 +117,13 @@ def run(
         preset = load_preset(provider)
         if preset.get("mode") != "automatic":
             raise ValueError(f"{preset['provider']}는 자동 전사 제공자가 아닙니다. 'transcribe plan'을 쓰세요.")
+        mock = bool(os.environ.get("LECTUREHUB_FAKE_GEMINI"))
+        if mock and _is_real_semester(root):
+            raise ValueError("모의 전사(LECTUREHUB_FAKE_GEMINI)는 실제 학기 폴더에서 쓸 수 없습니다.")
         deps = _deps()
         job = Job.create(audio, root, preset["provider"], preset, course=_course_for(audio.resolve(), course),
                          dry_run_1min=dry_run_1min, now_ms=int(deps.clock().timestamp() * 1000),
-                         consent_once=consent_once)
+                         consent_once=consent_once, mock=mock)
         typer.echo(f"작업 {job.id} 시작: {audio.name}")
         state = run_job(job, deps)
     except (OSError, ValueError, RuntimeError, GeminiError) as exc:
