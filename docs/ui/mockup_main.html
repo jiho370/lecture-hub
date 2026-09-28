@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lecture Hub 화면 시안</title>
+<style>
+:root{
+  --bg:#f5f0e8; --panel:#fbf7f1; --panel-2:#f3ece2; --line:#e6ddd0; --line-2:#efe7dc;
+  --ink:#2a2622; --sub:#8a8177; --faint:#b3aa9f;
+  --accent:#3c6e47; --accent-2:#2f5a39; --accent-soft:#e3ece2;
+  --rec:#c2453b; --rec-soft:#f6e1dc; --warn:#a8641f; --warn-soft:#f6e8d6;
+  --chip:#ece4d8; --sel:#e9dfd1; --shadow:0 1px 2px rgba(60,40,20,.05),0 6px 20px rgba(60,40,20,.06);
+  --r:14px;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#1b1916; --panel:#221f1b; --panel-2:#2a2621; --line:#38332c; --line-2:#2f2b25;
+    --ink:#ece6dd; --sub:#a39a8e; --faint:#766e64;
+    --accent:#7fb78b; --accent-2:#9ccaa6; --accent-soft:#26352a;
+    --rec:#e27a6f; --rec-soft:#3a2522; --warn:#d9a06c; --warn-soft:#3a2d1f;
+    --chip:#302b25; --sel:#34302a; --shadow:0 1px 2px rgba(0,0,0,.3),0 6px 20px rgba(0,0,0,.25);
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#1b1916; --panel:#221f1b; --panel-2:#2a2621; --line:#38332c; --line-2:#2f2b25;
+  --ink:#ece6dd; --sub:#a39a8e; --faint:#766e64;
+  --accent:#7fb78b; --accent-2:#9ccaa6; --accent-soft:#26352a;
+  --rec:#e27a6f; --rec-soft:#3a2522; --warn:#d9a06c; --warn-soft:#3a2d1f;
+  --chip:#302b25; --sel:#34302a; --shadow:0 1px 2px rgba(0,0,0,.3),0 6px 20px rgba(0,0,0,.25);
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:14px/1.55 "Pretendard","Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;-webkit-font-smoothing:antialiased;word-break:keep-all}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.num{font-variant-numeric:tabular-nums}
+
+/* app shell */
+.app{height:100vh;display:grid;grid-template-rows:52px 1fr;min-width:1100px}
+.top{display:flex;align-items:center;gap:6px;padding:0 16px}
+.ibtn{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;color:var(--sub)}
+.ibtn:hover{background:var(--chip);color:var(--ink)}
+.top .title{margin-left:10px;font-weight:600}
+.top .title small{color:var(--sub);font-weight:400;margin-left:8px}
+.top .right{margin-left:auto;display:flex;align-items:center;gap:8px}
+.status-chip{display:flex;align-items:center;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:5px 12px;font-size:12.5px;color:var(--sub)}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--faint);display:inline-block;margin-right:4px}
+.dot.ok{background:var(--accent)} .dot.wait{background:#d9a441} .dot.rec{background:var(--rec)}
+
+.body{display:grid;grid-template-columns:248px minmax(0,1fr) 420px;gap:10px;padding:0 10px 10px}
+.pane{background:var(--panel);border:1px solid var(--line-2);border-radius:var(--r);box-shadow:var(--shadow);min-height:0;display:flex;flex-direction:column;overflow:hidden}
+
+/* sidebar */
+.side{padding:12px 10px}
+.search{display:flex;align-items:center;gap:8px;background:var(--panel-2);border-radius:10px;padding:8px 10px;color:var(--faint);font-size:13px}
+.search kbd{margin-left:auto;font:11px ui-monospace,monospace;color:var(--faint);border:1px solid var(--line);border-radius:5px;padding:0 5px}
+.slabel{font-size:12px;color:var(--faint);margin:16px 8px 6px}
+.item{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:10px;color:var(--ink);cursor:pointer;font-size:13.5px}
+.item:hover{background:var(--panel-2)}
+.item.sel{background:var(--sel);font-weight:600}
+.item svg{color:var(--sub)}
+.item .count{margin-left:auto;font-size:11.5px;color:var(--sub);background:var(--chip);border-radius:999px;padding:0 7px}
+.item .meta{margin-left:auto;font-size:11.5px;color:var(--faint)}
+.item .live{margin-left:auto;display:flex;align-items:center;font-size:11px;color:var(--rec)}
+.side-scroll{overflow:auto;flex:1;min-height:0;margin:0 -4px;padding:0 4px}
+.side-foot{display:flex;gap:6px;padding-top:10px;border-top:1px solid var(--line-2)}
+.side-foot button{flex:1;white-space:nowrap;display:flex;align-items:center;justify-content:center;gap:6px;padding:8px;border-radius:10px;background:var(--panel-2);font-size:12.5px;color:var(--sub)}
+.side-foot button:hover{color:var(--ink)}
+
+/* segmented tabs */
+.phead{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line-2)}
+.seg{display:inline-flex;background:var(--panel-2);border-radius:11px;padding:3px}
+.seg button{padding:6px 14px;border-radius:9px;font-size:13.5px;color:var(--sub)}
+.seg button.on{background:var(--panel);color:var(--ink);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.phead .tools{margin-left:auto;display:flex;gap:2px}
+.tab{display:none;flex:1;min-height:0}
+.tab.on{display:flex;flex-direction:column}
+
+/* center: slide viewer + memo */
+.center{display:grid;grid-template-rows:minmax(0,1fr) 170px;gap:10px;min-height:0}
+.viewer{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:18px;gap:12px;background:var(--panel-2);margin:12px;border-radius:12px;min-height:0}
+.slide{width:min(92%,780px);aspect-ratio:16/9;background:#fff;border-radius:8px;box-shadow:0 1px 3px rgba(0,0,0,.08);padding:34px 40px;color:#2b2b2b;display:flex;flex-direction:column;gap:14px}
+:root[data-theme="dark"] .slide{background:#f4f1ec}
+.slide h3{margin:0;font-size:22px}
+.slide .bar{height:10px;border-radius:4px;background:#e7e2da}
+.slide .bar.s{width:62%} .slide .bar.m{width:78%} .slide .fig{flex:1;border:1.5px dashed #d9d3ca;border-radius:6px;display:grid;place-items:center;color:#a39a8e;font-size:13px}
+.vnav{display:flex;align-items:center;gap:10px;color:var(--sub);font-size:13px}
+.vnav .ibtn{width:30px;height:30px}
+.sync{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--accent);background:var(--accent-soft);border-radius:999px;padding:3px 10px}
+.memo{padding:0}
+.memo .phead{border:0;padding:10px 14px 0}
+.memo textarea{flex:1;border:0;background:transparent;resize:none;padding:8px 14px;font:inherit;color:var(--ink);outline:none}
+.memo textarea::placeholder{color:var(--faint)}
+.memo .saved{font-size:11.5px;color:var(--faint);margin-left:auto}
+.notes{padding:18px 22px;overflow:auto}
+.notes h4{margin:0 0 6px;font-size:15px}
+.notes p{margin:0 0 12px;color:var(--ink)}
+.ext{border-left:3px solid var(--accent);background:var(--accent-soft);border-radius:0 8px 8px 0;padding:8px 12px;font-size:13px;margin:8px 0 14px}
+.ext b{display:block;font-size:11.5px;color:var(--accent);margin-bottom:2px}
+
+/* right: transcript etc */
+.right .body-scroll{flex:1;overflow:auto;padding:6px 14px 14px;min-height:0}
+.empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;color:var(--sub);text-align:center;padding:24px}
+.empty .big{font-size:15px;color:var(--ink)}
+.ghost{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:999px;padding:7px 14px;background:var(--panel);color:var(--ink);font-size:13px}
+.seg-row{padding:10px 4px;border-bottom:1px solid var(--line-2);display:grid;grid-template-columns:54px 1fr;gap:10px}
+.seg-row .t{font-size:12px;color:var(--accent);font-weight:600;padding-top:1px;cursor:pointer}
+.seg-row .x{font-size:14px}
+.seg-row .badges{margin-top:4px;display:flex;gap:6px;flex-wrap:wrap}
+.b{font-size:11px;border-radius:999px;padding:1px 8px;background:var(--chip);color:var(--sub)}
+.b.ok{background:var(--accent-soft);color:var(--accent)}
+.b.cue{background:var(--warn-soft);color:var(--warn);font-weight:600}
+.unc{text-decoration:underline dotted var(--warn);text-underline-offset:3px;cursor:help}
+.seg-row.star{background:linear-gradient(90deg,var(--warn-soft),transparent 60%);border-radius:8px}
+.live-row{opacity:.55}
+.card{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:10px 0;background:var(--panel)}
+.card .h{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--sub)}
+.card .q{font-size:14px;margin:6px 0 8px}
+.card .src{display:flex;gap:6px}
+.prob{margin-top:8px;font-size:12.5px;color:var(--sub)}
+.prob b{color:var(--ink)}
+.meter{height:6px;border-radius:999px;background:var(--chip);overflow:hidden;margin-top:6px}
+.meter i{display:block;height:100%;background:var(--accent);border-radius:999px}
+.opt{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin:6px 0;font-size:13.5px;cursor:pointer}
+.opt:hover{background:var(--panel-2)}
+.opt .k{width:22px;height:22px;border-radius:50%;border:1px solid var(--line);display:grid;place-items:center;font-size:12px;color:var(--sub)}
+
+/* record dock */
+.dock{border-top:1px solid var(--line-2);padding:14px 14px 12px;display:flex;flex-direction:column;align-items:center;gap:12px;background:linear-gradient(transparent,var(--panel) 30%)}
+.recbtn{display:flex;align-items:center;gap:10px;height:52px;padding:0 26px;border-radius:999px;background:var(--accent);color:#fff;font-weight:600;font-size:15px;box-shadow:0 4px 14px rgba(60,110,71,.28);transition:all .2s}
+.recbtn:hover{background:var(--accent-2)}
+.recbtn svg{stroke:#fff}
+.recbtn.on{background:var(--rec);box-shadow:0 4px 14px rgba(194,69,59,.28);padding:0 18px 0 22px;gap:14px}
+.wave{display:none;align-items:center;gap:3px;height:22px}
+.recbtn.on .wave{display:flex}
+.wave i{width:3px;border-radius:2px;background:rgba(255,255,255,.9);height:6px;transition:height .12s}
+.recbtn .timer{display:none;font-size:16px}
+.recbtn.on .timer{display:inline}
+.recbtn.on .label{display:none}
+.health{font-size:12.5px;color:var(--sub);display:flex;gap:14px;align-items:center;min-height:18px}
+.toolbar{display:flex;align-items:center;gap:4px;width:100%;justify-content:space-between;border-top:1px solid var(--line-2);padding-top:10px}
+.tb{display:flex;align-items:center;gap:5px;padding:6px 6px;white-space:nowrap;border-radius:9px;font-size:12.5px;color:var(--ink)}
+.tb:hover{background:var(--panel-2)}
+.tb svg{width:16px;height:16px;color:var(--sub)}
+.tb.dis{opacity:.4;pointer-events:none}
+.sep{width:1px;height:18px;background:var(--line)}
+.toggle{width:30px;height:18px;border-radius:999px;background:var(--chip);position:relative;display:inline-block;transition:.2s}
+.toggle::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.2);transition:.2s}
+.toggle.on{background:var(--accent)} .toggle.on::after{left:14px}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(20px);opacity:0;background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:10px;font-size:13px;transition:.25s;pointer-events:none}
+.toast.show{opacity:1;transform:translateX(-50%)}
+.note-mock{position:fixed;left:50%;transform:translateX(-50%);top:17px;font-size:11px;color:var(--faint)}
+</style>
+</head>
+<body>
+<svg style="display:none" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="i-side" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h0a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v0a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+  <symbol id="i-mini" viewBox="0 0 24 24"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-import" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></symbol>
+  <symbol id="i-cal" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></symbol>
+  <symbol id="i-wave" viewBox="0 0 24 24"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></symbol>
+  <symbol id="i-speaker" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4zM16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="m7 4 13 8-13 8z"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></symbol>
+</svg>
+
+<div class="app">
+  <!-- top bar -->
+  <header class="top">
+    <button class="ibtn" title="사이드바"><svg><use href="#i-side"/></svg></button>
+    <button class="ibtn" title="설정"><svg><use href="#i-gear"/></svg></button>
+    <button class="ibtn" title="미니 녹음 창으로"><svg><use href="#i-mini"/></svg></button>
+    <div class="title">수리학 7강 <small class="num">9/29(화) 10:05 · Week 5</small></div>
+    <div class="right">
+      <div class="status-chip" title="전사 엔진 상태">
+        <span><i class="dot ok"></i>Google</span><span><i class="dot wait"></i>MAI 대기</span><span><i class="dot ok"></i>Whisper</span>
+      </div>
+      <button class="ibtn" id="themeBtn" title="밝게/어둡게"><svg><use href="#i-moon"/></svg></button>
+    </div>
+  </header>
+
+  <div class="body">
+    <!-- sidebar -->
+    <aside class="pane side">
+      <div class="search"><svg><use href="#i-search"/></svg>전사·자료·노트 검색<kbd>Ctrl K</kbd></div>
+      <div class="side-scroll">
+        <div class="slabel">과목</div>
+        <div class="item"><svg><use href="#i-folder"/></svg>수리학<span class="count num">7</span></div>
+        <div class="item"><svg><use href="#i-folder"/></svg>지역수자원(저수지)<span class="count num">6</span></div>
+        <div class="item"><svg><use href="#i-folder"/></svg>생물환경공학<span class="count num">4</span></div>
+        <div class="item"><svg><use href="#i-folder"/></svg>그린지역계획<span class="count num">6</span></div>
+        <div class="item"><svg><use href="#i-folder"/></svg>초급독일어<span class="count num">3</span></div>
+        <div class="item"><svg><use href="#i-folder"/></svg>회계원리<span class="count num">3</span></div>
+
+        <div class="slabel">오늘</div>
+        <div class="item sel"><svg><use href="#i-file"/></svg>수리학 7강<span class="live" id="liveTag" style="display:none"><i class="dot rec"></i>녹음 중</span><span class="meta" id="nextTag">10:05</span></div>
+        <div class="item"><svg><use href="#i-file"/></svg>저수지 설계<span class="meta">14:00</span></div>
+        <div class="slabel">어제</div>
+        <div class="item"><svg><use href="#i-file"/></svg>그지계 · 농촌수자원계획<span class="meta">✓</span></div>
+        <div class="item"><svg><use href="#i-file"/></svg>독일어 · Lektion 3</div>
+        <div class="slabel">9월 22일 – 23일</div>
+        <div class="item"><svg><use href="#i-file"/></svg>수리학 6강</div>
+        <div class="item"><svg><use href="#i-file"/></svg>저수지 · 용수계획</div>
+        <div class="item"><svg><use href="#i-file"/></svg>그지계 · 마을계획</div>
+      </div>
+      <div class="side-foot">
+        <button><svg><use href="#i-plus"/></svg>새 녹음</button>
+        <button><svg><use href="#i-import"/></svg>가져오기</button>
+        <button title="시간표"><svg><use href="#i-cal"/></svg></button>
+      </div>
+    </aside>
+
+    <!-- center -->
+    <section class="center">
+      <div class="pane">
+        <div class="phead">
+          <div class="seg" data-group="c">
+            <button class="on" data-t="c-slide">슬라이드</button><button data-t="c-note">강의 노트</button><button data-t="c-files">자료</button>
+          </div>
+          <div class="tools"><span class="sync" id="syncChip">● 녹음 중 넘긴 쪽 자동 기록</span></div>
+        </div>
+        <div class="tab on" id="c-slide">
+          <div class="viewer">
+            <div class="slide">
+              <h3>관수로 흐름 — 흐름의 발달</h3>
+              <div class="bar m"></div><div class="bar s"></div><div class="bar m"></div>
+              <div class="fig">그림 · 입구 영역과 완전 발달 영역</div>
+            </div>
+            <div class="vnav"><button class="ibtn"><svg><use href="#i-left"/></svg></button><span class="num">Week 5 관수로.pdf · <b style="color:var(--ink)">6</b> / 24</span><button class="ibtn"><svg><use href="#i-right"/></svg></button><span style="color:var(--faint)">· 지난 시간 5쪽까지</span></div>
+          </div>
+        </div>
+        <div class="tab" id="c-note">
+          <div class="notes">
+            <h4>6강 요약 · 동수경사선과 경계층</h4>
+            <p>교수는 동수경사선을 그릴 때 기준선부터 먼저 잡으라고 강조했다. <span class="b ok">42:13</span> <span class="b">자료 Week 4 p.14</span></p>
+            <div class="ext"><b>외부 지식 · 일반 · 확신도 높음</b>레이놀즈 수는 관성력과 점성력의 비로 정의된다.</div>
+            <p style="color:var(--sub)">※ 시안용 예시 문장입니다.</p>
+          </div>
+        </div>
+        <div class="tab" id="c-files">
+          <div class="notes">
+            <div class="item"><svg><use href="#i-file"/></svg>Week 5 관수로.pdf<span class="meta">9/28 업로드 · 24쪽</span></div>
+            <div class="item"><svg><use href="#i-file"/></svg>Week 4 점성유체.pdf<span class="meta">9/18 · 20쪽</span></div>
+            <div class="item"><svg><use href="#i-file"/></svg>강의계획서.hwp<span class="meta">9/1</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="pane memo">
+        <div class="phead"><b style="font-size:13px">메모</b><span class="saved">자동 저장됨</span></div>
+        <textarea placeholder="수업 중 메모를 적으세요. 녹음 시각이 함께 저장됩니다…"></textarea>
+      </div>
+    </section>
+
+    <!-- right -->
+    <section class="pane right">
+      <div class="phead">
+        <div class="seg" data-group="r">
+          <button class="on" data-t="r-tr">전사</button><button data-t="r-cue">시험 언급</button><button data-t="r-quiz">퀴즈</button><button data-t="r-chat">질문</button>
+        </div>
+        <div class="tools"><button class="ibtn" title="내보내기"><svg><use href="#i-share"/></svg></button><button class="ibtn" title="복사"><svg><use href="#i-copy"/></svg></button></div>
+      </div>
+
+      <div class="tab on" id="r-tr">
+        <div class="empty" id="trEmpty">
+          <svg style="width:34px;height:34px;color:var(--faint)"><use href="#i-wave"/></svg>
+          <div class="big">녹음 버튼을 눌러 시작하세요</div>
+          <div>수업이 끝나면 Google · MAI · Whisper로 전사하고<br>서로 대조해 정확도를 높입니다.</div>
+          <button class="ghost"><svg><use href="#i-import"/></svg>녹음 파일 가져오기</button>
+        </div>
+        <div class="body-scroll" id="trList" style="display:none">
+          <div class="seg-row"><div class="t num">00:00</div><div><div class="x" style="color:var(--sub)">녹음 중… 전사는 수업이 끝난 뒤 자동으로 시작됩니다.</div></div></div>
+          <div class="seg-row"><div class="t num">06:12</div><div><div class="x">★ 중요 표시</div><div class="badges"><span class="b cue">내가 표시</span></div></div></div>
+          <div style="margin:16px 4px 6px;font-size:12px;color:var(--faint)">지난 강의 예시 (6강)</div>
+          <div class="seg-row"><div class="t num">41:50</div><div><div class="x">관로에서 에너지선과 동수경사선의 차이는 속도수두만큼이에요.</div><div class="badges"><span class="b ok">3개 엔진 일치</span><span class="b">Week 4 p.14</span></div></div></div>
+          <div class="seg-row star"><div class="t num">42:13</div><div><div class="x">이 동수경사선 그리는 거, 시험에 나옵니다.</div><div class="badges"><span class="b cue">★ 시험 언급</span><span class="b ok">3개 엔진 일치</span></div></div></div>
+          <div class="seg-row"><div class="t num">43:02</div><div><div class="x">밸브를 닫으면 <span class="unc" title="MAI: 소문 · Google: 수문 · 자료 근거 없음">수문</span> 쪽 압력이 올라가고…</div><div class="badges"><span class="b" style="background:var(--warn-soft);color:var(--warn)">불확실 1</span></div></div></div>
+          <div style="font-size:11.5px;color:var(--faint);margin-top:10px">※ 시안용 예시 문장입니다. 실제 녹취가 아닙니다.</div>
+        </div>
+      </div>
+
+      <div class="tab" id="r-cue">
+        <div class="body-scroll">
+          <div class="card">
+            <div class="h"><span class="b cue">★ 나온다</span><span class="num">9/22 · 6강 · 42:13</span></div>
+            <div class="q">"이 동수경사선 그리는 거, 시험에 나옵니다."</div>
+            <div class="src"><button class="ghost" style="padding:4px 10px"><svg style="width:14px;height:14px"><use href="#i-play"/></svg>듣기</button><button class="ghost" style="padding:4px 10px">Week 4 p.14</button></div>
+            <div class="prob">출제 가능성 <b>약 70–85% (높음)</b> · 확신도 중간
+              <div class="meter"><i style="width:78%"></i></div>
+              <div style="margin-top:4px;font-size:11.5px">근거: 시험 언급 1 · 강조 3개 강의 · 기출 없음 · 규칙 기반 추정 v1</div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="h"><span class="b">✕ 안 나온다</span><span class="num">9/18 · 5강 · 51:02</span></div>
+            <div class="q">"레이놀즈 실험 역사는 시험엔 안 내요."</div>
+          </div>
+          <div style="font-size:11.5px;color:var(--faint)">※ 시안용 예시입니다.</div>
+        </div>
+      </div>
+
+      <div class="tab" id="r-quiz">
+        <div class="body-scroll">
+          <div class="card">
+            <div class="h"><span>문제 1 / 10</span><span class="b">객관식</span><span class="b ok">근거 6강 41:50</span></div>
+            <div class="q">에너지선과 동수경사선의 높이 차이는 무엇인가?</div>
+            <div class="opt"><span class="k">1</span>압력수두</div>
+            <div class="opt"><span class="k">2</span>속도수두</div>
+            <div class="opt"><span class="k">3</span>위치수두</div>
+            <div class="opt"><span class="k">4</span>손실수두</div>
+          </div>
+          <div style="font-size:11.5px;color:var(--faint)">※ 시안용 예시입니다.</div>
+        </div>
+      </div>
+
+      <div class="tab" id="r-chat">
+        <div class="empty"><div class="big">강의에 대해 물어보세요</div><div>답변마다 교수님 설명 시각과 슬라이드 쪽이 함께 나옵니다.</div></div>
+      </div>
+
+      <!-- record dock -->
+      <div class="dock">
+        <div class="health" id="health"><span><i class="dot ok"></i>마이크 점검 정상</span><span class="num" style="color:var(--faint)">-31 dB</span></div>
+        <button class="recbtn" id="recBtn">
+          <svg><use href="#i-mic"/></svg><span class="label">녹음 시작</span>
+          <span class="wave" id="wave"></span><span class="timer num" id="timer">00:00:00</span>
+        </button>
+        <div class="toolbar">
+          <button class="tb">수리학 <svg><use href="#i-down"/></svg></button><span class="sep"></span>
+          <button class="tb"><svg><use href="#i-mic"/></svg>마이크 <svg><use href="#i-down"/></svg></button><span class="sep"></span>
+          <button class="tb" id="pcBtn"><svg><use href="#i-speaker"/></svg>PC 소리 <span class="toggle" id="pcToggle"></span></button><span class="sep"></span>
+          <button class="tb dis" id="starBtn"><svg><use href="#i-star"/></svg>중요</button>
+          <button class="tb" title="녹음 설정"><svg><use href="#i-sliders"/></svg></button>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<div class="note-mock">Lecture Hub 화면 시안 · 기능 연결 전</div>
+
+<script>
+(function(){
+  // segmented tabs
+  document.querySelectorAll('.seg').forEach(function(seg){
+    seg.addEventListener('click',function(e){
+      var b=e.target.closest('button'); if(!b) return;
+      seg.querySelectorAll('button').forEach(function(x){x.classList.remove('on')}); b.classList.add('on');
+      var pane=seg.closest('.pane');
+      pane.querySelectorAll(':scope > .tab').forEach(function(t){t.classList.toggle('on',t.id===b.dataset.t)});
+    });
+  });
+  // theme
+  document.getElementById('themeBtn').onclick=function(){
+    var r=document.documentElement, d=r.getAttribute('data-theme');
+    var dark=d?d==='dark':matchMedia('(prefers-color-scheme: dark)').matches;
+    r.setAttribute('data-theme',dark?'light':'dark');
+  };
+  // PC audio toggle
+  var pcT=document.getElementById('pcToggle');
+  document.getElementById('pcBtn').onclick=function(){pcT.classList.toggle('on')};
+  // recording demo
+  var wave=document.getElementById('wave'); for(var i=0;i<14;i++){wave.appendChild(document.createElement('i'))}
+  var btn=document.getElementById('recBtn'), timer=document.getElementById('timer'), star=document.getElementById('starBtn');
+  var health=document.getElementById('health'), toast=document.getElementById('toast');
+  var t0=0, iv=null, wv=null;
+  function fmt(s){var h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return [h,m,x].map(function(n){return String(n).padStart(2,'0')}).join(':')}
+  function show(msg){toast.textContent=msg;toast.classList.add('show');setTimeout(function(){toast.classList.remove('show')},1800)}
+  btn.onclick=function(){
+    if(btn.classList.contains('on')){
+      if(!confirm('녹음을 끝낼까요?')) return;
+      btn.classList.remove('on'); clearInterval(iv); clearInterval(wv); star.classList.add('dis');
+      document.getElementById('liveTag').style.display='none'; document.getElementById('nextTag').style.display='';
+      health.innerHTML='<span><i class="dot ok"></i>저장됨 · '+fmt(Math.floor((Date.now()-t0)/1000))+' · 누락 0</span><span style="color:var(--accent);cursor:pointer">Google 전사 시작 →</span>';
+      return;
+    }
+    btn.classList.add('on'); t0=Date.now(); star.classList.remove('dis');
+    document.getElementById('trEmpty').style.display='none'; document.getElementById('trList').style.display='block';
+    document.getElementById('liveTag').style.display='flex'; document.getElementById('nextTag').style.display='none';
+    health.innerHTML='<span><i class="dot ok"></i>소리 정상</span><span class="num" style="color:var(--faint)">-24 dB · 마이크 배열</span>';
+    iv=setInterval(function(){timer.textContent=fmt(Math.floor((Date.now()-t0)/1000))},250);
+    var bars=wave.querySelectorAll('i');
+    wv=setInterval(function(){bars.forEach(function(b){b.style.height=(4+Math.random()*18)+'px'})},130);
+  };
+  star.onclick=function(){show('★ 중요 표시 · '+fmt(Math.floor((Date.now()-t0)/1000)))};
+})();
+</script>
+</body>
+</html>
