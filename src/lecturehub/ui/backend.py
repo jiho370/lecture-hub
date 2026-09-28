@@ -1,0 +1,482 @@
+"""Desktop app logic without any webview dependency (testable).
+
+The recorder runs as a separate engine process (lecturehub.recorder.service);
+this module starts it, reads its JSON lines and writes its control files.
+When the app restarts during a recording it re-attaches through live.json.
+"""
+from __future__ import annotations
+
+import csv
+import io
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+from lecturehub.core.textio import read_text_any
+from lecturehub.recorder.service import BOOKMARK_FILE, LIVE, STOP_FILE
+
+WEEKDAYS = "월화수목금토일"
+AUDIO_SUFFIXES = {".m4a", ".mp3", ".wav"}
+CREATE_NO_WINDOW = 0x08000000
+CREATE_BREAKAWAY_FROM_JOB = 0x01000000
+DEFAULT_ROOT = Path(os.environ.get("LECTUREHUB_ROOT", r"C:\Users\JH\Documents\대학\26-2"))
+
+
+def console_python() -> str:
+    """python.exe next to the running interpreter (the app itself runs under pythonw)."""
+    exe = Path(sys.executable)
+    candidate = exe.with_name("python.exe")
+    return str(candidate if candidate.exists() else exe)
+
+
+def spawn(args: list[str], *, stdout=subprocess.PIPE, cwd: str | None = None) -> subprocess.Popen:
+    """Start a console child without a window that outlives this process.
+
+    Breakaway lets it survive a job object that kills its members with the
+    app (some launchers use one); fall back when the job forbids breakaway.
+    """
+    flags = CREATE_NO_WINDOW if os.name == "nt" else 0
+    common = dict(stdin=subprocess.DEVNULL, stdout=stdout, stderr=subprocess.STDOUT, cwd=cwd,
+                  env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"})
+    if os.name == "nt":
+        try:
+            return subprocess.Popen(args, creationflags=flags | CREATE_BREAKAWAY_FROM_JOB, **common)
+        except OSError:
+            pass
+    return subprocess.Popen(args, creationflags=flags, **common)
+
+
+# ------------------------------------------------------------------ timetable
+@dataclass
+class Course:
+    folder: str
+    name: str
+    slots: list[tuple[str, str, str]] = field(default_factory=list)  # (요일, 시작, 종료)
+    recordings: int = 0
+
+
+def load_courses(timetable: Path | None, root: Path) -> list[Course]:
+    courses: dict[str, Course] = {}
+    if timetable and timetable.is_file():
+        for row in csv.DictReader(io.StringIO(read_text_any(timetable))):
+            folder = (row.get("폴더") or "").strip()
+            if not folder:
+                continue
+            course = courses.setdefault(folder, Course(folder, (row.get("과목") or folder).strip()))
+            course.slots.append(((row.get("요일") or "").strip(), (row.get("시작") or "").strip(),
+                                 (row.get("종료") or "").strip()))
+    for course in courses.values():
+        folder = root / "녹음본" / course.folder
+        if folder.is_dir():  # read only: count files, never touch them
+            course.recordings = sum(1 for p in folder.iterdir() if p.suffix.lower() in AUDIO_SUFFIXES)
+    return list(courses.values())
+
+
+def today_slots(courses: list[Course], now: datetime) -> list[dict]:
+    day = WEEKDAYS[now.weekday()]
+    slots = [{"folder": c.folder, "name": c.name, "start": s, "end": e}
+             for c in courses for d, s, e in c.slots if d == day]
+    return sorted(slots, key=lambda slot: slot["start"])
+
+
+# ------------------------------------------------------------------ recorder link
+class EngineLink:
+    """One recording engine: spawned now (stdout JSON lines) or re-attached (live.json)."""
+
+    def __init__(self, on_event):
+        self.on_event = on_event
+        self.process: subprocess.Popen | None = None
+        self.session_dir: Path | None = None
+        self.attached = False
+        self._thread: threading.Thread | None = None
+
+    def spawn(self, args: list[str], cwd: str | None = None) -> None:
+        self.process = spawn(args, cwd=cwd)
+        self._thread = threading.Thread(target=self._read, daemon=True)
+        self._thread.start()
+
+    def _read(self) -> None:
+        assert self.process and self.process.stdout
+        for raw in self.process.stdout:
+            try:
+                event = json.loads(raw.decode("utf-8", errors="replace"))
+            except ValueError:
+                continue
+            if event.get("type") == "started":
+                self.session_dir = Path(event["session_dir"])
+            self.on_event(event)
+        code = self.process.wait()
+        self.on_event({"type": "exited", "code": code})
+
+    def attach(self, session_dir: Path) -> None:
+        self.session_dir, self.attached = session_dir, True
+        self._thread = threading.Thread(target=self._follow, daemon=True)
+        self._thread.start()
+
+    def _follow(self) -> None:
+        """Poll live.json of an engine started by an earlier app instance."""
+        assert self.session_dir
+        last_state = None
+        while True:
+            live = _read_json(self.session_dir / LIVE) or {}
+            state = live.get("state")
+            if state == "recording":
+                self.on_event({"type": "status", **{k: v for k, v in live.items() if k not in ("state", "pid")}})
+            elif state != last_state and state in ("stopped", "finalized"):
+                if state == "stopped" or last_state is None or last_state == "recording":
+                    self.on_event({"type": "stopped", "report": live.get("report"),
+                                   "session_dir": str(self.session_dir)})
+                if state == "finalized":
+                    self.on_event({"type": "finalized", "master": live.get("master"),
+                                   "session_dir": str(self.session_dir)})
+                    self.on_event({"type": "exited", "code": 0})
+                    return
+            last_state = state
+            if state == "stopped" and not _lock_held(self.session_dir):
+                time.sleep(2)  # finalize may still be writing; give it a moment, then settle
+                if (_read_json(self.session_dir / LIVE) or {}).get("state") == "stopped":
+                    self.on_event({"type": "exited", "code": 0})
+                    return
+            time.sleep(0.5)
+
+    def request_stop(self) -> None:
+        if self.session_dir:
+            (self.session_dir / STOP_FILE).write_text(str(int(time.time() * 1000)), encoding="utf-8")
+
+    def request_bookmark(self) -> None:
+        if self.session_dir:
+            with (self.session_dir / BOOKMARK_FILE).open("a", encoding="utf-8") as stream:
+                stream.write(f"{int(time.time() * 1000)}\n")
+
+
+def _read_json(path: Path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError, PermissionError):
+        return None
+
+
+def _lock_held(session_dir: Path) -> bool:
+    from lecturehub.recorder.heartbeat import SessionLock
+
+    if not (session_dir / ".recording.lock").exists():
+        return False
+    try:
+        with SessionLock(session_dir):
+            return False
+    except RuntimeError:
+        return True
+
+
+def find_running_session(out_dir: Path) -> Path | None:
+    """A session whose engine still holds its lock (e.g. the app was closed while recording)."""
+    if not out_dir.is_dir():
+        return None
+    for folder in sorted(out_dir.iterdir(), reverse=True):
+        if folder.is_dir() and not (folder / "stop.json").exists() and _lock_held(folder):
+            return folder
+    return None
+
+
+# ------------------------------------------------------------------ backend
+class Backend:
+    """State shared by the main and mini windows; the UI polls ``state()``."""
+
+    def __init__(self, *, config_path: Path | None = None, python: str | None = None,
+                 clock=lambda: datetime.now().astimezone(), fake_engine: bool = False):
+        from lecturehub.recorder.classconfig import ConfigError, load_config
+
+        self.clock, self.python, self.fake_engine = clock, python or console_python(), fake_engine
+        try:
+            self.config = load_config(config_path)
+            self.config_error = None
+        except ConfigError as exc:
+            self.config, self.config_error = None, str(exc)
+        timetable = self.config.timetable if self.config else None
+        self.root = timetable.parent if timetable else DEFAULT_ROOT
+        self.out_dir = self.config.out_dir if self.config else self.root / "_lecturehub" / "recordings"
+        self.courses = load_courses(timetable, self.root)
+        self._lock = threading.RLock()
+        self._state: dict = {"phase": "idle", "probe": None, "status": None, "summary": None,
+                             "bookmarks": [], "error": None, "attached": False, "transcription": None}
+        self.engine: EngineLink | None = None
+        self.probe_engine: EngineLink | None = None
+        self.selection = {"course": "", "mode": "mic", "device_name": None}
+        running = find_running_session(self.out_dir)
+        if running:
+            self._attach(running)
+
+    # ---------- info for the first render
+    def init_info(self) -> dict:
+        from lecturehub.recorder.classconfig import current_course
+
+        now = self.clock()
+        guess = ""
+        if self.config and self.config.timetable:
+            try:
+                guess = current_course(self.config.timetable, now, self.config.lead_minutes)
+            except (OSError, ValueError):
+                guess = ""
+        return {
+            "courses": [{"folder": c.folder, "name": c.name, "recordings": c.recordings} for c in self.courses],
+            "today": today_slots(self.courses, now),
+            "course": guess,
+            "date": f"{now.month}/{now.day}({WEEKDAYS[now.weekday()]})",
+            "devices": self.devices(),
+            "device_name": self.config.device_name if self.config else None,
+            "out_dir": str(self.out_dir),
+            "config_error": self.config_error,
+            "engines": self.engine_status(),
+        }
+
+    def devices(self) -> dict:
+        if self.fake_engine:
+            return {"mic": [{"name": "FakeSource (synthetic sine)", "default": True}], "loopback": []}
+        try:
+            from lecturehub.recorder.devices import list_devices
+
+            found = list_devices()
+        except Exception as exc:  # noqa: BLE001 - the UI shows the reason instead of crashing
+            return {"mic": [], "loopback": [], "error": str(exc)}
+        return {
+            "mic": [{"name": d.name, "default": d.is_default} for d in found if not d.is_loopback],
+            "loopback": [{"name": d.name, "default": d.is_default} for d in found if d.is_loopback],
+        }
+
+    def engine_status(self) -> dict:
+        try:
+            from lecturehub.transcription.gemini import load_api_key
+
+            load_api_key()
+            google = "ok"
+        except Exception:  # noqa: BLE001 - only presence matters here
+            google = "off"
+        return {"google": google, "mai": "manual", "whisper": "off"}
+
+    # ---------- state
+    def state(self) -> dict:
+        with self._lock:
+            return json.loads(json.dumps(self._state))
+
+    def _set(self, **changes) -> None:
+        with self._lock:
+            self._state.update(changes)
+
+    def _on_event(self, event: dict) -> None:
+        kind = event.get("type")
+        with self._lock:
+            if kind == "started":
+                self._state.update(phase="recording", status={"elapsed_ms": 0, "device": event["device"],
+                                                              "course": event["course"], "mode": event["mode"],
+                                                              "session_dir": event["session_dir"]},
+                                   bookmarks=[], summary=None, error=None)
+            elif kind == "status":
+                if self._state["phase"] in ("starting", "recording"):
+                    self._state["phase"] = "recording"
+                self._state["status"] = event
+            elif kind == "bookmark":
+                self._state["bookmarks"].append({"n": event["n"], "at_ms": event["at_ms"]})
+            elif kind == "stopped":
+                report = event.get("report") or {}
+                self._state.update(phase="finalizing", summary={
+                    "total_ms": report.get("total_ms"), "dropped_samples": report.get("dropped_samples"),
+                    "partial": report.get("partial"), "cause": report.get("cause"),
+                    "certainty": report.get("certainty"), "session_dir": event.get("session_dir"),
+                    "master": None, "bookmarks": event.get("bookmarks", len(self._state["bookmarks"])),
+                    "error": report.get("error")})
+            elif kind == "finalized":
+                summary = self._state.get("summary") or {}
+                summary.update(master=event.get("master"))
+                self._state.update(phase="done", summary=summary)
+            elif kind == "finalize_error":
+                summary = self._state.get("summary") or {}
+                summary.update(finalize_error=event.get("message"))
+                self._state.update(phase="done", summary=summary)
+            elif kind == "error":
+                self._state.update(phase="error" if self._state["phase"] != "recording" else "recording",
+                                   error=event.get("message"))
+            elif kind == "exited":
+                if self._state["phase"] in ("starting",):
+                    self._state["phase"] = "error"
+                    self._state["error"] = self._state.get("error") or "녹음 엔진이 시작하지 못했습니다."
+                elif self._state["phase"] in ("recording", "stopping", "finalizing"):
+                    self._state["phase"] = "done" if self._state.get("summary") else "error"
+                    if self._state["phase"] == "error":
+                        self._state["error"] = "녹음 엔진이 예기치 않게 끝났습니다. 세그먼트는 보존됩니다."
+
+    def _on_probe(self, event: dict) -> None:
+        kind = event.get("type")
+        with self._lock:
+            probe = self._state.get("probe") or {}
+            if kind == "probe_started":
+                probe = {"running": True, "device": event.get("device"), "peak": None}
+            elif kind == "probe":
+                probe.update(running=True, peak=event.get("peak"), rms=event.get("rms"),
+                             remaining_ms=event.get("remaining_ms"))
+            elif kind == "probe_done":
+                probe.update(running=False, verdict=event.get("verdict"), peak=event.get("peak"),
+                             rms=event.get("rms"), device=event.get("device"))
+            elif kind == "error":
+                probe.update(running=False, verdict="error", message=event.get("message"))
+            elif kind == "exited" and probe.get("running"):
+                probe.update(running=False, verdict=probe.get("verdict") or "error")
+            self._state["probe"] = probe
+
+    def _engine_args(self, mode: str, device_name: str | None) -> list[str]:
+        args = [self.python, "-m", "lecturehub.recorder.service", "--mode", mode]
+        if device_name and mode == "mic":
+            args += ["--device-name", device_name]
+        if self.fake_engine:
+            args += ["--fake"]
+        return args
+
+    # ---------- actions
+    def probe(self, mode: str = "mic", device_name: str | None = None, seconds: float = 5) -> dict:
+        if self._state["phase"] in ("starting", "recording", "stopping"):
+            return {"ok": False, "reason": "녹음 중에는 점검하지 않습니다."}
+        self.probe_engine = EngineLink(self._on_probe)
+        self._set(probe={"running": True, "peak": None, "remaining_ms": int(seconds * 1000)})
+        self.probe_engine.spawn(self._engine_args(mode, device_name) + ["--probe", str(seconds)])
+        return {"ok": True}
+
+    def start(self, course: str, mode: str = "mic", device_name: str | None = None) -> dict:
+        with self._lock:
+            if self._state["phase"] in ("starting", "recording", "stopping", "finalizing"):
+                return {"ok": False, "reason": "이미 녹음 중입니다."}
+            self._state.update(phase="starting", error=None, summary=None, bookmarks=[], transcription=None)
+        if self.probe_engine and self.probe_engine.process and self.probe_engine.process.poll() is None:
+            self.probe_engine.process.wait(timeout=10)  # let the level check release the device first
+        self.out_dir.mkdir(parents=True, exist_ok=True)
+        quiet = self.config.quiet_dbfs if self.config else -50.0
+        self.engine = EngineLink(self._on_event)
+        self.engine.spawn(self._engine_args(mode, device_name) + [
+            "--course", course or "", "--out", str(self.out_dir), "--quiet-dbfs", str(quiet)])
+        return {"ok": True}
+
+    def set_selection(self, course: str, mode: str, device_name: str | None) -> dict:
+        """The main window's choices; the mini window starts recordings with them."""
+        self.selection = {"course": course or "", "mode": mode if mode in ("mic", "loopback") else "mic",
+                          "device_name": device_name}
+        return {"ok": True}
+
+    def start_selected(self) -> dict:
+        return self.start(self.selection["course"], self.selection["mode"], self.selection["device_name"])
+
+    def _attach(self, session_dir: Path) -> None:
+        meta = _read_json(session_dir / "session.json") or {}
+        self.engine = EngineLink(self._on_event)
+        self._state.update(phase="recording", attached=True, status={
+            "elapsed_ms": 0, "device": meta.get("device_name"), "course": meta.get("course", ""),
+            "mode": meta.get("mode"), "session_dir": str(session_dir)},
+            bookmarks=_read_bookmarks(session_dir))
+        self.engine.attach(session_dir)
+
+    def bookmark(self) -> dict:
+        if self._state["phase"] != "recording" or not self.engine:
+            return {"ok": False}
+        self.engine.request_bookmark()
+        status = self._state.get("status") or {}
+        return {"ok": True, "at_ms": status.get("elapsed_ms", 0)}
+
+    def stop(self) -> dict:
+        if self._state["phase"] != "recording" or not self.engine:
+            return {"ok": False}
+        self._set(phase="stopping")
+        self.engine.request_stop()
+        return {"ok": True}
+
+    @property
+    def recording(self) -> bool:
+        return self._state["phase"] in ("starting", "recording", "stopping")
+
+    # ---------- after recording
+    def transcription_check(self) -> dict:
+        from lecturehub.transcription.consent import NOTICES, ConsentStore
+
+        summary = self._state.get("summary") or {}
+        course = (self._state.get("status") or {}).get("course", "")
+        store = ConsentStore(self.root / "_lecturehub" / "consent.json")
+        return {"master": summary.get("master"), "course": course,
+                "needs_consent": not store.granted("gemini_transcribe", course),
+                "notice": NOTICES["gemini_transcribe"]}
+
+    def transcription_start(self, consent: bool) -> dict:
+        from lecturehub.transcription.consent import NOTICES, ConsentStore
+
+        info = self.transcription_check()
+        if not info["master"]:
+            return {"ok": False, "reason": "병합된 녹음 파일이 없습니다."}
+        store = ConsentStore(self.root / "_lecturehub" / "consent.json")
+        if info["needs_consent"]:
+            if not consent:
+                return {"ok": False, "reason": "동의하지 않아 업로드하지 않았습니다."}
+            store.grant("gemini_transcribe", info["course"], int(time.time() * 1000),
+                        NOTICES["gemini_transcribe"], by="user_app_dialog")
+        logs = self.root / "_lecturehub" / "logs"
+        logs.mkdir(parents=True, exist_ok=True)
+        log = logs / f"transcribe_{datetime.now().astimezone():%Y%m%d_%H%M%S}.log"
+        started_at = time.time()
+        handle = log.open("wb")
+        process = spawn([self.python, "-m", "lecturehub", "transcribe", "run", info["master"],
+                         "--course", info["course"], "--root", str(self.root)], stdout=handle)
+        handle.close()
+        self._set(transcription={"state": "running", "log": str(log), "pid": process.pid,
+                                 "started_at": started_at, "master": info["master"], "job": None})
+        threading.Thread(target=self._watch_transcription, args=(process, started_at, info["master"]),
+                         daemon=True).start()
+        return {"ok": True, "log": str(log)}
+
+    def _watch_transcription(self, process: subprocess.Popen, started_at: float, master: str) -> None:
+        from lecturehub.transcription.job import level1
+
+        jobs = self.root / "_lecturehub" / "jobs"
+        while True:
+            state = None
+            if jobs.is_dir():
+                for folder in sorted(jobs.iterdir(), reverse=True)[:5]:
+                    candidate = _read_json(folder / "state.json")
+                    if candidate and candidate.get("audio") == str(Path(master).resolve()) and \
+                            candidate.get("created_at", 0) / 1000 >= started_at - 5:
+                        state = candidate
+                        break
+            done = process.poll() is not None
+            if state:
+                self._set(transcription={**(self._state.get("transcription") or {}), "job": state["job_id"],
+                                         "state": state["state"], "label": level1(state),
+                                         "output": state.get("output")})
+            if done:
+                current = self._state.get("transcription") or {}
+                if not state:
+                    current.update(state="failed", label="실패(로그 확인)")
+                self._set(transcription=current)
+                return
+            time.sleep(1.0)
+
+    def save_memo(self, course: str, text: str) -> dict:
+        memos = self.root / "_lecturehub" / "memos"
+        memos.mkdir(parents=True, exist_ok=True)
+        safe = "".join(ch for ch in (course or "미지정") if ch not in '\\/:*?"<>|')
+        path = memos / f"{self.clock():%Y-%m-%d} {safe}.md"
+        path.write_text(text, encoding="utf-8")
+        return {"ok": True, "path": str(path)}
+
+    def open_folder(self, path: str) -> dict:
+        target = Path(path)
+        if not target.exists() or not target.resolve().is_relative_to((self.root / "_lecturehub").resolve()):
+            return {"ok": False}
+        os.startfile(str(target))
+        return {"ok": True}
+
+
+def _read_bookmarks(session_dir: Path) -> list[dict]:
+    try:
+        lines = (session_dir / "bookmarks.jsonl").read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return []
+    return [{"n": b["n"], "at_ms": b["at_ms"]} for b in map(json.loads, filter(None, lines))]
