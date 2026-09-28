@@ -21,7 +21,7 @@ git log --oneline -1                       # 이 커밋 ID를 쓴다
 cd C:\dev\lecture-hub-stable
 git fetch origin
 git checkout -B stable <커밋ID>
-.venv\Scripts\python.exe -m pip install -e ".[dev,recorder,transcribe,ui]"
+.venv\Scripts\python.exe -m pip install -e ".[dev,recorder,transcribe,ui,materials]"
 
 # 4) stable의 venv로 다시 전체 테스트(실제 쓰는 조합: 고정 코드 + 설치된 의존성)
 .venv\Scripts\python.exe -m pytest -q
