@@ -40,7 +40,8 @@
     document.body.appendChild(m);
     const r = anchor.getBoundingClientRect();
     m.style.left = Math.max(8, Math.min(r.left, innerWidth - m.offsetWidth - 8)) + "px";
-    m.style.top = Math.max(8, r.top - m.offsetHeight - 6) + "px";
+    const above = r.top - m.offsetHeight - 6;  // open upward (dock), or downward when there is no room (panel heads)
+    m.style.top = (above >= 8 ? above : Math.max(8, Math.min(r.bottom + 6, innerHeight - m.offsetHeight - 8))) + "px";
     m.addEventListener("click", (e) => { const it = e.target.closest(".mi"); if (it) { closeMenu(); onPick(it.dataset.v); } });
     setTimeout(() => document.addEventListener("click", closeMenu, { once: true }), 0);
   }
@@ -202,6 +203,7 @@
     selectTab("r", "r-tr");
     renderLecture(); renderTop(); renderSide(); renderTranscript();
     if (atMs !== undefined && atMs !== null) jumpTo(atMs);
+    loadMaterial();
   }
 
   function renderLecture() {
@@ -251,6 +253,95 @@
     const fileHtml = L.materials.map((m) => `<div class="item" data-open="${esc(m.path)}"><svg><use href="#i-file"/></svg>${esc(m.title)}<span class="meta num">${m.page_from ? `${m.page_from}–${m.page_to}쪽` : ""}${m.decided_by === "user" ? "" : " · 추정"}</span></div>`).join("")
       + L.recordings.map((r) => `<div class="item" data-open="${esc(r.path)}"><svg><use href="#i-wave"/></svg>${esc(r.path.split("\\").pop())}<span class="meta num">${r.duration_ms ? clock(r.duration_ms) : ""}${r.exists ? "" : " · 파일 없음"}</span></div>`).join("");
     $("filesList").innerHTML = fileHtml; $("filesList").style.display = fileHtml ? "" : "none"; $("filesEmpty").style.display = fileHtml ? "none" : "";
+  }
+
+  /* ---------- S3: this class's material (preview here, read in the user's own PDF program — D-056) ---------- */
+  async function loadMaterial() {
+    const L = ui.view === "lecture" ? ui.lecture : null;
+    const r = L ? await api.material(L.course_id, L.date, L.id) : await api.material(null, null, null);
+    const before = ui.mat && ui.mat.pick;
+    ui.mat = r.ok ? r : { error: r.error, alternatives: [] };
+    const P = ui.mat.pick;
+    if (!(before && P && before.material_id === P.material_id && before.page === P.page)) ui.matPage = P ? P.page : 1;
+    renderMaterial();
+  }
+  function whenLabel(M) {
+    const c = M.class, L = ui.view === "lecture" ? ui.lecture : null;
+    if (L) return `${mdText(L.date)} 회차`;
+    if (!c) return "";
+    if (c.current) return `지금 수업 ${c.course}`;
+    const hm = c.start_ms !== undefined ? ` ${String(Math.floor(c.start_ms / 3600000)).padStart(2, "0")}:${String(Math.floor(c.start_ms % 3600000 / 60000)).padStart(2, "0")}` : "";
+    return `다음 수업 ${c.course} ${mdText(c.date)}${hm}`;
+  }
+  function renderMaterial() {
+    const M = ui.mat || {}, P = M.pick;
+    $("pickViewer").hidden = !P; $("pickEmpty").hidden = !!P;
+    $("pickChip").hidden = !P; $("pickMore").hidden = !(M.alternatives && M.alternatives.length);
+    if (!P) {
+      const [big, sub] = M.error ? ["자료를 불러오지 못했습니다", M.error]
+        : !M.class ? ["다가오는 수업이 시간표에 없습니다", "회차를 열면 그 회차의 자료를 보여 줍니다."]
+        : !(M.alternatives || []).length ? [`${M.class.course} 폴더에서 수업 자료를 찾지 못했습니다`, "강의계획서·과제 파일은 수업 자료로 고르지 않습니다."]
+        : ["자동으로 고를 근거가 없습니다", "[다른 자료 ▾]에서 고르면 다음 수업부터 그 자료에서 이어서 고릅니다."];
+      $("pickEmptyBig").textContent = big; $("pickEmptySub").textContent = sub;
+      return;
+    }
+    const mine = P.rule === "user";
+    $("pickChip").className = "sync pick" + (mine ? " user" : "");
+    $("pickChip").textContent = `${mine ? "내가 고른 자료" : P.rule === "matched" ? "연결된 자료" : "자동 선택"} · ${whenLabel(M)}`;
+    $("pickChip").title = `이유: ${P.reason}` + (M.notes && M.notes.length ? `\n참고: ${M.notes.join(" / ")}` : "");
+    const page = ui.matPage, count = P.page_count;
+    const name = P.title + "." + P.kind;
+    $("pickNum").innerHTML = `${esc(name)} · <b style="color:var(--ink)">${page}</b> / ${count || "?"}`;
+    $("pickNum").title = P.path;
+    $("pickWhy").textContent = "· " + P.reason + (page !== P.page ? ` (자동 선택은 ${P.page}쪽)` : "");
+    $("pickPrev").disabled = page <= 1; $("pickNext").disabled = !!count && page >= count;
+    const prog = M.program || "PDF 프로그램";
+    $("pickOpen").textContent = P.kind === "hwp" ? "한글에서 열기" : `${prog}에서 열기 · ${page}쪽부터`;
+    loadPreview(P, page);
+  }
+  async function loadPreview(P, page) {
+    const key = P.path + "#" + page;
+    if (ui.previewKey === key) return;
+    ui.previewKey = key;
+    $("pickNoPrev").hidden = false; $("pickImg").hidden = true;
+    $("pickNoPrev").textContent = ["pptx", "ppsx", "ppt"].includes(P.kind) ? "PowerPoint로 PDF를 만드는 중… (처음 한 번만, 30초쯤)" : "미리보기 준비 중…";
+    const r = await api.material_preview(P.path, page);
+    if (ui.previewKey !== key) return;  // the user already moved on
+    if (r.ok && r.page_count && !P.page_count) { P.page_count = r.page_count; ui.previewKey = key; renderMaterial(); }
+    const ok = r.ok && r.url;
+    $("pickImg").src = ok ? r.url : ""; $("pickImg").hidden = !ok;
+    $("pickNoPrev").hidden = !!ok;
+    $("pickNoPrev").textContent = r.ok ? "이 형식은 앱에서 미리 볼 수 없습니다. 평소 쓰는 프로그램에서 여세요." : (r.error || "미리보기를 만들지 못했습니다");
+  }
+  function turnPage(delta) {
+    const P = ui.mat && ui.mat.pick; if (!P) return;
+    const next = ui.matPage + delta;
+    if (next < 1 || (P.page_count && next > P.page_count)) return;
+    ui.matPage = next; renderMaterial();  // viewing only: pages turned here are not recorded (D-056)
+  }
+  async function openMaterial() {
+    const M = ui.mat, P = M && M.pick; if (!P) return;
+    const r = await api.open_material(P.path, ui.matPage);
+    if (!r.ok) { toast(r.error || "열지 못했습니다"); return; }
+    toast(r.page_applied ? `${ui.matPage}쪽부터 열었습니다` : "열었습니다 · 이 프로그램은 쪽 이동을 받지 않습니다");
+    if (ui.matPage !== P.page && M.class) {  // starting elsewhere is the user's choice; the next pick continues from it
+      await api.choose_material(M.class.course_id, M.class.date, P.material_id, ui.matPage);
+      loadMaterial();
+    }
+  }
+  function materialMenu(anchor) {
+    const M = ui.mat || {}, P = M.pick;
+    const order = (w) => (w === null || w === undefined ? "" : w > 1000 ? `${+String(w).slice(4, 6)}/${+String(w).slice(6)}` : `${w}주`);
+    menu(anchor, [{ label: `${M.class ? M.class.course : ""} 자료 — 고르면 다음 수업부터 여기서 이어서 고릅니다`, items: (M.alternatives || []).map((a) => ({
+      value: a.material_id, text: a.title, sel: P && P.material_id === a.material_id,
+      note: [order(a.week), a.page_count ? `${a.page_count}쪽` : a.kind].filter(Boolean).join(" · "),
+    })) }], async (id) => {
+      if (!M.class) return;
+      const r = await api.choose_material(M.class.course_id, M.class.date, id, 1);
+      if (!r.ok) { toast(r.error || "바꾸지 못했습니다"); return; }
+      toast("자료를 바꿨습니다 · 다음 수업은 여기서 이어서 고릅니다");
+      loadMaterial();
+    });
   }
 
   function rowAt(ms) {
@@ -364,7 +455,7 @@
       return;
     }
     if (["starting", "stopping", "finalizing"].includes(st.phase)) return;
-    ui.levels = []; ui.view = "live"; renderTop(); renderSide();
+    ui.levels = []; ui.view = "live"; renderTop(); renderSide(); loadMaterial();
     await syncSelection();
     const r = await api.start(ui.course, ui.pc ? "loopback" : "mic", ui.pc ? null : ui.device, ui.courseSource);
     if (!r.ok) toast(r.reason || "시작하지 못했습니다");
@@ -414,6 +505,9 @@
     $("miniBtn").onclick = async () => { await syncSelection(); api.show_mini(); };
     document.querySelectorAll("[data-later]").forEach((b) => b.addEventListener("click", () => toast(`${b.dataset.later} — 다음 단계에서 연결됩니다`)));
     $("recBtn").onclick = onRec;
+    $("pickPrev").onclick = () => turnPage(-1); $("pickNext").onclick = () => turnPage(1);
+    $("pickOpen").onclick = openMaterial;
+    $("pickMore").onclick = (e) => { e.stopPropagation(); materialMenu($("pickMore")); };
     $("starBtn").onclick = async () => { const r = await api.bookmark(); if (r.ok) toast("★ 중요 표시 · " + fmt(r.at_ms)); };
     $("pcBtn").onclick = () => { ui.pc = !ui.pc; $("pcToggle").classList.toggle("on", ui.pc); syncSelection(); probe(); };
     $("courseBtn").onclick = (e) => {
@@ -499,7 +593,7 @@
         ui.libraryVersion = ui.state.library_version;
         if (!first) {
           await loadSidebar();
-          if (ui.view === "lecture" && ui.lecture) openLecture(ui.lecture.id);
+          if (ui.view === "lecture" && ui.lecture) openLecture(ui.lecture.id); else loadMaterial();
         }
       }
       const link = ui.state.link || {};
@@ -524,7 +618,8 @@
     const pick = mics.find((d) => want && d.name.toLowerCase().includes(want.toLowerCase())) || mics.find((d) => d.default) || mics[0];
     ui.device = pick ? pick.name : null;
     bind(); renderAll();
-    loadSidebar();
+    loadSidebar(); loadMaterial();
+    setInterval(() => { if (ui.view !== "lecture") loadMaterial(); }, 60000);  // the current/next class moves on
     await syncSelection();
     ui.state = await api.state();
     if (!["recording", "starting"].includes(ui.state.phase)) probe();

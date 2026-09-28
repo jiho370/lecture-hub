@@ -114,3 +114,61 @@ class Library:
                                 "n": ordinal.get(row[3]), "start_ms": None, "engine": None, "text": row[0],
                                 "before": "", "after": "", "page": row[5], "path": row[1], "no_media": True})
         return {"results": results}
+
+    @_safe
+    def material(self, now, course_id: str | None = None, day: str | None = None,
+                 lecture_id: str | None = None) -> dict:
+        """This class's material pick (S3): the current/next class, or ``course_id`` on ``day`` (an opened lecture)."""
+        from lecturehub.index import materials_pick
+
+        with self._open() as connection:
+            target = materials_pick.class_for_now(connection, now)
+            if course_id and (target is None or target["course_id"] != course_id
+                              or (day and target["date"] != day)):
+                name = connection.execute("SELECT folder_name FROM Course WHERE id = ?", (course_id,)).fetchone()
+                if name is None:
+                    raise ValueError("과목을 찾을 수 없습니다.")
+                target = {"course_id": course_id, "course": name[0], "date": day or now.date().isoformat(),
+                          "start_epoch_ms": None, "current": False}
+            if target is None:
+                return {"class": None, "pick": None, "alternatives": [], "notes": []}
+            result = materials_pick.pick(connection, target["course_id"], date.fromisoformat(target["date"]),
+                                         target.get("start_epoch_ms"), lecture_id=lecture_id)
+        from lecturehub.materials.opener import program_label
+
+        return {"class": target, "program": program_label(), **result}
+
+    @_safe
+    def choose_material(self, course_id: str, day: str, material_id: str, page: int) -> dict:
+        from lecturehub.index import materials_pick
+
+        with self._open() as connection, connection:
+            materials_pick.record_choice(connection, course_id, day, material_id, int(page))
+        return {}
+
+    @_safe
+    def preview(self, path: str, page: int) -> dict:
+        """PNG of one page under _lecturehub/cache/pages (None when the file type has no preview)."""
+        from lecturehub.index.materials_pick import pdf_page_count
+        from lecturehub.materials.opener import SLIDES, render_page, slides_to_pdf
+
+        target = Path(path)
+        if not target.resolve().is_relative_to(self.root.resolve()):
+            raise ValueError("학기 폴더 안의 파일만 미리 볼 수 있습니다.")
+        image = render_page(target, int(page), self.root)
+        count = None
+        if image and target.suffix.lower() in SLIDES:  # converted once by PowerPoint; the cached PDF has the pages
+            count = pdf_page_count(str(slides_to_pdf(target, self.root)))
+        return {"image": str(image) if image else None, "page_count": count}
+
+    @_safe
+    def open_material(self, path: str, page: int) -> dict:
+        from lecturehub.materials.opener import open_material
+
+        target = Path(path)
+        if not target.resolve().is_relative_to(self.root.resolve()):
+            raise ValueError("학기 폴더 안의 파일만 열 수 있습니다.")
+        result = open_material(target, int(page), self.root)
+        if not result.pop("ok", True):
+            raise ValueError(result.get("error") or "열지 못했습니다.")
+        return result

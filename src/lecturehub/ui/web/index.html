@@ -70,13 +70,19 @@
           <div class="seg" data-group="c">
             <button class="on" data-t="c-slide">슬라이드</button><button data-t="c-note">강의 노트</button><button data-t="c-files">자료</button>
           </div>
+          <div class="tools"><span class="sync pick" id="pickChip" hidden></span><button class="pick-more" id="pickMore" hidden>다른 자료 ▾</button></div>
         </div>
         <div class="tab on" id="c-slide">
-          <div class="viewer">
+          <div class="viewer" id="pickViewer" hidden>
+            <div class="slide page" id="pickSlide"><img id="pickImg" alt=""><div class="noprev" id="pickNoPrev" hidden></div></div>
+            <div class="vnav"><button class="ibtn" id="pickPrev" title="이전 쪽"><svg><use href="#i-left"/></svg></button><span class="num" id="pickNum"></span><button class="ibtn" id="pickNext" title="다음 쪽"><svg><use href="#i-right"/></svg></button><span class="why" id="pickWhy"></span></div>
+            <button class="ghost" id="pickOpen"></button>
+          </div>
+          <div class="viewer" id="pickEmpty">
             <div class="empty">
               <svg style="width:34px;height:34px;color:var(--faint)"><use href="#i-file"/></svg>
-              <div class="big">이번 수업 자료가 아직 정해지지 않았습니다</div>
-              <div>회차를 열면 "자료" 탭에서 연결된 파일을<br>평소 쓰는 PDF 프로그램으로 열 수 있습니다.</div>
+              <div class="big" id="pickEmptyBig">이번 수업 자료가 아직 정해지지 않았습니다</div>
+              <div id="pickEmptySub">회차를 열면 "자료" 탭에서 연결된 파일을<br>평소 쓰는 PDF 프로그램으로 열 수 있습니다.</div>
             </div>
           </div>
         </div>
@@ -93,7 +99,7 @@
           <div class="empty" id="filesEmpty">
             <svg style="width:34px;height:34px;color:var(--faint)"><use href="#i-folder"/></svg>
             <div class="big">연결된 자료가 없습니다</div>
-            <div>과목 폴더의 PDF·PPT가 다음 단계에서 여기에 나옵니다.</div>
+            <div>이 회차에 연결된 자료가 없습니다.<br>슬라이드 탭의 [다른 자료 ▾]에서 과목 폴더의 자료를 고를 수 있습니다.</div>
           </div>
         </div>
       </div>

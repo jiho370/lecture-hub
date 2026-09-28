@@ -2,16 +2,25 @@
 
 Run without a console: ``pythonw -m lecturehub.ui.app``.
 Environment (verification only): LECTUREHUB_UI_CDP_PORT enables the WebView2
-DevTools port for screenshots; LECTUREHUB_UI_FAKE_ENGINE uses a synthetic source.
+DevTools port for screenshots; LECTUREHUB_UI_FAKE_ENGINE uses a synthetic source;
+LECTUREHUB_UI_NOW (ISO time) fixes "now" for the sidebar and material pick.
 """
 from __future__ import annotations
 
 import os
 import sys
+from datetime import UTC
 from pathlib import Path
 
 WEB = Path(__file__).resolve().parent / "web"
 ICON = Path(__file__).resolve().parent / "assets" / "app.ico"
+
+
+def _now():
+    from datetime import datetime
+
+    fixed = os.environ.get("LECTUREHUB_UI_NOW")
+    return (datetime.fromisoformat(fixed) if fixed else datetime.now(UTC)).astimezone()
 
 
 class _NoLibrary:
@@ -82,9 +91,7 @@ class Api:
 
     # library (DB) — failures come back as {"ok": False, "error": ...}; recording is unaffected
     def sidebar(self):
-        from datetime import datetime
-
-        return self._library.sidebar(datetime.now().astimezone().date())
+        return self._library.sidebar(_now().date())
 
     def lecture(self, lecture_id):
         result = self._library.lecture(lecture_id)
@@ -116,6 +123,22 @@ class Api:
             return {"ok": False, "error": "학기 폴더 안의 파일만 열 수 있습니다."}
         os.startfile(str(target))
         return {"ok": True}
+
+    # S3 materials: pick with a reason, user override, open in the user's own PDF program (D-056)
+    def material(self, course_id=None, day=None, lecture_id=None):
+        return self._library.material(_now(), course_id, day, lecture_id)
+
+    def material_preview(self, path, page):
+        result = self._library.preview(path, page)
+        if result.get("ok") and result.get("image") and self._media is not None:
+            result["url"] = self._media.url_for(result["image"])
+        return result
+
+    def choose_material(self, course_id, day, material_id, page):
+        return self._library.choose_material(course_id, day, material_id, page)
+
+    def open_material(self, path, page):
+        return self._library.open_material(path, page)
 
     def _attach_media(self, media):
         if media and media.get("exists") and self._media is not None:

@@ -3,6 +3,7 @@
   visual  mockup vs app screenshots at 1440x900 (before/recording/after × light/dark) → docs/ui/
   real    20 s real-microphone recording → ★ bookmark → stop → summary (real config)
   kill    force-kill the UI process while recording → engine keeps going → reopen → stop
+  lecture / s2 / s3  S1 lecture view, S2 record→link→transcribe, S3 material pick and override
 
 Drives the real pywebview window over the WebView2 DevTools port (no screen control).
 Usage: .venv\\Scripts\\python.exe tools\\ui_verify.py visual|real|kill [--scratch DIR]
@@ -415,15 +416,131 @@ def s2(scratch: Path) -> None:
     log("status:", listing.strip().splitlines()[-3:])
 
 
+def s3_root(scratch: Path) -> tuple[Path, Path]:
+    """A synthetic semester for the override flow: 수리학 slides (generated PDFs) and one earlier lecture."""
+    import pymupdf
+
+    root = scratch / "학기 (합성 S3)"
+    folder = root / "수리학"
+    folder.mkdir(parents=True, exist_ok=True)
+    (root / "_lecturehub").mkdir(exist_ok=True)
+    (root / "시간표.csv").write_text("﻿폴더,과목,요일,시작,종료\n수리학,수리학 및 실험(합성),화,10:00,11:50\n",
+                                   encoding="utf-8")
+    for week, topic, count in ((4, "Viscous flow", 20), (5, "Pipe friction", 24), (6, "Pipe system", 18)):
+        document = pymupdf.open()
+        for n in range(1, count + 1):
+            page = document.new_page(width=960, height=540)
+            page.insert_text((60, 90), f"Week {week} · {topic} (synthetic)", fontsize=34)
+            page.insert_text((60, 150), f"page {n} / {count}", fontsize=22, color=(0.4, 0.4, 0.4))
+            page.draw_rect(pymupdf.Rect(60, 190, 900, 480), color=(0.8, 0.78, 0.74), width=1.5, dashes="[6] 0")
+        document.save(folder / f"Week {week} Hydraulics - {topic}.pdf")
+        document.close()
+    py = str(REPO / ".venv" / "Scripts" / "python.exe")
+    subprocess.run([py, "-m", "lecturehub", "index", str(root)], check=True, capture_output=True,
+                   env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    sys.path.insert(0, str(REPO / "src"))
+    from contextlib import closing
+
+    from lecturehub.core import db
+    from lecturehub.core.paths import database_path
+
+    with closing(db.connect(database_path(root))) as connection, connection:
+        course = connection.execute("SELECT id FROM Course WHERE folder_name='수리학'").fetchone()[0]
+        w4, w5 = (connection.execute("SELECT id FROM Material WHERE title LIKE ?", (f"Week {n} %",)).fetchone()[0]
+                  for n in (4, 5))
+        connection.execute("INSERT INTO Lecture VALUES ('LSYNTH0922', ?, '2026-09-22', 1, NULL, NULL)", (course,))
+        for material, a, b in ((w4, 12, 20), (w5, 2, 5)):
+            connection.execute("INSERT INTO MaterialMatch (lecture_id,material_id,page_from,page_to,confidence_class,"
+                               "decided_by) VALUES ('LSYNTH0922',?,?,?,'medium','heuristic')", (material, a, b))
+    (root / "_lecturehub" / "synthetic_root").write_text("synthetic S3 verification library", encoding="utf-8")
+    config = scratch / "s3.toml"
+    config.write_text("\n".join([
+        "[recorder]", f"out_dir = '{root / '_lecturehub' / 'recordings'}'", 'device_name = "FakeSource"',
+        'mode = "mic"', f"timetable = '{root / '시간표.csv'}'"]), encoding="utf-8")
+    return root, config
+
+
+def material_state(page: Page) -> str:
+    return page.eval("['pickChip','pickNum','pickWhy','pickOpen'].map(i => document.getElementById(i).innerText).join(' | ')")
+
+
+def s3(scratch: Path) -> None:
+    """S3: this class's material picked with a reason; override is recorded and continued next time.
+
+    Part 1 reads the real library (writes only page previews under _lecturehub/cache). Part 2 uses a
+    synthetic library for the override, and opens one synthetic PDF in the default PDF program once.
+    """
+    now = os.environ.get("LH_VERIFY_NOW", "2026-09-29T09:40:00")
+    (DOCS / "local").mkdir(exist_ok=True)
+    app = launch_app({"LECTUREHUB_UI_FAKE_ENGINE": "1", "LECTUREHUB_RECORDER_CONFIG": str(fake_config(scratch)),
+                      "LECTUREHUB_UI_SIZE": "1280x760", "LECTUREHUB_UI_NOW": now})
+    try:
+        page = app_page()
+        page.viewport(W, H)
+        wait_probe(page)
+        page.wait_for("!document.getElementById('pickViewer').hidden && !document.getElementById('pickImg').hidden", 60)
+        time.sleep(0.5)
+        log("[real] auto:", material_state(page))
+        shoot_both(page, "local/s3_auto")  # real course slides: kept out of git (local/ is ignored)
+        click(page, "#pickMore")
+        page.wait_for("!!document.getElementById('menu')", 5)
+        time.sleep(0.3)
+        page.screenshot(DOCS / "local" / "s3_menu_light.png")
+        log("[real] menu:", page.eval("document.getElementById('menu').innerText.replace(/\\n/g, ' / ')"))
+        page.eval("document.body.click(); 1")
+        lecture_id = os.environ.get("LH_VERIFY_LECTURE", "01M3M6C2B9X4A1SANYW1G46QMY")  # 9/22 수리학
+        page.wait_for("document.querySelectorAll('#lectureGroups [data-lecture]').length > 0", 30)
+        click(page, f"#lectureGroups [data-lecture='{lecture_id}']")
+        page.wait_for("document.getElementById('pickChip').innerText.includes('회차') && "
+                      "!document.getElementById('pickImg').hidden", 60)
+        time.sleep(0.5)
+        log("[real] lecture 9/22:", material_state(page))
+        shoot_both(page, "local/s3_lecture")
+        page.close()
+    finally:
+        app.terminate()
+    time.sleep(1.5)
+
+    _root, config = s3_root(scratch)
+    app = launch_app({"LECTUREHUB_UI_FAKE_ENGINE": "1", "LECTUREHUB_RECORDER_CONFIG": str(config),
+                      "LECTUREHUB_UI_SIZE": "1280x760", "LECTUREHUB_UI_NOW": now})
+    try:
+        page = app_page()
+        page.viewport(W, H)
+        page.wait_for("!document.getElementById('pickViewer').hidden && !document.getElementById('pickImg').hidden", 60)
+        log("[synthetic] auto:", material_state(page))
+        click(page, "#pickNext")
+        page.wait_for("document.getElementById('pickNum').innerText.includes('7 /')", 10)
+        log("[synthetic] turned:", material_state(page))
+        click(page, "#pickMore")
+        page.wait_for("!!document.getElementById('menu')", 5)
+        page.eval("[...document.querySelectorAll('#menu .mi')].find(e => e.innerText.includes('Week 6')).click(); 1")
+        page.wait_for("document.getElementById('pickChip').innerText.includes('내가 고른') && "
+                      "!document.getElementById('pickImg').hidden && document.getElementById('pickNum').innerText.includes('Week 6')", 20)
+        time.sleep(0.5)
+        log("[synthetic] chosen:", material_state(page))
+        shoot_both(page, "s3_user")
+        course = page.eval("window.pywebview.api.material().then(r => r.class.course_id)")
+        nxt = page.eval(f"window.pywebview.api.material({json.dumps(course)}, '2026-10-06').then(r => r.pick)")
+        log("[synthetic] next week 10/6:", nxt["title"], nxt["page"], nxt["rule"], "|", nxt["reason"])
+        if not os.environ.get("LH_VERIFY_NO_OPEN"):  # launches the real default PDF program once
+            opened = page.eval("window.pywebview.api.open_material(document.getElementById('pickNum').title, 3)")
+            log("[synthetic] open in default PDF program:", opened)
+        page.close()
+    finally:
+        app.terminate()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("scenario", choices=["visual", "real", "kill", "compose", "lecture", "s2"])
+    parser.add_argument("scenario", choices=["visual", "real", "kill", "compose", "lecture", "s2", "s3"])
     parser.add_argument("--scratch", default=tempfile.mkdtemp(prefix="lh-ui-"))
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
     DOCS.mkdir(parents=True, exist_ok=True)
     {"visual": lambda: visual(Path(args.scratch)), "real": real, "kill": kill, "compose": compose,
-     "lecture": lambda: lecture(Path(args.scratch)), "s2": lambda: s2(Path(args.scratch))}[args.scenario]()
+     "lecture": lambda: lecture(Path(args.scratch)), "s2": lambda: s2(Path(args.scratch)),
+     "s3": lambda: s3(Path(args.scratch))}[args.scenario]()
 
 
 if __name__ == "__main__":
