@@ -1,0 +1,547 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lecture Hub 이번 주 계획</title>
+<style>
+:root{
+  --ink:#1c211b; --sub:#6b7266; --line:#e6e8e1; --paper:#ffffff; --bg:#e9ebe3;
+  --green:#3c6e47; --green-deep:#25452e; --green-soft:#e7f0e8; --amber:#9c5a24; --amber-soft:#f6ece2;
+  --red:#a33b32; --red-soft:#f7e6e4; --blue:#34597a; --blue-soft:#e5edf4; --chip:#f2f3ee; --max:860px;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --ink:#e4e7e0; --sub:#a0a79b; --line:#343a33; --paper:#1d221d; --bg:#141814;
+    --green:#7fb78b; --green-deep:#a8d3b1; --green-soft:#223326; --amber:#d9a06c; --amber-soft:#35291d;
+    --red:#e08a80; --red-soft:#3a2321; --blue:#8fb4d6; --blue-soft:#1f2a35; --chip:#262c25;
+  }
+}
+:root[data-theme="dark"]{
+  --ink:#e4e7e0; --sub:#a0a79b; --line:#343a33; --paper:#1d221d; --bg:#141814;
+  --green:#7fb78b; --green-deep:#a8d3b1; --green-soft:#223326; --amber:#d9a06c; --amber-soft:#35291d;
+  --red:#e08a80; --red-soft:#3a2321; --blue:#8fb4d6; --blue-soft:#1f2a35; --chip:#262c25;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 "Pretendard","Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+.page{max-width:var(--max);margin:28px auto;background:var(--paper);border-radius:18px;padding:40px 44px;box-shadow:0 1px 2px rgba(0,0,0,.04),0 8px 30px rgba(0,0,0,.05)}
+@media (max-width:640px){.page{margin:0;border-radius:0;padding:24px 16px}}
+.kicker{font-size:13px;letter-spacing:.08em;color:var(--green);font-weight:700;text-transform:uppercase}
+h1{font-size:30px;line-height:1.3;margin:6px 0 8px}
+.meta{color:var(--sub);font-size:14px}
+.lead{font-size:18px;margin:18px 0 0;padding:16px 18px;background:var(--green-soft);border-radius:12px;color:var(--green-deep)}
+nav.toc{margin:26px 0 8px;display:grid;grid-template-columns:1fr 1fr;gap:4px 24px;font-size:15px;padding:16px 18px;border:1px solid var(--line);border-radius:12px}
+nav.toc a{color:var(--ink);text-decoration:none;padding:2px 0}
+nav.toc a:hover{color:var(--green)}
+nav.toc b{color:var(--green);margin-right:6px;font-variant-numeric:tabular-nums}
+@media (max-width:640px){nav.toc{grid-template-columns:1fr}}
+section.seg{padding-top:34px;margin-top:30px;border-top:1px solid var(--line)}
+.segnum{display:inline-block;font-size:12px;font-weight:700;color:var(--green);background:var(--green-soft);padding:2px 10px;border-radius:999px;margin-bottom:6px}
+h2{font-size:22px;margin:4px 0 12px}
+h3{font-size:17px;margin:22px 0 8px}
+p{margin:8px 0}
+.muted{color:var(--sub)}
+.small{font-size:14px}
+code{font-family:ui-monospace,Consolas,monospace;font-size:.88em;background:var(--chip);padding:1px 5px;border-radius:5px}
+
+/* flow */
+.flow{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:14px 0}
+.node{background:var(--chip);border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:14px;font-weight:600;text-align:center}
+.node small{display:block;font-weight:400;color:var(--sub);font-size:12px}
+.node.key{background:var(--green-soft);border-color:transparent;color:var(--green-deep)}
+.arr{color:var(--sub);font-size:14px}
+
+/* grids & cards */
+.grid{display:grid;gap:10px}
+.g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.g3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.g4{grid-template-columns:repeat(4,minmax(0,1fr))}
+@media (max-width:760px){.g3,.g4{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:480px){.g2,.g3,.g4{grid-template-columns:1fr}}
+.card{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--paper)}
+.card h4{margin:0 0 4px;font-size:15px}
+.card p{margin:0;font-size:14px;color:var(--sub)}
+.num{font-weight:800;color:var(--green);margin-right:6px}
+
+.abcd .card{border-top:4px solid var(--line)}
+.abcd .a{border-top-color:var(--green)} .abcd .b{border-top-color:var(--amber)}
+.abcd .c{border-top-color:var(--blue)}  .abcd .d{border-top-color:var(--sub)}
+.abcd ul{margin:6px 0 0;padding-left:18px;font-size:14px}
+.abcd li{margin:2px 0}
+.tag{display:inline-block;font-size:12px;font-weight:700;padding:1px 8px;border-radius:999px;margin-right:4px}
+.t-a{background:var(--green-soft);color:var(--green-deep)} .t-b{background:var(--amber-soft);color:var(--amber)}
+.t-c{background:var(--blue-soft);color:var(--blue)} .t-d{background:var(--chip);color:var(--sub)}
+.t-r{background:var(--red-soft);color:var(--red)}
+
+/* details */
+details{border:1px solid var(--line);border-radius:12px;margin:8px 0;background:var(--paper)}
+details>summary{cursor:pointer;list-style:none;padding:12px 14px;font-weight:600;display:flex;gap:10px;align-items:baseline}
+details>summary::-webkit-details-marker{display:none}
+details>summary::before{content:"▸";color:var(--green);transition:transform .15s}
+details[open]>summary::before{transform:rotate(90deg)}
+details .body{padding:0 16px 14px 34px;font-size:15px}
+details .body p{margin:4px 0}
+.fix{color:var(--green-deep);background:var(--green-soft);border-radius:8px;padding:8px 10px;margin-top:6px}
+
+/* tables */
+.tw{overflow-x:auto;margin:10px 0}
+table.tb{border-collapse:collapse;width:100%;font-size:14px;min-width:520px}
+.tb th,.tb td{border-bottom:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
+.tb th{font-size:13px;color:var(--sub);font-weight:600;background:var(--chip)}
+.ok{color:var(--green);font-weight:700} .est{color:var(--amber);font-weight:700} .no{color:var(--red);font-weight:700}
+
+/* disclosure mock */
+.lv{display:grid;grid-template-columns:64px 1fr;gap:0;border:1px solid var(--line);border-radius:12px;overflow:hidden;margin:10px 0}
+.lv>div{padding:10px 12px;border-bottom:1px solid var(--line);font-size:14px}
+.lv>div:nth-last-child(-n+2){border-bottom:0}
+.lv .l{background:var(--chip);font-weight:800;color:var(--green);text-align:center}
+.mock{font-family:ui-monospace,Consolas,monospace;font-size:13px;background:var(--chip);border-radius:10px;padding:12px 14px;white-space:pre-wrap;line-height:1.6;margin:8px 0}
+
+/* stages */
+.stages{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:10px 0}
+@media (max-width:640px){.stages{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.stage{border-radius:12px;padding:12px;background:var(--chip)}
+.stage b{display:block;color:var(--green);font-size:13px}
+.stage span{font-size:14px;font-weight:600}
+.stage p{margin:4px 0 0;font-size:13px;color:var(--sub)}
+.stage.ai{background:var(--amber-soft)} .stage.ai b{color:var(--amber)}
+
+/* roadmap */
+.road{position:relative;margin:12px 0 0 8px;padding-left:22px;border-left:2px solid var(--line)}
+.ms{position:relative;margin:0 0 16px}
+.ms::before{content:"";position:absolute;left:-30px;top:6px;width:12px;height:12px;border-radius:50%;background:var(--paper);border:3px solid var(--green)}
+.ms.par::before{border-color:var(--amber)}
+.ms h4{margin:0;font-size:16px}
+.ms .when{font-size:13px;color:var(--sub);font-weight:600}
+.ms p{margin:2px 0 0;font-size:14px}
+.ms .new{color:var(--blue);font-weight:600}
+
+.callout{border-left:4px solid var(--amber);background:var(--amber-soft);border-radius:0 10px 10px 0;padding:10px 14px;margin:12px 0;font-size:15px}
+.callout.green{border-left-color:var(--green);background:var(--green-soft)}
+footer{margin-top:40px;padding-top:18px;border-top:1px solid var(--line);font-size:13px;color:var(--sub)}
+.theme-btn{position:fixed;right:14px;bottom:14px;border:1px solid var(--line);background:var(--paper);color:var(--ink);border-radius:999px;padding:6px 12px;font-size:13px;cursor:pointer}
+@media print{.theme-btn{display:none}.page{box-shadow:none;margin:0}details{break-inside:avoid}}
+.t-cl{background:var(--amber-soft);color:var(--amber)} .t-cx{background:var(--blue-soft);color:var(--blue)}
+.days{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0}
+@media (max-width:640px){.days{grid-template-columns:1fr}}
+.day{border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.day.final{grid-column:1/-1;background:var(--green-soft);border-color:transparent}
+.dh{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;margin-bottom:4px}
+.dh b{font-size:15px}.dh span{font-size:12px;color:var(--sub)}
+.dh .cls{color:var(--green-deep);background:var(--green-soft);padding:1px 8px;border-radius:999px;font-weight:600}
+.day ul{margin:4px 0 0;padding-left:0;list-style:none;font-size:14px}
+.day li{margin:5px 0;line-height:1.55}
+.day li .tag{margin-right:6px}
+.role-cl{border-left:4px solid var(--amber)} .role-cx{border-left:4px solid var(--blue)}
+.today{border:1px solid var(--line);border-radius:14px;overflow:hidden;margin:10px 0}
+.today .now{padding:14px 16px}
+.today .big{font-size:22px;font-weight:800;margin:2px 0 8px}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 10px}
+.btn{display:inline-block;border:1px solid var(--line);border-radius:10px;padding:7px 12px;font-size:14px;font-weight:600;background:var(--green-soft);color:var(--green-deep)}
+.btn.rec{background:var(--red-soft);color:var(--red);border-color:transparent}
+.btn.ghost{background:var(--paper);color:var(--sub)}
+.today .next{background:var(--chip);padding:8px 16px;color:var(--sub)}
+.cut-must{border-top:4px solid var(--green)} .cut-goal{border-top:4px solid var(--amber)}
+
+.ext-demo{border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin:10px 0}
+.ext{border-left:4px solid var(--blue);background:var(--blue-soft);border-radius:0 10px 10px 0;padding:10px 12px;margin:10px 0;font-size:15px}
+.ext.low{border-left-color:var(--amber);background:var(--amber-soft)}
+.ext-badge{display:block;font-size:12px;font-weight:700;color:var(--blue);margin-bottom:4px}
+.ext.low .ext-badge{color:var(--amber)}
+@media (max-width:560px){
+  .tb.stack{min-width:0}
+  .tb.stack thead{display:none}
+  .tb.stack,.tb.stack tbody,.tb.stack tr,.tb.stack td{display:block;width:100%}
+  .tb.stack tr{border-bottom:1px solid var(--line);padding:10px 0}
+  .tb.stack td{border:0;padding:3px 0}
+  .tb.stack td:nth-child(3){color:var(--green-deep)}
+  .tb.stack td:nth-child(3)::before{content:"대응 → ";font-weight:700;color:var(--green)}
+}
+</style>
+</head>
+<body>
+<div class="page">
+
+<header class="hero">
+  <div class="kicker">Lecture Hub · 통합 계획 v3.2 (2차 수정)</div>
+  <h1>이번 주 안에 완성하는 Lecture Hub</h1>
+  <div class="meta">2026-09-28(월) → 10-04(일) · Claude Code + Codex 병렬 제작 · AI용 정본은 <code>Lecture_Hub_Plan.md</code></div>
+  <p class="lead">수업 중에는 <b>버튼 하나로 녹음하고 그날 자료를 엽니다.</b> 수업이 끝나면 <b>전사가 자동으로 돌아갑니다</b>(Google·MAI·Whisper). 공부할 때는 <b>"시험에 나온다고 하신 것", 자주 강조하신 개념, 퀴즈, 기출 분석</b>을 과목별로 한 페이지에서 봅니다.</p>
+</header>
+
+<nav class="toc" aria-label="목차">
+  <a href="#s1"><b>01</b>이번 주에 만드는 것</a>
+  <a href="#s2"><b>02</b>7일 계획</a>
+  <a href="#s3"><b>03</b>Codex 먼저, Claude가 재검토</a>
+  <a href="#s4"><b>04</b>공부 기능</a>
+  <a href="#s5"><b>05</b>전사 자동화 개선 · MAI 여러 번 돌리기</a>
+  <a href="#s6"><b>06</b>엔진 성능: 자료 대조 + Whisper</a>
+  <a href="#s7"><b>07</b>녹음기: 실험은 최소로 + 중단 원인</a>
+  <a href="#s8"><b>08</b>통합 전사본</a>
+  <a href="#s9"><b>09</b>컷라인 · 운영 규칙 · 정할 것</a>
+  <a href="#s11"><b>10</b>병목은 어디서 생기나</a>
+  <a href="#s12"><b>11</b>정리본 출처 규칙: 외부 지식 표시</a>
+  <a href="#s13"><b>12</b>AI 기법: 효과 대비 비용(ROI) 순</a>
+  <a href="#s10"><b>13</b>설계 검토 기록</a>
+</nav>
+
+<!-- 1 -->
+<section class="seg" id="s1">
+  <span class="segnum">01</span>
+  <h2>이번 주에 만드는 것</h2>
+  <div class="grid g3">
+    <div class="card"><h4>🎙 수업 중</h4><p>오늘 수업 카드 → <b>[녹음 시작]</b>, <b>자료 버튼</b>(지난 시간에 이어 볼 쪽으로 PDF 열기). 소리 레벨 확인, 끊기면 바로 알림</p></div>
+    <div class="card"><h4>⚙ 수업 후</h4><p><b>Google 원클릭 전사</b> + Whisper 자동 전사. <b>[Claude로 MAI 시작]</b>을 누르면 Claude in Chrome이 MAI를 처리. 결과는 자동 QA</p></div>
+    <div class="card"><h4>📚 공부할 때</h4><p>과목 페이지에서 <b>시험 언급</b> · <b>자주 강조한 개념</b> · <b>퀴즈</b> · <b>기출 분석</b> · 전문 검색(누르면 그 시점 녹음 재생)</p></div>
+  </div>
+  <div class="flow">
+    <div class="node">녹음·수집</div><span class="arr">→</span>
+    <div class="node">Google · MAI · Whisper</div><span class="arr">→</span>
+    <div class="node">QA·비교</div><span class="arr">→</span>
+    <div class="node">자료 근거</div><span class="arr">→</span>
+    <div class="node key">통합 전사본</div><span class="arr">→</span>
+    <div class="node">시험 언급·퀴즈·기출·노트</div>
+  </div>
+</section>
+
+<!-- 2 -->
+<section class="seg" id="s2">
+  <span class="segnum">02</span>
+  <h2>7일 계획</h2>
+  <p class="small muted">실제 수업이 녹음기 시험 무대예요. 초반은 지금 쓸 수 있는 <span class="tag t-cx">Codex</span> 중심이고, <span class="tag t-cl">Claude</span>는 D3부터 재검토 → MAI·전사 개선을 맡습니다.</p>
+
+  <div class="days">
+    <div class="day"><div class="dh"><b>D1 월 9/28 밤</b><span>기반</span></div>
+      <ul><li><span class="tag t-cx">Codex</span>새 저장소, DB 골격, 전사 파일 읽기(4종), 시간 계산</li>
+      <li><span class="tag t-cx">Codex</span>녹음 시험판: 마이크·PC 소리, 레벨 표시, 1분 단위 저장, 생존 신호</li>
+      <li><span class="tag t-cx">Codex</span>Google 전사 스크립트를 Python으로 옮기기, 시험용 조각 정하기</li>
+      <li><span class="tag t-cx">Codex·클라우드</span>시험 언급 규칙·테스트(실데이터 필요 없는 부분)</li></ul></div>
+    <div class="day"><div class="dh"><b>D2 화 9/29</b><span class="cls">수리학 10:05 · 저수지 14:00 → 윈도우 녹음기 + 앱 동시 녹음</span></div>
+      <ul><li><span class="tag t-cx">Codex</span>동시 녹음 A/B 비교, 기존 녹음 음량 분석(경고 기준값), 26-2 폴더 색인·검색</li>
+      <li><span class="tag t-cx">Codex</span>오늘 녹음으로 원클릭 실전, Whisper 모델 결정, <b>시험 언급 추출</b>(26-2 전체)</li>
+      <li><span class="tag t-cx">Codex</span>자료 쪽 텍스트·용어 사전</li></ul></div>
+    <div class="day"><div class="dh"><b>D3 수 9/30</b><span class="cls">저수지 10:25 녹음 · ⚠ 그지계 과제 마감 23:59</span></div>
+      <ul><li><span class="tag t-cl">Claude</span><b>오전: 재검토 관문</b> — D1~D2에 Codex가 만든 것 전체 검토</li><li><span class="tag t-cx">Codex</span><b>앱 화면 + 오늘 화면 + PDF 뷰어</b>, 절전 방지·자동 이어 녹음, 책상에서 중단 원인 시험</li>
+      <li><span class="tag t-cl">Claude</span><b>MAI 자동화 스킬</b> 1차, 개선 루프 시작</li>
+      <li><span class="tag t-cx">Codex</span><b>퀴즈 생성기</b> + 검증기, <b>출제 가능성 v1</b></li>
+      <li><span class="tag t-cx">Codex</span>자료 대조 지표, 3엔진 추정</li></ul></div>
+    <div class="day"><div class="dh"><b>D4 목 10/1</b><span class="cls">생환공 13:00~15:45 → 3시간 장시간 시험(윈도우 녹음기 동시)</span></div>
+      <ul><li><span class="tag t-cx">Codex</span>장시간 결과 분석, 과목 페이지, 검색 + 재생</li>
+      <li><span class="tag t-cl">Claude</span>MAI 개선 루프(수동 개입 수 기록), 퀴즈 프롬프트 조정</li>
+      <li><span class="tag t-cx">Codex</span>확인 대기함, 퀴즈 풀기 화면</li>
+      <li><span class="tag t-cx">Codex</span>자료 매칭 제안</li></ul></div>
+    <div class="day"><div class="dh"><b>D5 금 10/2</b><span class="cls">수리학 녹음 · 회계원리 영상강의 → PC 소리 녹음 시험</span></div>
+      <ul><li><span class="tag t-cx">Codex</span>온라인 강의 재생 중단·네트워크 추정 시험, 엔진 비교 표</li>
+      <li><span class="tag t-cl">Claude</span>녹음 → 3엔진 + MAI 2회까지 원클릭, MAI 실험(반복·음질·음량 보정)</li>
+      <li><span class="tag t-cx">Codex</span><b>기출 분석</b>(파일이 있으면)</li>
+      <li><span class="tag t-cx">Codex</span>통합 전사본 C0~C1</li></ul></div>
+    <div class="day"><div class="dh"><b>D6 토 10/3</b><span>개천절</span></div>
+      <ul><li><span class="tag t-cx">Codex</span>강제 종료 복구 시험, 디자인 다듬기, 통합 전사본 C2, 노트 작업 묶음</li>
+      <li><span class="tag t-cl">Claude</span>26-2 밀린 녹음 일괄 처리</li>
+      <li><span class="tag t-cx">Codex</span>과목 페이지에 시험 언급·강조·출제 가능성·기출 연결</li></ul></div>
+    <div class="day final"><div class="dh"><b>D7 일 10/4</b><span>완성</span></div>
+      <ul><li>전체 통합 테스트 · 서로 코드 리뷰 · 테스트 전부 통과 · 바탕화면 아이콘으로 실행 · 기록 문서 정리</li></ul></div>
+  </div>
+  <div class="callout"><b>이번 주 안전 규칙</b>: 앱 녹음이 실제 수업 <b>3번 연속</b> 문제없이 끝나기 전까지 <b>지금처럼 윈도우 녹음기도 같은 노트북에서 같이 켜 두세요.</b> 앱이 망가져도 수업을 잃지 않고, 두 녹음을 비교하는 자료도 됩니다. 휴대폰은 선택이에요.</div>
+</section>
+
+<!-- 3 -->
+<section class="seg" id="s3">
+  <span class="segnum">03</span>
+  <h2>Codex 먼저, Claude가 재검토</h2>
+  <p>초반(D1~D2)을 Codex 중심으로 짠 건 <b>Codex가 더 나아서가 아니라 지금 쓸 수 있는 게 Codex라서</b>예요. 그래서 Claude가 가용해지면 <b>가장 먼저 초반 작업 전체를 다시 검토</b>합니다.</p>
+  <div class="grid g3">
+    <div class="card role-cx"><h4><span class="tag t-cx">Codex</span> D1~D2 거의 전부</h4><p>녹음기 · DB·색인·화면 · Google 전사 이식 · Whisper · 시험 언급·확률 계산 · 퀴즈 파이프라인. 실데이터가 필요 없는 부분은 <b>Codex 클라우드로 병렬</b></p></div>
+    <div class="card role-cl"><h4><span class="tag t-cl">Claude</span> D3 오전: 재검토 관문</h4><p>스키마 · 전사 모듈 · 시험 언급·확률 · 퀴즈 검증기 · 녹음 시험판을 정본 기준(불변식·테스트·정직성 규칙)으로 검토. 지적 사항은 D4 전에 수정</p></div>
+    <div class="card role-cl"><h4><span class="tag t-cl">Claude</span> D3부터 소유</h4><p><b>MAI(Claude in Chrome)</b> + Google 원클릭 <b>시행착오 개선 루프</b> · 퀴즈·기출 프롬프트 조정 · 외부 지식 표시 검수</p></div>
+  </div>
+  <details><summary>작업이 서로 안 꼬이게 하는 방법 · 한도가 떨어지면</summary><div class="body">
+    <p>트랙마다 git worktree를 따로 쓰고, 자기 트랙 모듈만 고칩니다. DB 구조는 첫날 밤에 먼저 올리고, 그 뒤로는 추가만 하는 방식으로 바꿔요.</p>
+    <p>매일 밤 합치기 전에 테스트를 돌리고, 하나라도 실패하면 합치지 않습니다. Claude가 가용해지면 서로 코드 리뷰도 합니다.</p>
+    <p>Claude 가용 시점이 D3보다 늦어지면 재검토 관문도 그만큼 늦추고, 그 사이에는 테스트 통과 기준으로 계속 진행해요.</p>
+    <p>Claude 한도가 떨어져도 MAI 브라우저 작업은 Codex로 넘기지 않고 수동 MAI로 운영합니다.</p>
+    <p>실제 파일·마이크·Chrome이 노트북에 있어서 <b>실데이터 작업은 노트북 로컬 세션</b>에서 합니다.</p>
+  </div></details>
+</section>
+
+<!-- 4 -->
+<section class="seg" id="s4">
+  <span class="segnum">04</span>
+  <h2>공부 기능</h2>
+
+  <h3>오늘 화면 — 수업 중에 자료 바로 열기</h3>
+  <div class="today">
+    <div class="now"><span class="small muted">지금 · 화 10:05–11:10</span>
+      <div class="big">수리학</div>
+      <div class="btns"><span class="btn rec">● 녹음 시작</span><span class="btn">Week 5 관수로.pdf · 6쪽부터 ▸</span><span class="btn ghost">Week 4 자료</span></div>
+      <div class="small muted">지난 시간: Week 5 2–5쪽까지 · 지난 노트 [6강] · 시험 관련 언급 2건 ▸</div></div>
+    <div class="next small">다음 · 화 14:00 저수지 설계 &nbsp;|&nbsp; 마감 · 9/30(수) 23:59 그지계 과제 #2</div>
+  </div>
+  <p class="small muted">※ 화면 모양을 보여 주는 예시예요. 쪽 번호 등은 실제 매칭 결과로 채워집니다.</p>
+  <p class="small">PDF는 앱 안에서 해당 쪽이 바로 열리고, PPT·한글은 기본 프로그램으로 열려요. <b>녹음 중에 앱 뷰어로 슬라이드를 넘기면 "몇 분에 몇 쪽"이 정확히 기록</b>돼서, 나중에 검색·노트가 그 쪽으로 정확히 연결됩니다.</p>
+
+  <h3>과목 학습 페이지</h3>
+  <div class="mock">수리학                                         [퀴즈 풀기] [검색]
+▸ 시험 관련 언급 5   ★ 나온다 3 · ✕ 안 나온다 1 · 범위 공지 1
+▸ 자주 강조한 개념   동수경사선 · 레이놀즈 수 · 베르누이 · 부력 …
+▸ 기출 분석         (기출 파일 없음 — 넣을 폴더 열기)
+▸ 강의 타임라인      1강 ✓ … 6강 ✓
+▸ 복습              틀린 문제 4 · 약한 개념 2
+▸ 자료              Week 1~5 PDF · 과제 · 기출</div>
+
+  <div class="grid g2">
+    <div class="card"><h4>★ 시험 언급 · 강조</h4><p>"시험에 나와요", "중요", "외워" 같은 말을 전사본에서 찾아 <b>원문 그대로</b> 인용하고, 시각·슬라이드를 붙입니다. <b>"시험에 안 나와요"도 따로</b> 모아요. 한 엔진에만 있으면("시험"↔"실험" 오인식 가능) 확신도를 낮춰 표시합니다.</p></div>
+    <div class="card"><h4>📈 자주 강조한 개념 · 출제 가능성</h4><p>유독 많이 나온 용어, 여러 강의에 반복된 개념, 설명 시간, 예제 풀이를 근거와 함께 보여 줍니다. 여기에 <b>출제 가능성을 확률(구간)</b>로 붙여요. 근거 신호·확신도를 같이 보여 주고, 시험이 끝나면 실제로 나왔는지 체크해서 다음 추정을 보정합니다.</p></div>
+    <div class="card"><h4>✎ 퀴즈</h4><p>범위(강의·주차·시험 범위)를 고르면 Claude가 만듭니다. <b>문항마다 근거(몇 분 몇 초 / 몇 쪽)가 필수</b>이고, 인용문이 원문에 없으면 앱이 버려요. 틀린 문제는 복습 목록으로 가고, 해설에서 [교수님 설명 듣기 ▶]를 누를 수 있어요.</p></div>
+    <div class="card"><h4>🗂 기출 분석</h4><p><code>과목\기출\</code>에 파일을 넣으면 문항을 나눠 주제·강의·쪽에 연결합니다. 주제 × 연도 빈도, 유형·배점, <b>이번 학기 시험 언급·강조와 겹치는 주제</b>를 보여 줘요. 교수·범위가 바뀌었을 수 있어서 연도·교수를 옆에 표시합니다.</p></div>
+  </div>
+  <div class="mock">★ 9/22 수리학 6강 42:13 "이 동수경사선 그리는 거 시험에 나옵니다" · Week4 p.14 · 3개 엔진 일치 [▶ 듣기] [슬라이드]
+✕ 9/18 수리학 5강 51:02 "레이놀즈 실험 역사는 시험엔 안 내요"   · Week4 p.3  · 2개 엔진 일치</div>
+  <div class="mock">동수경사선   출제 가능성 약 70–85% (높음) · 확신도 중간
+  근거: ★ 시험 언급 1회 · 강조 3개 강의 · 기출 3/4회 · 범위 공지 안
+  방법 v1(규칙 기반 추정, 보정 전) · 기출 n=4          [근거 보기]</div>
+  <p class="small muted">※ 위 인용·수치는 화면 모양을 보여 주려고 만든 예시예요. 실제 녹취·기출 내용이 아닙니다.</p>
+  <details><summary>출제 가능성은 이렇게 계산해요 (숨겨진 AI 점수가 아님)</summary><div class="body">
+    <p><b>1. 기저율</b>: 기출이 있으면 (출현 횟수 + 1) ÷ (기출 수 + 2). 표본이 작을 때 극단값이 나오지 않게 보정한 값이에요. 기출이 없으면 과목 평균값을 씁니다.</p>
+    <p><b>2. 이번 학기 신호로 가감</b>: 시험 언급 ★(크게 +), 반복 강조·설명 시간(중간 +), 예제 풀이(작게 +), 범위 공지 안(+) / 밖(크게 −), "안 나온다" ✕(크게 −)</p>
+    <p><b>3. 구간으로 표시</b>: 기출과 신호가 적을수록 구간이 넓어지고 확신도가 낮아집니다.</p>
+    <p><b>4. 사후 검증</b>: 시험 후 "실제로 나온 주제"를 체크하면 방법별 적중도를 계산해서 다음 시험 가중치를 조정해요.</p>
+  </div></details>
+</section>
+
+<!-- 5 -->
+<section class="seg" id="s5">
+  <span class="segnum">05</span>
+  <h2>전사 자동화 개선 루프 <span class="tag t-cl">D3부터 Claude</span></h2>
+  <p>Google 원클릭과 MAI 자동화는 한 번에 완성되지 않아요(9월 시행착오가 증거예요). 첫 구현은 D1~D2에 Codex가 하고, D3 재검토 뒤부터 <b>Claude가 실제 녹음으로 돌려 보고 → 실패를 기록하고 → 고치고 → 같은 시험 조각으로 다시 돌려 전후를 비교</b>하는 과정을 이번 주 내내 반복합니다.</p>
+  <div class="flow">
+    <div class="node">실행</div><span class="arr">→</span>
+    <div class="node">자동 기록<small>성공률·재시도·수동 개입</small></div><span class="arr">→</span>
+    <div class="node">원인 분석</div><span class="arr">→</span>
+    <div class="node">수정<small>코드·설정·스킬</small></div><span class="arr">→</span>
+    <div class="node key">같은 조각으로 재실행<small>전후 비교</small></div>
+  </div>
+  <div class="grid g3">
+    <div class="card"><h4>시험 조각</h4><p>교수 단독 20분 · 대화 많은 실습 20분 · 작은 소리 20분 + 한도를 아끼는 1분 드라이런</p></div>
+    <div class="card"><h4>기록 파일</h4><p><code>transcription_lessons.md</code>(증상/원인/해결/전후 수치) · <code>mai-transcribe</code> 스킬(안전 규칙)</p></div>
+    <div class="card"><h4>좋아졌는지 보는 법</h4><p><b>수동 개입 수</b>가 줄어드는지, 조각 성공률, QA 경고율, 자료 용어 적중률</p></div>
+  </div>
+  <h3>MAI는 여러 번 돌려요</h3>
+  <p>MAI는 하루 30조각을 돌려도 막히지 않았고 무료예요. 실제 비용은 <b>사용자님이 자리에 있어야 한다는 것</b>과 <b>Claude 자동화 토큰</b>뿐이라, 넉넉하게 씁니다.</p>
+  <div class="grid g3">
+    <div class="card"><h4>기본: 조각당 2회</h4><p>MAI는 돌릴 때마다 5~7% 달라요. 두 결과가 일치하면 확신도 ↑, 다르면 "불확실" 표시. 끝이 잘린 조각도 다른 실행으로 메워요.</p></div>
+    <div class="card"><h4>3회: 경고·중요 강의</h4><p>QA 경고가 난 조각, 시험 직전 과목은 3번 돌려서 다수결로 정해요.</p></div>
+    <div class="card"><h4>자리에 없을 땐 대기</h4><p>Google + Whisper 결과로 먼저 공부하고, MAI는 노트북 앞에 있을 때 몰아서 돌려요.</p></div>
+  </div>
+  <details><summary>MAI로 해 볼 실험 5가지 (한도가 넉넉하니까)</summary><div class="body">
+    <p><b>M1</b> 같은 조각 5회: 실행마다 얼마나 다른지, 몇 번이면 합의가 수렴하는지 → 기본 2회가 맞는지 확인</p>
+    <p><b>M2</b> 40 kbps·30분 vs 64 kbps·20분: 음질을 올리면 나아지는지</p>
+    <p><b>M3</b> 음량 보정(dynaudnorm) 적용 vs 미적용: 작은 소리 구간 효과</p>
+    <p><b>M4</b> 30분 vs 15분 조각: 끝 잘림·타임스탬프 성김이 줄어드는지</p>
+    <p><b>M5</b> 같은 수업의 노트북 녹음 vs 휴대폰 녹음: 기기 효과</p>
+    <p class="muted">판정은 자료 용어 적중률과 엔진 간 불일치로 하고, 결과는 통계로 쌓여 기본 설정을 바꿉니다.</p>
+  </div></details>
+  <details><summary>MAI 자동화 안전 규칙 (9월 사고에서 나온 것)</summary><div class="body">
+    <p>탭이 화면 앞에 있는지 먼저 확인합니다(뒤에 있으면 "Couldn't read this audio").</p>
+    <p>파일 칩(<code>파일명.mp3 ×</code>)과 전송 화살표를 확대 캡처로 확인한 뒤 전송해요. 업로드가 실패하면 그 자리를 누르지 않습니다(마이크 녹음이 켜짐).</p>
+    <p>결과는 폴링으로 가져옵니다(45초 제한 회피).</p>
+    <p>앱은 Claude의 "끝났어요"가 아니라 <b>결과 파일 검사</b>로 완료를 판정해요. Claude가 안 되면 같은 화면에서 [수동으로 진행]으로 넘어갑니다.</p>
+    <p>MAI 탭이 앞에 있어야 해서 <b>노트북 앞에 있을 때</b> 누르는 기능이에요.</p>
+  </div></details>
+</section>
+
+<!-- 6 -->
+<section class="seg" id="s6">
+  <span class="segnum">06</span>
+  <h2>엔진 성능: 자료 대조 + Whisper</h2>
+  <p>말씀하신 두 가지를 모두 넣었어요.</p>
+  <div class="grid g2">
+    <div class="card"><h4>① Whisper = 세 번째 엔진</h4><p>앱으로 녹음하면 <b>수업이 끝난 뒤</b> Whisper가 노트북에서 자동으로 돕니다(수업 중에는 안 돌려요). Google + MAI + Whisper 세 개가 항상 있으니 엔진별 수치를 매번 계산할 수 있어요. 이 저장소의 faster-whisper 코드를 재사용합니다.</p></div>
+    <div class="card"><h4>② 강의자료 = 대조군</h4><p>슬라이드에 있는 전문용어가 전사본에 <b>정확히</b> 나왔는지("레이놀즈"), <b>비슷하게 틀렸는지</b>("레이놀스")를 셉니다. <b>엔진 하나만 있어도</b> 계산되는 "자료 용어 적중률"이에요.</p></div>
+  </div>
+  <details><summary>자료 대조의 한계 (그래서 다른 지표와 섞지 않음)</summary><div class="body">
+    <p>전문용어만 잽니다. 일반 문장의 오류나 빠뜨린 문장은 못 잡아요.</p>
+    <p>자료 매칭이 틀리면 값도 틀리고, 교수님이 영어로 말하면 한국어 용어는 "안 나옴"으로 빠집니다.</p>
+    <p>그래서 "상대 불일치 추정치"와 따로 저장하고 "전문용어 기준"이라고 표시해요. 두 지표가 같은 순위를 가리키면 믿을 만하다고 봅니다.</p>
+  </div></details>
+  <div class="mock">MAI   자료 용어 적중률 96% (전문용어 기준 · 강의 n=7) · 상대 불일치 추정 5.8% (n=6 · 정답 기반 아님)
+Whisper   데이터 부족 (n=2)</div>
+  <p class="small muted">※ 위 숫자는 화면 모양을 보여 주려는 예시예요. 표본이 5개 미만이면 순위를 말하지 않고 "데이터 부족"을 먼저 보여 줍니다.</p>
+</section>
+
+<!-- 7 -->
+<section class="seg" id="s7">
+  <span class="segnum">07</span>
+  <h2>녹음기: 실험은 최소로 + 중단 원인</h2>
+  <div class="callout green"><b>질문하신 것: 윈도우 녹음기로 잘 써 왔는데 뭘 실험하나?</b><br>
+  맞아요. <b>"노트북 마이크로 강의를 녹음할 수 있나"는 이미 답이 나온 질문</b>이에요. 노트북 녹음이 휴대폰보다 전사 결과도 좋았고요. 실험이 필요한 건 <b>새로 생기는 부분뿐</b>입니다. 그래서 녹음기는 일정의 크리티컬 패스에서 뺐어요. 앱 녹음기가 늦어져도 윈도우 녹음기 + 자동 수집으로 전체가 돌아갑니다.</div>
+  <div class="tw"><table class="tb stack">
+    <thead><tr><th>새로 생기는 부분</th><th>어디서 시험하나</th><th>통과 기준</th></tr></thead>
+    <tbody>
+      <tr><td><b>앱 녹음 코드 자체의 안정성</b> (새로 짠 코드라서)</td><td>화요일 수업: 윈도우 녹음기와 <b>동시에</b> 켜서 비교 · 목요일 3시간 수업</td><td>길이·음량 곡선 일치, 끊김 0, 메모리 증가 없음</td></tr>
+      <tr><td><b>PC 소리 녹음</b> (이어폰 꽂은 채 — 윈도우 녹음기는 기본적으로 마이크만 됨)</td><td>금요일 회계원리 영상강의</td><td>소리 정상 캡처, 재생 멈춤 감지</td></tr>
+      <tr><td>중단 원인·복구·이어 녹음</td><td><b>책상에서</b> (이어폰 뽑기, 절전, 강제 종료)</td><td>원인이 맞게 기록됨</td></tr>
+      <tr><td>"소리 너무 작음" 경고 기준값</td><td><b>수업 불필요</b>: 26-2 기존 노트북 녹음 전체의 음량 분석</td><td>초기 기준값 제안</td></tr>
+    </tbody>
+  </table></div>
+  <h3>중단 원인 분석 (앱 녹음)</h3>
+  <div class="grid g2">
+    <div class="card"><h4><span class="ok">확정</span>으로 구분되는 것</h4><p>내가 정지 버튼을 누름 · 절전/종료 · 마이크·이어폰 분리 · 배터리·디스크 부족 · 앱 오류. 내가 안 눌렀는데 멈췄다면 "수동 정지 아님"도 확정이에요.</p></div>
+    <div class="card"><h4><span class="est">추정</span>까지만 되는 것</h4><p>온라인 강의 사이트·서버 문제. 녹음은 계속되고 소리만 비어요. "브라우저 재생 멈춤 + 같은 시각 인터넷 끊김"이면 <b>사이트 문제 가능성 높음</b>으로 알려 줍니다.</p></div>
+  </div>
+  <div class="mock">녹음 ⚠  14:32:10에 멈춤 — 절전 모드 진입(확정) · 14:32–14:47 공백 · 녹음된 부분 복구됨
+       [공백 구간 보기] [다른 녹음(윈도우 녹음기)으로 메우기] [상세]</div>
+  <p class="small muted">예방 장치: 녹음 중 절전 막기 · "덮개 닫으면 멈춤" 사전 안내 · 장치가 돌아오면 자동 이어 녹음 · 소리가 끊기면 수업 중에 바로 알림</p>
+</section>
+
+<!-- 8 -->
+<section class="seg" id="s8">
+  <span class="segnum">08</span>
+  <h2>통합 전사본</h2>
+  <div class="stages">
+    <div class="stage"><b>C0</b><span>정렬</span><p>Google 시각을 MAI 텍스트에 붙임</p></div>
+    <div class="stage"><b>C1</b><span>불일치 표시</span><p>엔진끼리 다른 곳·빠진 곳</p></div>
+    <div class="stage"><b>C2</b><span>자료 용어 교정</span><p>자료 + 다른 엔진이 함께 지지할 때만. 숫자·이름 제외</p></div>
+    <div class="stage ai"><b>C3 · 다음 주 이후</b><span>AI 제안</span><p>제안만, 적용은 내가 승인</p></div>
+  </div>
+  <p class="small">원시 전사본은 증거라서 고치지 않아요. 통합 전사본은 언제든 다시 만들 수 있고, <b>내가 고친 부분은 다시 만들어도 유지</b>됩니다. 숫자가 말과 슬라이드에서 다르면 고치지 않고 둘 다 남겨요.</p>
+</section>
+
+<!-- 9 -->
+<section class="seg" id="s9">
+  <span class="segnum">09</span>
+  <h2>컷라인 · 운영 규칙 · 정할 것</h2>
+  <div class="grid g3">
+    <div class="card cut-must"><h4>반드시 (10/4)</h4><p>녹음기(마이크·PC 소리·중단 원인·복구) · 색인·검색 · 오늘 화면·자료 열기 · Google 원클릭 + Whisper · MAI(자동 또는 수동) · 시험 언급·강조 · 퀴즈 · 화면 L1~L3</p></div>
+    <div class="card cut-goal"><h4>목표 (밀리면 다음 주)</h4><p>기출 분석(기출 파일 필요) · 통합 전사본 C2 · 노트 작업 묶음 · 자료 매칭 제안 · 엔진 비교·통계 화면 · 슬라이드 쪽 기록</p></div>
+    <div class="card"><h4>시간이 필요한 것</h4><p>녹음 경고 기준값(실제 녹음이 쌓여야 함) · 엔진 통계 누적 · MAI 자동화 안정화(루프는 계속) · 음질 비교</p></div>
+  </div>
+  <h3>사용자님이 해 주실 일</h3>
+  <div class="tw"><table class="tb">
+    <thead><tr><th>언제</th><th>할 일</th></tr></thead>
+    <tbody>
+      <tr><td>화~금 수업</td><td>앱 녹음 + <b>휴대폰 녹음 병행</b></td></tr>
+      <tr><td>D3~D5 수업 후</td><td>노트북 앞에서 [Claude로 MAI 시작] (MAI 탭을 앞에 둬야 함)</td></tr>
+      <tr><td>D5 전</td><td>기출 파일이 있으면 <code>과목\기출\</code>에 넣기 (예: <code>2025_중간.pdf</code>)</td></tr>
+      <tr><td>D2</td><td>Gemini API 키 등록, 과목별 외부 전송 동의</td></tr>
+      <tr><td>틈틈이</td><td>확인 대기함(녹음 과목·날짜 확인)을 한 번에 몰아서 처리</td></tr>
+    </tbody>
+  </table></div>
+  <details><summary>아직 안 정한 것 (시험으로 정함)</summary><div class="body">
+    <p><b>Whisper 모델</b>(large-v3-turbo vs medium): D2에 속도·용어 적중률로 결정</p>
+    <p><b>앱에서 Claude 띄우는 방식</b>(대화형 vs 비대화형): D3</p>
+    <p><b>기출 스캔본 읽기</b>(Windows OCR vs Claude 이미지 읽기): D5</p>
+    <p>녹음 경고 기준값 · 녹음 원본 음질 · eTL 접근 방식 · MAI 정식 API · 설치 파일: 다음 주 이후</p>
+  </div></details>
+</section>
+
+<!-- 11 -->
+<section class="seg" id="s11">
+  <span class="segnum">10</span>
+  <h2>병목은 어디서 생기나</h2>
+  <p>이번 주 일정을 실제로 막을 수 있는 곳이에요. 크리티컬 패스는 <b>DB 구조 → 26-2 색인·Google 원클릭 → 앱 화면·오늘 화면 → 시험 언급·퀴즈 → 통합</b>이에요. 녹음기는 윈도우 녹음기라는 대체 경로가 있어서 빠졌어요.</p>
+  <div class="tw"><table class="tb stack">
+    <thead><tr><th>병목</th><th>왜 막히나</th><th>대응</th></tr></thead>
+    <tbody>
+      <tr><td><b>① 녹음기 시험 기회</b> <span class="tag t-d">크리티컬에서 제외</span></td><td>실제 수업이 필요한 건 앱 녹음 코드의 장시간 안정성과 PC 소리 녹음뿐. 나머지는 책상·기존 녹음으로 시험</td><td>윈도우 녹음기가 검증된 대체 경로. 앱 녹음기가 늦어도 전체가 돎. 놓치면 다음 주 수업으로</td></tr>
+      <tr><td><b>② 공용 DB 구조</b></td><td>모든 트랙이 기대요. 늦으면 전부 대기</td><td>D1 밤 먼저 올리고, 이후엔 추가만</td></tr>
+      <tr><td><b>③ 사용자님 시간</b> (가장 귀한 자원)</td><td>확인·API 키·동의·MAI 탭·기출 파일은 사람 몫. 수요일 과제 마감</td><td>요청을 하루 한 번(저녁 10분)으로 모음. 기본값으로 먼저 진행하고 확인은 몰아서</td></tr>
+      <tr><td><b>④ Google 무료 한도</b> (실제로는 작음)</td><td>26-2 녹음 대부분은 이미 Google 전사본이 있어서 <b>가져오기만</b> 하면 돼요. 새로 돌릴 건 이번 주 새 녹음뿐</td><td>기존 전사본 가져오기, 없는 것만 돌리기</td></tr>
+      <tr><td><b>⑤ Whisper 속도</b> (사용엔 영향 없음)</td><td>노트북 GPU 유무 미확인. 통계용이라 공부에는 필요 없음</td><td>D2에 속도 측정. 밀린 건 표본만. 녹음 중엔 절대 안 돌림</td></tr>
+      <tr><td><b>⑥ MAI는 사람이 있어야 돎</b></td><td>탭이 화면 앞에 있어야 해요</td><td>수업 후 몰아서(한 강의 2~3분). 급하지 않으면 Google + Whisper로 먼저 씀</td></tr>
+      <tr><td><b>⑦ 에이전트 한도</b></td><td>초반에 Codex로 몰면 Codex 한도가 먼저 참</td><td>순수 로직은 Codex 클라우드로 분산. 차면 Claude로(MAI 규칙은 유지)</td></tr>
+      <tr><td><b>⑧ 매일 밤 합치기</b></td><td>트랙 5개 충돌·깨진 테스트가 다음 날을 막음</td><td>모듈 소유권 지키기, 테스트 실패하면 병합 보류</td></tr>
+      <tr><td><b>⑨ 자료 매칭 품질</b></td><td>용어 적중률·통합 전사본·"이어 볼 쪽"·확률의 쪽 연결이 전부 매칭에 기댐</td><td>사람이 확인한 <code>강의자료_매칭.md</code>를 먼저 가져와 씀</td></tr>
+      <tr><td><b>⑩ 기출 파일</b></td><td>없으면 기출 분석·기저율 불가</td><td>없어도 이번 학기 신호로 확률 계산(확신도 낮음 표시)</td></tr>
+      <tr><td><b>⑪ 사람 한 명 + 노트북 한 대</b> <span class="tag t-r">진짜 병목</span></td><td>코드는 에이전트가 빨리 써요. 그런데 실제 폴더·마이크·Chrome으로 확인하는 건 노트북 한 대에서만 되고, 지시·검토·승인·품질 판단은 사용자님 한 명이 해요. 트랙 5개를 동시에 돌리면 감독이 못 따라가요</td><td>동시 세션 2~3개로 제한, 실데이터가 필요 없는 건 Codex 클라우드로, 확인은 하루 한 번, "필수" 범위만 약속</td></tr>
+      <tr><td><b>⑫ 품질 조정 반복</b></td><td>시험 언급 패턴·퀴즈 품질·확률 가중치는 결과를 보고 고쳐야 좋아져요</td><td>첫 결과를 D2~D3에 일찍 보여 주고, 완벽보다 쓸 만한 v1 + 계속 개선</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<!-- 12 -->
+<section class="seg" id="s12">
+  <span class="segnum">11</span>
+  <h2>정리본 출처 규칙: 외부 지식 표시</h2>
+  <p>강의 정리본·퀴즈 해설·기출 설명은 <b>녹음과 강의자료가 1차 출처</b>예요. 외부 지식도 쓸 수 있지만, 쓰면 <b>반드시 따로 표시하고 확신도를 붙입니다.</b></p>
+  <div class="ext-demo">
+    <p>교수님은 "관성력이 점성력보다 커지면 흐름이 흐트러진다"고 설명하셨다. <span class="segnum">42:13</span> (자료 Week 4 p.17)</p>
+    <div class="ext"><span class="ext-badge">외부 지식 · 일반 · 확신도 높음</span>레이놀즈 수는 관성력과 점성력의 비로 정의되며, 관로 흐름에서는 약 2,000 부근을 층류·난류 전이의 기준으로 흔히 쓴다.</div>
+    <div class="ext low"><span class="ext-badge">외부 지식 · 웹 · 확신도 낮음</span>(검증 필요 목록으로 모임) …</div>
+    <p class="small muted">※ 표시 방식을 보여 주는 예시예요.</p>
+  </div>
+  <div class="grid g3">
+    <div class="card"><h4>확신도 3단계</h4><p><b>높음</b>: 교과서 수준, 여러 출처 일치 · <b>중간</b>: 맥락에 따라 다를 수 있음 · <b>낮음</b>: 출처 미확인, 검증 필요</p></div>
+    <div class="card"><h4>강의가 우선</h4><p>외부 지식이 강의 내용과 다르면 고치지 않고 <b>둘 다 보여 주고 "강의 내용과 다름"</b>을 표시해요. 시험은 강의 기준이니까요.</p></div>
+    <div class="card"><h4>자동 검사</h4><p>확신도 없는 외부 블록은 QA 실패. 노트 머리말에 "외부 지식 N개(높음·중간·낮음)"를 자동으로 적고, 낮음은 끝에 모아요.</p></div>
+  </div>
+  <p class="small muted">기존 <code>lecture-notes-html</code> 스킬의 "녹취에 없는 내용 추가 금지" 규칙을 이 방식으로 바꾸는 수정안을 정본 §8.18에 넣어 뒀어요. 계정 스킬은 사용자님이 직접 반영하셔야 합니다.</p>
+</section>
+
+<!-- 13 -->
+<section class="seg" id="s13">
+  <span class="segnum">12</span>
+  <h2>AI 기법: 효과 대비 비용(ROI) 순</h2>
+  <p><b>싸고 효과 큰 것부터</b> 넣어요. AI를 한 번 더 부르는 기법(CoVe, Best-of-N)은 <b>틀렸을 때 손해가 큰 곳, 그중에서도 의심 지점에만</b> 씁니다. 배수는 설계 추정치이고, 이번 주 실제 사용량으로 다시 잽니다.</p>
+  <div class="tw"><table class="tb stack">
+    <thead><tr><th>기법 · 적용 지점</th><th>추가 비용</th><th>판단</th></tr></thead>
+    <tbody>
+      <tr><td><b>① 자동 검사</b> (인용문이 원문에 있나, 숫자·출처 표시가 있나)</td><td>거의 0 (코드)</td><td class="ok">항상 · 모든 결과물</td></tr>
+      <tr><td><b>② RAG</b> (검색으로 필요한 조각만 넣기, 이미 만드는 검색 재사용)</td><td>0, 오히려 토큰 <b>감소</b></td><td class="ok">항상 · 모든 AI 기능</td></tr>
+      <tr><td><b>③ 여러 전사 합의</b> (MAI 2회 + Google + Whisper)</td><td>AI 토큰 0 (MAI 무료, Whisper 로컬)</td><td class="ok">항상 · 전사</td></tr>
+      <tr><td><b>④ 퀴즈 정답 재검증</b> (근거만 보고 다시 풀기 = 표적 CoVe)</td><td>문항당 짧은 호출 1번</td><td class="ok">이번 주 필수</td></tr>
+      <tr><td><b>⑤ 퀴즈 2배 만들고 거르기</b> (Best-of-N의 싼 버전)</td><td>약 1.5~2배 (짧은 출력)</td><td class="ok">이번 주 필수</td></tr>
+      <tr><td><b>⑥ 정리본 의심 문장만 검증</b> (숫자·이름·외부 지식·불확실·시험 언급)</td><td>노트 생성의 약 20~30%</td><td class="ok">이번 주 목표</td></tr>
+      <tr><td>⑦ 다른 모델로 검증 (Codex가 만들고 Claude가 확인)</td><td>검증 호출을 다른 도구로</td><td class="est">정리본만, 둘 다 쓸 수 있을 때</td></tr>
+      <tr><td>⑧ 스캔 기출 2번 읽고 비교</td><td>결과 2개</td><td class="est">첫 결과가 이상할 때만</td></tr>
+      <tr><td>⑨ 의미 검색 (임베딩)</td><td>구현·노트북 자원</td><td class="est">보류: 검색 못 한 사례가 쌓이면</td></tr>
+      <tr><td>⑩ 시험 언급 분류 다수결</td><td>후보당 N배</td><td class="no">안 함: 규칙 + 엔진 합의로 충분</td></tr>
+      <tr><td>⑪ 노트 전체를 여러 번 만들기·전체 검증</td><td>2~3배</td><td class="no">안 함: ⑥ 대비 추가 효과 작음</td></tr>
+    </tbody>
+  </table></div>
+  <div class="mock">퀴즈      검색 → 2배 생성 → 자동 검사 → 정답 재검증 → 선택
+정리본    섹션별 자료 검색 → 생성 → 의심 문장만 검증(가능하면 다른 모델) → 자동 검사
+시험 언급  규칙 → 엔진 합의 → (애매한 것만) AI 분류 1번 → 인용 검사
+출제 가능성 규칙 계산 (AI 안 씀)
+전사 확신도 MAI 2회 + Google + Whisper + 자료 용어 대조 (AI 안 씀)</div>
+  <details><summary>AI 한도가 부족하면</summary><div class="body">
+    <p>⑥ → ⑦ → ④ 순서로 끄고, 결과물에 "검증 일부 생략"을 표시해요. <b>①②③은 끄지 않습니다</b>(비용이 거의 없어서).</p>
+    <p>기법마다 "잡아낸 오류 수 ÷ 추가 토큰"을 기록해서 다음 주에 순위를 다시 매깁니다.</p>
+  </div></details>
+</section>
+
+<!-- 10 -->
+<section class="seg" id="s10">
+  <span class="segnum">13</span>
+  <h2>설계 검토 기록</h2>
+  <p class="small muted">이전 단계에서 한 검토예요. 자세한 내용은 AI용 정본 §4에 있습니다.</p>
+  <details><summary>Addendum 반영: A 이미 있음 · B 고침 · C 추가 · D 미룸</summary><div class="body">
+    <p><span class="tag t-a">A</span>엔진 역할 분리, 조각 재시도·QA, 자동 전사 큐, 엔진 간 정렬(= 통합 전사본 0단계)</p>
+    <p><span class="tag t-b">B</span>"오류율" → "상대 불일치 추정치", 원시 전사본 불변, 작업 상태 확장, 노트 입력 = 통합 전사본, 근거 공통 테이블</p>
+    <p><span class="tag t-c">C</span>통합 전사본·교정, 관측 통계, 목적별 추천, 단계적 공개 UI, 엔진 비교 화면, 이벤트 로그</p>
+    <p><span class="tag t-d">D</span>AI 교정 제안, 조건별 비교, 고급 통계 화면. <b>MAI 자동화는 사용자 요청으로 이번 주로 당김</b>. 확률 표현은 사용자 요청으로 <b>허용(근거·확신도·사후 검증 조건)</b></p>
+  </div></details>
+  <details><summary>검토에서 찾은 문제 11가지와 해결</summary><div class="body">
+    <p><b>R1</b> 엔진 2개로는 엔진별 수치 불가 → <b>Whisper + 자료 대조로 해결</b></p>
+    <p><b>R2</b> 내 교정을 정답 데이터로 쓰면 편향 → 무작위 검수 발췌만 정답으로</p>
+    <p><b>R3</b> 숫자는 자료로 고치지 않음 → 둘 다 남김</p>
+    <p><b>R4</b> 다시 만들면 교정이 사라짐 → 원문 위치로 기억해 다시 적용</p>
+    <p><b>R5</b> MAI 무조건 신뢰 위험 → 자료 + 다른 엔진이 함께 지지할 때만 교체</p>
+    <p><b>R6</b> 원클릭이 외부 전송 알림 생략 → 과목별 1회 동의</p>
+    <p><b>R7</b> MAI 자동화는 무인이 아님 → 사용자가 있을 때, 결과 파일로 판정</p>
+    <p><b>R8~R11</b> 이벤트 로그 첫날부터 · 중복 테이블 제거 · 통계 단위 = 강의 × 녹음 · 집계는 그때그때 계산</p>
+  </div></details>
+  <details><summary>핵심 원칙 11가지</summary><div class="body">
+    <p>수집 우선 · 폴더 그대로 색인 · CLI 먼저 · 원본 불변 · 다중 엔진 · 통합 전사본 · 근거 기록(근거 없는 AI 산출물은 버림, <b>외부 지식은 표시 + 확신도</b>) · 통계는 상수 아님(자료 = 대조군) · 단계적 공개 · 외부가 멈춰도 핵심은 돎 · <b>가독성</b>(강의노트와 같은 디자인)</p>
+  </div></details>
+</section>
+
+<footer>
+  AI·에이전트용 정본: <code>docs/lecture-hub/Lecture_Hub_Plan.md</code> (DB 설계·트랙별 첫 지시·테스트 목록·결정 기록 전체) ·
+  근거 문서: <code>docs/lecture-hub/reference/</code>
+</footer>
+</div>
+<button class="theme-btn" type="button" onclick="(function(){var r=document.documentElement;var d=r.getAttribute('data-theme');var dark=d?d==='dark':matchMedia('(prefers-color-scheme: dark)').matches;r.setAttribute('data-theme',dark?'light':'dark');})()">밝게/어둡게</button>
+</body>
+</html>

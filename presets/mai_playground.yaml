@@ -1,0 +1,13 @@
+# 정본 §8.3, §8.6, §8.6a
+provider: mai_playground
+mode: agent_assisted   # 실패 시 semi_manual
+format: mp3
+bitrate: 40k
+sample_rate: 16000
+channels: 1
+max_file_bytes: 10000000
+chunk_max_duration_s: 1800
+runs_per_chunk: {default: 2, qa_warning: 3, important: 3}
+post_checks: [coverage_early_stop, speaker_label_strip, monotonic_timestamps]
+requires_consent: true
+verified_at: "2026-09-28"

@@ -1,0 +1,55 @@
+[project]
+name = "lecturehub"
+version = "0.1.0"
+description = "Lecture Hub - lecture capture, transcription and study hub (Windows-first)"
+requires-python = ">=3.12"
+dependencies = [
+    "typer>=0.12",
+    "pyyaml>=6",
+    "python-ulid>=2",
+    "keyring>=25",
+]
+
+[project.optional-dependencies]
+# 트랙별 의존성. 자기 트랙 그룹에만 추가한다(충돌 방지).
+recorder = [
+    "numpy>=1.26",
+    "PyAudioWPatch>=0.2.12; sys_platform == 'win32'",
+]
+transcribe = [
+    "httpx>=0.27",
+]
+whisper = [
+    "faster-whisper>=1.0.3",
+]
+materials = [
+    "pymupdf>=1.24",
+    "python-pptx>=1.0",
+]
+ui = [
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "jinja2>=3.1",
+    "pywebview>=5",
+]
+dev = [
+    "pytest>=8",
+    "ruff>=0.5",
+]
+
+[project.scripts]
+lecturehub = "lecturehub.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/lecturehub"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 110
