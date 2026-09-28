@@ -128,8 +128,12 @@ class Api:
     def material(self, course_id=None, day=None, lecture_id=None):
         return self._library.material(_now(), course_id, day, lecture_id)
 
+    def _busy(self) -> bool:
+        """Recording in progress: no PowerPoint conversions next to the recorder (AGENTS rule 7)."""
+        return self._backend.state().get("phase") in ("starting", "recording", "stopping", "finalizing")
+
     def material_preview(self, path, page):
-        result = self._library.preview(path, page)
+        result = self._library.preview(path, page, allow_convert=not self._busy())
         if result.get("ok") and result.get("image") and self._media is not None:
             result["url"] = self._media.url_for(result["image"])
         return result
@@ -138,7 +142,15 @@ class Api:
         return self._library.choose_material(course_id, day, material_id, page)
 
     def open_material(self, path, page):
-        return self._library.open_material(path, page)
+        return self._library.open_material(path, page, allow_convert=not self._busy())
+
+    def _prewarm(self):
+        """At start-up (not recording): convert today's remaining slides so class time needs no PowerPoint."""
+        try:
+            if not self._busy() and hasattr(self._library, "prewarm"):
+                self._library.prewarm(_now(), self._busy)
+        except Exception:  # noqa: BLE001, S110 - a failed warm-up only means the preview is made later
+            pass
 
     def _attach_media(self, media):
         if media and media.get("exists") and self._media is not None:
@@ -202,6 +214,7 @@ def main() -> int:
     import threading
 
     threading.Thread(target=backend.resume_jobs, daemon=True).start()  # S2: carry on after a restart
+    threading.Thread(target=api._prewarm, daemon=True).start()  # S3: slides converted before class
     port = os.environ.get("LECTUREHUB_UI_CDP_PORT")
     if port:
         webview.settings["REMOTE_DEBUGGING_PORT"] = int(port)

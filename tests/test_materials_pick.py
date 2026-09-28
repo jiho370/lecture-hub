@@ -156,3 +156,47 @@ def test_S3_render_and_open_stay_inside_cache(tmp_path, monkeypatch):
         monkeypatch.setattr(opener.os, "startfile", lambda p: launched.append(["startfile", p]), raising=False)
         monkeypatch.setattr(opener, "default_pdf_program", lambda: ("AcroExch.Document", None))
         assert opener.open_material(pdf, 2, tmp_path)["page_applied"] is False  # honest: page not applied
+
+
+def test_S3_powerpoint_is_quit_only_if_we_started_it():
+    """Review S3-1: New-Object attaches to the user's open PowerPoint; never close their windows."""
+    from pathlib import Path
+
+    from lecturehub.materials import opener
+
+    command = opener.convert_command(Path("C:/수리학/it's.pptx"), Path("C:/cache/x.pdf"))
+    assert "Get-Process POWERPNT" in command and "if (-not $running) { $app.Quit() }" in command
+    assert "finally" in command and "$doc.Close()" in command and "it''s.pptx" in command
+    assert command.count("$app.Quit()") == 1
+
+
+def test_S3_no_powerpoint_conversion_while_recording(tmp_path, monkeypatch):
+    """Review S3-2 (AGENTS rule 7): while recording, slides use an existing export or open as they are."""
+    from lecturehub.materials import opener
+    from lecturehub.ui.app import Api
+    from lecturehub.ui.library import Library
+
+    slides = tmp_path / "저수지" / "합성 슬라이드.pptx"
+    slides.parent.mkdir()
+    slides.write_bytes(b"synthetic pptx")
+    calls = []
+    monkeypatch.setattr(opener, "slides_to_pdf", lambda *a, **k: calls.append("convert"))
+    monkeypatch.setattr(opener, "powerpoint_available", lambda: True)
+    monkeypatch.setattr(opener.os, "startfile", lambda p: calls.append(("startfile", p)), raising=False)
+
+    class Backend:
+        phase = "recording"
+
+        def state(self):
+            return {"phase": self.phase}
+
+    backend = Backend()
+    api = Api(backend, Library(tmp_path), None)
+    assert api.material_preview(str(slides), 1) == {"ok": True, "image": None, "page_count": None, "deferred": True}
+    opened = api.open_material(str(slides), 3)
+    assert opened["ok"] and not opened["page_applied"] and "녹음 중" in opened["note"]
+    assert calls == [("startfile", str(slides))]  # the original, no conversion
+    assert opener.render_page(slides, 1, tmp_path, allow_convert=False) is None
+    assert calls == [("startfile", str(slides))]
+    api._prewarm()  # never converts while recording
+    assert "convert" not in calls

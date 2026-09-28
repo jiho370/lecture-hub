@@ -147,28 +147,64 @@ class Library:
         return {}
 
     @_safe
-    def preview(self, path: str, page: int) -> dict:
-        """PNG of one page under _lecturehub/cache/pages (None when the file type has no preview)."""
+    def preview(self, path: str, page: int, allow_convert: bool = True) -> dict:
+        """PNG of one page under _lecturehub/cache/pages (None when the file type has no preview).
+
+        While recording (``allow_convert=False``) PowerPoint is never started (AGENTS rule 7):
+        slides without an export come back as ``deferred``.
+        """
         from lecturehub.index.materials_pick import pdf_page_count
-        from lecturehub.materials.opener import SLIDES, render_page, slides_to_pdf
+        from lecturehub.materials.opener import SLIDES, cached_pdf, render_page
 
         target = Path(path)
         if not target.resolve().is_relative_to(self.root.resolve()):
             raise ValueError("학기 폴더 안의 파일만 미리 볼 수 있습니다.")
-        image = render_page(target, int(page), self.root)
+        slides = target.suffix.lower() in SLIDES
+        if slides and not allow_convert and cached_pdf(target, self.root) is None:
+            return {"image": None, "page_count": None, "deferred": True}
+        image = render_page(target, int(page), self.root, allow_convert=allow_convert)
         count = None
-        if image and target.suffix.lower() in SLIDES:  # converted once by PowerPoint; the cached PDF has the pages
-            count = pdf_page_count(str(slides_to_pdf(target, self.root)))
+        if image and slides:  # converted once by PowerPoint; the cached PDF has the pages
+            count = pdf_page_count(str(cached_pdf(target, self.root)))
         return {"image": str(image) if image else None, "page_count": count}
 
+    def prewarm(self, now, busy) -> list[str]:
+        """Convert today's remaining classes' picked slides ahead of time, so class time uses the cache.
+
+        ``busy()`` is checked before each conversion; nothing starts while recording.
+        """
+        from lecturehub.index import materials_pick
+        from lecturehub.index.schedule import daily_schedule
+        from lecturehub.materials.opener import SLIDES, cached_pdf, powerpoint_available, slides_to_pdf
+
+        if not self.path.is_file() or not powerpoint_available():
+            return []
+        at_ms = ((now.hour * 60 + now.minute) * 60 + now.second) * 1000
+        with self._open() as connection:
+            targets = []
+            for c in daily_schedule(connection, now.date()):
+                if c.end_ms <= at_ms:
+                    continue
+                chosen = materials_pick.pick(connection, c.course_id, now.date(), None)["pick"]
+                if chosen and Path(chosen["path"]).suffix.lower() in SLIDES:
+                    targets.append(Path(chosen["path"]))
+        done = []
+        for target in targets:
+            if busy():
+                break
+            if cached_pdf(target, self.root) is None:
+                slides_to_pdf(target, self.root)
+                done.append(str(target))
+        return done
+
     @_safe
-    def open_material(self, path: str, page: int) -> dict:
+    def open_material(self, path: str, page: int, allow_convert: bool = True) -> dict:
         from lecturehub.materials.opener import open_material
 
         target = Path(path)
         if not target.resolve().is_relative_to(self.root.resolve()):
             raise ValueError("학기 폴더 안의 파일만 열 수 있습니다.")
-        result = open_material(target, int(page), self.root)
+        result = open_material(target, int(page), self.root, allow_convert=allow_convert)
         if not result.pop("ok", True):
             raise ValueError(result.get("error") or "열지 못했습니다.")
         return result

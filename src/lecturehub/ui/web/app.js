@@ -311,7 +311,9 @@
     const ok = r.ok && r.url;
     $("pickImg").src = ok ? r.url : ""; $("pickImg").hidden = !ok;
     $("pickNoPrev").hidden = !!ok;
-    $("pickNoPrev").textContent = r.ok ? "이 형식은 앱에서 미리 볼 수 없습니다. 평소 쓰는 프로그램에서 여세요." : (r.error || "미리보기를 만들지 못했습니다");
+    $("pickNoPrev").textContent = r.deferred ? "녹음 중에는 PowerPoint 변환을 하지 않습니다. 녹음이 끝나면 미리보기를 만듭니다. 아래 버튼은 원본을 엽니다."
+      : r.ok ? "이 형식은 앱에서 미리 볼 수 없습니다. 평소 쓰는 프로그램에서 여세요." : (r.error || "미리보기를 만들지 못했습니다");
+    if (r.deferred) ui.previewKey = null;  // try again after recording
   }
   function turnPage(delta) {
     const P = ui.mat && ui.mat.pick; if (!P) return;
@@ -323,7 +325,7 @@
     const M = ui.mat, P = M && M.pick; if (!P) return;
     const r = await api.open_material(P.path, ui.matPage);
     if (!r.ok) { toast(r.error || "열지 못했습니다"); return; }
-    toast(r.page_applied ? `${ui.matPage}쪽부터 열었습니다` : "열었습니다 · 이 프로그램은 쪽 이동을 받지 않습니다");
+    toast(r.note || (r.page_applied ? `${ui.matPage}쪽부터 열었습니다` : "열었습니다 · 이 프로그램은 쪽 이동을 받지 않습니다"));
     if (ui.matPage !== P.page && M.class) {  // starting elsewhere is the user's choice; the next pick continues from it
       await api.choose_material(M.class.course_id, M.class.date, P.material_id, ui.matPage);
       loadMaterial();

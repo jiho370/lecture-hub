@@ -71,15 +71,29 @@ def powerpoint_available() -> bool:
         return False
 
 
+def cached_pdf(path: Path, root: Path) -> Path | None:
+    """The PowerPoint export already made for these slides, if any (no conversion)."""
+    out = Path(root) / "_lecturehub" / "cache" / "pdf" / f"{_key(Path(path))}.pdf"
+    return out if out.is_file() else None
+
+
+def convert_command(source: Path, out: Path) -> str:
+    """PowerShell for one export. New-Object attaches to a PowerPoint the user already has open, so
+    only the presentation we opened is closed, and PowerPoint quits only if we started it."""
+    quote = lambda p: str(p).replace("'", "''")  # PowerShell single-quoted literal
+    return ("$running = [bool](Get-Process POWERPNT -ErrorAction SilentlyContinue); "
+            "$app = New-Object -ComObject PowerPoint.Application; $doc = $null; "
+            f"try {{ $doc = $app.Presentations.Open('{quote(source)}', $true, $false, $false); "
+            f"$doc.SaveAs('{quote(out)}', 32) }} "
+            "finally { if ($doc) { $doc.Close() }; if (-not $running) { $app.Quit() } }")
+
+
 def slides_to_pdf(path: Path, root: Path, timeout: float = 180) -> Path:
     """PowerPoint export (ppSaveAsPDF = 32), cached by path/size/mtime; the original is only read."""
     out = _cache(root, "pdf") / f"{_key(path)}.pdf"
     if out.is_file():
         return out
-    quote = lambda p: str(p).replace("'", "''")
-    command = (f"$app = New-Object -ComObject PowerPoint.Application; "
-               f"$doc = $app.Presentations.Open('{quote(path)}', $true, $false, $false); "
-               f"$doc.SaveAs('{quote(out)}', 32); $doc.Close(); $app.Quit()")
+    command = convert_command(path, out)
     result = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", command],
                             capture_output=True, text=True, timeout=timeout, check=False,
                             creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0)
@@ -88,13 +102,23 @@ def slides_to_pdf(path: Path, root: Path, timeout: float = 180) -> Path:
     return out
 
 
-def open_material(path: str | Path, page: int, root: Path) -> dict:
-    """Open with the user's program; say what actually happened (page applied or not)."""
+def open_material(path: str | Path, page: int, root: Path, allow_convert: bool = True) -> dict:
+    """Open with the user's program; say what actually happened (page applied or not).
+
+    ``allow_convert=False`` (while recording): slides use an existing export or open as they are.
+    """
     path = Path(path)
     if not path.is_file():
         return {"ok": False, "error": f"파일이 없습니다: {path.name}"}
     suffix = path.suffix.lower()
-    if suffix in SLIDES and powerpoint_available():
+    if suffix in SLIDES and not allow_convert:
+        cached = cached_pdf(path, root)
+        if cached is None:
+            os.startfile(str(path))
+            return {"ok": True, "program": "default", "page_applied": False,
+                    "note": "녹음 중이라 PDF로 바꾸지 않고 원본을 열었습니다"}
+        path, suffix = cached, ".pdf"
+    elif suffix in SLIDES and powerpoint_available():
         try:
             path, suffix = slides_to_pdf(path, root), ".pdf"
         except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
@@ -112,13 +136,17 @@ def open_material(path: str | Path, page: int, root: Path) -> dict:
     return {"ok": True, "program": "default", "page_applied": False, "opened": str(path)}
 
 
-def render_page(path: str | Path, page: int, root: Path, width: int = 1280) -> Path | None:
-    """PNG preview of one page (PDF, or slides converted with PowerPoint). None when not possible."""
+def render_page(path: str | Path, page: int, root: Path, width: int = 1280, allow_convert: bool = True) -> Path | None:
+    """PNG preview of one page (PDF, or slides converted with PowerPoint). None when not possible.
+
+    ``allow_convert=False`` (while recording) never starts PowerPoint; only an existing export is used.
+    """
     path = Path(path)
     if path.suffix.lower() in SLIDES:
-        if not powerpoint_available():
+        cached = cached_pdf(path, root)
+        if cached is None and (not allow_convert or not powerpoint_available()):
             return None
-        path = slides_to_pdf(path, root)
+        path = cached or slides_to_pdf(path, root)
     if path.suffix.lower() != ".pdf" or not path.is_file():
         return None
     out = _cache(root, "pages") / f"{_key(path)}_{int(page)}_{width}.png"
