@@ -53,10 +53,11 @@ class WasapiSource:
     AUDCLNT_SHAREMODE_SHARED. Native channel count is preserved for the worker.
     """
 
-    def __init__(self, mode: str, device_id: int | None = None, *, frames_per_buffer: int = 1024):
+    def __init__(self, mode: str, device_id: int | None = None, *, device_name: str | None = None,
+                 frames_per_buffer: int = 1024):
         if not isinstance(frames_per_buffer, int) or frames_per_buffer <= 0:
             raise ValueError("frames_per_buffer must be a positive integer")
-        self.device = devices.select_device(mode, device_id)
+        self.device = devices.select_device(mode, device_id, device_name)
         self.sample_rate = self.device.sample_rate
         self.channels = self.device.channels
         self.device_name = self.device.name

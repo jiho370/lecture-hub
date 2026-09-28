@@ -59,7 +59,7 @@ def test_STOP_001_cli_ctrl_c_flushes(tmp_path, monkeypatch):
             signal.raise_signal(signal.SIGINT)
             return True
 
-    monkeypatch.setattr(capture, "WasapiSource", lambda *args: InterruptSource(duration_seconds=None,
+    monkeypatch.setattr(capture, "WasapiSource", lambda *args, **kwargs: InterruptSource(duration_seconds=None,
                                                                              realtime=True))
     result = CliRunner().invoke(cli.app, ["recorder", "record", "--out", str(tmp_path)])
     assert result.exit_code == 0, result.output
