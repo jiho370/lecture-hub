@@ -11,14 +11,14 @@ from pathlib import Path
 
 from .capture import AudioSource
 from .heartbeat import SessionLock, now_ms, write_json
-from .levels import QuietTracker, measure_dbfs, mono_pcm
+from .levels import MixMonitor, QuietTracker, measure_dbfs, mono_pcm
 from .paths import ensure_writable
 from .segments import SegmentWriter
 
 
 class RecordingSession:
     def __init__(self, source: AudioSource, out: Path, *, mode: str = "mic", course: str = "",
-                 queue_blocks: int = 128, segment_seconds: float = 60,
+                 queue_blocks: int = 2048, segment_seconds: float = 60,
                  heartbeat_seconds: float = 5, quiet_dbfs: float = -50):
         if mode not in ("mic", "loopback") or queue_blocks < 1 or heartbeat_seconds <= 0:
             raise ValueError("잘못된 녹음 설정입니다.")
@@ -27,6 +27,7 @@ class RecordingSession:
         self.queue = queue.Queue(maxsize=queue_blocks)
         self.segment_seconds, self.heartbeat_seconds = segment_seconds, heartbeat_seconds
         self.quiet = QuietTracker(quiet_dbfs)
+        self.mix = MixMonitor()
         self.session_dir = None
         self.writer = None
         self.error = None
@@ -68,6 +69,7 @@ class RecordingSession:
             "at": now_ms(), "segment_number": self.writer.segment_number,
             "total_samples": self.writer.total_samples, "pid": os.getpid(),
             "dropped_samples": self.dropped_samples, "capture_status_count": self.status_count,
+            "stereo_mix_loss_db": self.mix.loss_db,
         })
 
     def _write_loop(self):
@@ -79,6 +81,7 @@ class RecordingSession:
                 except queue.Empty:
                     data = None
                 if data is not None:
+                    self.mix.update(data, self.source.channels)
                     mono = mono_pcm(data, self.source.channels)
                     self.writer.write(mono)
                     self._last_pcm_at = time.monotonic()
@@ -129,7 +132,7 @@ class RecordingSession:
             raise
         return self.session_dir
 
-    def stop(self, cause: str = "user_stop", certainty: str = "confirmed") -> dict:
+    def stop(self, cause: str = "user_stop", certainty: str = "confirmed", trigger: str | None = None) -> dict:
         if self._stopped:
             return self.stop_report
         stop_error = None
@@ -155,10 +158,11 @@ class RecordingSession:
         total_samples = self.writer.total_samples if self.writer else 0
         no_pcm = total_samples == 0
         report = {
-            "cause": cause, "certainty": certainty, "at": now_ms(),
+            "cause": cause, "certainty": certainty, "trigger": trigger, "at": now_ms(),
             "total_ms": total_samples * 1000 // self.source.sample_rate,
             "total_samples": total_samples, "dropped_samples": self.dropped_samples,
             "capture_status_count": self.status_count, "queue_high_water": self.queue_high_water,
+            "stereo_mix_loss_db": self.mix.loss_db,
             "partial": bool(error or no_pcm or cause == "unknown" or self.dropped_samples or self.status_count),
             "error": str(error) if error else ("캡처된 PCM 샘플이 없습니다." if no_pcm else None),
         }

@@ -87,10 +87,15 @@ def list_devices(mode: str | None = None) -> list[Device]:
         audio.terminate()
 
 
-def _choose_device(devices: list[Device], mode: str, device_id: int | None) -> Device:
+def _choose_device(devices: list[Device], mode: str, device_id: int | None,
+                   name: str | None = None) -> Device:
     _validate_mode(mode)
     if mode is None:
         raise ValueError("mode must be 'mic' or 'loopback'")
+    if device_id is not None and name is not None:
+        raise ValueError("Use either a device ID or a device name, not both.")
+    if name is not None:
+        return _match_name(devices, mode, name)
     if device_id is not None:
         for device in devices:
             if device.index == device_id and device.is_loopback == (mode == "loopback"):
@@ -102,9 +107,30 @@ def _choose_device(devices: list[Device], mode: str, device_id: int | None) -> D
     raise DeviceError(f"No default WASAPI {mode} input. List devices and select one with --device ID.")
 
 
-def select_device(mode: str, device_id: int | None = None) -> Device:
-    """Select an explicit input ID or the WASAPI default; never guess a default."""
+def _match_name(devices: list[Device], mode: str, name: str) -> Device:
+    """Case-insensitive substring match, because WASAPI IDs change on reconnect.
+
+    Several matches are resolved only by the WASAPI default among them; otherwise
+    the choice is ambiguous and must be refused rather than guessed.
+    """
+    needle = name.strip().casefold()
+    if not needle:
+        raise ValueError("Device name must not be empty.")
+    kind = [device for device in devices if device.is_loopback == (mode == "loopback")]
+    found = [device for device in kind if needle in device.name.casefold()]
+    if len(found) == 1:
+        return found[0]
+    defaults = [device for device in found if device.is_default]
+    if len(defaults) == 1:
+        return defaults[0]
+    available = ", ".join(f"{device.index}={device.name}" for device in (found or kind)) or "없음"
+    problem = "여러 장치가" if found else "장치가 없습니다"
+    raise DeviceError(f"'{name}'와 일치하는 WASAPI {mode} {problem}. 후보: {available}")
+
+
+def select_device(mode: str, device_id: int | None = None, name: str | None = None) -> Device:
+    """Select an explicit input ID, a name substring, or the WASAPI default; never guess."""
     _validate_mode(mode)
     if mode is None:
         raise ValueError("mode must be 'mic' or 'loopback'")
-    return _choose_device(list_devices(mode), mode, device_id)
+    return _choose_device(list_devices(mode), mode, device_id, name)
