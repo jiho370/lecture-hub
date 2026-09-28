@@ -2,6 +2,35 @@
 
 2026-09-29(화) 10:05 수리학 수업에서는 **Windows 녹음기를 먼저 켜고 Lecture Hub를 함께 켠다.** 앱 녹음이 실제 수업에서 3회 연속 문제없이 끝날 때까지 이 순서를 유지한다(D-032). 아래 명령은 PowerShell에서 직접 실행하며, 별도 PowerShell 스크립트는 필요 없다.
 
+## 원클릭(권장): 바탕화면 "수업 녹음"
+
+1. **Windows 녹음기를 먼저 시작한다.**
+2. 바탕화면의 **수업 녹음**을 더블클릭한다. 창 머리에 과목·장치·저장 위치·"끝낼 때: Ctrl+C"가 나오고, 아래 줄에 경과 시간과 peak/RMS가 0.5초마다 갱신된다. 창 제목에도 과목과 경과 시간이 보인다.
+   - 과목: 시간표에서 시작 15분 전~종료 시각에 수업이 **정확히 하나**일 때만 채운다. 없거나 겹치면 `(과목 미지정)`이다(나중에 고치면 된다).
+   - 장치: 설정의 `device_name`(부분 일치)으로 찾는다. 못 찾으면 `!!` 경고와 함께 기본 입력 장치로 녹음한다. 이 경고가 보이면 Windows 녹음기가 계속 도는지 꼭 확인한다.
+3. 수업이 끝나면 **창에서 Ctrl+C**를 누른다. `녹음 종료: user_stop (confirmed)` → 병합 → `병합 완료` 순서로 나온다. Enter를 누르면 창이 닫힌다.
+   - 창을 X로 닫아도 stop.json은 저장된다(`user_stop / estimated / console_close`). 이때는 병합이 실행되지 않으니 수업 후 `recorder finalize <세션>`을 돌린다.
+4. **그다음 Windows 녹음기를 정지·저장한다.**
+
+- 바로가기 대상: `conhost.exe "C:\dev\lecture-hub\.venv\Scripts\python.exe" -m lecturehub recorder class --pause`(시작 위치 `C:\dev\lecture-hub`). 배치 파일 대신 conhost를 직접 실행한다. 그래야 Ctrl+C를 눌렀을 때 cmd의 "일괄 작업을 끝내시겠습니까(Y/N)?" 질문이 뜨지 않고, 창 닫기도 확실히 처리된다.
+- 설정 파일: `%APPDATA%\lecturehub\recorder.toml`(환경변수 `LECTUREHUB_RECORDER_CONFIG`로 바꿀 수 있다). 한글 경로는 이 파일에만 쓴다.
+
+```toml
+[recorder]
+out_dir = 'C:\Users\JH\Documents\대학\26-2\_lecturehub\recordings'
+device_name = "마이크 배열"
+mode = "mic"
+timetable = 'C:\Users\JH\Documents\대학\26-2\시간표.csv'
+course_lead_minutes = 15
+quiet_dbfs = -50   # D-009 미정, 임시값
+```
+
+- 조용한 방에서는 RMS가 −100 dBFS 이하, 표본 대부분이 정확히 0으로 나올 수 있다. 이 노트북의 "마이크 배열" 드라이버가 잡음을 억제하기 때문이다. 말소리가 나면 값이 올라가는지만 확인한다. 2채널을 모노로 합칠 때의 위상 상쇄는 이 장치에서 없음을 실측했다(D3 재검토 A 절). `stop.json`의 `stereo_mix_loss_db`가 −6보다 크게 낮으면 알려 준다.
+- 시작할 때 stop.json이 없는 이전 세션이 있으면 헤더만 자동 복구하고 알려 준다. 병합은 무거운 작업이라 수업 후에 한다.
+- 덮개를 닫거나 절전하면 녹음이 멈춘다(A-2 전까지 미처리). 녹음 중에는 덮개를 열어 둔다.
+
+아래 절차는 원클릭이 안 될 때 쓰는 수동 명령이다. 경로를 `C:\dev\lh-a` 대신 `C:\dev\lecture-hub`(main)로 바꿔 실행해도 된다. `record`에도 `--device-name "마이크 배열"`을 쓸 수 있다.
+
 ## 수업 전: 장치 확인과 30초 사전 시험
 
 1. 노트북 덮개를 열고, 화면 잠금과 별개로 PC가 절전 상태에 들어가지 않도록 사용자가 상태를 확인한다. A-1에는 절전 방지와 전원 알림 처리가 없다. 녹음 도중 절전·재부팅·장치 변경을 피한다.
@@ -42,7 +71,7 @@ WASAPI 공유 모드와 장치의 네이티브 샘플레이트를 사용한다. 
 
 ## 수업 종료 순서
 
-1. **앱 콘솔에서 Ctrl+C를 한 번 누른다.** 창을 닫거나 작업 관리자에서 종료하지 않는다.
+1. **앱 콘솔에서 Ctrl+C를 한 번 누른다.** 창을 닫아도 stop.json은 남지만(estimated) Ctrl+C가 원칙이다. 작업 관리자로 강제 종료하지 않는다(그때는 recover가 필요하다).
 2. 파일 쓰기가 끝나고 종료 JSON과 명령 프롬프트가 나올 때까지 기다린다.
 3. 정상 수동 종료라면 `cause: user_stop`, `certainty: confirmed`가 표시되고 세션 폴더에 `stop.json`이 생긴다. `partial: false`, `dropped_samples: 0`, `capture_status_count: 0`인지 함께 확인한다.
 4. **그다음 Windows 녹음기를 정지하고 저장한다.** Windows 녹음도 실제로 재생되는지 확인한다.
