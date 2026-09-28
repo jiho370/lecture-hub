@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import html
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 
 from lecturehub.index.schedule import daily_schedule
@@ -41,6 +41,7 @@ class LibraryStatus:
     missing_recordings: list[MissingRecording]
     google_backlog: list[LectureStatus]
     warnings: list[str]
+    known_absences: list[MissingRecording] = field(default_factory=list)
 
 
 def library_status(
@@ -52,8 +53,13 @@ def library_status(
     held. Without a requested range, expected days start at the earliest indexed
     lecture, because the schema does not yet contain semester start/end dates.
     Only lectures with an original recording can enter the Google backlog.
+    ``start_date`` bounds both unresolved gaps and confirmed absences, while
+    retaining the full indexed lecture list through ``as_of``.
     """
     as_of = as_of or datetime.now(UTC).astimezone().date()
+    if start_date is not None and start_date > as_of:
+        raise ValueError("--from 날짜는 기준 날짜(--as-of)보다 늦을 수 없습니다.")
+    lower_bound = start_date.isoformat() if start_date is not None else None
     rows = connection.execute(
         "SELECT l.id, c.id, c.folder_name, l.date, l.session_index, l.title, "
         "(SELECT count(*) FROM MediaAsset m WHERE m.lecture_id = l.id AND m.is_master = 1), "
@@ -75,9 +81,22 @@ def library_status(
                       row[7], row[8], row[9])
         for row in rows
     ]
+    confirmed_absences = {
+        row[0] for row in connection.execute(
+            "SELECT DISTINCT subject_id FROM Evidence WHERE subject_type='Lecture' "
+            "AND kind='recording_absence_confirmed' AND source='user' "
+            "AND CASE WHEN json_valid(detail) THEN json_extract(detail,'$.decided_by') END = 'user'"
+        )
+    }
+    known_absences = [
+        MissingRecording(item.course_id, item.course, item.date, item.lecture_id, "사용자 확인: 원음 없음")
+        for item in lectures if item.recordings == 0 and item.lecture_id in confirmed_absences
+        and (lower_bound is None or item.date >= lower_bound)
+    ]
     missing = [
         MissingRecording(item.course_id, item.course, item.date, item.lecture_id, "등록 강의에 연결된 원본 녹음 없음")
-        for item in lectures if item.recordings == 0 and item.date <= as_of.isoformat()
+        for item in lectures if item.recordings == 0 and item.lecture_id not in confirmed_absences
+        and (lower_bound is None or item.date >= lower_bound)
     ]
     known_days = {(item.course_id, item.date) for item in lectures}
     warnings = []
@@ -98,7 +117,7 @@ def library_status(
             warnings.append("시간표 기준 빈 날짜는 미등록 휴강·대체일일 수 있습니다. 실제 수업 여부를 확인하세요.")
     missing.sort(key=lambda item: (item.date, item.course, item.lecture_id or ""))
     backlog = [item for item in lectures if item.recordings > 0 and "gemini_transcribe" not in item.transcripts]
-    return LibraryStatus(as_of.isoformat(), lectures, missing, backlog, warnings)
+    return LibraryStatus(as_of.isoformat(), lectures, missing, backlog, warnings, known_absences)
 
 
 def _engines(lecture: LectureStatus) -> str:
@@ -117,6 +136,8 @@ def render_status_text(report: LibraryStatus) -> str:
         lines.append("색인된 강의가 없습니다.")
     lines.append(f"\n빠진 녹음·확인 필요: {len(report.missing_recordings)}건")
     lines.extend(f"{item.date} {item.course} — {item.reason}" for item in report.missing_recordings)
+    lines.append(f"\n원음 없음·사용자 확인 완료: {len(report.known_absences)}건")
+    lines.extend(f"{item.date} {item.course} — {item.reason}" for item in report.known_absences)
     lines.append(f"\nGoogle 전사 백로그: {len(report.google_backlog)}강의")
     lines.extend(f"{item.date} {item.course} #{item.session_index}" for item in report.google_backlog)
     lines.extend(f"확인: {warning}" for warning in report.warnings)
@@ -149,6 +170,10 @@ def render_status_html(report: LibraryStatus) -> str:
         f"<li><strong>{esc(item.date)} {esc(item.course)}</strong><br>{esc(item.reason)}</li>"
         for item in report.missing_recordings
     ) or "<li>확인할 녹음이 없습니다.</li>"
+    known_absences = "".join(
+        f"<li><strong>{esc(item.date)} {esc(item.course)}</strong><br>{esc(item.reason)}</li>"
+        for item in report.known_absences
+    ) or "<li>사용자가 원음 없음을 확인한 강의가 없습니다.</li>"
     backlog = "".join(
         f"<li>{esc(item.date)} {esc(item.course)} · {item.session_index}강</li>"
         for item in report.google_backlog
@@ -182,10 +207,14 @@ footer{{border-top:1px solid var(--line);margin-top:30px;padding-top:18px;color:
 <header><div class="eyebrow">LECTURE HUB · LIBRARY</div><h1>강의 현황</h1>
 <p class="meta">기준 {esc(report.as_of)} · 로컬 라이브러리 색인 기준</p>
 <div class="summary"><span>강의 {len(report.lectures)}</span>
-<span>녹음 확인 {len(report.missing_recordings)}</span><span>Google 전사 대기 {len(report.google_backlog)}</span></div>
+<span>녹음 확인 {len(report.missing_recordings)}</span><span>원음 없음 확인 완료 {len(report.known_absences)}</span>
+<span>Google 전사 대기 {len(report.google_backlog)}</span></div>
 </header><section aria-labelledby="lectures"><h2 id="lectures">강의별 준비 상태</h2>
 <div class="grid">{''.join(cards)}</div></section>
 <section aria-labelledby="missing"><h2 id="missing">빠진 녹음 · 확인 필요</h2>{warnings}<ul>{missing}</ul></section>
+<section aria-labelledby="known-absences"><h2 id="known-absences">원음 없음 · 사용자 확인 완료</h2>
+<p class="meta">원음 없음이 명시적으로 확인된 강의이며, 추가 확인 대상에서 분리했습니다.</p>
+<ul>{known_absences}</ul></section>
 <section aria-labelledby="backlog"><h2 id="backlog">Google 전사 백로그</h2>
 <p class="meta">원본 녹음이 있고 Transcribe 전사본이 아직 없는 강의입니다.</p><ul>{backlog}</ul></section>
 <footer>현황은 색인된 파일과 등록된 일정 예외에 따라 달라집니다. 원본 파일은 변경하지 않습니다.</footer>

@@ -141,3 +141,79 @@ def test_status_as_of_excludes_future_lecture_and_backlog(connection):
     add_lecture(connection, "future", "2026-10-06")
     report = library_status(connection, as_of=date(2026, 9, 29))
     assert report.lectures == report.google_backlog == []
+
+
+@pytest.mark.parametrize("global_first", [True, False])
+def test_global_holiday_overrides_explicit_makeup_regardless_of_insert_order(connection, global_first):
+    """SCHEDULE-005: an all-course closure suppresses explicit make-up classes too."""
+    exceptions = [
+        {"course_id": None, "date": "2026-10-01", "kind": "휴강", "note": "전과목 휴강"},
+        {"course_id": "su", "date": "2026-10-01", "kind": "보강", "note": "13:00-14:00 합성 보강"},
+    ]
+    for values in exceptions if global_first else reversed(exceptions):
+        insert(connection, "ScheduleException", id=new_ulid(), **values)
+    assert daily_schedule(connection, date(2026, 10, 1)) == []
+
+
+def test_status_same_as_of_comparison_applies_explicit_holiday(connection):
+    """SCHEDULE-006: before/after gap counts use the same cutoff, not today's date."""
+    add_lecture(connection, "early", "2026-09-22", engine="gemini_transcribe")
+    cutoff = date(2026, 9, 30)
+    before = library_status(connection, as_of=cutoff)
+    insert(connection, "ScheduleException", id=new_ulid(), course_id=None, date="2026-09-23",
+           kind="휴강", note="사용자 확인 합성 휴강")
+    after = library_status(connection, as_of=cutoff)
+    assert before.as_of == after.as_of == cutoff.isoformat()
+    assert len(after.missing_recordings) == len(before.missing_recordings) - 1
+
+
+@pytest.mark.parametrize("source,detail,is_confirmed", [
+    ("user", '{"decided_by":"user","references":[]}', True),
+    ("heuristic", '{"decided_by":"user"}', False),
+    ("user", '{"decided_by":"heuristic"}', False),
+    ("user", "old plain-text evidence", False),
+])
+def test_status_separates_only_explicit_user_confirmed_recording_absence(connection, source, detail, is_confirmed):
+    """STATUS-ABSENCE: a missing media link alone never becomes confirmed absence."""
+    add_lecture(connection, "known", "2026-09-29", recording=False)
+    insert(connection, "Evidence", id=new_ulid(), subject_type="Lecture", subject_id="known",
+           kind="recording_absence_confirmed", detail=detail, source=source, created_at=1000)
+    report = library_status(connection, as_of=date(2026, 9, 29))
+    assert bool(report.known_absences) is is_confirmed
+    assert bool(report.missing_recordings) is not is_confirmed
+    if is_confirmed:
+        assert "원음 없음·사용자 확인 완료: 1건" in render_status_text(report)
+        assert "원음 없음 · 사용자 확인 완료" in render_status_html(report)
+
+
+def test_confirmed_absence_does_not_hide_an_audio_recording_registered_later(connection):
+    add_lecture(connection, "restored", "2026-09-29", recording=True)
+    insert(connection, "Evidence", id=new_ulid(), subject_type="Lecture", subject_id="restored",
+           kind="recording_absence_confirmed", detail='{"decided_by":"user"}', source="user", created_at=1000)
+    report = library_status(connection, as_of=date(2026, 9, 29))
+    assert report.known_absences == []
+    assert report.lectures[0].recordings == 1
+
+
+def test_status_start_date_bounds_missing_and_confirmed_absences_but_keeps_all_lectures(connection):
+    """STATUS-RANGE: newly found older notes must not change a fixed-range comparison."""
+    for lecture_id, lecture_date in [
+        ("old-unknown", "2026-09-02"), ("old-confirmed", "2026-09-02"),
+        ("in-range-unknown", "2026-09-04"), ("in-range-confirmed", "2026-09-04"),
+    ]:
+        add_lecture(connection, lecture_id, lecture_date, recording=False)
+        if lecture_id.endswith("confirmed"):
+            insert(connection, "Evidence", id=new_ulid(), subject_type="Lecture", subject_id=lecture_id,
+                   kind="recording_absence_confirmed", detail='{"decided_by":"user"}', source="user", created_at=1000)
+    report = library_status(connection, as_of=date(2026, 9, 4), start_date=date(2026, 9, 4))
+    assert {item.lecture_id for item in report.lectures} == {
+        "old-unknown", "old-confirmed", "in-range-unknown", "in-range-confirmed",
+    }
+    assert [item.lecture_id for item in report.missing_recordings] == ["in-range-unknown"]
+    assert [item.lecture_id for item in report.known_absences] == ["in-range-confirmed"]
+
+
+def test_status_rejects_start_after_cutoff(connection):
+    """STATUS-RANGE: reversed comparison ranges produce a clear error."""
+    with pytest.raises(ValueError, match="기준 날짜"):
+        library_status(connection, as_of=date(2026, 9, 4), start_date=date(2026, 9, 5))

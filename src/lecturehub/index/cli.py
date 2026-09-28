@@ -72,6 +72,10 @@ RootOption = Annotated[
 
 
 def register(app: typer.Typer) -> None:
+    from . import schedule_cli
+
+    schedule_cli.register(app)
+
     @app.command("index")
     def index_command(
         root: Annotated[Path, typer.Argument(exists=True, file_okay=False, readable=True)],
@@ -127,6 +131,8 @@ def register(app: typer.Typer) -> None:
             if result.page_no is not None:
                 position = f"p.{result.page_no}"
             typer.echo(f"{result.course} · {result.date or '-'} · {position} · {result.engine or result.source_kind}")
+            if result.no_media:
+                typer.echo("  연결된 원음 없음 (no_media)")
             if result.context_before:
                 typer.echo(f"  앞: {result.context_before}")
             typer.echo(f"  {result.text}")

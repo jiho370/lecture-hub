@@ -28,6 +28,7 @@ class MatchRow:
     evidence: str
     confidence: str
     note: str
+    line_number: int = 0
 
 
 def parse_lecture_name(filename: str, folder: str) -> LectureName | None:
@@ -51,14 +52,49 @@ def parse_lecture_name(filename: str, folder: str) -> LectureName | None:
 
 def read_match_rows(text: str) -> list[MatchRow]:
     rows = []
-    for line in text.splitlines():
+    for number, line in enumerate(text.splitlines(), 1):
         if not line.startswith("|"):
             continue
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
         if len(cells) != 6 or cells[0] == "녹음" or re.fullmatch(r"[-: ]+", cells[0]):
             continue
-        rows.append(MatchRow(*cells))
+        rows.append(MatchRow(*cells, line_number=number))
     return rows
+
+
+def explicit_transcript_paths(text: str, folders: list[str]) -> list[tuple[Path, int]]:
+    """Only direct course TXT paths explicitly named in the user's match document."""
+    references = []
+    for number, line in enumerate(text.splitlines(), 1):
+        for folder in folders:
+            for match in re.finditer(re.escape(folder) + r"[\\/]([^`|\n\\/]+?\.txt)", line):
+                filename = match[1]
+                if Path(filename).name == filename:
+                    references.append((Path(folder) / filename, number))
+    return list(dict.fromkeys(references))
+
+
+def note_history_links(text: str, folder: str, notes: list[Path], year: int) -> list[tuple[Path, str, int]]:
+    """Read explicit note ordinals and dates from the user's existing-note list.
+
+    An ordinal identifies a note filename, never an inferred recording session.
+    Ambiguous filenames and invalid dates are left unresolved.
+    """
+    references = []
+    expression = re.compile(re.escape(folder) + r"\s*(\d+(?:[·,]\d+)*)강\s*\((\d{1,2})/(\d{1,2})\)")
+    for number, line in enumerate(text.splitlines(), 1):
+        if "이미 있던 노트" not in line and "기존 노트" not in line:
+            continue
+        for match in expression.finditer(line):
+            try:
+                lecture_date = date(year, int(match[2]), int(match[3])).isoformat()
+            except ValueError:
+                continue
+            for ordinal in re.split(r"[·,]", match[1]):
+                candidates = [path for path in notes if re.search(rf"(?<!\d){ordinal}강(?!\d)", path.stem)]
+                if len(candidates) == 1:
+                    references.append((candidates[0], lecture_date, number))
+    return references
 
 
 def row_matches_name(row: MatchRow, name: LectureName) -> bool:

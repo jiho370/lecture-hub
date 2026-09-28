@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
+import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+
+from lecturehub.core.events import EventStore
+from lecturehub.core.ids import new_ulid
 
 _TIME_RANGE = re.compile(
     r"(?<![0-9])(?P<sh>[0-2]?[0-9]):(?P<sm>[0-5][0-9])\s*[-–—~〜～]\s*"
@@ -33,6 +38,126 @@ class TodaySchedule:
     warnings: list[str]
 
 
+@dataclass(frozen=True)
+class ExceptionRegistration:
+    course_id: str | None
+    kind: str
+    note: str
+    dates: list[str]
+    created: list[str]
+    existing: list[str]
+
+
+def resolve_course(connection: sqlite3.Connection, course: str) -> str:
+    """Resolve an exact ID, Korean folder name, code or abbreviation uniquely."""
+    course = course.strip()
+    direct = connection.execute("SELECT id FROM Course WHERE id = ?", (course,)).fetchone()
+    if direct:
+        return direct[0]
+    found = connection.execute(
+        "SELECT id FROM Course WHERE folder_name = ? OR code = ? COLLATE NOCASE OR abbr = ? COLLATE NOCASE",
+        (course, course, course),
+    ).fetchall()
+    if len(found) != 1:
+        reason = "과목을 찾을 수 없습니다" if not found else "동일한 이름의 과목이 여러 개입니다. 과목 ID를 사용하세요"
+        raise ValueError(f"{reason}: {course}")
+    return found[0][0]
+
+
+def exception_dates(
+    *, on_date: date | None = None, start: date | None = None, until: date | None = None,
+    weekday: int | None = None,
+) -> list[date]:
+    """Expand one date or an explicitly bounded weekly range, inclusively.
+
+    Semester end dates are never inferred from a Course.term label.
+    """
+    if on_date is not None:
+        if any(value is not None for value in (start, until, weekday)):
+            raise ValueError("--date와 --from/--until/--weekday를 함께 사용할 수 없습니다.")
+        return [on_date]
+    if start is None or until is None or weekday is None:
+        raise ValueError("--date 또는 --from, --until, --weekday를 모두 지정하세요. 학기 종료일은 추측하지 않습니다.")
+    if not 0 <= weekday <= 6:
+        raise ValueError("요일은 월~일 중 하나여야 합니다.")
+    if until < start:
+        raise ValueError("--until 날짜는 --from 날짜보다 빠를 수 없습니다.")
+    current = start + timedelta(days=(weekday - start.weekday()) % 7)
+    dates = []
+    while current <= until:
+        dates.append(current)
+        if (until - current).days < 7:
+            break
+        current += timedelta(days=7)
+    if not dates:
+        raise ValueError("지정한 기간에 해당 요일이 없습니다.")
+    return dates
+
+
+def add_exceptions(
+    connection: sqlite3.Connection, dates: list[date], *, course_id: str | None, kind: str, note: str,
+) -> ExceptionRegistration:
+    """Register dated user exceptions with Evidence/Event, without committing.
+
+    Identical scope/date/kind/note inputs reuse their IDs and evidence. An
+    immediate transaction serializes first-time callers; a savepoint prevents
+    partial date ranges from surviving a failed registration.
+    """
+    if kind not in {"휴강", "보강", "대체", "시간변경"}:
+        raise ValueError("종류는 휴강, 보강, 대체, 시간변경 중 하나여야 합니다.")
+    note = note.strip()
+    if not note:
+        raise ValueError("사용자 근거를 남길 --note가 필요합니다.")
+    if not dates or any(not isinstance(day, date) or isinstance(day, datetime) for day in dates):
+        raise ValueError("유효한 날짜를 하나 이상 지정하세요.")
+    if course_id is not None and not connection.execute("SELECT 1 FROM Course WHERE id=?", (course_id,)).fetchone():
+        raise ValueError("등록되지 않은 과목 ID입니다.")
+    if kind in {"보강", "시간변경"} and (course_id is None or _clock_range(note) is None):
+        raise ValueError("보강·시간변경에는 특정 과목과 --note의 HH:MM-HH:MM 시간이 필요합니다.")
+    encoded_dates = sorted({day.isoformat() for day in dates})
+    created, existing = [], []
+    if not connection.in_transaction:
+        connection.execute("BEGIN IMMEDIATE")
+    connection.execute("SAVEPOINT register_schedule_exceptions")
+    try:
+        for day in encoded_dates:
+            found = connection.execute(
+                "SELECT id FROM ScheduleException WHERE course_id IS ? AND date=? AND kind=? AND note=? "
+                "ORDER BY id LIMIT 1", (course_id, day, kind, note),
+            ).fetchone()
+            identity = found[0] if found else new_ulid()
+            if found:
+                existing.append(identity)
+            else:
+                connection.execute(
+                    "INSERT INTO ScheduleException(id,course_id,date,kind,note) VALUES (?,?,?,?,?)",
+                    (identity, course_id, day, kind, note),
+                )
+                created.append(identity)
+            payload = {"course_id": course_id, "date": day, "kind": kind, "note": note, "decided_by": "user"}
+            detail = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+            evidence = connection.execute(
+                "SELECT 1 FROM Evidence WHERE subject_type='ScheduleException' AND subject_id=? "
+                "AND kind='user' AND source='user' AND detail=?", (identity, detail),
+            ).fetchone()
+            if not evidence:
+                connection.execute(
+                    "INSERT INTO Evidence(id,subject_type,subject_id,kind,detail,source,created_at) "
+                    "VALUES (?,'ScheduleException',?,'user',?,'user',?)",
+                    (new_ulid(), identity, detail, time.time_ns() // 1_000_000),
+                )
+                EventStore(connection).append(
+                    "SCHEDULE_EXCEPTION_CONFIRMED" if found else "SCHEDULE_EXCEPTION_ADDED",
+                    "ScheduleException", identity, payload,
+                )
+    except BaseException:
+        connection.execute("ROLLBACK TO register_schedule_exceptions")
+        connection.execute("RELEASE register_schedule_exceptions")
+        raise
+    connection.execute("RELEASE register_schedule_exceptions")
+    return ExceptionRegistration(course_id, kind, note, encoded_dates, created, existing)
+
+
 def _clock_range(note: str) -> tuple[int, int] | None:
     matches = list(_TIME_RANGE.finditer(note))
     if len(matches) != 1:
@@ -58,6 +183,10 @@ def _day(connection: sqlite3.Connection, day: date) -> tuple[list[ScheduledClass
         (day.isoformat(),),
     ).fetchall()
     warnings = []
+    # An explicitly registered all-course closure takes precedence over every
+    # regular or make-up class on that day, regardless of insertion order.
+    if any(course_id is None and kind == "휴강" for course_id, _course, kind, _note in exceptions):
+        return [], []
     # Removing the regular occurrences first makes a cancellation plus an
     # explicit make-up session deterministic, independent of insertion order.
     for course_id, _course, kind, _note in exceptions:

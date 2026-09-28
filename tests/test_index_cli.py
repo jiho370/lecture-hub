@@ -108,3 +108,23 @@ def test_status_rejects_invalid_date_without_creating_files(tmp_path):
     assert result.exit_code == 2, result.output
     assert "YYYY-MM-DD" in result.output
     assert not (tmp_path / "_lecturehub").exists()
+
+
+def test_search_cli_reports_no_media_in_text_and_json(tmp_path):
+    root = tmp_path / "원음 없는 학기"
+    synthetic_library(root)
+    with closing(connect(database_path(root))) as connection, connection:
+        lecture = connection.execute("SELECT id FROM Lecture").fetchone()[0]
+        transcript = new_ulid()
+        insert(connection, "Transcript", id=transcript, lecture_id=lecture, media_id=None,
+               engine="clova", role="reference", role_decided_by="user", status="done", sha256="no-media")
+        insert(connection, "TranscriptSegment", id=new_ulid(), transcript_id=transcript, seq=0,
+               start_ms=0, text="가상무음원 전사 검색", chunk_index=0)
+    cli._register_all()
+    runner = CliRunner()
+    result = runner.invoke(cli.app, ["search", "가상무음원", "--root", str(root)])
+    assert result.exit_code == 0, result.output
+    assert "원음 없음 (no_media)" in result.output
+    result = runner.invoke(cli.app, ["search", "가상무음원", "--root", str(root), "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)[0]["no_media"] is True

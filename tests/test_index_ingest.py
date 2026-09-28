@@ -10,10 +10,11 @@ import pytest
 from lecturehub.core.db import connect
 from lecturehub.core.ids import new_ulid
 from lecturehub.index import index_root, verify_sources
-from lecturehub.index.ingest import _insert
+from lecturehub.index.ingest import _insert, _point_time
 from lecturehub.index.matching import find_note_paths, material_ranges, parse_lecture_name
 from lecturehub.index.media import MediaMetadata, MediaProbeError, probe_media
 from lecturehub.index.scanner import scan_sources
+from lecturehub.parsers.dedupe import sha256_file
 
 FIXTURES = Path(__file__).parent / "fixtures" / "index"
 
@@ -93,8 +94,8 @@ def test_missing_ffprobe_and_unknown_metadata_are_held_not_fabricated(tmp_path, 
     assert any(failure.reason == "ffprobe unavailable" for failure in report.failures)
     with closing(connect(root / "_lecturehub/lecturehub.sqlite")) as connection:
         assert connection.execute("SELECT COUNT(*) FROM MediaAsset").fetchone()[0] == 0
-        assert connection.execute("SELECT COUNT(*) FROM Transcript").fetchone()[0] == 0
-        assert connection.execute("SELECT COUNT(*) FROM IngestItem WHERE state='held'").fetchone()[0] == 2
+        assert connection.execute("SELECT no_media FROM Transcript").fetchone()[0] == 1
+        assert connection.execute("SELECT COUNT(*) FROM IngestItem WHERE state='held'").fetchone()[0] == 1
 
 
 def test_technical_holds_resolve_after_successful_retry(tmp_path, monkeypatch):
@@ -107,7 +108,8 @@ def test_technical_holds_resolve_after_successful_retry(tmp_path, monkeypatch):
     index_root(root)
     with closing(connect(root / "_lecturehub/lecturehub.sqlite")) as connection:
         assert connection.execute("SELECT COUNT(*) FROM IngestItem WHERE state='held'").fetchone()[0] == 0
-        assert connection.execute("SELECT COUNT(*) FROM Event WHERE type='INGEST_RESOLVED'").fetchone()[0] == 2
+        assert connection.execute("SELECT COUNT(*) FROM Event WHERE type='INGEST_RESOLVED'").fetchone()[0] == 1
+        assert connection.execute("SELECT media_id,no_media FROM Transcript").fetchone()[:] == (None, 1)
 
 
 def test_date_padding_alias_preserves_lecture_and_media_ids(tmp_path, synthetic_probe):
@@ -231,8 +233,8 @@ def test_transcript_links_only_to_a_single_master(tmp_path, synthetic_probe, mas
             assert [row[0] for row in mai] == [master["id"]]
             assert report.stats["transcript"]["indexed"] == 1
         else:
-            assert mai == []
-            assert any(failure.reason == "original audio is missing or ambiguous" for failure in report.failures)
+            assert [row[0] for row in mai] == [None]
+            assert connection.execute("SELECT no_media FROM Transcript WHERE engine='mai'").fetchone()[0] == 1
 
 
 def test_same_note_bytes_with_other_lecture_links_remain_held(tmp_path, synthetic_probe):
@@ -245,12 +247,12 @@ def test_same_note_bytes_with_other_lecture_links_remain_held(tmp_path, syntheti
     assert any("note hash" in failure.reason for failure in report.failures)
 
 
-def test_recurring_schedule_notice_requires_confirmation(tmp_path, synthetic_probe):
+def test_recurring_schedule_notice_uses_registered_per_date_exceptions(tmp_path, synthetic_probe):
     root = make_root(tmp_path)
     path = root / "강의자료_매칭.md"
     path.write_text(path.read_text(encoding="utf-8") + "\n앞으로 수요일은 과제로 대체합니다.\n", encoding="utf-8")
     report = index_root(root)
-    assert any("confirmed date range" in warning for warning in report.warnings)
+    assert any("registered per-date ScheduleException" in warning for warning in report.warnings)
     with closing(connect(root / "_lecturehub/lecturehub.sqlite")) as connection:
         assert connection.execute("SELECT COUNT(*) FROM ScheduleException").fetchone()[0] == 0
 
@@ -279,3 +281,207 @@ def test_probe_duration_uses_floor_and_rejects_incomplete_metadata(tmp_path, mon
     payload["streams"] = []
     with pytest.raises(MediaProbeError, match="incomplete"):
         probe_media(tmp_path / "합성 녹음.m4a", "fake-ffprobe")
+
+
+def write_clova(path, export_date, *, title="합성 전사", body="합성 추가 수로 설명입니다."):
+    text = f"{title}\n{export_date.replace('-', '.')} 화 오전 10:00 ・ 20분 10초\n합성 작성자\n\n참석자 1 00:01\n{body}\n"
+    path.write_bytes(b"\xef\xbb\xbf" + text.encode())
+
+
+@pytest.mark.parametrize("condition", ["accepted", "date_conflict", "unconfirmed_date", "multiple_lectures"])
+def test_confirmed_course_day_requires_export_agreement_and_unique_lecture(tmp_path, synthetic_probe, condition):
+    root = make_root(tmp_path)
+    table = root / "강의자료_매칭.md"
+    table.write_text(table.read_text(encoding="utf-8") +
+                     "\n| 합성과목 9/4·9/11 | | 자료 없음 | 사용자 확인 | ◎ | 모두 있음 |\n", encoding="utf-8")
+    index_root(root)
+    if condition == "multiple_lectures":
+        with closing(connect(root / "_lecturehub/lecturehub.sqlite")) as connection, connection:
+            course_id = connection.execute("SELECT id FROM Course").fetchone()[0]
+            for session in (1, 2):
+                _insert(connection, "Lecture", {"id": new_ulid(), "course_id": course_id, "date": "2026-09-04",
+                                                "session_index": session, "title": f"26.9.4 합성과목 {session}"})
+    filename = "26.9.5 약칭1.txt" if condition == "date_conflict" else "26.9.6 약칭1.txt" if condition == "unconfirmed_date" else "26.9.4 약칭1.txt"
+    path = root / "전사본/합성과목" / filename
+    day = "2026-09-06" if condition == "unconfirmed_date" else "2026-09-04"
+    write_clova(path, day)
+    report = index_root(root)
+    with closing(connect(root / "_lecturehub/lecturehub.sqlite")) as connection:
+        registered = connection.execute("SELECT id,media_id,no_media FROM Transcript WHERE source_file=?", (str(path),)).fetchall()
+        if condition == "accepted":
+            assert len(registered) == 1 and registered[0]["media_id"] is None and registered[0]["no_media"] == 1
+            transcript_id = registered[0]["id"]
+            assert connection.execute("SELECT COUNT(*) FROM SearchIndex WHERE source_id=?", (transcript_id,)).fetchone()[0] == 1
+            evidence = connection.execute("SELECT detail FROM Evidence WHERE subject_id=? AND source='user'", (transcript_id,)).fetchone()
+            detail = json.loads(evidence[0])
+            assert detail["decided_by"] == "user"
+            assert detail["references"][0]["source_sha256"] == sha256_file(table)
+            assert detail["references"][0]["line_start"] > 0
+        else:
+            assert registered == []
+            assert any(failure.filename == filename for failure in report.failures)
+
+
+def test_clova_title_date_cannot_override_the_actual_export_date(tmp_path, synthetic_probe):
+    root = make_root(tmp_path)
+    path = root / "전사본/합성과목/26.9.22 합성과목 (클로바).txt"
+    write_clova(path, "2026-09-21", title="2026-09-22 합성 제목")
+    report = index_root(root)
+    assert any(failure.filename == path.name and "export header" in failure.reason for failure in report.failures)
+
+
+def test_exact_original_move_label_and_move_chain_keep_user_provenance(tmp_path, synthetic_probe):
+    root = make_root(tmp_path)
+    final = root / "녹음본/합성과목/26.9.22 합성과목.m4a"
+    csv_path = root / "녹음본/_이동기록.csv"
+    csv_path.write_text(
+        "원본,이동후,과목,녹음시작,녹음종료\n"
+        "다글로 다운로드: 합성과목 9.22 확인제목.m4a,C:\\합성\\중간.m4a,합성과목,2026-09-22 10:05,2026-09-22 11:13\n"
+        f"C:\\합성\\중간.m4a,{final},합성과목,2026-09-22 10:05,2026-09-22 11:13\n",
+        encoding="utf-8",
+    )
+    alias = root / "전사본/합성과목/합성과목 9.22 확인제목.txt"
+    alias.write_text("00:01 \n합성 다운로드 제목의 전사입니다.\n", encoding="utf-8")
+    index_root(root)
+    with closing(connect(root / "_lecturehub/lecturehub.sqlite")) as connection:
+        media = connection.execute("SELECT id,origin,device_type,decided_by FROM MediaAsset").fetchone()
+        assert media["origin"] == "daglo" and media["device_type"] == "laptop"  # Explicit notebook match-table text.
+        assert media["decided_by"] == "user"
+        assert connection.execute("SELECT media_id FROM Transcript WHERE source_file=?", (str(alias),)).fetchone()[0] == media["id"]
+        details = [json.loads(row[0]) for row in connection.execute(
+            "SELECT detail FROM Evidence WHERE subject_id=? AND source='user'", (media["id"],))]
+        references = [ref for detail in details for ref in detail.get("references", [])]
+        log_refs = [ref for ref in references if ref["source_file"].endswith("_이동기록.csv")]
+        assert {ref["line_start"] for ref in log_refs} == {2, 3}
+        assert all(ref["source_sha256"] == sha256_file(csv_path) for ref in log_refs)
+
+
+def test_provider_origin_does_not_fabricate_physical_device(tmp_path, synthetic_probe):
+    root = make_root(tmp_path)
+    table = root / "강의자료_매칭.md"
+    table.write_text(table.read_text(encoding="utf-8").replace("노트북 녹음", "다글로 원본"), encoding="utf-8")
+    result = index_root(root)
+    assert result.stats["media"]["held"] == 1
+    with closing(connect(root / "_lecturehub/lecturehub.sqlite")) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM MediaAsset").fetchone()[0] == 0
+        assert connection.execute("SELECT no_media FROM Transcript").fetchone()[0] == 1
+        reason = json.loads(connection.execute("SELECT detail FROM Evidence WHERE kind='media_link_unresolved'").fetchone()[0])
+        assert reason["reason"] == "master_metadata_unconfirmed"
+        assert reason["observed_audio_filenames"] == ["26.9.22 합성과목.m4a"]
+        assert connection.execute("SELECT COUNT(*) FROM Evidence WHERE kind='recording_absence_confirmed'").fetchone()[0] == 0
+
+
+def test_only_explicit_course_folder_transcript_is_added(tmp_path, synthetic_probe):
+    root = make_root(tmp_path)
+    allowed = root / "합성과목/26.9.7 합성과목.txt"
+    ignored = root / "합성과목/26.9.8 합성과목.txt"
+    write_clova(allowed, "2026-09-07")
+    write_clova(ignored, "2026-09-08")
+    table = root / "강의자료_매칭.md"
+    table.write_text(table.read_text(encoding="utf-8") + "\n사용자가 합성과목\\26.9.7 합성과목.txt에 전사본을 넣었습니다.\n", encoding="utf-8")
+    report = index_root(root)
+    assert report.stats["transcript"]["total"] == 2
+    with closing(connect(root / "_lecturehub/lecturehub.sqlite")) as connection:
+        assert connection.execute("SELECT no_media FROM Transcript WHERE source_file=?", (str(allowed),)).fetchone()[0] == 1
+        assert connection.execute("SELECT 1 FROM Transcript WHERE source_file=?", (str(ignored),)).fetchone() is None
+
+
+def test_existing_note_history_and_confirmed_absence_are_explicit_facts(tmp_path, synthetic_probe):
+    root = make_root(tmp_path)
+    for ordinal in (1, 2):
+        (root / f"합성과목/합성_{ordinal}강_기록.html").write_text(
+            f'<html><header><div class="meta"><span>2026.09.04</span></div></header>합성 노트 {ordinal}</html>', encoding="utf-8")
+    table = root / "강의자료_매칭.md"
+    table.write_text(table.read_text(encoding="utf-8") +
+                     "\n- 이미 있던 노트: 합성과목 1·2강(9/4).\n"
+                     "- 음성이 없는 노트(합성과목 1강)는 보강하지 않았습니다.\n"
+                     "- **9/7(월) 합성과목 수업 녹음 없음**.\n"
+                     "- ~~9/8(화) 합성과목 수업 녹음 없음~~ → 원본을 받았습니다.\n", encoding="utf-8")
+    first = index_root(root)
+    assert first.stats["note"]["indexed"] == 3
+    with closing(connect(root / "_lecturehub/lecturehub.sqlite")) as connection:
+        absent = connection.execute("SELECT l.date,e.detail FROM Evidence e JOIN Lecture l ON l.id=e.subject_id "
+                                    "WHERE e.kind='recording_absence_confirmed' AND e.source='user'").fetchall()
+        assert {row["date"] for row in absent} == {"2026-09-04", "2026-09-07"}
+        assert all(json.loads(row["detail"])["decided_by"] == "user" for row in absent)
+        before = counts(connection)
+        index_root(root, connection)
+        assert counts(connection) == before
+
+
+@pytest.mark.parametrize("text", ["2026-09-22 13:00대(추정)", "2026-09-22 14:25 이전(추정)", "2026-09-22 14:00~15:15 중 59.5분"])
+def test_coarse_time_ranges_are_not_converted_into_invented_start_points(text):
+    assert _point_time(text) is None
+
+
+def test_ambiguous_master_audio_imports_unlinked_raw_transcript(tmp_path, synthetic_probe):
+    root = make_root(tmp_path)
+    index_root(root)
+    additional = root / "전사본/합성과목/26.9.22 합성과목 (MAI).txt"
+    additional.write_text("00:01\n[S1] 다중 원음에 대한 합성 전사입니다.\n", encoding="utf-8")
+    with closing(connect(root / "_lecturehub/lecturehub.sqlite")) as connection:
+        master = dict(connection.execute("SELECT * FROM MediaAsset").fetchone())
+        with connection:
+            _insert(connection, "MediaAsset", master | {"id": new_ulid(), "sha256": "other-synthetic-master", "path": "other-master.m4a"})
+        index_root(root, connection)
+        row = connection.execute("SELECT id,media_id,no_media FROM Transcript WHERE engine='mai'").fetchone()
+        assert row["media_id"] is None and row["no_media"] == 1
+        detail = json.loads(connection.execute("SELECT detail FROM Evidence WHERE kind='media_link_unresolved' AND subject_id=?", (row["id"],)).fetchone()[0])
+        assert detail["reason"] == "ambiguous_master" and detail["candidate_count"] == 2
+
+
+def test_no_media_standard_filename_without_user_confirmation_stays_held(tmp_path, synthetic_probe):
+    root = make_root(tmp_path)
+    unconfirmed = root / "전사본/합성과목/26.9.24 합성과목.txt"
+    write_clova(unconfirmed, "2026-09-24")
+    report = index_root(root)
+    assert any(failure.filename == unconfirmed.name and "user-confirmed lecture linkage" in failure.reason
+               for failure in report.failures)
+    with closing(connect(root / "_lecturehub/lecturehub.sqlite")) as connection:
+        assert connection.execute("SELECT 1 FROM Transcript WHERE source_file=?", (str(unconfirmed),)).fetchone() is None
+
+
+def test_no_media_can_reuse_explicit_user_lecture_evidence(tmp_path, synthetic_probe):
+    root = make_root(tmp_path)
+    index_root(root)
+    table = root / "강의자료_매칭.md"
+    table.write_text("# 합성 매칭표\n", encoding="utf-8")
+    additional = root / "전사본/합성과목/26.9.22 합성과목 (MAI).txt"
+    additional.write_text("00:01\n[S1] 기존 확인 근거를 사용하는 합성 전사입니다.\n", encoding="utf-8")
+    with closing(connect(root / "_lecturehub/lecturehub.sqlite")) as connection:
+        master = dict(connection.execute("SELECT * FROM MediaAsset").fetchone())
+        with connection:
+            _insert(connection, "MediaAsset", master | {"id": new_ulid(), "sha256": "another-synthetic-master", "path": "another-master.m4a"})
+        index_root(root, connection)
+        row = connection.execute("SELECT id,no_media FROM Transcript WHERE source_file=?", (str(additional),)).fetchone()
+        assert row["no_media"] == 1
+        detail = json.loads(connection.execute("SELECT detail FROM Evidence WHERE subject_id=? AND kind='confirmed_source_context'",
+                                               (row["id"],)).fetchone()[0])
+        assert detail["decided_by"] == "user"
+        assert all(ref["inherited_lecture_id"] == master["lecture_id"] and ref["inherited_evidence_id"]
+                   for ref in detail["references"])
+
+
+def test_observed_audio_prevents_absence_even_when_device_metadata_is_held(tmp_path, synthetic_probe):
+    root = make_root(tmp_path)
+    table = root / "강의자료_매칭.md"
+    table.write_text(table.read_text(encoding="utf-8").replace("노트북 녹음", "다글로 원본")
+                     + "\n9/22(화) 합성과목 수업 녹음 없음\n", encoding="utf-8")
+    report = index_root(root)
+    assert report.stats["media"]["held"] == 1
+    assert any("absence declaration conflicts with an observed audio" in warning for warning in report.warnings)
+    with closing(connect(root / "_lecturehub/lecturehub.sqlite")) as connection:
+        assert connection.execute("SELECT 1 FROM Evidence WHERE kind='recording_absence_confirmed'").fetchone() is None
+
+
+@pytest.mark.parametrize("metadata", ['<div class="meta">2026.09.11</div>', '<p>2026.09.04</p>'])
+def test_ordinal_note_absence_requires_agreeing_metadata_not_body_dates(tmp_path, synthetic_probe, metadata):
+    root = make_root(tmp_path)
+    (root / "합성과목/합성_1강_기록.html").write_text(f"<html>{metadata}</html>", encoding="utf-8")
+    table = root / "강의자료_매칭.md"
+    table.write_text(table.read_text(encoding="utf-8") +
+                     "\n이미 있던 노트: 합성과목 1강(9/4).\n음성이 없는 노트(합성과목 1강)\n", encoding="utf-8")
+    report = index_root(root)
+    assert any("agreeing HTML date metadata" in warning for warning in report.warnings)
+    with closing(connect(root / "_lecturehub/lecturehub.sqlite")) as connection:
+        assert connection.execute("SELECT 1 FROM Evidence WHERE kind='recording_absence_confirmed'").fetchone() is None

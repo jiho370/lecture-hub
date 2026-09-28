@@ -11,20 +11,23 @@ import time
 from collections import defaultdict
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta, timezone
+from html.parser import HTMLParser
 from pathlib import Path, PureWindowsPath
 
 from lecturehub.core.db import connect, init_db
 from lecturehub.core.events import EventStore
 from lecturehub.core.ids import new_ulid
 from lecturehub.core.paths import database_path
-from lecturehub.core.textio import read_text_any
-from lecturehub.parsers import parse_file
+from lecturehub.core.textio import decode_text, read_text_any
+from lecturehub.parsers import detect_engine, parse_file
 from lecturehub.parsers.dedupe import sha256_file
 
 from .matching import (
     LectureName,
+    explicit_transcript_paths,
     find_note_paths,
     material_ranges,
+    note_history_links,
     parse_lecture_name,
     read_match_rows,
     row_matches_name,
@@ -106,17 +109,36 @@ def _evidence(connection, subject_type, subject_id, kind, detail, source="metada
     })
 
 
-def _held(connection, report, source: SourceFile, reason: str, digest: str | None = None) -> None:
+def _reference(report, source_file, line_start, record, line_end=None) -> dict:
+    return {"source_file": source_file, "source_sha256": report.source_hashes[source_file],
+            "line_start": line_start, "line_end": line_end or line_start, "record": record}
+
+
+def _confirmed_evidence(connection, subject_type, subject_id, references) -> None:
+    if references:
+        _evidence(connection, subject_type, subject_id, "confirmed_source_context",
+                  {"decided_by": "user", "references": references}, source="user")
+
+
+def _held(connection, report, source: SourceFile, reason: str, digest: str | None = None, references=()) -> None:
     report.stats[source.kind]["held"] += 1
     report.failures.append(IndexFailure(source.kind, source.path.name, reason))
     suggestion = _json({"reason": reason, "sha256": digest, "kind": source.kind})
-    existing = connection.execute("SELECT id FROM IngestItem WHERE source_path=?", (str(source.path),)).fetchone()
+    existing = connection.execute("SELECT id,state,suggestion FROM IngestItem WHERE source_path=?", (str(source.path),)).fetchone()
     if not existing:
         item_id = new_ulid()
         _insert(connection, "IngestItem", {
             "id": item_id, "source_path": str(source.path), "suggestion": suggestion, "state": "held",
         })
         EventStore(connection).append("INGEST_DETECTED", "IngestItem", item_id, {"state": "held", "reason": reason})
+    else:
+        item_id = existing["id"]
+        if existing["state"] == "held" and existing["suggestion"] != suggestion:
+            previous = json.loads(existing["suggestion"])
+            connection.execute("UPDATE IngestItem SET suggestion=? WHERE id=?", (suggestion, item_id))
+            EventStore(connection).append("INGEST_REASSESSED", "IngestItem", item_id,
+                                          {"previous_reason": previous.get("reason"), "reason": reason})
+    _confirmed_evidence(connection, "IngestItem", item_id, references)
 
 
 def _registered(connection, source: SourceFile, subject_type: str, subject_id: str) -> None:
@@ -126,11 +148,17 @@ def _registered(connection, source: SourceFile, subject_type: str, subject_id: s
     ).fetchone()
     if item:
         suggestion = json.loads(item["suggestion"])
+        confirmed = connection.execute(
+            "SELECT 1 FROM Evidence WHERE subject_type=? AND subject_id=? AND source='user' "
+            "AND kind='confirmed_source_context'", (subject_type, subject_id),
+        ).fetchone()
         suggestion["resolution"] = {"registered_type": subject_type, "registered_id": subject_id,
-                                    "decided_by": "index_evidence"}
+                                    "decided_by": "user" if confirmed else "index_evidence"}
         connection.execute("UPDATE IngestItem SET state='confirmed',suggestion=? WHERE id=?",
                            (_json(suggestion), item["id"]))
         EventStore(connection).append("INGEST_RESOLVED", "IngestItem", item["id"], suggestion["resolution"])
+        if confirmed:
+            _evidence(connection, "IngestItem", item["id"], "confirmed_resolution", suggestion["resolution"], source="user")
 
 
 def _clock_ms(value: str) -> int:
@@ -222,44 +250,303 @@ def _lecture(connection, name: LectureName, course_id: str) -> str:
     return lecture_id
 
 
-def _move_records(root, report) -> dict:
+def _move_records(root, report) -> list[dict]:
     path = root / "녹음본" / "_이동기록.csv"
     if not path.is_file():
-        return {}
-    report.source_hashes[str(path.relative_to(root))] = sha256_file(path)
-    result = {}
-    for row in csv.DictReader(io.StringIO(read_text_any(path))):
+        return []
+    relative = str(path.relative_to(root))
+    report.source_hashes[relative] = sha256_file(path)
+    result = []
+    reader = csv.DictReader(io.StringIO(read_text_any(path)))
+    prior_end = 1
+    for row in reader:
         if row.get("이동후"):
-            key = (row.get("과목", "").strip(), PureWindowsPath(row["이동후"]).name)
-            result[key] = row
+            result.append(row | {"_reference": _reference(report, relative, prior_end + 1, row, reader.line_num)})
+        prior_end = reader.line_num
     return result
+
+
+def _path_key(value: str) -> str:
+    return PureWindowsPath(value).as_posix().casefold()
+
+
+def _move_chain(source: SourceFile, moves: list[dict]) -> list[dict]:
+    candidates = [row for row in moves if row.get("과목", "").strip() == source.folder
+                  and PureWindowsPath(row["이동후"]).name == source.path.name]
+    if not candidates:
+        return []
+    if len(candidates) != 1:
+        raise ValueError("conflicting confirmed move records")
+    chain = candidates
+    while True:
+        ancestors = [row for row in moves if _path_key(row["이동후"]) == _path_key(chain[0].get("원본", ""))]
+        if not ancestors:
+            break
+        if len(ancestors) != 1 or ancestors[0] in chain:
+            raise ValueError("ambiguous or cyclic move chain")
+        chain.insert(0, ancestors[0])
+    return chain
+
+
+def _move_name(source: SourceFile, moves: list[dict]) -> tuple[LectureName | None, list[dict]]:
+    """Resolve exact original recording labels; never expand guessed abbreviations."""
+    candidates = []
+    for row in moves:
+        if row.get("과목", "").strip() != source.folder:
+            continue
+        original = re.sub(r"^(?:다글로 다운로드|카카오톡 받은 파일):\s*", "", row.get("원본", ""))
+        original_stem = PureWindowsPath(original).stem
+        if original_stem != source.path.stem:
+            continue
+        chain = [row]
+        while True:
+            successors = [item for item in moves if _path_key(item.get("원본", "")) == _path_key(chain[-1]["이동후"])]
+            if not successors:
+                break
+            if len(successors) != 1 or successors[0] in chain:
+                chain = []
+                break
+            chain.append(successors[0])
+        if not chain:
+            continue
+        name = parse_lecture_name(PureWindowsPath(chain[-1]["이동후"]).name, source.folder)
+        if name:
+            candidates.append((name, [item["_reference"] for item in chain]))
+    identities = {(name.date, name.session_label) for name, _ in candidates}
+    if len(identities) == 1:
+        return candidates[0][0], [ref for _, references in candidates for ref in references]
+    return None, []
+
+
+def _point_time(value: str) -> int | None:
+    """Preserve explicit estimated points; ranges/decades/before-times are not points."""
+    match = re.fullmatch(r"\s*(\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?)(?:\s*\(추정\))?\s*", value)
+    if not match:
+        return None
+    return int(datetime.fromisoformat(match[1]).replace(tzinfo=_KST).timestamp() * 1000)
+
+
+def _header_date(path: Path) -> str | None:
+    data = path.read_bytes()
+    if detect_engine(data) != "clova":
+        return None
+    dates = set()
+    for line in decode_text(data).splitlines()[:4]:
+        if not re.search(r"\d{1,2}:\d{2}", line) or not re.search(r"\d+\s*분", line):
+            continue
+        found = re.search(r"(?<!\d)(\d{4})[./-](\d{1,2})[./-](\d{1,2})(?!\d)", line)
+        if found:
+            dates.add(date(*map(int, found.groups())).isoformat())
+    return next(iter(dates)) if len(dates) == 1 else None
+
+
+def _filename_date(filename: str, year: int) -> str | None:
+    full = re.match(r"^(\d{2}|\d{4})[.-](\d{1,2})[.-](\d{1,2})(?!\d)", filename)
+    if full:
+        y, month, day = map(int, full.groups())
+        return date(y + 2000 if y < 100 else y, month, day).isoformat()
+    short = re.match(r"^(\d{1,2})[.](\d{1,2})(?!\d)", filename)
+    return date(year, int(short[1]), int(short[2])).isoformat() if short else None
+
+
+def _confirmed_dates(root, courses, rows, text, report, year):
+    """Collect calendar facts explicitly stated in the user-confirmed document."""
+    dates: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    if year is None:
+        return dates
+    relative = "강의자료_매칭.md"
+    for row in rows:
+        for folder in courses:
+            name = parse_lecture_name(row.recording, folder)
+            found = [name.date] if name else []
+            if row.recording.startswith(folder + " "):
+                found.extend(date(year, int(month), int(day)).isoformat()
+                             for month, day in re.findall(r"(\d{1,2})/(\d{1,2})", row.recording))
+            if row.recording.endswith(" " + folder) and " / " in row.recording:
+                full = re.match(r"(\d{2,4})\.(\d+)\.(\d+)", row.recording)
+                if full:
+                    y = int(full[1]) + (2000 if len(full[1]) == 2 else 0)
+                    found.append(date(y, int(full[2]), int(full[3])).isoformat())
+                    found.extend(date(y, int(month), int(day)).isoformat()
+                                 for month, day in re.findall(r"/\s*(\d+)\.(\d+)", row.recording))
+            for day in dict.fromkeys(found):
+                dates[(folder, day)].append(_reference(report, relative, row.line_number,
+                                                       {"recording": row.recording}))
+    for number, line in enumerate(text.splitlines(), 1):
+        if "이미 있던 노트" not in line and "기존 노트" not in line:
+            continue
+        for folder in courses:
+            expression = re.escape(folder) + r"\s*(?:(?:\d+(?:[·,]\d+)*)강\()?\s*(\d{1,2})/(\d{1,2})"
+            for match in re.finditer(expression, line):
+                day = date(year, int(match[1]), int(match[2])).isoformat()
+                dates[(folder, day)].append(_reference(report, relative, number, {"existing_note": match[0]}))
+    return dates
+
+
+def _calendar_lecture(connection, folder, day, course_id):
+    """Return the sole lecture of a confirmed day; never choose among sessions."""
+    found = connection.execute("SELECT id,title FROM Lecture WHERE course_id=? AND date=?", (course_id, day)).fetchall()
+    if len(found) > 1:
+        return None
+    actual = date.fromisoformat(day)
+    title = f"{actual.year % 100}.{actual.month}.{actual.day} {folder}"
+    name = parse_lecture_name(title, folder)
+    if found:
+        if found[0]["title"]:
+            name = parse_lecture_name(found[0]["title"], folder) or name
+        return name, found[0]["id"]
+    return name, _lecture(connection, name, course_id)
+
+
+def _note_metadata_dates(path: Path) -> list[tuple[str, int]]:
+    """Read explicit HTML metadata dates, without interpreting note prose."""
+    found = []
+
+    class MetadataDates(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.stack = []
+
+        def collect(self, value):
+            for match in re.finditer(r"(?<!\d)(20\d{2})[./년-]\s*(\d{1,2})[./월-]\s*(\d{1,2})(?!\d)", value):
+                try:
+                    day = date(*(int(part) for part in match.groups())).isoformat()
+                except ValueError:
+                    continue
+                found.append((day, self.getpos()[0]))
+
+        def handle_starttag(self, tag, attrs):
+            attributes = dict(attrs)
+            if tag == "meta":
+                if attributes.get("name", attributes.get("property", "")).lower() in {"date", "lecture-date", "lecture_date"}:
+                    self.collect(attributes.get("content", ""))
+                return
+            if tag == "time":
+                self.collect(attributes.get("datetime", ""))
+            if tag in {"img", "br", "hr", "input", "link", "source", "wbr"}:
+                return
+            active = bool(self.stack and self.stack[-1][1]) or "meta" in attributes.get("class", "").split()
+            self.stack.append((tag, active))
+
+        def handle_endtag(self, tag):
+            for index in range(len(self.stack) - 1, -1, -1):
+                if self.stack[index][0] == tag:
+                    del self.stack[index:]
+                    break
+
+        def handle_data(self, data):
+            if self.stack and self.stack[-1][1]:
+                self.collect(data)
+
+    MetadataDates().feed(read_text_any(path))
+    return found
+
+
+def _confirmed_absences(connection, report, courses, sources, rows, text, year, lecture_ids) -> None:
+    if year is None:
+        return
+    declarations: list[tuple[str, str, list[dict]]] = []
+    relative = "강의자료_매칭.md"
+    for number, line in enumerate(text.splitlines(), 1):
+        line = re.sub(r"~~.*?~~", "", line)
+        for folder in courses:
+            direct = re.search(r"(\d{1,2})/(\d{1,2})(?:\([^)]*\))?\s*" + re.escape(folder)
+                               + r"\s+(?:수업\s+)?녹음\s*없음", line)
+            if direct:
+                day = date(year, int(direct[1]), int(direct[2])).isoformat()
+                declarations.append((folder, day, [_reference(report, relative, number, {"claim": direct[0]})]))
+        absent_notes = re.search(r"음성이 없는 노트\s*\(([^)]+)\)", line)
+        if not absent_notes:
+            continue
+        for entry in absent_notes[1].split(","):
+            entry = entry.strip()
+            for folder in courses:
+                if not (entry == folder or entry.startswith(folder + " ")):
+                    continue
+                claim = _reference(report, relative, number, {"absent_note": entry})
+                explicit_date = re.search(r"(\d{1,2})/(\d{1,2})", entry)
+                ordinal = re.search(r"(?<!\d)(\d+)강", entry)
+                if explicit_date:
+                    declarations.append((folder, date(year, int(explicit_date[1]), int(explicit_date[2])).isoformat(), [claim]))
+                elif ordinal:
+                    notes = [source.path for source in sources if source.kind == "note" and source.folder == folder]
+                    for path, day, location in note_history_links(text, folder, notes, year):
+                        if re.search(rf"(?<!\d){ordinal[1]}강(?!\d)", path.stem):
+                            metadata_dates = _note_metadata_dates(path)
+                            if {actual for actual, _ in metadata_dates} != {day}:
+                                report.warnings.append(f"note absence needs agreeing HTML date metadata: {path.name}")
+                                continue
+                            metadata_reference = _reference(report, str(path.relative_to(Path(report.root))),
+                                                            metadata_dates[0][1], {"lecture_date_metadata": day})
+                            declarations.append((folder, day, [claim, _reference(report, relative, location,
+                                                                               {"note": path.name, "date": day}),
+                                                                metadata_reference]))
+                elif entry == folder:
+                    # Course-wide shorthand is anchored only to the explicitly listed course dates.
+                    for row in rows:
+                        if row.recording.startswith(folder + " "):
+                            for month, day in re.findall(r"(\d{1,2})/(\d{1,2})", row.recording):
+                                declarations.append((folder, date(year, int(month), int(day)).isoformat(),
+                                                     [claim, _reference(report, relative, row.line_number,
+                                                                        {"recording": row.recording})]))
+    for folder, day, references in declarations:
+        identity = _calendar_lecture(connection, folder, day, courses[folder])
+        if identity is None:
+            continue
+        _, lecture_id = identity
+        observed_audio = any(source.kind == "media" and source.folder == folder
+                             and (lecture_ids.get(source.path) == lecture_id or _filename_date(source.path.name, year) == day)
+                             for source in sources)
+        if observed_audio:
+            report.warnings.append("강의자료_매칭.md: absence declaration conflicts with an observed audio file")
+            continue
+        if connection.execute("SELECT 1 FROM MediaAsset WHERE lecture_id=? AND is_master=1", (lecture_id,)).fetchone():
+            report.warnings.append("강의자료_매칭.md: absence declaration conflicts with a registered master")
+            continue
+        _evidence(connection, "Lecture", lecture_id, "recording_absence_confirmed",
+                  {"decided_by": "user", "references": references}, source="user")
 
 
 def _media_context(source, name, metadata, rows, moves):
     device = origin = recorded_start = None
     evidence = {}
-    move = moves.get((source.folder, source.path.name))
-    if move:
-        if "소리 녹음" in move.get("원본", ""):
-            device, origin = "laptop", "win_recorder"
-        try:
-            recorded_start = int(datetime.fromisoformat(move["녹음시작"]).replace(tzinfo=_KST).timestamp() * 1000)
-        except (KeyError, ValueError):
-            pass
-        evidence["move_log"] = {key: move.get(key) for key in ("과목", "녹음시작", "녹음종료")}
+    chain = _move_chain(source, moves)
+    if chain:
+        origin_label = chain[0].get("원본", "")
+        if "소리 녹음" in origin_label:
+            origin = "win_recorder"
+        elif origin_label.startswith("다글로 다운로드:"):
+            origin = "daglo"
+        elif origin_label.startswith("카카오톡 받은 파일:"):
+            origin = "kakao_phone"
+        if "휴대폰" in origin_label:
+            device = "phone"
+        elif "노트북" in origin_label:
+            device = "laptop"
+        recorded_start = _point_time(chain[-1].get("녹음시작", ""))
+        evidence["move_log"] = {
+            "chain": [row["_reference"] for row in chain],
+            "start_text": chain[-1].get("녹음시작"), "end_text": chain[-1].get("녹음종료"),
+            "estimated_end_ms": _point_time(chain[-1].get("녹음종료", "")),
+        }
     matches = [row for row in rows if row_matches_name(row, name)]
     partial = 0
     if len(matches) == 1:
         row = matches[0]
         description = row.clock + " " + row.evidence
-        if "카톡" in description:
-            device, origin = "phone", "kakao_phone"
-        elif "다글로 원본" in description:
-            device, origin = "phone", "daglo"
-        elif "노트북 녹음" in description:
-            device, origin = "laptop", "win_recorder"
+        if "휴대폰" in description:
+            device = "phone"
+        elif "노트북" in description:
+            device = "laptop"
+        if origin is None:
+            if "카톡" in description or "카카오톡" in description:
+                origin = "kakao_phone"
+            elif "다글로" in description:
+                origin = "daglo"
+            elif "윈도우 녹음기" in description:
+                origin = "win_recorder"
         clocks = re.findall(r"\d{1,2}:\d{2}", row.clock)
-        if recorded_start is None and clocks:
+        if recorded_start is None and clocks and " 중 " not in row.clock and "대(추정)" not in row.clock:
             index = 0
             if "·" in row.recording and name.session_label.isdecimal():
                 index = (int(name.session_label) - 1) * 2
@@ -280,8 +567,9 @@ def _source_digest(root, source, report):
     return digest
 
 
-def _index_media(root, connection, report, source, name, lecture_id, rows, moves, ffprobe):
+def _index_media(root, connection, report, source, name, lecture_id, rows, moves, ffprobe, references=()):
     digest = _source_digest(root, source, report)
+    references = list(references) + [item["_reference"] for item in _move_chain(source, moves)]
     existing = connection.execute("SELECT id,lecture_id FROM MediaAsset WHERE sha256=?", (digest,)).fetchone()
     if existing:
         if existing["lecture_id"] != lecture_id:
@@ -289,6 +577,7 @@ def _index_media(root, connection, report, source, name, lecture_id, rows, moves
             return
         report.stats["media"]["duplicate"] += 1
         _evidence(connection, "MediaAsset", existing["id"], "source_alias", {"path": str(source.path)})
+        _confirmed_evidence(connection, "MediaAsset", existing["id"], references)
         _registered(connection, source, "MediaAsset", existing["id"])
         return
     if connection.execute("SELECT 1 FROM MediaAsset WHERE path=?", (str(source.path),)).fetchone():
@@ -297,7 +586,7 @@ def _index_media(root, connection, report, source, name, lecture_id, rows, moves
     metadata = probe_media(source.path, ffprobe)
     device, origin, recorded, partial, details = _media_context(source, name, metadata, rows, moves)
     if device is None or recorded is None:
-        _held(connection, report, source, "recording device or start time is unconfirmed", digest)
+        _held(connection, report, source, "recording device or start time is unconfirmed", digest, references)
         return
     if datetime.fromtimestamp(recorded / 1000, _KST).date().isoformat() != name.date:
         report.stats["media"]["matched"] -= 1
@@ -310,16 +599,17 @@ def _index_media(root, connection, report, source, name, lecture_id, rows, moves
         "channels": metadata.channels, "bytes": source.path.stat().st_size, "origin": origin or "other",
         "device_type": device, "is_master": 1, "derived_from": None, "preset_id": None,
         "recorded_start": recorded, "partial": partial, "loudness_profile": "{}",
-        "decided_by": "metadata", "confidence_class": "medium",
+        "decided_by": "user" if references else "metadata", "confidence_class": "medium",
     })
     _evidence(connection, "MediaAsset", media_id, "source_metadata", details)
     _evidence(connection, "MediaAsset", media_id, "source_alias", {"path": str(source.path)})
+    _confirmed_evidence(connection, "MediaAsset", media_id, references)
     EventStore(connection).append("MEDIA_REGISTERED", "MediaAsset", media_id, {"lecture_id": lecture_id})
     _registered(connection, source, "MediaAsset", media_id)
     report.stats["media"]["indexed"] += 1
 
 
-def _index_transcript(root, connection, report, source, lecture_id):
+def _index_transcript(root, connection, report, source, lecture_id, references=(), audio_files=()):
     digest = _source_digest(root, source, report)
     existing = connection.execute("SELECT id,lecture_id FROM Transcript WHERE sha256=?", (digest,)).fetchone()
     if existing:
@@ -328,6 +618,7 @@ def _index_transcript(root, connection, report, source, lecture_id):
             return
         report.stats["transcript"]["duplicate"] += 1
         _evidence(connection, "Transcript", existing["id"], "source_alias", {"path": str(source.path)})
+        _confirmed_evidence(connection, "Transcript", existing["id"], references)
         report.warnings.append(f"duplicate transcript bytes: {source.path.name}")
         _registered(connection, source, "Transcript", existing["id"])
         return
@@ -336,16 +627,42 @@ def _index_transcript(root, connection, report, source, lecture_id):
         return
     parsed = parse_file(source.path)
     if parsed.engine == "unknown":
-        _held(connection, report, source, "transcript engine is unknown", digest)
+        _held(connection, report, source, "transcript engine is unknown", digest, references)
         return
+    if parsed.engine == "clova":
+        metadata_date = _header_date(source.path)
+        expected = connection.execute("SELECT date FROM Lecture WHERE id=?", (lecture_id,)).fetchone()[0]
+        if metadata_date and metadata_date != expected:
+            report.stats["transcript"]["matched"] -= 1
+            _held(connection, report, source, "filename lecture date conflicts with Clova export header", digest, references)
+            return
     media = connection.execute("SELECT id FROM MediaAsset WHERE lecture_id=? AND is_master=1", (lecture_id,)).fetchall()
     if len(media) != 1:
-        _held(connection, report, source, "original audio is missing or ambiguous", digest)
-        return
+        if not references:
+            inherited = []
+            for evidence in connection.execute(
+                "SELECT id,detail FROM Evidence WHERE subject_type='Lecture' AND subject_id=? "
+                "AND kind='confirmed_source_context' AND source='user'", (lecture_id,),
+            ):
+                detail = json.loads(evidence["detail"])
+                if detail.get("decided_by") == "user" and detail.get("references"):
+                    inherited.extend(dict(reference, inherited_lecture_id=lecture_id,
+                                          inherited_evidence_id=evidence["id"])
+                                     for reference in detail["references"])
+            references = inherited
+        if not references:
+            _held(connection, report, source,
+                  "no_media import requires user-confirmed lecture linkage; filename alone is insufficient", digest)
+            return
+        media_column = next(row for row in connection.execute("PRAGMA table_info(Transcript)") if row["name"] == "media_id")
+        if media_column["notnull"]:
+            _held(connection, report, source, "original audio is missing or ambiguous; no_media requires migration 0003", digest)
+            return
+    media_id = media[0][0] if len(media) == 1 else None
     transcript_id = new_ulid()
     role = "content" if parsed.engine == "mai" else "timeline" if parsed.engine == "gemini_transcribe" else "reference"
     _insert(connection, "Transcript", {
-        "id": transcript_id, "lecture_id": lecture_id, "media_id": media[0][0], "engine": parsed.engine,
+        "id": transcript_id, "lecture_id": lecture_id, "media_id": media_id, "engine": parsed.engine,
         "engine_version": None, "role": role, "role_decided_by": "policy", "chunk_plan_id": None,
         "status": "done", "source_file": str(source.path), "sha256": digest,
     })
@@ -359,6 +676,15 @@ def _index_transcript(root, connection, report, source, lecture_id):
         "chunk_index": "0 denotes the imported file; original chunk boundaries unavailable",
     }, source="heuristic")
     _evidence(connection, "Transcript", transcript_id, "source_alias", {"path": str(source.path)})
+    _confirmed_evidence(connection, "Transcript", transcript_id, references)
+    if media_id is None:
+        reason = "ambiguous_master" if len(media) > 1 else "master_metadata_unconfirmed" if audio_files else "no_registered_master"
+        _evidence(connection, "Transcript", transcript_id, "media_link_unresolved", {
+            "no_media": True, "reason": reason, "candidate_count": len(media),
+            "observed_audio_filenames": list(audio_files), "source_sha256": digest,
+            "meaning": "no confirmed media link; this does not assert that the recording never existed",
+        })
+        report.warnings.append(f"no_media ({reason}): {source.path.name}")
     EventStore(connection).append("TRANSCRIPT_IMPORTED", "Transcript", transcript_id, {"lecture_id": lecture_id})
     _registered(connection, source, "Transcript", transcript_id)
     report.stats["transcript"]["indexed"] += 1
@@ -413,7 +739,7 @@ def _note_dates(path: Path, year: int) -> list[str]:
     return result
 
 
-def _index_note(root, connection, report, source, lecture_ids):
+def _index_note(root, connection, report, source, lecture_ids, references=()):
     digest = _source_digest(root, source, report)
     if not lecture_ids:
         _held(connection, report, source, "note lecture is unconfirmed", digest)
@@ -426,6 +752,7 @@ def _index_note(root, connection, report, source, lecture_ids):
             _held(connection, report, source, "same note hash has different lecture links", digest)
             return
         report.stats["note"]["duplicate"] += 1
+        _confirmed_evidence(connection, "StudyArtifact", existing["id"], references)
         _registered(connection, source, "StudyArtifact", existing["id"])
         return
     if connection.execute("SELECT 1 FROM StudyArtifact WHERE path=?", (str(source.path),)).fetchone():
@@ -439,6 +766,7 @@ def _index_note(root, connection, report, source, lecture_ids):
         "qa_status": "unverified",
     })
     EventStore(connection).append("STUDY_ARTIFACT_INDEXED", "StudyArtifact", artifact_id, {"lecture_ids": sorted(lecture_ids)})
+    _confirmed_evidence(connection, "StudyArtifact", artifact_id, references)
     _registered(connection, source, "StudyArtifact", artifact_id)
     report.stats["note"]["indexed"] += 1
 
@@ -446,43 +774,98 @@ def _index_note(root, connection, report, source, lecture_ids):
 def _run_index(root, connection, ffprobe):
     report = IndexReport(str(root))
     courses = _load_schedule(root, connection, report)
-    sources = scan_sources(root, list(courses))
     matching_path = root / "강의자료_매칭.md"
     rows = []
+    match_text = ""
     if matching_path.is_file():
         match_text = read_text_any(matching_path)
         rows = read_match_rows(match_text)
         if re.search(r"(?:앞으로|매주)[^\n]*(?:휴강|대체|시간변경)", match_text):
-            report.warnings.append("강의자료_매칭.md: recurring schedule change needs a confirmed date range")
+            report.warnings.append("강의자료_매칭.md: free-form recurring notices are not auto-applied; registered per-date ScheduleException rows are used")
         report.source_hashes[str(matching_path.relative_to(root))] = sha256_file(matching_path)
+    explicit = explicit_transcript_paths(match_text, list(courses))
+    sources = scan_sources(root, list(courses), explicit_transcripts=[path for path, _ in explicit])
+    source_refs: dict[Path, list[dict]] = defaultdict(list)
+    for relative, number in explicit:
+        source_refs[root / relative].append(_reference(report, "강의자료_매칭.md", number,
+                                                       {"explicit_transcript": str(relative)}))
+    year_match = re.search(r"(\d{2,4})-[12]", root.name)
+    year = int(year_match[1]) if year_match else None
+    if year is not None and year < 100:
+        year += 2000
+    confirmed_dates = _confirmed_dates(root, courses, rows, match_text, report, year)
     moves = _move_records(root, report)
     names: dict[Path, LectureName] = {}
     lecture_ids: dict[Path, str] = {}
     named_lectures: dict[str, tuple[LectureName, str]] = {}
+    unresolved_reasons: dict[Path, str] = {}
     for source in sources:
         report.stats[source.kind]["total"] += 1
         if source.kind not in {"media", "transcript"}:
             continue
         name = parse_lecture_name(source.path.name, source.folder)
+        if name is None and source.kind == "transcript":
+            name, references = _move_name(source, moves)
+            source_refs[source.path].extend(references)
         if name and source.folder in courses:
             names[source.path] = name
             lecture_id = _lecture(connection, name, courses[source.folder])
             lecture_ids[source.path] = lecture_id
             named_lectures[lecture_id] = (name, lecture_id)
             report.stats[source.kind]["matched"] += 1
+    for source in sources:
+        if source.kind != "transcript" or source.path in names or source.folder not in courses or year is None:
+            continue
+        try:
+            exported = _header_date(source.path)
+            named_date = _filename_date(source.path.name, year)
+            if exported and named_date and exported != named_date:
+                unresolved_reasons[source.path] = "filename date conflicts with Clova export header"
+                continue
+            references = confirmed_dates.get((source.folder, exported), [])
+            if not exported or not references:
+                continue
+            identity = _calendar_lecture(connection, source.folder, exported, courses[source.folder])
+            if identity is None:
+                unresolved_reasons[source.path] = "confirmed day contains multiple lectures; session is unresolved"
+                continue
+            name, lecture_id = identity
+            names[source.path], lecture_ids[source.path] = name, lecture_id
+            named_lectures[lecture_id] = (name, lecture_id)
+            source_refs[source.path].extend(references)
+            _evidence(connection, "Lecture", lecture_id, "export_calendar_agreement", {
+                "folder": source.folder, "export_date": exported, "filename": source.path.name,
+                "source_file": str(source.path.relative_to(root)), "source_sha256": sha256_file(source.path),
+                "policy": "unique confirmed course day; filename abbreviation was not interpreted",
+            })
+            report.stats["transcript"]["matched"] += 1
+        except (OSError, ValueError):
+            unresolved_reasons[source.path] = "export date could not be verified"
+    for source in sources:
+        name = names.get(source.path)
+        if name:
+            for row in rows:
+                if row_matches_name(row, name):
+                    source_refs[source.path].append(_reference(report, "강의자료_매칭.md", row.line_number,
+                                                               {"recording": row.recording, "clock": row.clock,
+                                                                "evidence": row.evidence}))
+            _confirmed_evidence(connection, "Lecture", lecture_ids[source.path], source_refs[source.path])
 
     materials: dict[Path, str] = {}
     for kind in ("media", "transcript", "material"):
         for source in (item for item in sources if item.kind == kind):
             try:
                 if kind in {"media", "transcript"} and source.path not in lecture_ids:
-                    _held(connection, report, source, "filename course/date/session is unconfirmed",
+                    _held(connection, report, source, unresolved_reasons.get(source.path, "filename course/date/session is unconfirmed"),
                           _source_digest(root, source, report))
                 elif kind == "media":
                     _index_media(root, connection, report, source, names[source.path], lecture_ids[source.path],
-                                 rows, moves, ffprobe)
+                                 rows, moves, ffprobe, source_refs[source.path])
                 elif kind == "transcript":
-                    _index_transcript(root, connection, report, source, lecture_ids[source.path])
+                    audio_files = [item.path.name for item in sources if item.kind == "media"
+                                   and lecture_ids.get(item.path) == lecture_ids[source.path]]
+                    _index_transcript(root, connection, report, source, lecture_ids[source.path],
+                                      source_refs[source.path], audio_files)
                 else:
                     report.stats[kind]["matched"] += 1
                     material_id = _index_material(root, connection, report, source, courses[source.folder])
@@ -494,6 +877,7 @@ def _run_index(root, connection, ffprobe):
                 _held(connection, report, source, reason)
 
     note_links: dict[Path, set[str]] = defaultdict(set)
+    note_refs: dict[Path, list[dict]] = defaultdict(list)
     previous_notes: dict[str, list[Path]] = {}
     for row in rows:
         candidates = [item for item in named_lectures.values() if row_matches_name(row, item[0])]
@@ -509,6 +893,8 @@ def _run_index(root, connection, ffprobe):
                 previous_notes[name.folder] = linked
             for path in linked:
                 note_links[path].add(lecture_id)
+                note_refs[path].append(_reference(report, "강의자료_매칭.md", row.line_number,
+                                                  {"recording": row.recording, "note": row.note}))
             course_materials = [p for p in materials if p.parent == root / name.folder]
             ranges = material_ranges(row.material, course_materials)
             for path, first, last in ranges:
@@ -531,10 +917,18 @@ def _run_index(root, connection, ffprobe):
                 report.failures.append(IndexFailure("material_match", "강의자료_매칭.md",
                                                     "material file or explicit page range needs confirmation"))
 
-    year_match = re.search(r"(\d{2,4})-[12]", root.name)
-    year = int(year_match[1]) if year_match else None
-    if year is not None and year < 100:
-        year += 2000
+    if year is not None:
+        for folder in courses:
+            notes = [source.path for source in sources if source.kind == "note" and source.folder == folder]
+            for path, day, number in note_history_links(match_text, folder, notes, year):
+                identity = _calendar_lecture(connection, folder, day, courses[folder])
+                if identity:
+                    _, lecture_id = identity
+                    note_links[path].add(lecture_id)
+                    reference = _reference(report, "강의자료_매칭.md", number,
+                                           {"existing_note": path.name, "lecture_date": day})
+                    note_refs[path].append(reference)
+                    _confirmed_evidence(connection, "Lecture", lecture_id, [reference])
     for source in (item for item in sources if item.kind == "note"):
         links = note_links[source.path]
         if not links and year is not None:
@@ -553,9 +947,10 @@ def _run_index(root, connection, ffprobe):
         if links:
             report.stats["note"]["matched"] += 1
         try:
-            _index_note(root, connection, report, source, links)
+            _index_note(root, connection, report, source, links, note_refs[source.path])
         except (OSError, ValueError) as exc:
             _held(connection, report, source, f"source read failed ({type(exc).__name__})")
+    _confirmed_absences(connection, report, courses, sources, rows, match_text, year, lecture_ids)
     return report
 
 

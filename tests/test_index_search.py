@@ -111,3 +111,21 @@ def test_search_limit_is_respected(connection):
     assert len(search(connection, "문장", limit=1)) == 1
     with pytest.raises(ValueError):
         search(connection, "문장", limit=0)
+
+
+@pytest.mark.parametrize("query", ["소리", "녹음없는"])
+def test_search_includes_transcript_without_media_and_marks_flag(connection, query):
+    """SEARCH-007: confirmed lecture transcripts stay searchable without audio."""
+    insert(connection, "Transcript", id="no-audio", lecture_id="lecture", media_id=None, engine="clova",
+           role="reference", role_decided_by="user", status="done", source_file="합성 무음원 전사.txt",
+           sha256="no-audio-text-hash")
+    for seq, text in enumerate(["합성 앞 문맥", "녹음없는 전사의 소리 설명", "합성 뒤 문맥"]):
+        insert(connection, "TranscriptSegment", id=new_ulid(), transcript_id="no-audio", seq=seq,
+               start_ms=seq * 1000, text=text, chunk_index=0)
+    results = search(connection, query)
+    assert len(results) == 1
+    assert results[0].no_media is True
+    assert results[0].engine == "clova"
+    assert results[0].context_before == "합성 앞 문맥"
+    assert results[0].context_after == "합성 뒤 문맥"
+    assert search(connection, "부력")[0].no_media is False

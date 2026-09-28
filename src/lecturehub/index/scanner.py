@@ -16,7 +16,7 @@ class SourceFile:
     folder: str
 
 
-def scan_sources(root: Path, folders: list[str]) -> list[SourceFile]:
+def scan_sources(root: Path, folders: list[str], *, explicit_transcripts: list[Path] | None = None) -> list[SourceFile]:
     """Ignore app output, chunks, backups and links outside the supplied root."""
     root = root.resolve()
     sources: list[SourceFile] = []
@@ -51,7 +51,10 @@ def scan_sources(root: Path, folders: list[str]) -> list[SourceFile]:
                 for note in sorted(path.iterdir()):
                     if note.suffix.lower() in {".html", ".htm"}:
                         add(note, "note", folder)
-    return sources
+    for relative in explicit_transcripts or []:
+        if len(relative.parts) == 2 and relative.parts[0] in folders and relative.suffix.lower() == ".txt":
+            add(root / relative, "transcript", relative.parts[0])
+    return list(dict.fromkeys(sources))
 
 
 def source_inventory(root: Path, sources: list[SourceFile]) -> dict[str, str]:

@@ -21,6 +21,7 @@ class SearchResult:
     context_after: str
     page_no: int | None
     path: str | None
+    no_media: bool = False
 
 
 def rebuild_search_index(connection: sqlite3.Connection) -> int:
@@ -102,7 +103,7 @@ def search(connection: sqlite3.Connection, query: str, *, limit: int = 50) -> li
         after = _neighbor(connection, kind, source_id, position, before=False)
         if kind == "transcript":
             row = connection.execute(
-                "SELECT c.id, c.folder_name, l.date, l.id, s.start_ms, t.engine, t.source_file "
+                "SELECT c.id, c.folder_name, l.date, l.id, s.start_ms, t.engine, t.source_file, t.media_id "
                 "FROM TranscriptSegment s JOIN Transcript t ON t.id = s.transcript_id "
                 "JOIN Lecture l ON l.id = t.lecture_id JOIN Course c ON c.id = l.course_id "
                 "WHERE s.transcript_id = ? AND s.seq = ?",
@@ -111,7 +112,7 @@ def search(connection: sqlite3.Connection, query: str, *, limit: int = 50) -> li
             if row:
                 results.append(
                     SearchResult(kind, source_id, row[0], row[1], row[2], row[3], row[4], row[5],
-                                 text, before, after, None, row[6])
+                                 text, before, after, None, row[6], no_media=row[7] is None)
                 )
         elif kind == "material":
             rows = connection.execute(
