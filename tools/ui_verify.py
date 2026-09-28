@@ -348,6 +348,7 @@ def s2_root(scratch: Path) -> tuple[Path, Path]:
         encoding="utf-8")
     subprocess.run([str(REPO / ".venv" / "Scripts" / "python.exe"), "-m", "lecturehub", "index", str(root)],
                    check=True, capture_output=True, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    (root / "_lecturehub" / "synthetic_root").write_text("synthetic S2 verification library", encoding="utf-8")
     (root / "_lecturehub" / "consent.json").write_text(json.dumps({"gemini_transcribe": {"수리학": {
         "granted_at": 0, "granted_by": "verification_fixture", "authority": "confirmed_by_user",
         "notice": "synthetic S2 verification"}}}, ensure_ascii=False), encoding="utf-8")

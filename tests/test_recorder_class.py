@@ -301,3 +301,22 @@ def test_STOP_001_real_console_ctrl_c_even_when_started_ignoring_it(tmp_path):
             child.kill()
     stop = json.loads((session_dir / "stop.json").read_text(encoding="utf-8"))
     assert (stop["cause"], stop["certainty"], stop["trigger"]) == ("user_stop", "confirmed", "ctrl_c")
+
+
+
+def test_review_S2_2b_console_class_marks_a_timetable_prefill(tmp_path, monkeypatch):
+    """The console shortcut fills the course from the timetable: that is timetable_auto, not a user pick."""
+    from lecturehub import cli
+    from lecturehub.recorder import capture
+    cli._register_all()
+    everyday = [f"합성과목,합성 과목,{day},00:00,23:59" for day in "월화수목금토일"]
+    config = _config(tmp_path, tmp_path / "rec", timetable=_timetable(tmp_path / "시간표.csv", everyday))
+    monkeypatch.setattr(capture, "WasapiSource", _fake_factory([]))
+    for extra, expected in (([], "timetable_auto"), (["--course", "수리학"], "user_pick")):
+        result = CliRunner().invoke(cli.app, ["recorder", "class", "--config", str(config), "--duration", "0.3",
+                                              "--no-finalize", *extra])
+        assert result.exit_code == 0, result.output
+        newest = max((tmp_path / "rec").iterdir())
+        assert json.loads((newest / "session.json").read_text(encoding="utf-8"))["course_source"] == expected
+        import time as _time
+        _time.sleep(1.1)  # session folders are named per second

@@ -151,7 +151,8 @@ def record(
         raise typer.Exit(2)
     try:
         source = WasapiSource(mode.value, device, device_name=device_name)
-        session = RecordingSession(source, out, mode=mode.value, course=course, quiet_dbfs=quiet_dbfs)
+        session = RecordingSession(source, out, mode=mode.value, course=course, quiet_dbfs=quiet_dbfs,
+                                   course_source="user_pick" if course else "unknown")
         typer.echo(f"장치: {source.device_name}\n공유 모드 · {source.sample_rate} Hz · Ctrl+C로 종료")
         report = _run_session(source, session, duration=duration)
         typer.echo(f"\n세션: {session.session_dir}\n" + json.dumps(report, ensure_ascii=False))
@@ -184,8 +185,9 @@ def class_(
     with quick_edit_disabled():
         try:
             settings = load_config(config)
+            course_source = "user_pick"  # --course given explicitly
             if course is None:
-                course = ""
+                course, course_source = "", "timetable_auto"
                 if settings.timetable is not None:
                     try:
                         course = current_course(settings.timetable, datetime.now().astimezone(),
@@ -202,6 +204,7 @@ def class_(
                 typer.echo(f"!! 설정한 장치를 찾지 못했습니다: {exc}\n!! 기본 장치로 녹음합니다.", err=True)
                 source = WasapiSource(settings.mode)
             session = RecordingSession(source, settings.out_dir, mode=settings.mode, course=course,
+                                       course_source=course_source if course else "unknown",
                                        quiet_dbfs=settings.quiet_dbfs)
             label = course or "(과목 미지정)"
             title = f"수업 녹음 · {label}"

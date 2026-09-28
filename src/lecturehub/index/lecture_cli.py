@@ -98,7 +98,9 @@ def register(app: typer.Typer) -> None:
 
         try:
             with _library(root) as connection, connection:
-                results = app_ingest.sync_jobs(connection, Path(root) / "_lecturehub" / "jobs", allow_mock=allow_mock)
+                synthetic = (Path(root) / "_lecturehub" / "synthetic_root").is_file()
+                results = app_ingest.sync_jobs(connection, Path(root) / "_lecturehub" / "jobs",
+                                               allow_mock=allow_mock and synthetic)
         except (OSError, ValueError, sqlite3.Error) as exc:
             _fail(exc)
         typer.echo(json.dumps(results, ensure_ascii=False))

@@ -244,7 +244,7 @@ def parse_args(argv=None):
     parser.add_argument("--mode", choices=["mic", "loopback"], default="mic")
     parser.add_argument("--device-name", default="")
     parser.add_argument("--course", default="")
-    parser.add_argument("--course-source", choices=["user_pick", "timetable_auto"], default="user_pick")
+    parser.add_argument("--course-source", choices=["user_pick", "timetable_auto", "unknown"], default="unknown")
     parser.add_argument("--out", default="")
     parser.add_argument("--quiet-dbfs", type=float, default=-50.0)
     parser.add_argument("--duration", type=float, default=None)

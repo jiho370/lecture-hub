@@ -32,13 +32,12 @@ def _course_for(audio: Path, course: str | None) -> str:
     return ""
 
 
-def _is_real_semester(root: Path) -> bool:
-    """The user's real semester folder (default root), where synthetic/mock data must never land."""
-    real = Path(r"C:\Users\JH\Documents\대학\26-2")
-    try:
-        return Path(root).resolve() == real.resolve()
-    except OSError:
-        return False
+SYNTHETIC_MARKER = "synthetic_root"
+
+
+def is_synthetic_root(root: Path) -> bool:
+    """Only a library that declares itself synthetic (_lecturehub/synthetic_root) may use mock transcription."""
+    return (Path(root) / "_lecturehub" / SYNTHETIC_MARKER).is_file()
 
 
 def _recording_in_progress(root: Path) -> str | None:
@@ -118,8 +117,9 @@ def run(
         if preset.get("mode") != "automatic":
             raise ValueError(f"{preset['provider']}는 자동 전사 제공자가 아닙니다. 'transcribe plan'을 쓰세요.")
         mock = bool(os.environ.get("LECTUREHUB_FAKE_GEMINI"))
-        if mock and _is_real_semester(root):
-            raise ValueError("모의 전사(LECTUREHUB_FAKE_GEMINI)는 실제 학기 폴더에서 쓸 수 없습니다.")
+        if mock and not is_synthetic_root(root):
+            raise ValueError("모의 전사(LECTUREHUB_FAKE_GEMINI)는 합성 표지(_lecturehub\\synthetic_root)가 있는 "
+                             "폴더에서만 쓸 수 있습니다. 실제 학기 폴더에서는 쓰지 않습니다.")
         deps = _deps()
         job = Job.create(audio, root, preset["provider"], preset, course=_course_for(audio.resolve(), course),
                          dry_run_1min=dry_run_1min, now_ms=int(deps.clock().timestamp() * 1000),

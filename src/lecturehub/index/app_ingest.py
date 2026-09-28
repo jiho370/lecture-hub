@@ -60,12 +60,13 @@ def candidates(connection: sqlite3.Connection, started: datetime, lead_min: int)
             for c in daily_schedule(connection, started.date()) if c.start_ms - lead <= at <= c.end_ms]
 
 
-def decide(course: str, found: list[dict], course_source: str = "user_pick") -> tuple[str | None, str, str, str]:
-    """(course folder or None, confidence, decided_by, reason)."""
+def decide(course: str, found: list[dict], course_source: str = "unknown") -> tuple[str | None, str, str, str]:
+    """(course folder or None, confidence, decided_by, reason). Only a user pick earns "high"."""
     folders = sorted({c["course"] for c in found})
-    if course and course in folders and course_source == "timetable_auto":
-        # The app pre-filled the course from this same timetable: agreeing with it proves nothing more.
-        return course, "medium", "policy", "시간표로 자동 채운 과목(사용자가 바꾸지 않음)이 녹음 시각과 일치(추정)"
+    if course and course in folders and course_source != "user_pick":
+        # Pre-filled from this same timetable (or unknown origin): agreeing with it proves nothing more.
+        why = "시간표로 자동 채운 과목" if course_source == "timetable_auto" else "과목을 고른 주체가 기록되지 않은 세션"
+        return course, "medium", "policy", f"{why}이 녹음 시각과 일치(추정)"
     if course and course in folders:
         return course, "high", "metadata", "앱에서 고른 과목과 녹음 시작 시각이 시간표와 일치"
     if not course and len(folders) == 1:
@@ -125,9 +126,9 @@ def link_recording(connection: sqlite3.Connection, session_dir: Path, *, lead_mi
     started = datetime.fromisoformat(session["started_local"])
     found = candidates(connection, started, lead_min)
     course, confidence, decided_by, reason = decide(session.get("course") or "", found,
-                                                    session.get("course_source") or "user_pick")
+                                                    session.get("course_source") or "unknown")
     detail = {"session_dir": str(session_dir), "started_local": session["started_local"],
-              "app_course": session.get("course") or "", "course_source": session.get("course_source") or "user_pick",
+              "app_course": session.get("course") or "", "course_source": session.get("course_source") or "unknown",
               "candidates": found, "reason": reason, "lead_min": lead_min}
     course_row = connection.execute("SELECT id FROM Course WHERE folder_name=?", (course,)).fetchone() if course else None
     if course and course_row:

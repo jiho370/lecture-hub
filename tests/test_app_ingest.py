@@ -31,10 +31,10 @@ def library(tmp_path):
         yield connection
 
 
-def make_session(tmp_path, course: str, started_local: str):
-    """A real (synthetic) recording, finalized to m4a, with the start time set for the test."""
-    source = FakeSource(sample_rate=16000, duration_seconds=1.0)
-    session = RecordingSession(source, tmp_path / "녹음 (합성)", course=course)
+def make_session(tmp_path, course: str, started_local: str, *, course_source: str = "user_pick", seconds: float = 1.0):
+    """A real (synthetic) recording, finalized to m4a, with the start time set for the test (default: app user pick)."""
+    source = FakeSource(sample_rate=16000, duration_seconds=seconds)
+    session = RecordingSession(source, tmp_path / "녹음 (합성)", course=course, course_source=course_source)
     folder = session.start()
     while source.active:
         pass
@@ -163,14 +163,25 @@ def test_review_S2_1_mock_transport_refuses_the_real_semester_folder(tmp_path, m
     result = CliRunner().invoke(cli.app, ["transcribe", "run", str(audio), "--course", "합성",
                                           "--root", r"C:\Users\JH\Documents\대학\26-2"])
     assert result.exit_code == 1 and "모의 전사" in result.output
+    other = tmp_path / "다른 학기"
+    (other / "_lecturehub").mkdir(parents=True)
+    result = CliRunner().invoke(cli.app, ["transcribe", "run", str(audio), "--course", "합성", "--root", str(other)])
+    assert result.exit_code == 1 and "합성 표지" in result.output  # allow-list: any unmarked root is refused
 
 
 def test_review_S2_2_a_timetable_prefill_is_not_a_user_pick(library, tmp_path):
-    folder = make_session(tmp_path, "수리학", "2026-09-29T10:05:00+09:00")
+    folder = make_session(tmp_path, "수리학", "2026-09-29T10:05:00+09:00", course_source="timetable_auto")
     meta = json.loads((folder / "session.json").read_text(encoding="utf-8"))
-    assert meta["course_source"] == "user_pick"
-    meta["course_source"] = "timetable_auto"
+    assert RecordingSession(FakeSource(), tmp_path / "x").course_source == "unknown"  # conservative default
     (folder / "session.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
     result = app_ingest.link_recording(library, folder)
     assert (result["state"], result["confidence"], result["decided_by"]) == ("linked", "medium", "policy")
     assert "자동 채운" in result["reason"]
+
+
+
+def test_review_S2_2b_only_a_user_pick_links_high(library, tmp_path):
+    for seconds, (source, expected) in enumerate((("user_pick", "high"), ("unknown", "medium")), start=1):
+        folder = make_session(tmp_path / source, "수리학", "2026-09-29T10:05:00+09:00", course_source=source,
+                              seconds=float(seconds))  # different audio → different recording
+        assert app_ingest.link_recording(library, folder)["confidence"] == expected
