@@ -55,6 +55,10 @@ class CloseGuard:
             import ctypes
             from ctypes import wintypes
 
+            # A process can start with Ctrl+C ignored (conhost.exe launches its
+            # client that way; so does CREATE_NEW_PROCESS_GROUP). Then neither the
+            # keyboard nor GenerateConsoleCtrlEvent reaches SIGINT. Re-enable it.
+            ctypes.windll.kernel32.SetConsoleCtrlHandler(None, False)
             prototype = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.DWORD)
             self._native = prototype(lambda ctrl_type: bool(self._body(int(ctrl_type))))
             if not ctypes.windll.kernel32.SetConsoleCtrlHandler(self._native, True):
