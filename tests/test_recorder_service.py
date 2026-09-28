@@ -1,0 +1,101 @@
+"""Recorder engine process used by the desktop app (JSON lines out, control files in)."""
+import json
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from lecturehub.recorder import service
+
+
+def _spawn(*args):
+    process = subprocess.Popen([sys.executable, "-m", "lecturehub.recorder.service", "--fake", *args],
+                               stdout=subprocess.PIPE, stdin=subprocess.DEVNULL)
+    events: list[dict] = []
+
+    def read():
+        for line in process.stdout:
+            events.append(json.loads(line))
+
+    thread = threading.Thread(target=read, daemon=True)
+    thread.start()
+    return process, events, thread
+
+
+def _wait(events, kind, timeout=20):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        found = [e for e in events if e["type"] == kind]
+        if found:
+            return found[0]
+        time.sleep(0.05)
+    raise TimeoutError(kind)
+
+
+def test_STOP_001_engine_protocol_bookmark_stop_finalize(tmp_path):
+    """STOP-001: the app's stop request ends in user_stop + stop.json, then a verified master."""
+    process, events, thread = _spawn("--course", "수리학", "--out", str(tmp_path / "녹음 (합성)"))
+    started = _wait(events, "started")
+    folder = Path(started["session_dir"])
+    assert started["course"] == "수리학" and started["mode"] == "mic"
+    time.sleep(0.8)
+    (folder / service.BOOKMARK_FILE).write_text("1\n", encoding="utf-8")
+    bookmark = _wait(events, "bookmark")
+    time.sleep(0.5)
+    (folder / service.STOP_FILE).write_text("stop", encoding="utf-8")
+    assert process.wait(30) == 0
+    thread.join(5)
+    kinds = [e["type"] for e in events if e["type"] != "status"]
+    assert kinds == ["started", "bookmark", "stopped", "finalizing", "finalized"]
+    statuses = [e for e in events if e["type"] == "status"]
+    assert statuses and all(isinstance(s["elapsed_ms"], int) for s in statuses)
+    stop = json.loads((folder / "stop.json").read_text(encoding="utf-8"))
+    assert (stop["cause"], stop["certainty"], stop["trigger"]) == ("user_stop", "confirmed", "app_stop_file")
+    mark = json.loads((folder / service.BOOKMARKS).read_text(encoding="utf-8").strip())
+    assert mark["n"] == 1 and 0 < mark["at_ms"] <= stop["total_ms"] and bookmark["at_ms"] == mark["at_ms"]
+    assert json.loads((folder / service.LIVE).read_text(encoding="utf-8"))["state"] == "finalized"
+    assert events[-1]["duration_difference_ms"] == 0
+
+
+def test_engine_keeps_recording_when_the_app_goes_away(tmp_path):
+    """A crashed window closes its end of the pipe; the engine must keep recording."""
+    process, events, _thread = _spawn("--out", str(tmp_path), "--no-finalize")
+    folder = Path(_wait(events, "started")["session_dir"])
+    process.stdout.close()  # the reader (the app) is gone
+    time.sleep(1.5)
+    first = json.loads((folder / service.LIVE).read_text(encoding="utf-8"))["elapsed_ms"]
+    time.sleep(1.5)
+    second = json.loads((folder / service.LIVE).read_text(encoding="utf-8"))["elapsed_ms"]
+    assert process.poll() is None and second > first
+    (folder / service.STOP_FILE).write_text("stop", encoding="utf-8")
+    assert process.wait(30) == 0
+    stop = json.loads((folder / "stop.json").read_text(encoding="utf-8"))
+    assert stop["cause"] == "user_stop" and not stop["partial"] and stop["total_ms"] >= second
+
+
+def test_emitter_swallows_a_broken_pipe():
+    class Broken:
+        def write(self, text):
+            raise OSError(22, "Invalid argument")
+
+        def flush(self):
+            pass
+
+    emit = service.Emitter(Broken())
+    emit("status", elapsed_ms=1)
+    emit("status", elapsed_ms=2)  # no exception, and no further attempts
+    assert emit.alive is False
+
+
+@pytest.mark.parametrize(("level", "verdict"), [(-30.0, "ok"), (-110.0, "silent"), (-70.0, "quiet")])
+def test_probe_reports_levels_without_writing_files(tmp_path, level, verdict):
+    result = subprocess.run([sys.executable, "-m", "lecturehub.recorder.service", "--fake", "--fake-dbfs",
+                             str(level), "--probe", "1"], capture_output=True, cwd=tmp_path, timeout=30, check=True)
+    events = [json.loads(line) for line in result.stdout.decode("utf-8").splitlines()]
+    assert events[0]["type"] == "probe_started" and events[-1]["type"] == "probe_done"
+    assert any(e["type"] == "probe" for e in events)
+    assert events[-1]["verdict"] == verdict
+    assert list(tmp_path.iterdir()) == []
