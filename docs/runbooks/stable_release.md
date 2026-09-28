@@ -40,3 +40,5 @@ git checkout -B stable <커밋ID>
 | 2026-09-29 01:1x | 6df31de (ui-app) | (dev 미설치, 실행만 확인) | 1 / 3 | 첫 "새 앱" 바로가기 |
 | 2026-09-29 | ff39a8f (main) | 397 passed | 3 / 3 | S0: track-b·ui-app 병합, D-051, K1, D-052 |
 | 2026-09-29 06:40 | (갱신 없음) | — | **3 / 4, 일시 불일치** | S1 작업 중 개발 main으로 실제 DB에 0004를 먼저 적용했다(백업 후). stable의 `status`·`search`는 SchemaTooNewError로 멈춘다. 위 규칙 위반이라 다음부터 지킨다. S2 커밋으로 stable을 올려 해소한다 |
+| 2026-09-29 | 3421689 (main) | 427 passed | 4 / 4 | S1·S2 + 검토 반영. 위 불일치 해소 |
+| 2026-09-29 | 5cb1876 (main) | 446 passed | 4 / 4 | S3 자료 자동 선택 + 검토 반영. stable venv에 `materials`(PyMuPDF) 추가 |
