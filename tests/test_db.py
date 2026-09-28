@@ -62,10 +62,17 @@ SCHEMA_FIELDS = {
 }
 
 
+APPROVED_FIELDS = {
+    "Bookmark": "lecture_id media_id offset_ms",
+    "AlignmentAnchor": "start_ms end_ms transcript_id seq page artifact_id artifact_anchor",
+    "QuizItem": "external_blocks",
+}
+
+
 @pytest.fixture
 def connection(tmp_path):
     with closing(db.connect(tmp_path / "lecturehub.sqlite")) as connection:
-        assert db.migrate(connection) == [1]
+        assert db.migrate(connection) == [1, 2]
         yield connection
 
 
@@ -83,7 +90,7 @@ def seed_transcript(connection):
         "'done', '합성 전사.txt', 'transcript-hash')"
     )
     connection.execute(
-        "INSERT INTO TranscriptSegment VALUES ('transcript', 0, 1000, NULL, NULL, '합성 문장입니다.', 0)"
+        "INSERT INTO TranscriptSegment (transcript_id, seq, start_ms, end_ms, speaker, text, chunk_index) VALUES ('transcript', 0, 1000, NULL, NULL, '합성 문장입니다.', 0)"
     )
     connection.commit()
 
@@ -91,12 +98,16 @@ def seed_transcript(connection):
 def test_schema_contains_all_and_only_documented_entities_and_fields(connection):
     """DB-SCHEMA: every section 6 entity exists without invented fields."""
     tables = {
-        row[0] for row in connection.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")
+        row[0] for row in connection.execute("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'SearchIndex%'")
     }
     assert tables == SCHEMA_FIELDS.keys() | {"schema_version"}
     for table, expected in SCHEMA_FIELDS.items():
         columns = list(connection.execute(f'PRAGMA table_info("{table}")'))
-        assert [row[1] for row in columns] == expected.split(), table
+        approved = APPROVED_FIELDS.get(table, "").split()
+        expected_fields = expected.split() + approved
+        if "id" not in expected_fields:
+            expected_fields.append("id")
+        assert [row[1] for row in columns] == expected_fields, table
         assert all(row[2] == "TEXT" for row in columns if row[1] == "id"), table
     assert list(connection.execute("PRAGMA foreign_key_check")) == []
     assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
@@ -141,7 +152,7 @@ def test_init_db_korean_spaces_parentheses_wal_and_idempotence(tmp_path):
         assert connection.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
         assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
         assert db.migrate(connection) == []
-        assert [row[0] for row in connection.execute("SELECT version FROM schema_version")] == [1]
+        assert [row[0] for row in connection.execute("SELECT version FROM schema_version")] == [1, 2]
         with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
             connection.execute("INSERT INTO Lecture VALUES ('bad', 'missing', '2026-09-28', 1, NULL, NULL)")
 
@@ -149,10 +160,10 @@ def test_init_db_korean_spaces_parentheses_wal_and_idempotence(tmp_path):
 def test_integer_time_and_json_shape_are_enforced(connection):
     """TIME-001/DB-JSON: fractional milliseconds and invalid list/object storage fail."""
     with pytest.raises(sqlite3.IntegrityError):
-        connection.execute("INSERT INTO Bookmark VALUES (1000.5, NULL)")
+        connection.execute("INSERT INTO Bookmark (timestamp, optional_label) VALUES (1000.5, NULL)")
     with pytest.raises(sqlite3.IntegrityError):
         connection.execute("INSERT INTO IngestItem VALUES ('bad', '합성.wav', '[]', 'pending')")
-    connection.execute("INSERT INTO Bookmark VALUES (1000, NULL)")
+    connection.execute("INSERT INTO Bookmark (timestamp, optional_label) VALUES (1000, NULL)")
     assert connection.execute("SELECT timestamp, typeof(timestamp) FROM Bookmark").fetchone()[:] == (1000, "integer")
 
 
@@ -242,7 +253,7 @@ def test_chunk_run_records_waiting_and_running_without_fabricated_times(connecti
     """DB-STATE: queued/running/done timestamps follow actual lifecycle events."""
     seed_transcript(connection)
     connection.execute(
-        "INSERT INTO TranscriptChunkRun VALUES ('transcript', 0, 1, 'queued', NULL, 'raw.txt', NULL, NULL)"
+        "INSERT INTO TranscriptChunkRun (transcript_id, chunk_index, attempt, state, error, raw_output_path, started_at, ended_at) VALUES ('transcript', 0, 1, 'queued', NULL, 'raw.txt', NULL, NULL)"
     )
     connection.execute("UPDATE TranscriptChunkRun SET state = 'running', started_at = 1000")
     assert connection.execute("SELECT ended_at FROM TranscriptChunkRun").fetchone()[0] is None
@@ -261,10 +272,10 @@ def test_slide_view_does_not_require_prior_material_text_extraction(connection):
         "INSERT INTO Material VALUES "
         "('material', 'course', 'synthetic.pdf', 'material-hash', 'pdf', '합성 자료', NULL, NULL, NULL, 10)"
     )
-    connection.execute("INSERT INTO SlideViewEvent VALUES ('session', 'material', 2, 1000)")
+    connection.execute("INSERT INTO SlideViewEvent (session_id, material_id, page_no, at_ms) VALUES ('session', 'material', 2, 1000)")
     assert connection.execute("SELECT count(*) FROM MaterialPage").fetchone()[0] == 0
     with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
-        connection.execute("INSERT INTO SlideViewEvent VALUES ('session', 'material', 0, 1500)")
+        connection.execute("INSERT INTO SlideViewEvent (session_id, material_id, page_no, at_ms) VALUES ('session', 'material', 0, 1500)")
 
 
 def test_duplicate_hash_cannot_create_another_registration(connection):
@@ -287,7 +298,7 @@ def test_derived_transcript_preserves_raw_evidence(connection):
         "'[{\"transcript_id\":\"transcript\",\"role\":\"timeline\"}]', '[]', 'C0', 'done')"
     )
     connection.execute(
-        "INSERT INTO CanonicalSegment VALUES "
+        "INSERT INTO CanonicalSegment (canonical_id, seq, start_ms, end_ms, time_precision, text, confidence_class, flags, source_spans) VALUES "
         "('canonical', 0, 1000, 2000, 'single_source', '파생 문장', 'low', '[\"single_source\"]', '[]')"
     )
     connection.execute("UPDATE CanonicalSegment SET text = '수정된 파생 문장'")
@@ -337,7 +348,7 @@ def test_failed_migration_rolls_back_schema_data_and_version(tmp_path, monkeypat
 
 def test_migration_does_not_commit_callers_transaction(connection):
     """DB-MIGRATE: migrations never implicitly commit unrelated work."""
-    connection.execute("INSERT INTO Bookmark VALUES (123, NULL)")
+    connection.execute("INSERT INTO Bookmark (timestamp, optional_label) VALUES (123, NULL)")
     with pytest.raises(ValueError, match="active transaction"):
         db.migrate(connection)
     assert connection.in_transaction

@@ -7,7 +7,14 @@ import sqlite3
 from importlib import resources
 from pathlib import Path
 
+from lecturehub.core.ids import new_ulid
+
 _MIGRATION_NAME = re.compile(r"(\d{4})_.+\.sql\Z")
+
+
+def _register_functions(connection: sqlite3.Connection) -> None:
+    """Install functions used by additive migrations and automatic row IDs."""
+    connection.create_function("new_ulid", 0, new_ulid)
 
 
 def connect(path: str | Path) -> sqlite3.Connection:
@@ -18,6 +25,7 @@ def connect(path: str | Path) -> sqlite3.Connection:
     """
     connection = sqlite3.connect(path, timeout=30)
     try:
+        _register_functions(connection)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("PRAGMA recursive_triggers = ON")
@@ -48,6 +56,7 @@ def migrate(connection: sqlite3.Connection) -> list[int]:
     """
     if connection.in_transaction:
         raise ValueError("Migrations require a connection with no active transaction")
+    _register_functions(connection)
     directory = resources.files("lecturehub.core").joinpath("migrations")
     migrations = {}
     for file in directory.iterdir():

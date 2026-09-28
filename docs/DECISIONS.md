@@ -1,7 +1,8 @@
 # DECISIONS — Lecture Hub
 
 정본: docs/Lecture_Hub_Plan.md §14. 아래 시드는 원문의 상태를 그대로 보존한다.
-B-1 구현 중 발견한 추가 사항은 뒤에 **제안**으로 기록하며, 미정 항목을 확정하지 않는다.
+B 트랙의 추가 사항은 아래에 기록한다. B-001~004는 사용자 승인에 따라 결정으로 전환했다.
+그 밖의 미정 항목은 그대로 유지한다.
 
 | ID | 결정 | 상태 | 근거 / 검증 |
 |---|---|---|---|
@@ -52,11 +53,11 @@ B-1 구현 중 발견한 추가 사항은 뒤에 **제안**으로 기록하며, 
 | D-045 | 녹음기 실험 최소화(E1~E5), 녹음기는 크리티컬 패스에서 제외 | 결정 | 윈도우 녹음기가 검증된 경로(§8.2b) |
 | D-046 | MAI 조각당 기본 2회, 경고·중요 강의 3회 | 결정 | 한도 넉넉(§8.6a). M1 실험 결과로 조정 |
 
-## B-1 구현 중 확인한 제안 (아직 미확정)
+## B 트랙 결정 — B-001~004 사용자 승인
 
-| ID | 제안 | 상태 | 근거 / 현재 처리 |
+| ID | 결정 | 상태 | 근거 / 현재 처리 |
 |---|---|---|---|
-| B-001 | Bookmark에 안정 ID와 강의/세션 연결 키를 정의하고, AlignmentAnchor의 전사 세그먼트 참조를 (transcript_id, seq)로 구체화한다 | 제안 | §6은 v2 §9·§11을 참조하나 Bookmark는 timestamp/optional_label만 있고, AlignmentAnchor.transcript_segment_id가 가리킬 TranscriptSegment.id가 없다. v0에는 명시된 필드만 두고 불가능한 FK는 만들지 않는다. 승인 후 추가 마이그레이션으로 보완한다. |
-| B-002 | §6.2 Subject 공통 메타데이터의 적용 테이블과, ID 없는 행을 Evidence/Event.subject_id로 참조하는 규약을 명시한다 | 제안 | decided_by/confirmed_by/confidence_class를 모든 테이블에 추측해서 추가하지 않는다. 각 엔티티에 명시된 필드와 공통 Evidence/Event만 구현한다. |
-| B-003 | QuizItem의 외부 지식 블록을 저장할 JSON 필드를 다음 스키마 변경에서 정의한다 | 제안 | §8.18과 D-1b는 external_blocks를 사용하지만 §6 QuizItem에는 이 필드가 없다. B-1의 명세 외 컬럼 금지에 따라 v0에는 추가하지 않았다. D 트랙의 저장 요구와 함께 합의한다. |
-| B-004 | TranscriptChunkRun의 started_at/ended_at를 시작 전/종료 전에는 NULL로 저장한다고 정본에 명시한다 | 제안 | §6 필드 목록에 ?가 없지만 §6.3 queued/running 상태에는 실제 시작·종료 시각이 아직 없다. v0는 가짜 시각을 넣지 않도록 두 필드의 NULL을 허용하며, 시각이 둘 다 있을 때 종료 ≥ 시작을 검증한다. 새 컬럼은 추가하지 않았다. |
+| B-001 | Bookmark = lecture_id + media_id + offset_ms. AlignmentAnchor = lecture_id, start_ms/end_ms, 전사 세그먼트(transcript_id + seq), 자료(material_id + page), 노트 섹션(artifact_id + #secN), provenance | 결정 | 사용자 승인. 0002에서 신규 연결 필드를 추가하고 기존 컬럼·데이터는 보존한다. 노트 섹션 필드명은 artifact_anchor이며 값은 #secN 형식이다. |
+| B-002 | 모든 테이블의 행에 ULID id를 부여하여 Evidence가 subject_type + subject_id로 어떤 행이든 참조할 수 있게 한다 | 결정 | 사용자 승인. 0002에서 id가 없던 테이블에 추가·백필하고 기존 기본키/복합키를 유지한다. 기존 id는 변경하지 않는다. FTS 검색 사본의 id는 원본 행의 ULID를 사용하며 SQLite 내부 shadow 테이블은 엔진 관리 구조다. 공통 confirmed_by 등의 추가는 이번 승인에 포함하지 않는다. |
+| B-003 | QuizItem.external_blocks를 JSON 배열 컬럼으로 둔다. 항목은 text, confidence, source_kind, source_ref를 담는다 | 결정 | 사용자 승인. 0002에서 기본값 []로 추가한다. 외부 지식 확신도와 출처 종류는 기존 §8.18 및 D-1b 계약을 따른다. |
+| B-004 | started_at NULL = 아직 시작 안 함. ended_at NULL = 진행 중 또는 미완료 | 결정 | 사용자 승인. 시각을 임의 생성하지 않으며 0002에서 이 의미와 시간 순서를 검증한다. |
