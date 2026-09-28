@@ -174,6 +174,7 @@ def test_event_is_append_only_even_for_replace(connection, sql):
 
 @pytest.mark.parametrize("table,sql", [
     ("Transcript", "UPDATE Transcript SET source_file = 'other.txt'"),
+    ("Transcript", "UPDATE Transcript SET sha256 = 'changed-hash'"),
     ("Transcript", "DELETE FROM Transcript"),
     ("Transcript", "INSERT OR REPLACE INTO Transcript SELECT * FROM Transcript"),
     ("TranscriptSegment", "UPDATE TranscriptSegment SET text = 'changed'"),
@@ -188,7 +189,7 @@ def test_raw_evidence_is_immutable(connection, table, sql):
     seed_transcript(connection)
     before = [tuple(row) for row in connection.execute(f"SELECT * FROM {table}")]
     connection.execute("PRAGMA recursive_triggers = OFF")
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(sqlite3.IntegrityError, match="immutable|duplicate"):
         connection.execute(sql)
     assert [tuple(row) for row in connection.execute(f"SELECT * FROM {table}")] == before
 
