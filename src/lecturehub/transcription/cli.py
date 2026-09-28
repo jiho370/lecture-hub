@@ -53,6 +53,11 @@ def _deps():
     from .gemini import GeminiClient, load_api_key
     from .job import Deps
 
+    if os.environ.get("LECTUREHUB_FAKE_GEMINI"):  # verification only: nothing leaves the machine
+        from .fake import FakeGeminiClient
+
+        return Deps(client_factory=FakeGeminiClient, confirm=lambda text: typer.confirm(text, default=False),
+                    log=typer.echo)
     return Deps(
         client_factory=lambda: GeminiClient(load_api_key()),
         confirm=lambda text: typer.confirm(text, default=False),
@@ -70,7 +75,9 @@ def _report(state: dict) -> None:
                    f"{chunk['state']} 요청 {chunk['requests']} QA {qa}" + (f" 오류 {chunk['error']}" if chunk["error"] else ""))
     if state.get("next_eligible_at"):
         at = datetime.fromtimestamp(state["next_eligible_at"] / 1000).astimezone()
-        typer.echo(f"  다음 가능 시점: {at:%Y-%m-%d %H:%M} (추정 — D-024 리셋 규칙 미정)")
+        basis = {"provider_pt_midnight": "Gemini 일일 한도, 태평양 시간 자정 기준(D-054)",
+                 "personal_local_midnight": "개인 일일 예산, 자정 기준"}.get(state.get("next_eligible_basis"), "추정")
+        typer.echo(f"  다음 가능 시점: {at:%Y-%m-%d %H:%M} ({basis})")
         typer.echo(f"  이어서 하기: lecturehub transcribe resume {state['job_id']}")
     if state.get("output"):
         typer.echo(f"  결과: {state['output']}")

@@ -160,3 +160,87 @@ def test_blank_course_transcription_asks_each_time_and_passes_consent_once(semes
     assert "--consent-once" in spawned[0]
     assert not (semester / "_lecturehub" / "consent.json").exists()
     assert app.transcription_check()["needs_consent"]  # still asked next time
+
+
+def test_S2_auto_transcription_only_for_a_real_course_with_user_consent(semester, monkeypatch):
+    app = Backend(clock=tuesday, fake_engine=True)
+    started = []
+    monkeypatch.setattr(app, "transcription_start", lambda consent, master=None, course=None: started.append(
+        (master, course)) or {"ok": True})
+    consent = semester / "_lecturehub" / "consent.json"
+    consent.parent.mkdir(parents=True, exist_ok=True)
+    consent.write_text(json.dumps({"gemini_transcribe": {
+        "수리학": {"granted_by": "user_app_dialog", "authority": "confirmed_by_user"},
+        "합성 드라이런": {"granted_by": "user", "authority": "synthetic_test"},
+        "": {"granted_by": "user_app_dialog", "authority": "invalid"}}}, ensure_ascii=False), encoding="utf-8")
+    app._maybe_auto_transcribe({"state": "linked", "master": "a.m4a", "course": "수리학"})
+    app._maybe_auto_transcribe({"state": "linked", "master": "b.m4a", "course": "저수지"})      # no consent
+    app._maybe_auto_transcribe({"state": "linked", "master": "c.m4a", "course": "합성 드라이런"})  # synthetic
+    app._maybe_auto_transcribe({"state": "linked", "master": "d.m4a", "course": ""})         # blank
+    app._maybe_auto_transcribe({"state": "pending", "master": "e.m4a", "course": "수리학"})   # not linked
+    assert started == [("a.m4a", "수리학")]
+
+
+def test_S2_link_failure_never_touches_the_recording_state(semester, monkeypatch):
+    app = Backend(clock=tuesday, fake_engine=True)
+    app._state.update(phase="done", summary={"master": "x.m4a", "session_dir": "s"})
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("DB가 이 앱보다 새 버전입니다")
+
+    monkeypatch.setattr(app, "_cli", broken)
+    app._after_recording(semester / "s")
+    state = app.state()
+    assert state["phase"] == "done" and state["summary"]["master"] == "x.m4a"
+    assert state["link"]["state"] == "error" and "새 버전" in state["link"]["reason"]
+
+
+def test_S2_restart_resumes_waiting_jobs_and_registers_finished_ones(semester, monkeypatch):
+    app = Backend(clock=tuesday, fake_engine=True)
+    jobs = semester / "_lecturehub" / "jobs"
+    for job_id, state, eligible in (("waiting", "waiting_for_quota", 1), ("later", "waiting_for_quota", 10**15),
+                                    ("done", "done", None)):
+        (jobs / job_id).mkdir(parents=True)
+        (jobs / job_id / "state.json").write_text(json.dumps({"job_id": job_id, "state": state,
+                                                              "next_eligible_at": eligible}), encoding="utf-8")
+    calls, spawned = [], []
+    monkeypatch.setattr(app, "_cli", lambda *args, **kw: calls.append(args) or [])
+    monkeypatch.setattr(backend_module, "spawn", lambda args, **kw: spawned.append(args) or subprocess.Popen(
+        [sys.executable, "-c", "pass"]))
+    assert app.resume_jobs() == ["waiting"]
+    assert calls[0] == ("lecture", "sync-jobs") and spawned[0][3:6] == ["transcribe", "resume", "waiting"]
+
+
+def test_S2_pending_confirmation_links_then_transcribes_when_consented(semester, monkeypatch):
+    app = Backend(clock=tuesday, fake_engine=True)
+    monkeypatch.setattr(app, "_cli", lambda *args, **kw: {"state": "linked", "lecture_id": "L", "media_id": "M",
+                                                         "course": args[4], "master": "m.m4a"})
+    started = []
+    monkeypatch.setattr(app, "auto_transcription_allowed", lambda course: course == "수리학")
+    monkeypatch.setattr(app, "transcription_start", lambda *a: started.append(a) or {"ok": True})
+    assert app.confirm_pending("ingest", "수리학")["ok"] and started == [(False, "m.m4a", "수리학")]
+    assert app.state()["link"]["lecture_id"] == "L" and app.state()["library_version"] == 1
+
+
+def test_S1_2_window_opens_even_if_the_library_layer_cannot_load(semester, monkeypatch):
+    """Review S1-2: an import failure in the DB layer leaves the recorder usable."""
+    import builtins
+
+    from lecturehub.ui import app as app_module
+
+    real_import = builtins.__import__
+
+    def failing(name, *args, **kwargs):
+        if name.endswith("library") and args and args[2] and "Library" in args[2]:
+            raise ImportError("synthetic index failure")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", failing)
+    library = app_module.open_library(semester)
+    api = app_module.Api(Backend(clock=tuesday, fake_engine=True), library, None)
+    result = api.sidebar()
+    assert result["ok"] is False and "synthetic index failure" in result["error"]
+    assert api.start("수리학")["ok"]  # recording still starts
+    wait_phase(api._backend, "recording")
+    assert api.stop()["ok"]
+    wait_phase(api._backend, "done", timeout=60)

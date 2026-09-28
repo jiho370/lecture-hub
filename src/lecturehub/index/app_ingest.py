@@ -1,0 +1,234 @@
+"""S2: link an app recording to its lecture, and register its transcripts (§0.2, D-050).
+
+Runs in its own process after a recording is saved; a failure here never
+touches the recording. Linking uses the exact app start time and the course
+the user picked, checked against the timetable with registered exceptions
+(inferred ones included, D-052). Anything uncertain becomes a pending
+IngestItem ("미확정 회차") that the user confirms with one click.
+Nothing is moved or copied; the master stays under _lecturehub\\recordings.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+import time
+from datetime import date, datetime
+from pathlib import Path
+
+from lecturehub.core.events import EventStore
+from lecturehub.core.ids import new_ulid
+from lecturehub.parsers import parse_file
+
+from . import lectures
+from .media import MediaProbeError, probe_media
+from .schedule import daily_schedule
+
+DEFAULT_LEAD_MIN = 15  # same window as the recorder's course guess (recorder.toml course_lead_minutes)
+
+
+def _sha256(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _read(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def session_master(session_dir: Path) -> tuple[dict, Path | None, dict]:
+    """(session.json, newest finalized master, stop.json)."""
+    session = _read(session_dir / "session.json")
+    stop = _read(session_dir / "stop.json") if (session_dir / "stop.json").exists() else {}
+    finals = sorted(session_dir.glob("finalize_*.json"), key=lambda p: p.stat().st_mtime)
+    master = Path(_read(finals[-1])["master"]) if finals else None
+    return session, master, stop
+
+
+def _evidence(connection, subject_type, subject_id, kind, detail, source) -> None:
+    connection.execute(
+        "INSERT INTO Evidence(id,subject_type,subject_id,kind,detail,source,created_at) VALUES (?,?,?,?,?,?,?)",
+        (new_ulid(), subject_type, subject_id, kind, json.dumps(detail, ensure_ascii=False, sort_keys=True), source,
+         time.time_ns() // 1_000_000))
+
+
+def candidates(connection: sqlite3.Connection, started: datetime, lead_min: int) -> list[dict]:
+    """Classes whose window [start − lead, end] contains the recording start."""
+    at = ((started.hour * 60 + started.minute) * 60 + started.second) * 1000
+    lead = lead_min * 60_000
+    return [{"course_id": c.course_id, "course": c.course, "start_ms": c.start_ms, "end_ms": c.end_ms, "kind": c.kind}
+            for c in daily_schedule(connection, started.date()) if c.start_ms - lead <= at <= c.end_ms]
+
+
+def decide(course: str, found: list[dict]) -> tuple[str | None, str, str, str]:
+    """(course folder or None, confidence, decided_by, reason)."""
+    folders = sorted({c["course"] for c in found})
+    if course and course in folders:
+        return course, "high", "metadata", "앱에서 고른 과목과 녹음 시작 시각이 시간표와 일치"
+    if not course and len(folders) == 1:
+        return folders[0], "medium", "policy", "과목을 고르지 않았지만 녹음 시작 시각이 시간표의 한 수업과 겹침(추정)"
+    if course and folders:
+        return None, "low", "policy", f"고른 과목({course})이 시간표의 수업({', '.join(folders)})과 다름"
+    if course:
+        return None, "low", "policy", f"고른 과목({course})이 그 시각의 시간표에 없음(보강·시간변경일 수 있음)"
+    if folders:
+        return None, "low", "policy", f"여러 수업과 겹침({', '.join(folders)})"
+    return None, "low", "policy", "과목을 고르지 않았고 그 시각에 시간표 수업이 없음"
+
+
+def _lecture_for(connection, course_id: str, day: str) -> str:
+    rows = connection.execute("SELECT id FROM Lecture WHERE course_id=? AND date=? ORDER BY session_index, id",
+                              (course_id, day)).fetchall()
+    if len(rows) > 1:
+        raise ValueError("그 날짜에 같은 과목 회차가 여러 개라 자동으로 고르지 않습니다")
+    if rows:
+        return rows[0][0]
+    lecture_id = new_ulid()
+    connection.execute("INSERT INTO Lecture(id,course_id,date,session_index,title,lecture_type) VALUES (?,?,?,?,?,?)",
+                       (lecture_id, course_id, day, 1, None, None))
+    EventStore(connection).append("LECTURE_CREATED", "Lecture", lecture_id, {"course_id": course_id, "date": day,
+                                                                             "by": "app_recording"})
+    return lecture_id
+
+
+def _register_media(connection, lecture_id, master: Path, digest, session, stop, decided_by, confidence, ffprobe) -> str:
+    meta = probe_media(master, ffprobe)
+    media_id = new_ulid()
+    connection.execute(
+        "INSERT INTO MediaAsset VALUES (?,?,?,?,?,?,?,?,?,?,?,1,NULL,NULL,?,?,'{}',?,?)",
+        (media_id, lecture_id, str(master), digest, meta.duration_ms, meta.codec, meta.sample_rate, meta.channels,
+         master.stat().st_size, "app_loopback" if session.get("mode") == "loopback" else "app_mic", "laptop",
+         int(session["started_at"]), int(bool(stop.get("partial"))), decided_by, confidence))
+    EventStore(connection).append("MEDIA_REGISTERED", "MediaAsset", media_id, {"lecture_id": lecture_id, "by": "app"})
+    return media_id
+
+
+def link_recording(connection: sqlite3.Connection, session_dir: Path, *, lead_min: int = DEFAULT_LEAD_MIN,
+                   ffprobe: str | None = None) -> dict:
+    """Register a finished app recording; the caller commits."""
+    session_dir = Path(session_dir)
+    session, master, stop = session_master(session_dir)
+    if master is None or not master.is_file():
+        return {"state": "not_ready", "reason": "병합된 녹음 파일이 아직 없습니다"}
+    digest = _sha256(master)
+    existing = connection.execute("SELECT id, lecture_id FROM MediaAsset WHERE sha256=?", (digest,)).fetchone()
+    if existing:
+        return {"state": "linked", "lecture_id": existing[1], "media_id": existing[0], "master": str(master),
+                "reason": "이미 등록된 녹음", "already": True}
+    pending = connection.execute("SELECT id, suggestion FROM IngestItem WHERE source_path=? AND state='pending'",
+                                 (str(master),)).fetchone()
+    if pending:
+        return {"state": "pending", "ingest_id": pending[0], "master": str(master), **json.loads(pending[1])}
+    started = datetime.fromisoformat(session["started_local"])
+    found = candidates(connection, started, lead_min)
+    course, confidence, decided_by, reason = decide(session.get("course") or "", found)
+    detail = {"session_dir": str(session_dir), "started_local": session["started_local"],
+              "app_course": session.get("course") or "", "candidates": found, "reason": reason, "lead_min": lead_min}
+    course_row = connection.execute("SELECT id FROM Course WHERE folder_name=?", (course,)).fetchone() if course else None
+    if course and course_row:
+        try:
+            lecture_id = _lecture_for(connection, course_row[0], started.date().isoformat())
+        except ValueError as exc:
+            course, reason = None, str(exc)
+        else:
+            media_id = _register_media(connection, lecture_id, master, digest, session, stop, decided_by, confidence,
+                                       ffprobe)
+            _evidence(connection, "MediaAsset", media_id, "timetable_overlap", detail,
+                      "metadata" if decided_by == "metadata" else "heuristic")
+            return {"state": "linked", "lecture_id": lecture_id, "media_id": media_id, "course": course,
+                    "confidence": confidence, "decided_by": decided_by, "reason": reason, "master": str(master)}
+    suggestion = {**detail, "reason": reason, "date": started.date().isoformat(),
+                  "course_hint": session.get("course") or "", "sha256": digest}
+    ingest_id = new_ulid()
+    connection.execute("INSERT INTO IngestItem(id,source_path,suggestion,state) VALUES (?,?,?, 'pending')",
+                       (ingest_id, str(master), json.dumps(suggestion, ensure_ascii=False)))
+    EventStore(connection).append("INGEST_PENDING", "IngestItem", ingest_id, {"reason": reason})
+    return {"state": "pending", "ingest_id": ingest_id, "master": str(master), **suggestion}
+
+
+def confirm_pending(connection: sqlite3.Connection, ingest_id: str, course: str, day: str | None = None, *,
+                    ffprobe: str | None = None) -> dict:
+    """The user's one click: link a pending recording to course/date (confirmed_by_user)."""
+    row = connection.execute("SELECT source_path, suggestion, state FROM IngestItem WHERE id=?", (ingest_id,)).fetchone()
+    if row is None or row[2] != "pending":
+        raise ValueError("확인할 미확정 녹음이 없습니다")
+    suggestion = json.loads(row[1])
+    master = Path(row[0])
+    course_row = connection.execute("SELECT id FROM Course WHERE folder_name=?", (course,)).fetchone()
+    if course_row is None:
+        raise ValueError(f"없는 과목: {course}")
+    day = day or suggestion["date"]
+    date.fromisoformat(day)
+    session_dir = Path(suggestion["session_dir"])
+    session, _master, stop = session_master(session_dir)
+    lecture_id = _lecture_for(connection, course_row[0], day)
+    media_id = _register_media(connection, lecture_id, master, suggestion["sha256"], session, stop, "user", "exact",
+                               ffprobe)
+    _evidence(connection, "MediaAsset", media_id, "user", {"ingest_id": ingest_id, "course": course, "date": day,
+                                                          "suggestion_reason": suggestion["reason"]}, "user")
+    connection.execute("UPDATE IngestItem SET state='confirmed' WHERE id=?", (ingest_id,))
+    EventStore(connection).append("INGEST_CONFIRMED", "IngestItem", ingest_id, {"lecture_id": lecture_id,
+                                                                                "media_id": media_id})
+    return {"state": "linked", "lecture_id": lecture_id, "media_id": media_id, "course": course, "master": str(master)}
+
+
+def pending_items(connection: sqlite3.Connection) -> list[dict]:
+    return [{"ingest_id": r[0], "master": r[1], **json.loads(r[2])} for r in connection.execute(
+        "SELECT id, source_path, suggestion FROM IngestItem WHERE state='pending' ORDER BY id")]
+
+
+def register_job_transcript(connection: sqlite3.Connection, job_state: dict) -> dict:
+    """Register a finished Google job's output as a Transcript of the recording's lecture, then refresh the pointer."""
+    if job_state.get("state") not in ("done", "qa_warning") or not job_state.get("output"):
+        return {"state": "not_ready"}
+    output = Path(job_state["output"])
+    digest = _sha256(output)
+    existing = connection.execute("SELECT id, lecture_id FROM Transcript WHERE sha256=?", (digest,)).fetchone()
+    if existing:
+        return {"state": "registered", "transcript_id": existing[0], "lecture_id": existing[1], "already": True}
+    media = connection.execute("SELECT id, lecture_id FROM MediaAsset WHERE path=?", (job_state["audio"],)).fetchone()
+    if media is None:
+        return {"state": "waiting_link", "reason": "녹음이 아직 회차에 연결되지 않았습니다(미확정)"}
+    parsed = parse_file(output)
+    if parsed.engine != "gemini_transcribe" or not parsed.segments:
+        raise ValueError(f"전사 결과를 읽지 못했습니다(판별 {parsed.engine})")
+    transcript_id = new_ulid()
+    connection.execute(
+        "INSERT INTO Transcript (id,lecture_id,media_id,engine,engine_version,role,role_decided_by,chunk_plan_id,"
+        "status,source_file,sha256) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        (transcript_id, media[1], media[0], "gemini_transcribe", job_state.get("preset", {}).get("verified_at"),
+         "timeline", "policy", None, job_state["state"], str(output), digest))
+    for seq, segment in enumerate(parsed.segments):
+        connection.execute("INSERT INTO TranscriptSegment (transcript_id,seq,start_ms,end_ms,speaker,text,chunk_index) "
+                           "VALUES (?,?,?,?,?,?,0)", (transcript_id, seq, segment.start_ms, segment.end_ms,
+                                                      segment.speaker, segment.text))
+    qa = sorted({issue["check"] for chunk in job_state.get("chunks", []) for issue in chunk.get("qa", [])})
+    _evidence(connection, "Transcript", transcript_id, "app_job", {"job_id": job_state["job_id"], "qa": qa,
+                                                                  "chunks": len(job_state.get("chunks", []))}, "engine")
+    if qa:
+        _evidence(connection, "Transcript", transcript_id, "qa_warning", {"checks": qa}, "engine")
+    EventStore(connection).append("TRANSCRIPT_IMPORTED", "Transcript", transcript_id,
+                                  {"lecture_id": media[1], "job_id": job_state["job_id"]})
+    changed = lectures.refresh_policy(connection, media[1])
+    return {"state": "registered", "transcript_id": transcript_id, "lecture_id": media[1], "qa": qa,
+            "in_use_changed": bool(changed)}
+
+
+def sync_jobs(connection: sqlite3.Connection, jobs_dir: Path) -> list[dict]:
+    """Register every finished job whose recording is linked (idempotent; used at app start)."""
+    results = []
+    if not Path(jobs_dir).is_dir():
+        return results
+    for folder in sorted(Path(jobs_dir).iterdir()):
+        state_path = folder / "state.json"
+        if not state_path.is_file():
+            continue
+        state = _read(state_path)
+        if state.get("dry_run_1min"):
+            continue
+        try:
+            result = register_job_transcript(connection, state)
+        except (OSError, ValueError, MediaProbeError) as exc:
+            result = {"state": "error", "reason": str(exc)}
+        results.append({"job_id": state.get("job_id"), **result})
+    return results

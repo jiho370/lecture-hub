@@ -55,8 +55,12 @@
       $("title").firstChild.nodeValue = `${L.course} ${L.n}강 `;
       $("subtitle").textContent = `${mdText(L.date)}(${L.weekday})` + (courseName(L.course) ? " · " + courseName(L.course) : "");
       const st = L.state, tone = st.key === "reviewable" ? "ok" : st.key === "needs_transcript" ? "wait" : "";
-      $("lstate").className = "lstate " + tone; $("lstate").textContent = st.label; $("lstate").hidden = false;
-      $("lnext").hidden = !st.action; $("lnext").textContent = st.action_label || "";
+      const tr = (ui.state || {}).transcription, paths = L.recordings.map((r) => r.path);
+      const running = tr && paths.includes(tr.master) && !["done", "qa_warning", "failed"].includes(tr.state);
+      $("lstate").className = "lstate " + (running ? "wait" : tone);
+      $("lstate").textContent = running ? `전사 중 · ${tr.label || "준비"}` : st.label; $("lstate").hidden = false;
+      $("lnext").hidden = running || !st.action; $("lnext").textContent = st.action_label || "";
+      $("lnext").title = st.why ? `이유: ${st.why}` : "";
     } else {
       const c = info.courses.find((x) => x.folder === ui.course);
       const slot = info.today.find((x) => x.folder === ui.course);
@@ -126,9 +130,14 @@
       const warn = sum.partial || sum.finalize_error;
       let html = `<span class="${warn ? "warn" : ""}"><i class="dot ${warn ? "warn" : "ok"}"></i>저장됨 · <span class="num">${fmt(sum.total_ms)}</span> · 누락 ${sum.dropped_samples || 0}${sum.bookmarks ? " · ★ " + sum.bookmarks : ""}</span>`;
       html += `<span class="link" data-act="folder" title="${esc(sum.session_dir)}">저장 위치</span>`;
+      const link = st.link || {};
+      if (link.state === "linking") html += `<span class="faint">회차 연결 중…</span>`;
+      else if (link.state === "linked") html += `<span class="link" data-act="open-linked" title="${esc(link.reason || "")}">회차 열기${link.confidence === "medium" ? "(추정)" : ""}</span>`;
+      else if (link.state === "pending") html += `<span class="link warn" data-act="confirm-pending" title="${esc(link.reason || "")}">미확정 회차 · 과목 확인</span>`;
+      else if (link.state === "error") html += `<span class="warn" title="${esc(link.reason || "")}">회차 연결 실패(녹음은 저장됨)</span>`;
       const tr = st.transcription;
-      if (tr) html += `<span class="${tr.state === "failed" ? "err" : ""}">전사 ${esc(tr.label || "시작됨")}</span>`;
-      else if (sum.master) html += `<span class="link" data-act="transcribe">Google 전사 시작 →</span>`;
+      if (tr) html += `<span class="${tr.state === "failed" ? "err" : ""}">전사 ${esc(tr.label || "시작됨")}${tr.auto ? " · 자동" : ""}</span>`;
+      else if (sum.master && !["linking", "pending"].includes(link.state)) html += `<span class="link" data-act="transcribe">Google 전사 시작 →</span>`;
       return html;
     }
     if (st.phase === "error") return `<span class="err"><i class="dot rec"></i>${esc(st.error || "오류")}</span>`;
@@ -167,7 +176,12 @@
     $("trList").style.display = show ? "block" : "none";
     if (!show) return;
     const rows = [];
-    const first = st.phase === "done" ? "녹음을 마쳤습니다. 'Google 전사 시작'을 누르면 전사가 시작됩니다." : "녹음 중… 전사는 수업이 끝난 뒤 시작합니다.";
+    const link = st.link || {}, tr = st.transcription;
+    const first = st.phase !== "done" ? "녹음 중… 전사는 수업이 끝난 뒤 시작합니다."
+      : link.state === "pending" ? "녹음을 저장했습니다. 어느 과목인지 확인하면 회차에 연결합니다."
+      : tr && tr.auto ? `녹음을 저장하고 회차에 연결했습니다. 동의한 과목이라 Google 전사를 자동으로 진행합니다(${tr.label || "준비"}).`
+      : tr ? `Google 전사: ${tr.label || "진행 중"}`
+      : "녹음을 저장했습니다. 'Google 전사 시작'을 누르면 전사가 시작됩니다.";
     rows.push(`<div class="seg-row"><div class="t num">00:00</div><div><div class="x" style="color:var(--sub)">${first}</div></div></div>`);
     (st.bookmarks || []).forEach((b) => rows.push(`<div class="seg-row"><div class="t num">${fmt(b.at_ms).replace(/^00:/, "")}</div><div><div class="x">★ 중요 표시</div><div class="badges"><span class="b cue">내가 표시</span></div></div></div>`));
     const html = rows.join("");
@@ -201,6 +215,7 @@
     if (media && media.url) {
       if (audio.dataset.src !== media.url) { audio.src = media.url; audio.dataset.src = media.url; }
       $("player").className = "player"; $("playDur").textContent = media.duration_ms ? clock(media.duration_ms) : "";
+      $("playTime").textContent = clock(audio.currentTime * 1000);
       $("player").title = media.path;
     } else {
       audio.removeAttribute("src"); audio.dataset.src = "";
@@ -271,6 +286,16 @@
     const L = ui.lecture, rec = L.recordings.find((r) => r.exists);
     if (!rec) { toast("연결된 녹음 파일을 찾지 못했습니다"); return; }
     await runTranscription(rec.path, L.course);
+  }
+
+  async function showMai(mai) {
+    if (mai.state === "failed") { toast("MAI 조각을 만들지 못했습니다: " + (mai.error || "")); return; }
+    if (mai.state !== "ready") return;
+    const open = await dialog({
+      title: "MAI 보강 — 조각을 만들었습니다",
+      body: `${mai.chunks.length}개 조각(30분 · 40 kbps · 16 kHz · 모노)을 만들었습니다.\n${mai.folder}\n\n지금은 수동 단계입니다: MAI 플레이그라운드에 조각을 올리고, 받은 결과(txt)를 이 폴더에 두세요. 앱으로 가져오기는 보강 단계에서 연결합니다.`,
+      ok: "폴더 열기", cancel: "닫기" });
+    if (open) api.open_folder(mai.folder);
   }
 
   /* ---------- search (Ctrl+K) ---------- */
@@ -355,7 +380,24 @@
     const r = await api.transcription_start(consent, master || null, master ? course : null);
     toast(r.ok ? "Google 전사를 시작했습니다" : r.reason || "시작하지 못했습니다");
   }
-  function onTranscribe() { return runTranscription(null, null); }
+  function onTranscribe() {
+    const st = ui.state || {}, link = st.link || {};
+    // A linked recording is sent under the lecture's course; otherwise under what was picked (blank = this time only).
+    if (link.state === "linked" && link.master) return runTranscription(link.master, link.course || "");
+    return runTranscription(null, null);
+  }
+
+  function confirmPendingMenu(anchor) {
+    const link = (ui.state || {}).link || {};
+    const hints = (link.candidates || []).map((c) => c.course);
+    const folders = ui.info.courses.map((c) => c.folder);
+    menu(anchor, [{ label: `어느 과목 녹음인가요? (${link.date || ""})`, items: folders.map((f) => ({ value: f, text: f, note: hints.includes(f) ? "시간표 후보" : f === link.course_hint ? "고른 과목" : "" })) }],
+      async (course) => {
+        const r = await api.confirm_pending(link.ingest_id, course);
+        if (!r.ok) { toast(r.reason || "연결하지 못했습니다"); return; }
+        toast(`${course} 회차에 연결했습니다`);
+      });
+  }
 
   function bind() {
     document.querySelectorAll(".seg").forEach((seg) => seg.addEventListener("click", (e) => {
@@ -394,6 +436,8 @@
       if (a.dataset.act === "probe") probe();
       if (a.dataset.act === "folder") api.open_folder(ui.state.summary.session_dir);
       if (a.dataset.act === "transcribe") onTranscribe();
+      if (a.dataset.act === "open-linked") openLecture(ui.state.link.lecture_id);
+      if (a.dataset.act === "confirm-pending") { e.stopPropagation(); confirmPendingMenu(a); }
     });
     document.querySelector(".side").addEventListener("click", (e) => {
       const lecture = e.target.closest("[data-lecture]");
@@ -410,6 +454,11 @@
       const st = ui.lecture && ui.lecture.state; if (!st) return;
       if (st.action === "open_transcript") { selectTab("r", "r-tr"); $("lvList").scrollTop = 0; }
       if (st.action === "transcribe") transcribeLecture();
+      if (st.action === "mai_prepare") {
+        const rec = ui.lecture.recordings.find((r) => r.exists);
+        if (!rec) { toast("연결된 녹음 파일을 찾지 못했습니다"); return; }
+        ui.maiShown = "running"; api.mai_prepare(rec.path); toast("MAI용 조각을 만드는 중…");
+      }
     };
     $("lvHead").addEventListener("click", (e) => { if (e.target.id === "switchUse") chooseTranscript(e); });
     $("lvList").addEventListener("click", (e) => {
@@ -445,6 +494,21 @@
     try {
       ui.state = await api.state();
       if (ui.state.attached && !ui.attachedShown) { ui.attachedShown = true; toast("진행 중인 녹음에 다시 연결했습니다"); if (ui.state.status && ui.state.status.course !== undefined) ui.course = ui.state.status.course; renderTop(); }
+      if (ui.state.library_version !== ui.libraryVersion) {
+        const first = ui.libraryVersion === undefined;
+        ui.libraryVersion = ui.state.library_version;
+        if (!first) {
+          await loadSidebar();
+          if (ui.view === "lecture" && ui.lecture) openLecture(ui.lecture.id);
+        }
+      }
+      const link = ui.state.link || {};
+      if (link.state === "linked" && link.media_id && ui.openedLink !== link.media_id && ui.state.phase === "done") {
+        ui.openedLink = link.media_id;  // S2: show the lecture this recording now belongs to (once per recording)
+        openLecture(link.lecture_id);
+      }
+      renderTop();
+      if (ui.state.mai && ui.state.mai.state !== ui.maiShown) { ui.maiShown = ui.state.mai.state; showMai(ui.state.mai); }
       renderSide(); renderDock(); renderTranscript();
       $("courseName").textContent = ui.course || "과목 없음";
     } catch (err) { /* keep polling */ }

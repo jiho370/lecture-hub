@@ -34,8 +34,17 @@ def _transcripts(connection: sqlite3.Connection, lecture_id: str) -> list[dict]:
         "(SELECT count(*) FROM TranscriptSegment s WHERE s.transcript_id = t.id) AS segments, "
         "(SELECT max(start_ms) FROM TranscriptSegment s WHERE s.transcript_id = t.id) AS last_ms "
         "FROM Transcript t WHERE t.lecture_id = ? ORDER BY t.id", (lecture_id,)).fetchall()
+    qa: dict[str, list[str]] = {}
+    for subject_id, detail in connection.execute(
+            "SELECT subject_id, detail FROM Evidence WHERE subject_type='Transcript' AND kind='qa_warning' "
+            "AND subject_id IN (SELECT id FROM Transcript WHERE lecture_id = ?)", (lecture_id,)):
+        try:
+            qa.setdefault(subject_id, []).extend(json.loads(detail).get("checks", []))
+        except ValueError:
+            pass
     return [{"id": r[0], "engine": r[1], "label": engine_label(r[1]), "status": r[2], "media_id": r[3],
-             "source_file": r[4], "role": r[5], "segments": r[6], "last_ms": r[7]} for r in rows]
+             "source_file": r[4], "role": r[5], "segments": r[6], "last_ms": r[7], "qa": sorted(set(qa.get(r[0], [])))}
+            for r in rows]
 
 
 def policy_pick(transcripts: list[dict]) -> dict | None:
@@ -181,6 +190,15 @@ def lecture_detail(connection: sqlite3.Connection, lecture_id: str) -> dict:
 def lecture_state(detail: dict) -> dict:
     """What the user can do with this lecture now, and the one next action (§0.4)."""
     if detail["in_use"]:
+        used = next((t for t in detail["transcripts"] if t["id"] == detail["in_use"]["transcript_id"]), None)
+        has_mai = any(t["engine"] == "mai" for t in detail["transcripts"])
+        conversational = any(word in (detail.get("lecture_type") or "") for word in ("실습", "대화", "practice", "dialog"))
+        weak = used and used["engine"] == "gemini_transcribe" and not has_mai and (
+            conversational or {"density", "coverage", "empty_chunk"} & set(used.get("qa", [])))
+        if weak:  # §0.2: known weaknesses of the rough transcript become the next action
+            why = "실습·대화형 수업" if conversational else "전사 밀도·길이 경고"
+            return {"key": "reviewable", "label": "지금 복습 가능", "action": "mai_prepare",
+                    "action_label": "MAI 보강 권장", "why": why}
         return {"key": "reviewable", "label": "지금 복습 가능", "action": "open_transcript", "action_label": "전사 보기"}
     if any(r["exists"] for r in detail["recordings"]):
         return {"key": "needs_transcript", "label": "전사 대기", "action": "transcribe",

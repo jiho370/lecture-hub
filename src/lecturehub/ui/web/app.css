@@ -222,3 +222,4 @@ textarea,input{user-select:text}
 .body{min-height:0;overflow:hidden}
 .right .tab.on{overflow:hidden}
 .search-panel .r .x mark{background:var(--warn-soft);color:inherit;border-radius:3px;padding:0 1px}
+.lstate[hidden],.lnext[hidden]{display:none}

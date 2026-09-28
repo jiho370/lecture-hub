@@ -4,6 +4,7 @@
 - 바탕화면 **"수업 녹음 (새 앱)"** → `C:\dev\lecture-hub-stable\.venv\Scripts\pythonw.exe -m lecturehub.ui.app`(아이콘 `src\lecturehub\ui\assets\app.ico`).
 - 콘솔 **"수업 녹음"**(conhost → `C:\dev\lecture-hub\.venv`)은 사용자가 바꾸라고 할 때까지 그대로 둔다. 이 바로가기는 개발 중인 main을 실행하므로, main의 모든 커밋은 `recorder class --help`가 import되는 상태여야 한다.
 - 갱신은 **테스트가 통과한 main 커밋으로만** 한다. 수업 중에는 갱신하지 않는다(녹음 엔진이 stable 코드를 쓴다).
+- **실제 DB 마이그레이션은 stable 갱신 단계에서 stable 코드로만 한다.** 개발·검증은 DB 복사본(임시 폴더)으로 한다. 앱이 아는 것보다 새 DB는 앱이 거부하므로(D-051), 개발 main으로 실제 DB를 먼저 올리면 stable의 DB 명령이 멈춘다(녹음은 영향 없음).
 
 ## 절차
 
@@ -38,3 +39,4 @@ git checkout -B stable <커밋ID>
 |---|---|---|---|---|
 | 2026-09-29 01:1x | 6df31de (ui-app) | (dev 미설치, 실행만 확인) | 1 / 3 | 첫 "새 앱" 바로가기 |
 | 2026-09-29 | ff39a8f (main) | 397 passed | 3 / 3 | S0: track-b·ui-app 병합, D-051, K1, D-052 |
+| 2026-09-29 06:40 | (갱신 없음) | — | **3 / 4, 일시 불일치** | S1 작업 중 개발 main으로 실제 DB에 0004를 먼저 적용했다(백업 후). stable의 `status`·`search`는 SchemaTooNewError로 멈춘다. 위 규칙 위반이라 다음부터 지킨다. S2 커밋으로 stable을 올려 해소한다 |

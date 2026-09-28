@@ -31,7 +31,7 @@ from lecturehub.transcription.gemini import (
 from lecturehub.transcription.job import Deps, Job, clock_text, run
 from lecturehub.transcription.presets import load_preset
 from lecturehub.transcription.qa import check_chunk
-from lecturehub.transcription.quota import QuotaLedger, QuotaWait
+from lecturehub.transcription.quota import PACIFIC, QuotaLedger, QuotaWait
 
 MIN = 60_000
 
@@ -322,9 +322,10 @@ def test_QUOTA_001_AUTO_STT_003_waits_for_quota_without_losing_work(semester):
     state = run(job, make_deps(client, clock=clock))
     assert state["state"] == "waiting_for_quota" and client.calls == ["chunk_01"]
     assert [c["state"] for c in state["chunks"]] == ["done", "queued", "queued"]
-    assert state["next_eligible_estimated"] is True
-    midnight = datetime(2026, 9, 30, 0, 0).astimezone()
-    assert state["next_eligible_at"] == int(midnight.timestamp() * 1000)
+    # D-054: the provider day ends at midnight Pacific time (13:00 KST 9/29 = 21:00 PDT 9/28).
+    assert state["next_eligible_basis"] == "provider_pt_midnight" and state["next_eligible_estimated"] is False
+    pacific_midnight = datetime(2026, 9, 29, 0, 0, tzinfo=PACIFIC)
+    assert state["next_eligible_at"] == int(pacific_midnight.timestamp() * 1000)
     assert run(Job(job.dir, root), make_deps(client, clock=clock))["state"] == "waiting_for_quota"
     assert client.calls == ["chunk_01"]  # still no request beyond the limit
     clock.at += timedelta(days=1)
@@ -500,3 +501,33 @@ def test_consent_once_job_uploads_without_storing_consent(semester):
     assert any(e["type"] == "consent_once" for e in state["events"])
     consent = root / "_lecturehub" / "consent.json"
     assert not consent.exists() or '""' not in consent.read_text(encoding="utf-8")
+
+
+
+def test_D054_provider_day_is_pacific_and_personal_budget_is_separate(tmp_path):
+    clock = Clock(datetime(2026, 9, 29, 15, 30))  # 15:30 KST = 23:30 PDT (9/28)
+    ledger = QuotaLedger(tmp_path / "quota.json", "gemini_transcribe", 25, 3, clock)
+    ledger.record(3)
+    with pytest.raises(QuotaWait) as caught:
+        ledger.check()  # the personal budget (3/day, local) is used up first
+    assert caught.value.basis == "personal_local_midnight" and caught.value.estimated
+    clock.at += timedelta(hours=1)  # 16:30 KST = 00:30 PDT: new provider day, same local day
+    assert ledger.used() == 0 and ledger.used_personal() == 3
+    with pytest.raises(QuotaWait):
+        ledger.check()
+    ledger.mark_exhausted()
+    clock.at += timedelta(hours=8)  # next local day (00:30 KST 9/30), same Pacific day (08:30 PDT 9/29)
+    with pytest.raises(QuotaWait) as caught:
+        ledger.check()
+    assert caught.value.basis == "provider_pt_midnight"
+
+
+def test_D054_v1_ledger_counts_as_personal(tmp_path):
+    import json as _json
+
+    path = tmp_path / "quota.json"
+    path.write_text(_json.dumps({"gemini_transcribe": {"2026-09-29": 2}}), encoding="utf-8")
+    ledger = QuotaLedger(path, "gemini_transcribe", 25, clock=Clock(datetime(2026, 9, 29, 12, 0)))
+    assert ledger.used_personal() == 2 and ledger.used() == 0
+    ledger.record()
+    assert _json.loads(path.read_text(encoding="utf-8"))["version"] == 2

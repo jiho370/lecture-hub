@@ -43,4 +43,62 @@ def register(app: typer.Typer) -> None:
         for step in detail["history"]:
             typer.echo(f"  사용본 기록: {step['from']} → {step['to']} ({step['decided_by']}: {step['reason']})")
 
+    @lecture_app.command("ingest-app")
+    def ingest_app(session_dir: Path, root: RootOption = Path("."),
+                   lead_min: int = typer.Option(15, "--lead-min", help="수업 시작 몇 분 전부터 그 수업으로 볼지")) -> None:
+        """앱 녹음 세션을 회차에 연결한다(불확실하면 미확정으로 보관). 결과는 JSON 한 줄."""
+        import json
+
+        from . import app_ingest
+
+        try:
+            with _library(root) as connection, connection:
+                result = app_ingest.link_recording(connection, session_dir, lead_min=lead_min)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            _fail(exc)
+        typer.echo(json.dumps(result, ensure_ascii=False))
+
+    @lecture_app.command("confirm-pending")
+    def confirm_pending(ingest_id: str, course: str = typer.Option(..., "--course"), root: RootOption = Path("."),
+                        day: str = typer.Option(None, "--date", help="YYYY-MM-DD(기본: 녹음한 날)")) -> None:
+        """미확정 녹음을 사용자가 고른 과목·날짜의 회차에 연결한다(confirmed_by_user)."""
+        import json
+
+        from . import app_ingest
+
+        try:
+            with _library(root) as connection, connection:
+                result = app_ingest.confirm_pending(connection, ingest_id, course, day)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            _fail(exc)
+        typer.echo(json.dumps(result, ensure_ascii=False))
+
+    @lecture_app.command("pending")
+    def pending(root: RootOption = Path(".")) -> None:
+        """미확정 녹음 목록(JSON 한 줄)."""
+        import json
+
+        from . import app_ingest
+
+        try:
+            with _library(root) as connection:
+                items = app_ingest.pending_items(connection)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            _fail(exc)
+        typer.echo(json.dumps(items, ensure_ascii=False))
+
+    @lecture_app.command("sync-jobs")
+    def sync_jobs(root: RootOption = Path(".")) -> None:
+        """끝난 Google 전사 작업을 회차의 전사본으로 등록하고 사용본을 갱신한다(여러 번 해도 같음). JSON 한 줄."""
+        import json
+
+        from . import app_ingest
+
+        try:
+            with _library(root) as connection, connection:
+                results = app_ingest.sync_jobs(connection, Path(root) / "_lecturehub" / "jobs")
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            _fail(exc)
+        typer.echo(json.dumps(results, ensure_ascii=False))
+
     app.add_typer(lecture_app, name="lecture")

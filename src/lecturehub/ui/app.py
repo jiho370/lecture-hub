@@ -14,6 +14,25 @@ WEB = Path(__file__).resolve().parent / "web"
 ICON = Path(__file__).resolve().parent / "assets" / "app.ico"
 
 
+class _NoLibrary:
+    """Stand-in when the library layer cannot even be imported (D-050: recording still works)."""
+
+    def __init__(self, root, error: str):
+        self.root, self._error = Path(root), error
+
+    def __getattr__(self, name):
+        return lambda *args, **kwargs: {"ok": False, "error": f"라이브러리를 불러오지 못했습니다: {self._error}"}
+
+
+def open_library(root):
+    try:
+        from .library import Library
+
+        return Library(root)
+    except Exception as exc:  # noqa: BLE001 - any import/setup failure must leave the recorder usable
+        return _NoLibrary(root, str(exc))
+
+
 class Api:
     """Methods exposed to JavaScript as window.pywebview.api.* (private fields are not exposed)."""
 
@@ -76,6 +95,12 @@ class Api:
         result = self._library.transcript(transcript_id)
         self._attach_media(result.get("media"))
         return result
+
+    def confirm_pending(self, ingest_id, course):
+        return self._backend.confirm_pending(ingest_id, course)
+
+    def mai_prepare(self, master):
+        return self._backend.mai_prepare(master)
 
     def choose_transcript(self, lecture_id, transcript_id):
         return self._library.choose(lecture_id, transcript_id)
@@ -147,11 +172,13 @@ def main() -> int:
     import webview
 
     from .backend import Backend
-    from .library import Library
     from .media_server import MediaServer
 
     backend = Backend(fake_engine=bool(os.environ.get("LECTUREHUB_UI_FAKE_ENGINE")))
-    api = Api(backend, Library(backend.root), MediaServer())
+    api = Api(backend, open_library(backend.root), MediaServer())
+    import threading
+
+    threading.Thread(target=backend.resume_jobs, daemon=True).start()  # S2: carry on after a restart
     port = os.environ.get("LECTUREHUB_UI_CDP_PORT")
     if port:
         webview.settings["REMOTE_DEBUGGING_PORT"] = int(port)

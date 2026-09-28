@@ -330,15 +330,99 @@ def lecture(scratch: Path) -> None:
         app.terminate()
 
 
+def s2_root(scratch: Path) -> tuple[Path, Path]:
+    """A synthetic semester: timetable with 수리학 now and 저수지 later today, consent for 수리학 only."""
+    from datetime import datetime, timedelta
+
+    root = scratch / "학기 (합성 S2)"
+    (root / "_lecturehub").mkdir(parents=True, exist_ok=True)
+    now = datetime.now().astimezone()
+    day = "월화수목금토일"[now.weekday()]
+    start, end = (now - timedelta(minutes=10)).strftime("%H:%M"), (now + timedelta(hours=2)).strftime("%H:%M")
+    later_s, later_e = (now + timedelta(hours=3)).strftime("%H:%M"), (now + timedelta(hours=4)).strftime("%H:%M")
+    if later_s < start:  # near midnight: keep 저수지 on the same day, before 수리학
+        later_s, later_e = "00:00", "00:30"
+    (root / "시간표.csv").write_text(
+        "\ufeff폴더,과목,요일,시작,종료\n"
+        f"수리학,수리학 및 실험(합성),{day},{start},{end}\n저수지,지역수자원(합성),{day},{later_s},{later_e}\n",
+        encoding="utf-8")
+    subprocess.run([str(REPO / ".venv" / "Scripts" / "python.exe"), "-m", "lecturehub", "index", str(root)],
+                   check=True, capture_output=True, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    (root / "_lecturehub" / "consent.json").write_text(json.dumps({"gemini_transcribe": {"수리학": {
+        "granted_at": 0, "granted_by": "verification_fixture", "authority": "confirmed_by_user",
+        "notice": "synthetic S2 verification"}}}, ensure_ascii=False), encoding="utf-8")
+    config = scratch / "s2.toml"
+    config.write_text("\n".join([
+        "[recorder]", f"out_dir = '{root / '_lecturehub' / 'recordings'}'", 'device_name = "FakeSource"',
+        'mode = "mic"', f"timetable = '{root / '시간표.csv'}'", "course_lead_minutes = 15"]), encoding="utf-8")
+    return root, config
+
+
+def s2(scratch: Path) -> None:
+    """S2: record → auto link → automatic (mock) Google transcription → shown on the lecture screen.
+
+    Synthetic timetable, synthetic audio (FakeSource) and a mock Gemini transport: nothing is sent anywhere.
+    """
+    root, config = s2_root(scratch)
+    app = launch_app({"LECTUREHUB_UI_FAKE_ENGINE": "1", "LECTUREHUB_FAKE_GEMINI": "1",
+                      "LECTUREHUB_RECORDER_CONFIG": str(config), "LECTUREHUB_UI_SIZE": "1280x760"})
+    try:
+        page = app_page()
+        page.viewport(W, H)
+        wait_probe(page)
+        for course, expect in (("수리학", "linked"), ("저수지", "pending")):
+            pick_course(page, course)
+            click(page, "#recBtn")
+            page.wait_for("window.pywebview.api.state().then(s => s.phase === 'recording' && s.status.elapsed_ms > 6000)", 30)
+            if course == "수리학":
+                shoot_both(page, "s2_recording")
+            stop_via_dialog(page)
+            page.wait_for("window.pywebview.api.state().then(s => s.phase === 'done' && s.link && "
+                          "['linked','pending','error'].includes(s.link.state) && "
+                          "(s.link.master || '').startsWith(s.summary.session_dir))", 90)
+            link = state(page)["link"]
+            log(f"[{course}] link:", link["state"], "|", link.get("reason"))
+            assert link["state"] == expect, link
+            if expect == "pending":
+                time.sleep(0.5)
+                page.screenshot(DOCS / "s2_pending_light.png")
+                page.eval("document.querySelector('[data-act=\"confirm-pending\"]').click(); 1")
+                page.wait_for("!!document.getElementById('menu')", 5)
+                time.sleep(0.3)
+                page.screenshot(DOCS / "s2_pending_menu_light.png")
+                page.eval("document.querySelector('#menu .mi[data-v=\"수리학\"]').click(); 1")
+                page.wait_for("window.pywebview.api.state().then(s => s.link.state === 'linked')", 60)
+                log(f"[{course}] confirmed →", state(page)["link"]["state"])
+            page.wait_for("window.pywebview.api.state().then(s => s.transcription && ['done','qa_warning','failed'].includes(s.transcription.state))", 180)
+            log(f"[{course}] transcription:", state(page)["transcription"]["state"], "auto:", state(page)["transcription"].get("auto"))
+            page.wait_for("document.getElementById('lvList').offsetParent !== null && "
+                          "document.querySelectorAll('#lvList .seg-row').length > 0 && "
+                          "document.getElementById('lvHead').innerText.includes('Google') && "
+                          "document.getElementById('title').innerText.includes('강')", 60)
+            time.sleep(0.8)
+            log(f"[{course}] lecture:", page.eval("document.getElementById('title').innerText + ' | ' + "
+                                                 "document.getElementById('lstate').innerText + ' | ' + "
+                                                 "document.getElementById('lvHead').innerText.replace(/\\n/g, ' ')"),
+                "| rows:", page.eval("document.querySelectorAll('#lvList .seg-row').length"))
+            shoot_both(page, f"s2_lecture_{'auto' if expect == 'linked' else 'confirmed'}")
+        page.close()
+    finally:
+        app.terminate()
+    listing = subprocess.run([str(REPO / ".venv" / "Scripts" / "python.exe"), "-m", "lecturehub", "status", "--root",
+                              str(root)], capture_output=True, text=True, encoding="utf-8", check=False,
+                             env={**os.environ, "PYTHONIOENCODING": "utf-8"}).stdout
+    log("status:", listing.strip().splitlines()[-3:])
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("scenario", choices=["visual", "real", "kill", "compose", "lecture"])
+    parser.add_argument("scenario", choices=["visual", "real", "kill", "compose", "lecture", "s2"])
     parser.add_argument("--scratch", default=tempfile.mkdtemp(prefix="lh-ui-"))
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
     DOCS.mkdir(parents=True, exist_ok=True)
     {"visual": lambda: visual(Path(args.scratch)), "real": real, "kill": kill, "compose": compose,
-     "lecture": lambda: lecture(Path(args.scratch))}[args.scenario]()
+     "lecture": lambda: lecture(Path(args.scratch)), "s2": lambda: s2(Path(args.scratch))}[args.scenario]()
 
 
 if __name__ == "__main__":

@@ -65,6 +65,10 @@ class Library:
             if pointer:
                 detail["segments"] = lectures.segments(connection, pointer["transcript_id"])
                 detail["media"] = lectures.media_for_transcript(connection, pointer["transcript_id"])
+            elif detail["recordings"]:  # no transcript yet: the lecture's own recording can still be played
+                first = detail["recordings"][0]
+                detail["media"] = {"id": first["id"], "path": first["path"], "duration_ms": first["duration_ms"],
+                                   "exists": first["exists"]}
         return {"lecture": detail}
 
     @_safe

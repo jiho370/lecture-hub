@@ -302,8 +302,9 @@ def run(job: Job, deps: Deps) -> dict:
     job.save()
     prepare(job, deps)
     quota = state["preset"].get("quota", {})
-    ledger = QuotaLedger(ensure_inside(app_dir(job.root) / "quota.json", job.root), provider,
-                         int(quota.get("requests_per_day", 25)), deps.clock)
+    ledger = QuotaLedger(ensure_inside(app_dir(job.root) / "quota.json", job.root), provider,  # D-054
+                         int(quota.get("requests_per_day", 25)),
+                         quota.get("personal_requests_per_day"), deps.clock)
     client: Client | None = None
     for entry in state["chunks"]:
         if entry["state"] in ("done", "qa_warning"):
@@ -316,7 +317,7 @@ def run(job: Job, deps: Deps) -> dict:
         except QuotaWait as wait:
             remaining = sum(1 for c in state["chunks"] if c["state"] not in ("done", "qa_warning"))
             state.update(state="waiting_for_quota", next_eligible_at=wait.next_eligible_at,
-                         next_eligible_estimated=True)
+                         next_eligible_estimated=wait.estimated, next_eligible_basis=wait.basis)
             job.event("waiting_for_quota", _now_ms(deps), remaining_chunks=remaining)
             job.save()
             return state

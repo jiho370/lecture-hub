@@ -204,7 +204,8 @@ class Backend:
         self.courses = load_courses(timetable, self.root)
         self._lock = threading.RLock()
         self._state: dict = {"phase": "idle", "probe": None, "status": None, "summary": None,
-                             "bookmarks": [], "error": None, "attached": False, "transcription": None}
+                             "bookmarks": [], "error": None, "attached": False, "transcription": None,
+                             "link": None, "mai": None, "library_version": 0}
         self.engine: EngineLink | None = None
         self.probe_engine: EngineLink | None = None
         self.selection = {"course": "", "mode": "mic", "device_name": None}
@@ -294,7 +295,10 @@ class Backend:
             elif kind == "finalized":
                 summary = self._state.get("summary") or {}
                 summary.update(master=event.get("master"))
-                self._state.update(phase="done", summary=summary)
+                self._state.update(phase="done", summary=summary, link={"state": "linking"})
+                session_dir = summary.get("session_dir") or event.get("session_dir")
+                if session_dir:  # S2: link to the lecture and maybe transcribe - never blocks the recording
+                    threading.Thread(target=self._after_recording, args=(Path(session_dir),), daemon=True).start()
             elif kind == "finalize_error":
                 summary = self._state.get("summary") or {}
                 summary.update(finalize_error=event.get("message"))
@@ -350,7 +354,8 @@ class Backend:
         with self._lock:
             if self._state["phase"] in ("starting", "recording", "stopping", "finalizing"):
                 return {"ok": False, "reason": "이미 녹음 중입니다."}
-            self._state.update(phase="starting", error=None, summary=None, bookmarks=[], transcription=None)
+            self._state.update(phase="starting", error=None, summary=None, bookmarks=[], transcription=None,
+                               link=None, mai=None)
         if self.probe_engine and self.probe_engine.process and self.probe_engine.process.poll() is None:
             self.probe_engine.process.wait(timeout=10)  # let the level check release the device first
         self.out_dir.mkdir(parents=True, exist_ok=True)
@@ -462,8 +467,118 @@ class Backend:
                 if not state:
                     current.update(state="failed", label="실패(로그 확인)")
                 self._set(transcription=current)
+                if state and state.get("state") in ("done", "qa_warning"):
+                    self._register_finished_jobs()  # S2: the lecture screen shows it as the transcript in use
                 return
             time.sleep(1.0)
+
+    # ---------- S2: lecture link, automatic rough transcription, pending confirmation
+    def _cli(self, *args: str, timeout: float = 180) -> object:
+        """Run ``lecturehub <args>`` in its own process (the DB never loads into the recording app)."""
+        result = subprocess.run(
+            [self.python, "-m", "lecturehub", *args, "--root", str(self.root)], capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=timeout, stdin=subprocess.DEVNULL, check=False,
+            creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0,
+            env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"})
+        if result.returncode:
+            message = (result.stderr or result.stdout).strip()
+            raise RuntimeError(message.splitlines()[-1] if message else f"lecturehub {args[0]} failed")
+        lines = [line for line in result.stdout.splitlines() if line.strip()]
+        return json.loads(lines[-1]) if lines else None
+
+    def _bump_library(self) -> None:
+        with self._lock:
+            self._state["library_version"] += 1
+
+    def auto_transcription_allowed(self, course: str) -> bool:
+        """Only a real course with the user's own consent is sent without asking (D-052)."""
+        from lecturehub.transcription.consent import ConsentStore
+
+        return bool(course.strip()) and ConsentStore(self.root / "_lecturehub" / "consent.json").granted(
+            "gemini_transcribe", course)
+
+    def _after_recording(self, session_dir: Path) -> None:
+        lead = str(self.config.lead_minutes if self.config else 15)
+        try:
+            link = self._cli("lecture", "ingest-app", str(session_dir), "--lead-min", lead)
+        except Exception as exc:  # noqa: BLE001 - linking may fail; the recording is already safe
+            link = {"state": "error", "reason": str(exc)}
+        self._set(link=link)
+        self._bump_library()
+        self._maybe_auto_transcribe(link)
+
+    def _maybe_auto_transcribe(self, link: dict) -> None:
+        if (link.get("state") == "linked" and link.get("master")
+                and self.auto_transcription_allowed(link.get("course", ""))):
+            result = self.transcription_start(False, link["master"], link["course"])
+            if result.get("ok"):
+                with self._lock:
+                    (self._state.get("transcription") or {})["auto"] = True
+
+    def confirm_pending(self, ingest_id: str, course: str) -> dict:
+        try:
+            link = self._cli("lecture", "confirm-pending", ingest_id, "--course", course)
+        except Exception as exc:  # noqa: BLE001 - shown to the user
+            return {"ok": False, "reason": str(exc)}
+        self._set(link=link)
+        self._bump_library()
+        self._maybe_auto_transcribe(link)
+        return {"ok": True, **link}
+
+    def _register_finished_jobs(self) -> None:
+        try:
+            results = self._cli("lecture", "sync-jobs") or []
+        except Exception as exc:  # noqa: BLE001 - retried at next start
+            with self._lock:
+                (self._state.get("transcription") or {})["register_error"] = str(exc)
+            return
+        if any(r.get("state") == "registered" and not r.get("already") for r in results):
+            self._bump_library()
+
+    def resume_jobs(self) -> list[str]:
+        """At app start: register finished jobs, resume jobs whose quota wait is over or that stopped midway."""
+        self._register_finished_jobs()
+        resumed = []
+        jobs = self.root / "_lecturehub" / "jobs"
+        now_ms = int(time.time() * 1000)
+        for folder in sorted(jobs.iterdir()) if jobs.is_dir() else []:
+            state = _read_json(folder / "state.json") or {}
+            waiting = state.get("state") == "waiting_for_quota" and (state.get("next_eligible_at") or 0) <= now_ms
+            stale = (state.get("state") in ("running", "queued")
+                     and time.time() - (folder / "state.json").stat().st_mtime > 600)
+            if (waiting or stale) and not state.get("dry_run_1min"):
+                process = spawn([self.python, "-m", "lecturehub", "transcribe", "resume", state["job_id"],
+                                 "--root", str(self.root)], stdout=subprocess.DEVNULL)
+                threading.Thread(target=self._wait_then_register, args=(process,), daemon=True).start()
+                resumed.append(state["job_id"])
+        return resumed
+
+    def _wait_then_register(self, process: subprocess.Popen) -> None:
+        process.wait()
+        self._register_finished_jobs()
+
+    def mai_prepare(self, master: str) -> dict:
+        """MAI reinforcement, manual for now: make 30-min 40k/16k/mono chunks and say where they are."""
+        self._set(mai={"state": "running", "master": master})
+
+        def work():
+            try:
+                result = subprocess.run(
+                    [self.python, "-m", "lecturehub", "transcribe", "plan", master, "--provider", "mai",
+                     "--root", str(self.root)], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                    timeout=900, stdin=subprocess.DEVNULL, check=False, creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0,
+                    env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+                folder = next((line.split("→", 1)[1].strip() for line in result.stdout.splitlines()
+                               if "→" in line), None)
+                if result.returncode or not folder:
+                    raise RuntimeError((result.stderr or result.stdout).strip()[-300:])
+                chunks = [line.strip() for line in result.stdout.splitlines() if line.strip().endswith(" B")]
+                self._set(mai={"state": "ready", "master": master, "folder": folder, "chunks": chunks})
+            except Exception as exc:  # noqa: BLE001 - shown to the user
+                self._set(mai={"state": "failed", "master": master, "error": str(exc)})
+
+        threading.Thread(target=work, daemon=True).start()
+        return {"ok": True}
 
     def save_memo(self, course: str, text: str) -> dict:
         memos = self.root / "_lecturehub" / "memos"
