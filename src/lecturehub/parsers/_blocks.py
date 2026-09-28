@@ -11,6 +11,22 @@ TIME_LINE = re.compile(rf"^\s*(?P<time>{TIMESTAMP})(?:[ \t]+(?P<body>.*))?\s*$")
 MAI_SPEAKER = re.compile(r"^\s*(?:Speaker\s+(?P<long>\d+)|\[S(?P<short>\d+)\])\s*", re.IGNORECASE)
 CLOVA_SPEAKER = re.compile(r"^\s*(?P<speaker>참석자\s*\d+)\s*")
 
+# Bumped when a fix changes parse results of existing files (K1: 2026-09-29).
+PARSER_VERSION = 2
+
+
+def timestamp_line(line: str) -> re.Match | None:
+    """A timestamp line holds the time alone (K1).
+
+    Every engine export puts the time on its own line (26-2: 4,533 of 4,533
+    lines). A line that starts with a time and continues with words, such as
+    "10:30 에 다시 모입니다", is speech and must stay in the body.
+    """
+    match = TIME_LINE.fullmatch(line)
+    if match and (match.group("body") or "").strip():
+        return None
+    return match
+
 
 def split_mai_speaker(line: str) -> tuple[str | None, str]:
     """TIME-003: remove the speaker label *before* matching a timestamp."""
@@ -44,7 +60,7 @@ def parse_blocks(text: str, *, engine: str) -> list[TranscriptSegment]:
             if line.strip().lower() in {"clovanote.naver.com", "https://clovanote.naver.com"}:
                 continue
 
-        timestamp = TIME_LINE.fullmatch(line)
+        timestamp = timestamp_line(line)
         if timestamp:
             finish()
             try:

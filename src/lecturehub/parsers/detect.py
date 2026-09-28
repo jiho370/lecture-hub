@@ -5,7 +5,7 @@ import re
 
 from lecturehub.core.textio import decode_text
 
-from ._blocks import CLOVA_SPEAKER, TIME_LINE, split_mai_speaker
+from ._blocks import CLOVA_SPEAKER, split_mai_speaker, timestamp_line
 from .models import Engine
 
 
@@ -19,15 +19,15 @@ def detect_engine(data: bytes) -> Engine:
     lines = text.splitlines()
     bom = data.startswith((codecs.BOM_UTF8, codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE,
                            codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE))
-    has_time = any(TIME_LINE.fullmatch(line) for line in lines)
+    has_time = any(timestamp_line(line) for line in lines)
     structural_lines = [line for line in lines if line.strip()]
     for index, line in enumerate(structural_lines):
         speaker, remainder = split_mai_speaker(line)
         if speaker and (
-            TIME_LINE.fullmatch(remainder)
-            or (index > 0 and TIME_LINE.fullmatch(structural_lines[index - 1]))
+            timestamp_line(remainder)
+            or (index > 0 and timestamp_line(structural_lines[index - 1]))
             or (not remainder and index + 1 < len(structural_lines)
-                and TIME_LINE.fullmatch(structural_lines[index + 1]))
+                and timestamp_line(structural_lines[index + 1]))
         ):
             return "mai"
 
@@ -36,7 +36,7 @@ def detect_engine(data: bytes) -> Engine:
         r"\d+\s*분(?:\s*\d+\s*초)?", header
     )
     clova_speakers = any(
-        (match := CLOVA_SPEAKER.match(line)) and TIME_LINE.fullmatch(line[match.end():])
+        (match := CLOVA_SPEAKER.match(line)) and timestamp_line(line[match.end():])
         for line in lines
     )
     if bom and ((clova_header and has_time) or clova_speakers):
@@ -44,7 +44,7 @@ def detect_engine(data: bytes) -> Engine:
     if data.startswith(codecs.BOM_UTF8) and b"\r\n" in data and has_time:
         return "gemini_transcribe"
     if not bom and any(
-        (match := TIME_LINE.fullmatch(line))
+        (match := timestamp_line(line))
         and re.match(r"[ \t]", line.lstrip()[len(match.group("time")):])
         for line in lines
     ):

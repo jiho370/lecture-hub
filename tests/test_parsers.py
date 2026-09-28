@@ -124,7 +124,10 @@ def test_parser_preserves_source_order_and_does_not_invent_end_times():
 
 def test_malformed_timestamp_is_clear_without_disclosing_transcript():
     with pytest.raises(TranscriptParseError, match="invalid timestamp at line 1") as raised:
-        daglo.parse("00:99 합성 비공개 문장.")
+        daglo.parse("00:99 \n합성 비공개 문장.")  # real exports put the time alone on its line
+    assert "비공개" not in str(raised.value)
+    with pytest.raises(TranscriptParseError, match="no timestamped segments") as raised:
+        daglo.parse("00:99 합성 비공개 문장.")  # K1: time + words on one line is body text
     assert "비공개" not in str(raised.value)
 
 
@@ -155,3 +158,52 @@ def test_PARSE_cli_reports_encoding_error(tmp_path):
     result = CliRunner().invoke(app, ["parse", str(path)])
     assert result.exit_code == 1
     assert "Error:" in result.output
+
+
+@pytest.mark.parametrize("engine", ["daglo", "gemini_transcribe", "mai", "clova"])
+def test_K1_body_line_starting_with_a_time_is_not_a_timestamp(engine):
+    """K1: "10:30 에 다시 모입니다" is speech, not a new segment; time must never run backwards."""
+    from lecturehub.parsers import _blocks
+
+    label = {"mai": "[S1] ", "clova": ""}.get(engine, "")
+    stamp = (lambda t: f"참석자 1 {t}") if engine == "clova" else (lambda t: f"{t} ")
+    text = (f"{stamp('00:01')}\n{label}합성 문장입니다.\n10:30 에 다시 모입니다.\n"
+            f"{stamp('00:05')}\n{label}다음 합성 문장.\n")
+    segments = _blocks.parse_blocks(text, engine="mai" if engine == "mai" else engine)
+    assert [s.start_ms for s in segments] == [1000, 5000]
+    assert "10:30 에 다시 모입니다." in segments[0].text
+
+
+def test_K1_parse_check_reports_changed_transcripts_without_touching_them(tmp_path):
+    """§0.3: a parser fix is checked against stored results; raw file and DB rows stay as they are."""
+    import sqlite3
+    from contextlib import closing
+
+    from lecturehub import cli
+    from lecturehub.core import db
+
+    root = tmp_path / "학기 (합성)"
+    source = root / "전사본" / "합성.txt"
+    source.parent.mkdir(parents=True)
+    source.write_text("00:01 \n합성 문장입니다.\n10:30 에 다시 모입니다.\n00:05 \n다음 합성 문장.\n", encoding="utf-8")
+    path = root / "_lecturehub" / "lecturehub.sqlite"
+    db.init_db(path)
+    with closing(db.connect(path)) as connection:
+        connection.execute("INSERT INTO Course VALUES ('course','TEST','합성','su','26-2')")
+        connection.execute("INSERT INTO Lecture VALUES ('lecture','course','2026-09-22',1,NULL,NULL)")
+        connection.execute("INSERT INTO Transcript (id,lecture_id,media_id,engine,role,role_decided_by,status,"
+                           "source_file,sha256) VALUES ('t','lecture',NULL,'daglo','timeline','policy','done',?,'h')",
+                           (str(source),))
+        for seq, (start, text) in enumerate([(1000, "합성 문장입니다."), (630000, "에 다시 모입니다."),
+                                             (5000, "다음 합성 문장.")]):  # what the old parser stored
+            connection.execute("INSERT INTO TranscriptSegment (transcript_id,seq,start_ms,text,chunk_index) "
+                               "VALUES ('t',?,?,?,0)", (seq, start, text))
+        connection.commit()
+    cli._register_all()
+    raw = source.read_bytes()
+    result = CliRunner().invoke(cli.app, ["parse-check", "--root", str(root), "--record"])
+    assert result.exit_code == 2 and "changed 1" in result.output and "t" in result.output.split(":")[-1]
+    assert source.read_bytes() == raw
+    with closing(sqlite3.connect(path)) as check:
+        assert check.execute("SELECT count(*) FROM TranscriptSegment WHERE transcript_id='t'").fetchone()[0] == 3
+        assert check.execute("SELECT count(*) FROM Event WHERE type='parser_revalidated'").fetchone()[0] == 1

@@ -30,3 +30,33 @@ def register(app: typer.Typer) -> None:
         typer.echo(f"last: {last}")
         if result.engine == "unknown":
             typer.echo("Warning: unknown transcript format; engine needs confirmation", err=True)
+
+    @app.command("parse-check")
+    def parse_check_command(
+        root: Annotated[Path, typer.Option("--root", exists=True, file_okay=False, help="학기 루트")],
+        record: Annotated[bool, typer.Option(help="결과를 Event(append-only)로 DB에 남긴다")] = False,
+    ) -> None:
+        """색인된 전사본을 현재 파서로 다시 읽어 저장된 세그먼트와 비교한다(원본·DB 세그먼트는 바꾸지 않음)."""
+        from contextlib import closing
+
+        from lecturehub.core import db
+        from lecturehub.core.events import append
+        from lecturehub.core.paths import database_path
+
+        from .revalidate import revalidate
+
+        try:
+            with closing(db.connect(database_path(root))) as connection:
+                report = revalidate(connection, root)
+                if record:
+                    append(connection, "parser_revalidated", "Parser", f"parser-v{report.parser_version}",
+                           report.as_payload())
+                    connection.commit()
+        except (OSError, ValueError) as exc:
+            typer.echo(f"Error: {exc}", err=True)
+            raise typer.Exit(1) from exc
+        typer.echo(f"parser v{report.parser_version}: checked {report.checked}, changed {len(report.changed)}, "
+                   f"missing {len(report.missing)}, skipped {report.skipped}")
+        if report.changed:
+            typer.echo("changed transcripts (rebuild as a new version, keep the raw): " + ", ".join(report.changed))
+            raise typer.Exit(2)
