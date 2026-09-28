@@ -2,12 +2,23 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 import sqlite3
+from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
 
+from lecturehub.core.ids import new_ulid
+
 _MIGRATION_NAME = re.compile(r"(\d{4})_.+\.sql\Z")
+_REBUILD_MARKER = "-- lecturehub: rebuild-preserving-data"
+_REBUILD_TABLE = re.compile(r"^-- lecturehub: rebuild-table=([A-Za-z][A-Za-z0-9_]*)$", re.MULTILINE)
+
+
+def _register_functions(connection: sqlite3.Connection) -> None:
+    """Install functions used by additive migrations and automatic row IDs."""
+    connection.create_function("new_ulid", 0, new_ulid)
 
 
 def connect(path: str | Path) -> sqlite3.Connection:
@@ -18,6 +29,7 @@ def connect(path: str | Path) -> sqlite3.Connection:
     """
     connection = sqlite3.connect(path, timeout=30)
     try:
+        _register_functions(connection)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("PRAGMA recursive_triggers = ON")
@@ -39,15 +51,114 @@ def _statements(script: str):
         yield script[start:]
 
 
+def _backup_before_rebuild(connection: sqlite3.Connection, version: int) -> Path | None:
+    """Take a consistent WAL-aware backup; in-memory test databases need none."""
+    filename = next(row[2] for row in connection.execute("PRAGMA database_list") if row[1] == "main")
+    if not filename:
+        return None
+    database = Path(filename)
+    if database.is_symlink():
+        raise ValueError("Refusing to back up a database through a symbolic link")
+    parent = database.parent.resolve(strict=True)
+    backup_dir = parent / "backup"
+    if backup_dir.resolve().parent != parent:
+        raise ValueError("Backup directory escapes the database directory")
+    backup_dir.mkdir(exist_ok=True)
+    if backup_dir.resolve().parent != parent:
+        raise ValueError("Backup directory escapes the database directory")
+    timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+    destination = backup_dir / f"{database.stem}_before_{version:04d}_{timestamp}_{new_ulid()}.sqlite"
+    # Reserve a new path without ever overwriting an earlier recovery point.
+    with destination.open("xb"):
+        pass
+    backup = sqlite3.connect(destination)
+    try:
+        connection.backup(backup)
+        if backup.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+            raise sqlite3.DatabaseError("Database backup failed its integrity check")
+    finally:
+        backup.close()
+    return destination
+
+
+def _table_fingerprint(connection: sqlite3.Connection, table: str, columns: list[str]) -> tuple[int, str]:
+    """Hash original values deterministically without retaining raw text in memory."""
+    projection = ",".join(f'"{column}"' for column in columns)
+    query = f'SELECT {projection} FROM "{table}"'
+    if "id" in columns:
+        query += ' ORDER BY "id"'
+    digest = hashlib.sha256()
+    count = 0
+    for row in connection.execute(query):
+        encoded = repr(tuple(row)).encode("utf-8")
+        digest.update(len(encoded).to_bytes(8, "big"))
+        digest.update(encoded)
+        count += 1
+    return count, digest.hexdigest()
+
+
+def _snapshot_rebuild(connection: sqlite3.Connection, tables: list[str]) -> tuple[dict, dict, list[str]]:
+    """Remember rebuilt parents, every direct child, events and schema objects."""
+    all_tables = [row[0] for row in connection.execute("SELECT name FROM sqlite_schema WHERE type='table'")]
+    protected = set(tables)
+    targets = {table.casefold() for table in tables}
+    for table in all_tables:
+        if any(row[2].casefold() in targets for row in connection.execute(f'PRAGMA foreign_key_list("{table}")')):
+            protected.add(table)
+    if "Event" in all_tables:
+        protected.add("Event")
+    fingerprints = {}
+    for table in sorted(protected):
+        columns = [row[1] for row in connection.execute(f'PRAGMA table_info("{table}")')]
+        fingerprints[table] = (columns, _table_fingerprint(connection, table, columns))
+    objects = {}
+    for kind, name, table, definition in connection.execute(
+        "SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE type IN ('index','trigger','view')"
+    ):
+        if kind == "view" or table in tables:
+            objects[name] = (kind, definition)
+    return fingerprints, objects, tables
+
+
+def _verify_rebuild(connection: sqlite3.Connection, snapshot: tuple[dict, dict, list[str]]) -> None:
+    fingerprints, objects, tables = snapshot
+    for name, (kind, definition) in objects.items():
+        row = connection.execute("SELECT type,sql FROM sqlite_schema WHERE name=?", (name,)).fetchone()
+        if row is None and definition is not None:
+            connection.execute(definition)
+        elif row is None or tuple(row) != (kind, definition):
+            raise sqlite3.IntegrityError(f"Rebuild changed existing schema object: {name}")
+    actual_names = {
+        name for kind, name, table in connection.execute(
+            "SELECT type,name,tbl_name FROM sqlite_schema WHERE type IN ('index','trigger','view')"
+        ) if kind == "view" or table in tables
+    }
+    if actual_names != objects.keys():
+        raise sqlite3.IntegrityError("Rebuild changed the existing index/trigger/view inventory")
+    for table, (columns, expected) in fingerprints.items():
+        if _table_fingerprint(connection, table, columns) != expected:
+            raise sqlite3.IntegrityError(f"Rebuild changed existing rows: {table}")
+    if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
+        raise sqlite3.IntegrityError("Migration would leave invalid foreign key references")
+    if connection.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+        raise sqlite3.IntegrityError("Migration failed its integrity check")
+
+
 def migrate(connection: sqlite3.Connection) -> list[int]:
     """Apply pending packaged SQL files atomically and return their versions.
 
     Requires an idle connection: migration must never commit a caller's work.
     An immediate transaction serializes concurrent initializers, and migration
     DDL and version records roll back together if any statement fails.
+    Explicitly marked data-preserving rebuilds temporarily use SQLite's
+    supported foreign-key-off/legacy-alter mode and validate every foreign
+    key before commit. File databases get a WAL-aware backup first; memory
+    databases are intentionally excluded. Legacy-alter mode is restored and
+    foreign-key enforcement is enabled on every rebuild exit, including errors.
     """
     if connection.in_transaction:
         raise ValueError("Migrations require a connection with no active transaction")
+    _register_functions(connection)
     directory = resources.files("lecturehub.core").joinpath("migrations")
     migrations = {}
     for file in directory.iterdir():
@@ -59,8 +170,27 @@ def migrate(connection: sqlite3.Connection) -> list[int]:
             raise ValueError(f"Invalid or duplicate migration version: {file.name}")
         migrations[version] = file
 
-    connection.execute("BEGIN IMMEDIATE")
+    scripts = {version: file.read_text(encoding="utf-8-sig") for version, file in migrations.items()}
+    has_version_table = connection.execute(
+        "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='schema_version'"
+    ).fetchone()
+    previously_applied = {
+        row[0] for row in connection.execute("SELECT version FROM schema_version")
+    } if has_version_table else set()
+    rebuilds = [
+        version
+        for version, script in scripts.items() if version not in previously_applied and script.splitlines()
+        and script.splitlines()[0] == _REBUILD_MARKER
+    ]
+    needs_rebuild = bool(rebuilds)
+    legacy_alter_table = connection.execute("PRAGMA legacy_alter_table").fetchone()[0]
     try:
+        if needs_rebuild:
+            if previously_applied:
+                _backup_before_rebuild(connection, min(rebuilds))
+            connection.execute("PRAGMA foreign_keys = OFF")
+            connection.execute("PRAGMA legacy_alter_table = ON")
+        connection.execute("BEGIN IMMEDIATE")
         connection.execute("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY)")
         applied = {row[0] for row in connection.execute("SELECT version FROM schema_version")}
         unknown = applied - migrations.keys()
@@ -70,14 +200,28 @@ def migrate(connection: sqlite3.Connection) -> list[int]:
         if applied and pending and min(pending) < max(applied):
             raise ValueError("An unapplied migration precedes the current schema version")
         for version in pending:
-            for statement in _statements(migrations[version].read_text(encoding="utf-8-sig")):
+            snapshot = None
+            if version in rebuilds:
+                tables = _REBUILD_TABLE.findall(scripts[version])
+                if not tables:
+                    raise ValueError("A data-preserving rebuild must declare its rebuilt tables")
+                snapshot = _snapshot_rebuild(connection, tables)
+            for statement in _statements(scripts[version]):
                 connection.execute(statement)
+            if snapshot is not None:
+                _verify_rebuild(connection, snapshot)
             connection.execute("INSERT INTO schema_version(version) VALUES (?)", (version,))
+        if needs_rebuild and connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
+            raise sqlite3.IntegrityError("Migration would leave invalid foreign key references")
         connection.commit()
         return pending
     except BaseException:
         connection.rollback()
         raise
+    finally:
+        if needs_rebuild:
+            connection.execute(f"PRAGMA legacy_alter_table = {int(legacy_alter_table)}")
+            connection.execute("PRAGMA foreign_keys = ON")
 
 
 def init_db(path: str | Path) -> None:

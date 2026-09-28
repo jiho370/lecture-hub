@@ -52,9 +52,10 @@ results = parse_files(paths)  # 같은 sha256의 파일은 첫 경로만 유지�
 - `read_text_any(path)`는 BOM을 처리하고 줄바꿈을 LF로 정규화한다. cp949 의심 입력은 `EncodingSuspectError`로 거부한다.
 - DB 연결은 `connect()`를 통해 열어 foreign keys 등 연결별 설정을 적용한다.
 
-## v0에서 보완이 필요한 명세
+## v0 이후 스키마 변경
 
-`docs/DECISIONS.md`의 B-001~003에 제안으로 기록했다. Bookmark/AlignmentAnchor 연결 키,
-Subject 공통 메타데이터 적용 범위, QuizItem 외부 지식 블록 저장 필드는 아직 확정하지 않았다.
-진행 중 `TranscriptChunkRun`의 시각 NULL 의미는 B-004에 정본 보완 제안으로 기록했다.
-다른 트랙은 필요한 변경을 B 트랙에 요청하고, 이후 스키마는 추가 마이그레이션으로 확장한다.
+B-001~004는 사용자 승인으로 결정되었고, B-2의 추가 마이그레이션 `0002`에 반영했다.
+Bookmark/AlignmentAnchor 참조, 모든 행의 ULID, QuizItem 외부 지식 블록, ChunkRun 시각 NULL 의미는
+`docs/runbooks/core_b2.md`의 스키마 설명을 따른다. `0001`과 기존 데이터는 보존한다.
+공통 `confirmed_by` 등 승인 범위를 벗어난 메타데이터 컬럼은 추가하지 않았다.
+다른 트랙은 필요한 변경을 B 트랙에 요청하고, 이후 스키마도 추가 마이그레이션으로 확장한다.
