@@ -2,6 +2,7 @@
 # ruff: noqa: DTZ001 - local wall-clock times, exactly as the timetable states them.
 import codecs
 import json
+import sys
 import threading
 import time
 from datetime import datetime
@@ -251,3 +252,52 @@ def test_meter_line_fits_console_width_with_hangul():
     assert len(line) == 40 - 6  # six Hangul characters occupy two columns each
     cut = _fit("가" * 50, 11)
     assert cut == "가" * 5 + " "
+
+
+CHILD = """
+import sys
+from pathlib import Path
+from lecturehub.recorder.capture import FakeSource
+from lecturehub.recorder.cli import _run_session
+from lecturehub.recorder.session import RecordingSession
+source = FakeSource(sample_rate=8000, duration_seconds=None, realtime=True)
+_run_session(source, RecordingSession(source, Path(sys.argv[1])), duration=20)
+"""
+SEND_CTRL_C = """
+import ctypes, sys
+k = ctypes.windll.kernel32
+k.FreeConsole()
+assert k.AttachConsole(int(sys.argv[1]))
+k.SetConsoleCtrlHandler(None, True)
+assert k.GenerateConsoleCtrlEvent(0, 0)
+"""
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows console semantics")
+def test_STOP_001_real_console_ctrl_c_even_when_started_ignoring_it(tmp_path):
+    """STOP-001: conhost/CREATE_NEW_PROCESS_GROUP start a process with Ctrl+C ignored.
+
+    A real console Ctrl+C must still end in user_stop with stop.json.
+    """
+    import subprocess
+
+    out = tmp_path / "콘솔 (Ctrl+C)"
+    out.mkdir()
+    child = subprocess.Popen(
+        [sys.executable, "-c", CHILD, str(out)],
+        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW)
+    try:
+        deadline = time.monotonic() + 15
+        while not list(out.glob("*/session.json")) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        session_dir = next(out.glob("*/session.json")).parent
+        pid = json.loads((session_dir / "session.json").read_text(encoding="utf-8"))["pid"]
+        time.sleep(0.5)
+        subprocess.run([sys.executable, "-c", SEND_CTRL_C, str(pid)], check=True, timeout=10,
+                       creationflags=subprocess.DETACHED_PROCESS)
+        child.wait(timeout=10)
+    finally:
+        if child.poll() is None:
+            child.kill()
+    stop = json.loads((session_dir / "stop.json").read_text(encoding="utf-8"))
+    assert (stop["cause"], stop["certainty"], stop["trigger"]) == ("user_stop", "confirmed", "ctrl_c")
