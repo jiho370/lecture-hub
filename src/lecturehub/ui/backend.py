@@ -42,8 +42,8 @@ def spawn(args: list[str], *, stdout=subprocess.PIPE, cwd: str | None = None) ->
     app (some launchers use one); fall back when the job forbids breakaway.
     """
     flags = CREATE_NO_WINDOW if os.name == "nt" else 0
-    common = dict(stdin=subprocess.DEVNULL, stdout=stdout, stderr=subprocess.STDOUT, cwd=cwd,
-                  env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"})
+    common = {"stdin": subprocess.DEVNULL, "stdout": stdout, "stderr": subprocess.STDOUT, "cwd": cwd,
+              "env": {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}}
     if os.name == "nt":
         try:
             return subprocess.Popen(args, creationflags=flags | CREATE_BREAKAWAY_FROM_JOB, **common)

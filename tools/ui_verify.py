@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from cdp import Page  # noqa: E402
+from cdp import Page
 
 REPO = Path(__file__).resolve().parents[1]
 DOCS = REPO / "docs" / "ui"
@@ -42,9 +42,10 @@ def launch_app(env_extra: dict) -> subprocess.Popen:
 
 def processes() -> list[dict]:
     out = subprocess.run(["powershell", "-NoProfile", "-Command",
-                          "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'python*' } | "
-                          "Select-Object ProcessId,ParentProcessId,Name,CommandLine | ConvertTo-Json"],
-                         capture_output=True, text=True, encoding="utf-8").stdout
+                          ("[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process | "
+                           "Where-Object { $_.Name -like 'python*' } | "
+                           "Select-Object ProcessId,ParentProcessId,Name,CommandLine | ConvertTo-Json")],
+                         capture_output=True, text=True, encoding="utf-8", check=True).stdout
     data = json.loads(out or "[]")
     return data if isinstance(data, list) else [data]
 
@@ -249,7 +250,7 @@ def kill() -> None:
         log("UI pids:", sorted(ui_ids), "engine pids:", [p["ProcessId"] for p in engine])
         before = json.loads((folder / "live.json").read_text(encoding="utf-8"))["elapsed_ms"]
         for pid in sorted(ui_ids, reverse=True):
-            subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)  # no /T: the UI only
+            subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True, check=False)  # no /T: the UI only
         log(f"killed UI at elapsed {before} ms; waiting 8 s")
         time.sleep(8)
         alive = {p["ProcessId"] for p in processes()}

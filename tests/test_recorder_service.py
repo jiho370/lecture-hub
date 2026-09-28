@@ -62,7 +62,7 @@ def test_STOP_001_engine_protocol_bookmark_stop_finalize(tmp_path):
 
 def test_engine_keeps_recording_when_the_app_goes_away(tmp_path):
     """A crashed window closes its end of the pipe; the engine must keep recording."""
-    process, events, thread = _spawn("--out", str(tmp_path), "--no-finalize")
+    process, events, _thread = _spawn("--out", str(tmp_path), "--no-finalize")
     folder = Path(_wait(events, "started")["session_dir"])
     process.stdout.close()  # the reader (the app) is gone
     time.sleep(1.5)
@@ -93,7 +93,7 @@ def test_emitter_swallows_a_broken_pipe():
 @pytest.mark.parametrize(("level", "verdict"), [(-30.0, "ok"), (-110.0, "silent"), (-70.0, "quiet")])
 def test_probe_reports_levels_without_writing_files(tmp_path, level, verdict):
     result = subprocess.run([sys.executable, "-m", "lecturehub.recorder.service", "--fake", "--fake-dbfs",
-                             str(level), "--probe", "1"], capture_output=True, cwd=tmp_path, timeout=30)
+                             str(level), "--probe", "1"], capture_output=True, cwd=tmp_path, timeout=30, check=True)
     events = [json.loads(line) for line in result.stdout.decode("utf-8").splitlines()]
     assert events[0]["type"] == "probe_started" and events[-1]["type"] == "probe_done"
     assert any(e["type"] == "probe" for e in events)
