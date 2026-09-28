@@ -25,18 +25,22 @@ _TRACK_CLI_MODULES = [
     "lecturehub.canonical.cli",     # E
     "lecturehub.ui.cli",            # B
 ]
+_REGISTERED_MODULES: set[str] = set()
 
 
 def _register_all() -> None:
     for name in _TRACK_CLI_MODULES:
+        if name in _REGISTERED_MODULES:
+            continue
         try:
             module = importlib.import_module(name)
         except ModuleNotFoundError as exc:
             # 모듈(또는 그 상위 패키지)이 아직 없으면 건너뛴다. 다른 import 오류는 그대로 올린다.
-            if exc.name and name.startswith(exc.name):
+            if exc.name and (name == exc.name or name.startswith(exc.name + ".")):
                 continue
             raise
         module.register(app)
+        _REGISTERED_MODULES.add(name)
 
 
 @app.callback()

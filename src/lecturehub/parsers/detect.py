@@ -1,0 +1,52 @@
+"""Detect engines from source bytes, never from filename suffixes (§11)."""
+
+import codecs
+import re
+
+from lecturehub.core.textio import decode_text
+
+from ._blocks import CLOVA_SPEAKER, TIME_LINE, split_mai_speaker
+from .models import Engine
+
+
+def detect_engine(data: bytes) -> Engine:
+    """Return unknown when format evidence does not identify an engine.
+
+    Preserve bytes until detection: universal-newline text reads erase the
+    BOM/CRLF distinction used by the existing Transcribe pipeline.
+    """
+    text = decode_text(data)
+    lines = text.splitlines()
+    bom = data.startswith((codecs.BOM_UTF8, codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE,
+                           codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE))
+    has_time = any(TIME_LINE.fullmatch(line) for line in lines)
+    structural_lines = [line for line in lines if line.strip()]
+    for index, line in enumerate(structural_lines):
+        speaker, remainder = split_mai_speaker(line)
+        if speaker and (
+            TIME_LINE.fullmatch(remainder)
+            or (index > 0 and TIME_LINE.fullmatch(structural_lines[index - 1]))
+            or (not remainder and index + 1 < len(structural_lines)
+                and TIME_LINE.fullmatch(structural_lines[index + 1]))
+        ):
+            return "mai"
+
+    header = "\n".join(lines[:10])
+    clova_header = re.search(r"\d{4}[./-]\d{1,2}[./-]\d{1,2}", header) and re.search(
+        r"\d+\s*분(?:\s*\d+\s*초)?", header
+    )
+    clova_speakers = any(
+        (match := CLOVA_SPEAKER.match(line)) and TIME_LINE.fullmatch(line[match.end():])
+        for line in lines
+    )
+    if bom and ((clova_header and has_time) or clova_speakers):
+        return "clova"
+    if data.startswith(codecs.BOM_UTF8) and b"\r\n" in data and has_time:
+        return "gemini_transcribe"
+    if not bom and any(
+        (match := TIME_LINE.fullmatch(line))
+        and re.match(r"[ \t]", line.lstrip()[len(match.group("time")):])
+        for line in lines
+    ):
+        return "daglo"
+    return "unknown"
