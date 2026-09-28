@@ -17,8 +17,10 @@ ICON = Path(__file__).resolve().parent / "assets" / "app.ico"
 class Api:
     """Methods exposed to JavaScript as window.pywebview.api.* (private fields are not exposed)."""
 
-    def __init__(self, backend):
+    def __init__(self, backend, library=None, media=None):
         self._backend = backend
+        self._library = library
+        self._media = media
         self._main = None
         self._mini = None
         self._quitting = False
@@ -53,11 +55,46 @@ class Api:
         return self._backend.stop()
 
     # after recording
-    def transcription_check(self):
-        return self._backend.transcription_check()
+    def transcription_check(self, master=None, course=None):
+        return self._backend.transcription_check(master, course)
 
-    def transcription_start(self, consent=False):
-        return self._backend.transcription_start(bool(consent))
+    def transcription_start(self, consent=False, master=None, course=None):
+        return self._backend.transcription_start(bool(consent), master, course)
+
+    # library (DB) — failures come back as {"ok": False, "error": ...}; recording is unaffected
+    def sidebar(self):
+        from datetime import datetime
+
+        return self._library.sidebar(datetime.now().astimezone().date())
+
+    def lecture(self, lecture_id):
+        result = self._library.lecture(lecture_id)
+        self._attach_media(result.get("lecture", {}).get("media"))
+        return result
+
+    def transcript(self, transcript_id):
+        result = self._library.transcript(transcript_id)
+        self._attach_media(result.get("media"))
+        return result
+
+    def choose_transcript(self, lecture_id, transcript_id):
+        return self._library.choose(lecture_id, transcript_id)
+
+    def search(self, query):
+        return self._library.search(query)
+
+    def open_path(self, path):
+        """Open a material/note/recording with its default program (read-only use of 26-2 files)."""
+        target = Path(path)
+        root = self._library.root.resolve()
+        if not target.is_file() or not target.resolve().is_relative_to(root):
+            return {"ok": False, "error": "학기 폴더 안의 파일만 열 수 있습니다."}
+        os.startfile(str(target))
+        return {"ok": True}
+
+    def _attach_media(self, media):
+        if media and media.get("exists") and self._media is not None:
+            media["url"] = self._media.url_for(media["path"])
 
     def save_memo(self, course, text):
         return self._backend.save_memo(course, text)
@@ -110,9 +147,11 @@ def main() -> int:
     import webview
 
     from .backend import Backend
+    from .library import Library
+    from .media_server import MediaServer
 
     backend = Backend(fake_engine=bool(os.environ.get("LECTUREHUB_UI_FAKE_ENGINE")))
-    api = Api(backend)
+    api = Api(backend, Library(backend.root), MediaServer())
     port = os.environ.get("LECTUREHUB_UI_CDP_PORT")
     if port:
         webview.settings["REMOTE_DEBUGGING_PORT"] = int(port)

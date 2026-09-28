@@ -47,29 +47,61 @@
   function closeMenu() { const m = $("menu"); if (m) m.remove(); }
 
   /* ---------- top bar ---------- */
+  const courseName = (folder) => { const c = (ui.info.courses || []).find((x) => x.folder === folder); return c && c.name !== folder ? c.name : ""; };
+  const mdText = (iso) => { const [, m, d] = iso.split("-"); return `${+m}/${+d}`; };
   function renderTop() {
-    const info = ui.info, c = info.courses.find((x) => x.folder === ui.course);
-    const slot = info.today.find((s) => s.folder === ui.course);
-    $("title").firstChild.nodeValue = (c ? c.folder : "새 녹음") + " ";
-    $("subtitle").textContent = info.date + (slot ? " " + slot.start : "") + (c && c.name !== c.folder ? " · " + c.name : "");
+    const info = ui.info, L = ui.view === "lecture" ? ui.lecture : null;
+    if (L) {
+      $("title").firstChild.nodeValue = `${L.course} ${L.n}강 `;
+      $("subtitle").textContent = `${mdText(L.date)}(${L.weekday})` + (courseName(L.course) ? " · " + courseName(L.course) : "");
+      const st = L.state, tone = st.key === "reviewable" ? "ok" : st.key === "needs_transcript" ? "wait" : "";
+      $("lstate").className = "lstate " + tone; $("lstate").textContent = st.label; $("lstate").hidden = false;
+      $("lnext").hidden = !st.action; $("lnext").textContent = st.action_label || "";
+    } else {
+      const c = info.courses.find((x) => x.folder === ui.course);
+      const slot = info.today.find((x) => x.folder === ui.course);
+      $("title").firstChild.nodeValue = (c ? c.folder : "새 녹음") + " ";
+      $("subtitle").textContent = info.date + (slot ? " " + slot.start : "") + (c && c.name !== c.folder ? " · " + c.name : "");
+      $("lstate").hidden = true; $("lnext").hidden = true;
+    }
     const e = info.engines, dot = (k) => (k === "ok" ? "ok" : "wait");
     $("engines").innerHTML = `<span><i class="dot ${dot(e.google)}"></i>Google${e.google === "ok" ? "" : " 키 없음"}</span>` +
       `<span><i class="dot wait"></i>MAI 수동</span><span><i class="dot"></i>Whisper 준비 전</span>`;
   }
 
-  /* ---------- sidebar ---------- */
+  /* ---------- sidebar: course folders + lectures (오늘 / 어제 / weeks) from the library ---------- */
   function renderSide() {
     const st = ui.state || {}, live = ["starting", "recording", "stopping"].includes(st.phase);
     const recCourse = live ? (st.status && st.status.course) || ui.course : null;
-    $("courseList").innerHTML = ui.info.courses.map((c) =>
-      `<div class="item${c.folder === ui.course && !ui.info.today.some((s) => s.folder === ui.course) ? " sel" : ""}" data-course="${esc(c.folder)}"><svg><use href="#i-folder"/></svg>${esc(c.folder)}${c.recordings ? `<span class="count num">${c.recordings}</span>` : ""}</div>`).join("");
-    const today = ui.info.today;
-    $("todayLabel").style.display = today.length ? "" : "none";
-    $("todayList").innerHTML = today.map((s) => {
-      const isLive = recCourse === s.folder, sel = s.folder === ui.course;
-      return `<div class="item${sel ? " sel" : ""}" data-course="${esc(s.folder)}"><svg><use href="#i-file"/></svg>${esc(s.folder)}` +
-        (isLive ? `<span class="live"><i class="dot rec"></i>녹음 중</span>` : `<span class="meta num">${esc(s.start)}</span>`) + `</div>`;
-    }).join("");
+    const side = ui.side && ui.side.ok ? ui.side : null;
+    const counts = {}; (side ? side.courses : []).forEach((c) => { counts[c.folder] = c.count; });
+    const folders = ui.info.courses.map((c) => c.folder);
+    (side ? side.courses : []).forEach((c) => { if (!folders.includes(c.folder)) folders.push(c.folder); });
+    $("courseList").innerHTML = folders.map((f) =>
+      `<div class="item${ui.filter === f ? " sel" : ""}" data-course="${esc(f)}"><svg><use href="#i-folder"/></svg>${esc(f)}${counts[f] ? `<span class="count num">${counts[f]}</span>` : ""}</div>`).join("");
+    const todayIso = ui.info.today_iso, selected = ui.view === "lecture" && ui.lecture ? ui.lecture.id : null;
+    const byKey = {}; (side ? side.groups : []).forEach((g) => g.items.forEach((it) => { byKey[it.course + "|" + it.date] = it; }));
+    let html = "";
+    const today = ui.info.today.filter((s) => !ui.filter || s.folder === ui.filter);
+    if (today.length) {
+      html += `<div class="slabel">오늘</div>` + today.map((s) => {
+        const L = byKey[s.folder + "|" + todayIso], isLive = recCourse === s.folder;
+        const name = L ? `${s.folder} ${L.n}강` : s.folder;
+        return `<div class="item${L && L.id === selected ? " sel" : ""}" ${L ? `data-lecture="${L.id}"` : `data-course="${esc(s.folder)}"`}><svg><use href="#i-file"/></svg>${esc(name)}` +
+          (isLive ? `<span class="live"><i class="dot rec"></i>녹음 중</span>` : `<span class="meta num">${esc(s.start)}</span>`) + `</div>`;
+      }).join("");
+    }
+    if (side) {
+      side.groups.forEach((g) => {
+        const items = g.items.filter((it) => it.date !== todayIso && (!ui.filter || it.course === ui.filter));
+        if (!items.length) return;
+        html += `<div class="slabel">${esc(g.label)}</div>` + items.map((it) =>
+          `<div class="item${it.id === selected ? " sel" : ""}" data-lecture="${it.id}"><svg><use href="#i-file"/></svg>${esc(it.course)} ${it.n}강<span class="meta num">${it.reviewable ? "✓" : mdText(it.date)}</span></div>`).join("");
+      });
+    } else if (ui.side) {
+      html += `<div class="slabel">회차</div><div class="item dim" title="${esc(ui.side.error)}">라이브러리를 열 수 없음 — 녹음은 계속 됩니다</div>`;
+    }
+    if ($("lectureGroups").dataset.h !== html) { $("lectureGroups").innerHTML = html; $("lectureGroups").dataset.h = html; }
   }
 
   /* ---------- dock ---------- */
@@ -127,7 +159,10 @@
   }
 
   function renderTranscript() {
-    const st = ui.state || {}, show = ["starting", "recording", "stopping", "finalizing", "done"].includes(st.phase);
+    const st = ui.state || {}, lectureMode = ui.view === "lecture" && ui.lecture;
+    ["lvHead", "player", "lvList"].forEach((id) => { $(id).style.display = lectureMode ? "" : "none"; });
+    if (lectureMode) { $("trEmpty").style.display = "none"; $("trList").style.display = "none"; return; }
+    const show = ["starting", "recording", "stopping", "finalizing", "done"].includes(st.phase);
     $("trEmpty").style.display = show ? "none" : "";
     $("trList").style.display = show ? "block" : "none";
     if (!show) return;
@@ -137,6 +172,159 @@
     (st.bookmarks || []).forEach((b) => rows.push(`<div class="seg-row"><div class="t num">${fmt(b.at_ms).replace(/^00:/, "")}</div><div><div class="x">★ 중요 표시</div><div class="badges"><span class="b cue">내가 표시</span></div></div></div>`));
     const html = rows.join("");
     if ($("trList").dataset.h !== html) { $("trList").innerHTML = html; $("trList").dataset.h = html; }
+  }
+
+  /* ---------- lecture view (S1) ---------- */
+  const clock = (ms) => { const s = Math.floor((ms || 0) / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+    return (h ? h + ":" + String(m).padStart(2, "0") : String(m).padStart(2, "0")) + ":" + String(x).padStart(2, "0"); };
+  function selectTab(group, id) { const b = document.querySelector(`.seg[data-group="${group}"] button[data-t="${id}"]`); if (b) b.click(); }
+
+  async function loadSidebar() { ui.side = await api.sidebar(); renderSide(); }
+
+  async function openLecture(id, atMs, highlight) {
+    const r = await api.lecture(id);
+    if (!r.ok) { toast(r.error || "회차를 열 수 없습니다"); return; }
+    ui.lecture = r.lecture; ui.view = "lecture"; ui.highlight = highlight || null;
+    selectTab("r", "r-tr");
+    renderLecture(); renderTop(); renderSide(); renderTranscript();
+    if (atMs !== undefined && atMs !== null) jumpTo(atMs);
+  }
+
+  function renderLecture() {
+    const L = ui.lecture, audio = $("audio");
+    const inUse = L.in_use && L.transcripts.find((t) => t.id === L.in_use.transcript_id);
+    $("lvHead").innerHTML = L.transcripts.length
+      ? L.transcripts.map((t) => `<span class="b${t.in_use ? " use" : ""}" title="${esc(t.source_file || "")}">${esc(t.label)}${t.in_use ? " · 사용본" : ""}</span>`).join("") +
+        (L.transcripts.length > 1 ? `<span class="switch" id="switchUse">사용본 바꾸기 ▾</span>` : "")
+      : `<span>전사본 없음</span>`;
+    const media = L.media;
+    if (media && media.url) {
+      if (audio.dataset.src !== media.url) { audio.src = media.url; audio.dataset.src = media.url; }
+      $("player").className = "player"; $("playDur").textContent = media.duration_ms ? clock(media.duration_ms) : "";
+      $("player").title = media.path;
+    } else {
+      audio.removeAttribute("src"); audio.dataset.src = "";
+      $("player").className = "player none";
+      $("playTime").textContent = ""; $("playDur").textContent = "";
+    }
+    $("player").querySelector("#playBtn").style.display = media && media.url ? "" : "none";
+    $("playSeek").style.display = media && media.url ? "" : "none";
+    if (!(media && media.url)) {
+      const why = media && !media.exists ? "연결된 원음 파일을 찾지 못함" : "연결된 원음 없음";
+      $("playTime").textContent = why;
+    }
+    const rows = (L.segments || []).map((g, i) => {
+      let text = esc(g.text);
+      if (ui.highlight) text = text.split(esc(ui.highlight)).join(`<mark>${esc(ui.highlight)}</mark>`);
+      return `<div class="seg-row" data-i="${i}" data-ms="${g.start_ms}"><div class="t num" data-seek="${g.start_ms}">${clock(g.start_ms)}</div><div><div class="x">${g.speaker ? `<span class="who">${esc(g.speaker)}</span>` : ""}${text}</div></div></div>`;
+    });
+    if (!inUse) {
+      const st = L.state;
+      rows.push(`<div class="empty"><svg style="width:34px;height:34px;color:var(--faint)"><use href="#i-wave"/></svg><div class="big">${st.key === "needs_transcript" ? "이 회차는 아직 전사가 없습니다" : "이 회차에는 녹음·전사가 없습니다"}</div>` +
+        `<div>${st.key === "needs_transcript" ? "녹음은 있습니다. Google로 초벌 전사를 만들 수 있습니다." : "녹음이나 전사본을 가져오면 여기에서 읽고 들을 수 있습니다."}</div>` +
+        (st.action === "transcribe" ? `<button class="ghost" data-act="transcribe-lecture">Google 전사 시작</button>` : "") + `</div>`);
+    }
+    $("lvList").innerHTML = rows.join("");
+    $("lvList").scrollTop = 0;
+    renderLectureCenter();
+  }
+
+  function renderLectureCenter() {
+    const L = ui.lecture;
+    const noteHtml = L.notes.map((n) => `<div class="item" data-open="${esc(n.path)}"><svg><use href="#i-file"/></svg>${esc(n.path.split("\\").pop())}<span class="meta">${n.exists ? esc(n.kind) : "파일 없음"}</span></div>`).join("");
+    $("noteList").innerHTML = noteHtml; $("noteList").style.display = noteHtml ? "" : "none"; $("noteEmpty").style.display = noteHtml ? "none" : "";
+    const fileHtml = L.materials.map((m) => `<div class="item" data-open="${esc(m.path)}"><svg><use href="#i-file"/></svg>${esc(m.title)}<span class="meta num">${m.page_from ? `${m.page_from}–${m.page_to}쪽` : ""}${m.decided_by === "user" ? "" : " · 추정"}</span></div>`).join("")
+      + L.recordings.map((r) => `<div class="item" data-open="${esc(r.path)}"><svg><use href="#i-wave"/></svg>${esc(r.path.split("\\").pop())}<span class="meta num">${r.duration_ms ? clock(r.duration_ms) : ""}${r.exists ? "" : " · 파일 없음"}</span></div>`).join("");
+    $("filesList").innerHTML = fileHtml; $("filesList").style.display = fileHtml ? "" : "none"; $("filesEmpty").style.display = fileHtml ? "none" : "";
+  }
+
+  function rowAt(ms) {
+    const segs = ui.lecture.segments || []; let lo = 0, hi = segs.length - 1, found = -1;
+    while (lo <= hi) { const mid = (lo + hi) >> 1; if (segs[mid].start_ms <= ms) { found = mid; lo = mid + 1; } else hi = mid - 1; }
+    return found;
+  }
+  function markPlaying(i, scroll) {
+    document.querySelectorAll("#lvList .seg-row.playing").forEach((r) => r.classList.remove("playing"));
+    const row = document.querySelector(`#lvList .seg-row[data-i="${i}"]`);
+    if (row) { row.classList.add("playing"); if (scroll) row.scrollIntoView({ block: "center" }); }
+  }
+  function jumpTo(ms, play) {
+    const i = rowAt(ms); markPlaying(Math.max(i, 0), true);
+    const audio = $("audio");
+    if (audio.dataset.src) { audio.currentTime = ms / 1000; if (play) audio.play(); }
+    else if (play) toast("연결된 원음 없음 — 전사만 볼 수 있습니다");
+  }
+
+  async function chooseTranscript(e) {
+    e.stopPropagation();
+    const L = ui.lecture;
+    menu(e.target, [{ label: "사용본 (이 회차에서 쓰는 전사본)", items: L.transcripts.map((t) => ({ value: t.id, text: t.label, note: `${t.segments}문단${t.in_use ? " · 사용 중" : ""}`, sel: t.in_use })) }],
+      async (tid) => {
+        if (tid === (L.in_use && L.in_use.transcript_id)) return;
+        const r = await api.choose_transcript(L.id, tid);
+        if (!r.ok) { toast(r.error); return; }
+        toast("사용본을 바꿨습니다(이력 기록)"); openLecture(L.id);
+      });
+  }
+
+  async function transcribeLecture() {
+    const L = ui.lecture, rec = L.recordings.find((r) => r.exists);
+    if (!rec) { toast("연결된 녹음 파일을 찾지 못했습니다"); return; }
+    await runTranscription(rec.path, L.course);
+  }
+
+  /* ---------- search (Ctrl+K) ---------- */
+  function snippet(text, q, width = 70) {
+    const t = String(text || ""), i = q ? t.indexOf(q) : -1;
+    if (i < 0) return esc(t.length > width * 2 ? t.slice(0, width * 2) + "…" : t);
+    const a = Math.max(0, i - width), b = Math.min(t.length, i + q.length + width);
+    return (a ? "…" : "") + esc(t.slice(a, i)) + `<mark>${esc(q)}</mark>` + esc(t.slice(i + q.length, b)) + (b < t.length ? "…" : "");
+  }
+  function openSearch() {
+    if (document.querySelector(".search-panel")) return;
+    const scrim = document.createElement("div");
+    scrim.className = "scrim top";
+    scrim.innerHTML = `<div class="search-panel"><input id="q" placeholder="전사·자료 검색 — 결과를 누르면 그 회차의 그 시각으로 이동" autocomplete="off"><div class="results" id="qr"><div class="hint">두 글자 이상 입력하세요.</div></div></div>`;
+    document.body.appendChild(scrim);
+    const input = scrim.querySelector("#q"), box = scrim.querySelector("#qr");
+    let results = [], on = 0, timer = null, seq = 0;
+    const close = () => { scrim.remove(); document.removeEventListener("keydown", key, true); };
+    const draw = () => {
+      box.innerHTML = results.length ? results.map((r, i) => {
+        const where = r.lecture_id ? `${esc(r.course)} ${r.n || ""}강 · ${r.date ? mdText(r.date) : ""}` : esc(r.course);
+        const at = r.start_ms !== null && r.start_ms !== undefined ? ` · ${clock(r.start_ms)}` : r.page ? ` · ${r.page}쪽` : "";
+        const tag = r.kind === "material_title" ? "자료" : r.kind === "material" ? "자료 본문" : esc(r.engine || "전사");
+        return `<div class="r${i === on ? " on" : ""}" data-i="${i}"><div class="h"><span>${where}${at}</span><span class="b">${tag}</span></div><div class="x">${snippet(r.text, input.value.trim())}</div></div>`;
+      }).join("") : `<div class="hint">${input.value.trim().length < 2 ? "두 글자 이상 입력하세요." : "결과가 없습니다."}</div>`;
+    };
+    const pick = async (r) => {
+      if (!r) return; close();
+      if (r.lecture_id) {
+        await openLecture(r.lecture_id, r.kind === "transcript" ? r.start_ms : null, r.kind === "transcript" ? input.value.trim() : null);
+        if (r.kind !== "transcript") selectTab("c", "c-files");
+      } else if (r.path) api.open_path(r.path);
+    };
+    const key = (e) => {
+      if (e.key === "Escape") { e.preventDefault(); close(); }
+      if (e.key === "ArrowDown") { e.preventDefault(); on = Math.min(on + 1, results.length - 1); draw(); }
+      if (e.key === "ArrowUp") { e.preventDefault(); on = Math.max(on - 1, 0); draw(); }
+      if (e.key === "Enter") { e.preventDefault(); pick(results[on]); }
+    };
+    document.addEventListener("keydown", key, true);
+    input.addEventListener("input", () => {
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        const q = input.value.trim(), mine = ++seq;
+        if (q.length < 2) { results = []; draw(); return; }
+        const r = await api.search(q);
+        if (mine !== seq) return;
+        results = r.ok ? r.results : []; on = 0; draw();
+        if (!r.ok) box.innerHTML = `<div class="hint">${esc(r.error)}</div>`;
+      }, 220);
+    });
+    box.addEventListener("click", (e) => { const el = e.target.closest(".r"); if (el) pick(results[+el.dataset.i]); });
+    scrim.addEventListener("click", (e) => { if (e.target === scrim) close(); });
+    input.focus();
   }
 
   /* ---------- actions ---------- */
@@ -151,22 +339,23 @@
       return;
     }
     if (["starting", "stopping", "finalizing"].includes(st.phase)) return;
-    ui.levels = [];
+    ui.levels = []; ui.view = "live"; renderTop(); renderSide();
     await syncSelection();
     const r = await api.start(ui.course, ui.pc ? "loopback" : "mic", ui.pc ? null : ui.device);
     if (!r.ok) toast(r.reason || "시작하지 못했습니다");
   }
 
-  async function onTranscribe() {
-    const info = await api.transcription_check();
+  async function runTranscription(master, course) {
+    const info = await api.transcription_check(master || null, master ? course : null);
     let consent = !info.needs_consent;
     if (info.needs_consent) {
       consent = await dialog({ title: "Google로 녹음을 보낼까요?", body: `${info.notice}\n과목: ${info.course || "(미지정)"}\n\n${info.once_only ? "과목이 정해지지 않아 이번 녹음에만 적용합니다(저장하지 않음)." : "이 과목에서는 한 번만 묻습니다."}`, ok: "보내고 전사", cancel: "취소" });
       if (!consent) return;
     }
-    const r = await api.transcription_start(consent);
+    const r = await api.transcription_start(consent, master || null, master ? course : null);
     toast(r.ok ? "Google 전사를 시작했습니다" : r.reason || "시작하지 못했습니다");
   }
+  function onTranscribe() { return runTranscription(null, null); }
 
   function bind() {
     document.querySelectorAll(".seg").forEach((seg) => seg.addEventListener("click", (e) => {
@@ -207,9 +396,40 @@
       if (a.dataset.act === "transcribe") onTranscribe();
     });
     document.querySelector(".side").addEventListener("click", (e) => {
-      const it = e.target.closest("[data-course]"); if (!it || ["starting", "recording", "stopping", "finalizing"].includes((ui.state || {}).phase)) return;
-      ui.course = it.dataset.course; renderAll(); syncSelection();
+      const lecture = e.target.closest("[data-lecture]");
+      if (lecture) { openLecture(lecture.dataset.lecture); return; }
+      const it = e.target.closest("[data-course]"); if (!it) return;
+      const folder = it.dataset.course, inCourseList = !!it.closest("#courseList");
+      if (inCourseList) ui.filter = ui.filter === folder ? null : folder;  // folder = filter the lecture list
+      if (!["starting", "recording", "stopping", "finalizing"].includes((ui.state || {}).phase)) { ui.course = folder; syncSelection(); }
+      renderAll();
     });
+    $("searchBox").onclick = openSearch;
+    document.addEventListener("keydown", (e) => { if (e.ctrlKey && (e.key === "k" || e.key === "K")) { e.preventDefault(); openSearch(); } });
+    $("lnext").onclick = () => {
+      const st = ui.lecture && ui.lecture.state; if (!st) return;
+      if (st.action === "open_transcript") { selectTab("r", "r-tr"); $("lvList").scrollTop = 0; }
+      if (st.action === "transcribe") transcribeLecture();
+    };
+    $("lvHead").addEventListener("click", (e) => { if (e.target.id === "switchUse") chooseTranscript(e); });
+    $("lvList").addEventListener("click", (e) => {
+      const t = e.target.closest("[data-seek]"); if (t) { jumpTo(+t.dataset.seek, true); return; }
+      if (e.target.closest("[data-act='transcribe-lecture']")) transcribeLecture();
+    });
+    document.querySelector(".center").addEventListener("click", async (e) => {
+      const it = e.target.closest("[data-open]"); if (!it) return;
+      const r = await api.open_path(it.dataset.open); if (!r.ok) toast(r.error);
+    });
+    const audio = $("audio");
+    $("playBtn").onclick = () => { if (!audio.dataset.src) return; if (audio.paused) audio.play(); else audio.pause(); };
+    audio.addEventListener("timeupdate", () => {
+      $("playTime").textContent = clock(audio.currentTime * 1000);
+      if (audio.duration) $("playSeek").value = Math.floor(audio.currentTime / audio.duration * 1000);
+      if (!audio.paused && ui.lecture) markPlaying(rowAt(audio.currentTime * 1000), false);
+    });
+    audio.addEventListener("loadedmetadata", () => { if (audio.duration && isFinite(audio.duration)) $("playDur").textContent = clock(audio.duration * 1000); });
+    audio.addEventListener("error", () => { if (audio.dataset.src) $("playTime").textContent = "원음을 재생할 수 없음"; });
+    $("playSeek").addEventListener("input", () => { if (audio.duration) audio.currentTime = $("playSeek").value / 1000 * audio.duration; });
     let memoTimer = null;
     $("memo").addEventListener("input", () => {
       $("memoSaved").textContent = ""; clearTimeout(memoTimer);
@@ -239,6 +459,7 @@
     const pick = mics.find((d) => want && d.name.toLowerCase().includes(want.toLowerCase())) || mics.find((d) => d.default) || mics[0];
     ui.device = pick ? pick.name : null;
     bind(); renderAll();
+    loadSidebar();
     await syncSelection();
     ui.state = await api.state();
     if (!["recording", "starting"].includes(ui.state.phase)) probe();

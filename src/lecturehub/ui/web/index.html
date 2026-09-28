@@ -38,6 +38,7 @@
     <button class="ibtn" data-later="설정" title="설정"><svg><use href="#i-gear"/></svg></button>
     <button class="ibtn" id="miniBtn" title="미니 녹음 창으로"><svg><use href="#i-mini"/></svg></button>
     <div class="title" id="title">새 녹음 <small class="num" id="subtitle"></small></div>
+    <span class="lstate" id="lstate" hidden></span><button class="lnext" id="lnext" hidden></button>
     <div class="right">
       <div class="status-chip" title="전사 엔진 상태" id="engines">
         <span><i class="dot"></i>Google</span><span><i class="dot"></i>MAI</span><span><i class="dot"></i>Whisper</span>
@@ -49,12 +50,11 @@
   <div class="body" id="body">
     <!-- sidebar -->
     <aside class="pane side">
-      <div class="search" data-later="검색"><svg><use href="#i-search"/></svg>전사·자료·노트 검색<kbd>Ctrl K</kbd></div>
+      <div class="search" id="searchBox" role="button" tabindex="0"><svg><use href="#i-search"/></svg>전사·자료·노트 검색<kbd>Ctrl K</kbd></div>
       <div class="side-scroll">
         <div class="slabel">과목</div>
         <div id="courseList"></div>
-        <div class="slabel" id="todayLabel">오늘</div>
-        <div id="todayList"></div>
+        <div id="lectureGroups"></div>
       </div>
       <div class="side-foot">
         <button data-later="새 녹음"><svg><use href="#i-plus"/></svg>새 녹음</button>
@@ -82,14 +82,16 @@
           </div>
         </div>
         <div class="tab" id="c-note">
-          <div class="empty">
+          <div class="notes" id="noteList" style="display:none"></div>
+          <div class="empty" id="noteEmpty">
             <svg style="width:34px;height:34px;color:var(--faint)"><use href="#i-file"/></svg>
             <div class="big">강의 노트가 아직 없습니다</div>
             <div>전사가 끝나면 녹음과 자료를 근거로 노트를 만듭니다.<br>외부 지식은 따로 표시합니다.</div>
           </div>
         </div>
         <div class="tab" id="c-files">
-          <div class="empty">
+          <div class="notes" id="filesList" style="display:none"></div>
+          <div class="empty" id="filesEmpty">
             <svg style="width:34px;height:34px;color:var(--faint)"><use href="#i-folder"/></svg>
             <div class="big">연결된 자료가 없습니다</div>
             <div>과목 폴더의 PDF·PPT가 다음 단계에서 여기에 나옵니다.</div>
@@ -119,6 +121,15 @@
           <button class="ghost" data-later="녹음 파일 가져오기"><svg><use href="#i-import"/></svg>녹음 파일 가져오기</button>
         </div>
         <div class="body-scroll" id="trList" style="display:none"></div>
+        <div class="lv-head" id="lvHead" style="display:none"></div>
+        <div class="player" id="player" style="display:none">
+          <button class="ibtn" id="playBtn" title="재생/정지"><svg><use href="#i-play"/></svg></button>
+          <span class="num" id="playTime">00:00</span>
+          <input type="range" id="playSeek" min="0" max="1000" value="0" aria-label="재생 위치">
+          <span class="num faint" id="playDur"></span>
+          <audio id="audio" preload="metadata"></audio>
+        </div>
+        <div class="body-scroll" id="lvList" style="display:none"></div>
       </div>
 
       <div class="tab" id="r-cue">

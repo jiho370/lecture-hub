@@ -279,14 +279,66 @@ def kill() -> None:
         app.terminate()
 
 
+def lecture(scratch: Path) -> None:
+    """S1: open an existing 26-2 lecture, read its transcript, play from a time, search and jump.
+
+    Uses the real library read-only (no in-use change is written here) and a synthetic recorder.
+    """
+    lecture_id = os.environ.get("LH_VERIFY_LECTURE", "01M3M6C2B9X4A1SANYW1G46QMY")  # 9/22 수리학
+    app = launch_app({"LECTUREHUB_UI_FAKE_ENGINE": "1", "LECTUREHUB_RECORDER_CONFIG": str(fake_config(scratch)),
+                      "LECTUREHUB_UI_SIZE": "1280x760"})
+    try:
+        page = app_page()
+        page.viewport(W, H)
+        page.wait_for("document.querySelectorAll('#lectureGroups [data-lecture]').length > 0", 30)
+        wait_probe(page)
+        shoot_both(page, "s1_library")
+        click(page, f"#lectureGroups [data-lecture='{lecture_id}']")
+        page.wait_for("document.querySelectorAll('#lvList .seg-row').length > 0", 30)
+        time.sleep(0.5)
+        log("title:", page.eval("document.getElementById('title').innerText + ' | ' + document.getElementById('lstate').innerText"))
+        log("badges:", page.eval("document.getElementById('lvHead').innerText"))
+        log("rows:", page.eval("document.querySelectorAll('#lvList .seg-row').length"),
+            "| player:", page.eval("document.getElementById('player').className + ' ' + document.getElementById('playTime').innerText"))
+        shoot_both(page, "s1_lecture")
+        target = page.eval("+document.querySelectorAll('#lvList [data-seek]')[5].dataset.seek")
+        page.eval("document.querySelectorAll('#lvList [data-seek]')[5].click(); 1")
+        time.sleep(2.5)
+        played = page.eval("(() => { const a = document.getElementById('audio'); "
+                           "return {t: a.currentTime, paused: a.paused, ready: a.readyState, err: a.error && a.error.code}; })()")
+        log(f"clicked {target} ms → audio", played)
+        page.screenshot(DOCS / "s1_lecture_playing_light.png")
+        page.eval("document.getElementById('audio').pause(); 1")
+        click(page, "#searchBox")
+        page.wait_for("!!document.getElementById('q')", 5)
+        page.eval("(() => { const q = document.getElementById('q'); q.value = '베르누이'; "
+                  "q.dispatchEvent(new Event('input')); return 1; })()")
+        page.wait_for("document.querySelectorAll('#qr .r').length > 0", 15)
+        time.sleep(0.3)
+        page.screenshot(DOCS / "s1_search_light.png")
+        log("search results:", page.eval("document.querySelectorAll('#qr .r').length"),
+            "| first:", page.eval("document.querySelector('#qr .r .h').innerText"))
+        page.eval("document.querySelector('#qr .r').click(); 1")
+        page.wait_for("!!document.querySelector('#lvList .seg-row.playing')", 20)
+        time.sleep(0.8)
+        log("jumped to:", page.eval("document.getElementById('title').innerText"), "|",
+            page.eval("document.querySelector('#lvList .seg-row.playing .t').innerText"),
+            "| highlighted:", page.eval("!!document.querySelector('#lvList mark')"))
+        shoot_both(page, "s1_search_jump")
+        page.close()
+    finally:
+        app.terminate()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("scenario", choices=["visual", "real", "kill", "compose"])
+    parser.add_argument("scenario", choices=["visual", "real", "kill", "compose", "lecture"])
     parser.add_argument("--scratch", default=tempfile.mkdtemp(prefix="lh-ui-"))
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
     DOCS.mkdir(parents=True, exist_ok=True)
-    {"visual": lambda: visual(Path(args.scratch)), "real": real, "kill": kill, "compose": compose}[args.scenario]()
+    {"visual": lambda: visual(Path(args.scratch)), "real": real, "kill": kill, "compose": compose,
+     "lecture": lambda: lecture(Path(args.scratch))}[args.scenario]()
 
 
 if __name__ == "__main__":

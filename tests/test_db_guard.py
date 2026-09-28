@@ -87,9 +87,10 @@ def test_D051_same_or_older_database_still_opens(tmp_path):
         assert db.check_schema_version(connection) == db.known_schema_version()
 
 
-def _imports(package: str) -> set[str]:
+def _imports(files) -> set[str]:
     found = set()
-    for file in (SRC / package).rglob("*.py"):
+    for file in files:
+        package = file.parent.name
         for node in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Import):
                 found.update(alias.name for alias in node.names)
@@ -101,12 +102,39 @@ def _imports(package: str) -> set[str]:
     return found
 
 
-@pytest.mark.parametrize("package", ["recorder", "transcription", "ui"])
-def test_D050_capture_and_transcription_paths_never_open_the_database(package):
+# D-050 is about the capture path. The app's library view (ui/library.py) may use the DB,
+# but the recorder, transcription and the app's recording backend/window must not depend on it.
+CAPTURE_PATH = {
+    "recorder": sorted((SRC / "recorder").glob("*.py")),
+    "transcription": sorted((SRC / "transcription").glob("*.py")),
+    "ui recording path": [SRC / "ui" / "backend.py", SRC / "ui" / "app.py", SRC / "ui" / "media_server.py"],
+}
+
+
+@pytest.mark.parametrize("area", CAPTURE_PATH)
+def test_D050_capture_and_transcription_paths_never_open_the_database(area):
     """D-050: recording (and the app's recording path) must work whatever state the DB is in."""
-    imported = _imports(package)
+    imported = _imports(CAPTURE_PATH[area])
     assert "sqlite3" not in imported
     assert not any(name.startswith(("lecturehub.core.db", "lecturehub.index")) for name in imported)
+
+
+@pytest.mark.parametrize("damage", ["newer", "garbage"])
+def test_D050_app_library_fails_softly_while_recording_still_works(tmp_path, newer_db, damage):
+    """A too-new or broken DB shows an error in the library view; the window and recorder keep working."""
+    from datetime import date
+
+    from lecturehub.ui.library import Library
+
+    root, path = newer_db
+    if damage == "garbage":
+        path.write_bytes(b"this is not a database")
+    library = Library(root)
+    result = library.sidebar(date(2026, 9, 29))
+    assert result["ok"] is False and result["error"]
+    assert library.lecture("x")["ok"] is False and library.search("합성")["ok"] is False
+    (tmp_path / "rec").mkdir()
+    test_D050_recording_works_next_to_a_broken_database(tmp_path / "rec")
 
 
 def test_D050_recording_works_next_to_a_broken_database(tmp_path):

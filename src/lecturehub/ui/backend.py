@@ -228,6 +228,7 @@ class Backend:
             "today": today_slots(self.courses, now),
             "course": guess,
             "date": f"{now.month}/{now.day}({WEEKDAYS[now.weekday()]})",
+            "today_iso": now.date().isoformat(),
             "devices": self.devices(),
             "device_name": self.config.device_name if self.config else None,
             "out_dir": str(self.out_dir),
@@ -396,21 +397,22 @@ class Backend:
         return self._state["phase"] in ("starting", "recording", "stopping")
 
     # ---------- after recording
-    def transcription_check(self) -> dict:
+    def transcription_check(self, master: str | None = None, course: str | None = None) -> dict:
+        """For the recording just made, or an explicit recording (lecture screen)."""
         from lecturehub.transcription.consent import NOTICES, ConsentStore
 
-        summary = self._state.get("summary") or {}
-        course = (self._state.get("status") or {}).get("course", "")
+        summary = {"master": master} if master else (self._state.get("summary") or {})
+        course = course if course is not None else (self._state.get("status") or {}).get("course", "")
         store = ConsentStore(self.root / "_lecturehub" / "consent.json")
         return {"master": summary.get("master"), "course": course,
                 # A blank course is asked every time and never stored (D-052).
                 "needs_consent": not course.strip() or not store.granted("gemini_transcribe", course),
                 "once_only": not course.strip(), "notice": NOTICES["gemini_transcribe"]}
 
-    def transcription_start(self, consent: bool) -> dict:
+    def transcription_start(self, consent: bool, master: str | None = None, course: str | None = None) -> dict:
         from lecturehub.transcription.consent import NOTICES, ConsentStore
 
-        info = self.transcription_check()
+        info = self.transcription_check(master, course)
         if not info["master"]:
             return {"ok": False, "reason": "병합된 녹음 파일이 없습니다."}
         store = ConsentStore(self.root / "_lecturehub" / "consent.json")
