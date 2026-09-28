@@ -87,7 +87,7 @@ class Job:
 
     @classmethod
     def create(cls, audio_path: Path, root: Path, provider: str, preset: dict, *, course: str,
-               dry_run_1min: bool = False, now_ms: int) -> Job:
+               dry_run_1min: bool = False, now_ms: int, consent_once: bool = False) -> Job:
         audio_path = Path(audio_path).resolve()
         if not audio_path.is_file():
             raise FileNotFoundError(f"오디오 파일이 없습니다: {audio_path}")
@@ -97,7 +97,8 @@ class Job:
         job.state = {
             "job_id": job_id, "provider": provider, "state": "queued", "created_at": now_ms,
             "audio": str(audio_path), "audio_sha256": _sha256(audio_path), "course": course,
-            "dry_run_1min": dry_run_1min, "preset": preset, "plan": None, "chunks": [],
+            "dry_run_1min": dry_run_1min, "consent_once": consent_once, "preset": preset, "plan": None,
+            "chunks": [],
             "next_eligible_at": None, "next_eligible_estimated": None, "output": None,
             "metrics": {"requests": 0, "auto_retries": 0, "qa_reruns": 0, "rate_limit_waits": 0,
                         "manual_interventions": 0, "chunk_seconds": []},
@@ -287,7 +288,12 @@ def run(job: Job, deps: Deps) -> dict:
         return state
     provider, course = state["provider"], state["course"]
     consent = ConsentStore(ensure_inside(app_dir(job.root) / "consent.json", job.root))
-    if not ensure_consent(consent, provider, course, deps.confirm, _now_ms(deps)):
+    if state.get("consent_once") and not state.get("consent_once_used"):
+        # The app already showed the notice and got a yes for this recording only (blank course).
+        state["consent_once_used"] = True
+        job.event("consent_once", _now_ms(deps), course=course)
+    elif not state.get("consent_once") and not ensure_consent(consent, provider, course, deps.confirm,
+                                                               _now_ms(deps)):
         state["state"] = "waiting_user"
         job.event("consent_declined", _now_ms(deps), course=course)
         job.save()

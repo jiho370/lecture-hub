@@ -177,16 +177,17 @@ def _day(connection: sqlite3.Connection, day: date) -> tuple[list[ScheduledClass
         (day.weekday(),),
     ).fetchall()
     classes = [ScheduledClass(row[0], row[1], day.isoformat(), row[2], row[3]) for row in rows]
-    exceptions = connection.execute(
-        "SELECT e.course_id, c.folder_name, e.kind, e.note FROM ScheduleException e "
-        "LEFT JOIN Course c ON c.id = e.course_id WHERE e.date = ? ORDER BY e.id",
-        (day.isoformat(),),
-    ).fetchall()
-    warnings = []
+    from .confirmation import INFERRED, schedule_exceptions
+
+    listed = schedule_exceptions(connection, day.isoformat())
+    exceptions = [(e["course_id"], e["course"] if e["course_id"] else None, e["kind"], e["note"]) for e in listed]
+    # D-052: an exception the user has not confirmed is applied but shown as an estimate.
+    warnings = [f"{day.isoformat()} {e['course']} {e['kind']}: 추정 — 사용자 확인 전"
+                for e in listed if e["confirmation"] == INFERRED]
     # An explicitly registered all-course closure takes precedence over every
     # regular or make-up class on that day, regardless of insertion order.
     if any(course_id is None and kind == "휴강" for course_id, _course, kind, _note in exceptions):
-        return [], []
+        return [], warnings
     # Removing the regular occurrences first makes a cancellation plus an
     # explicit make-up session deterministic, independent of insertion order.
     for course_id, _course, kind, _note in exceptions:

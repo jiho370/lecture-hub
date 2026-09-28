@@ -1,10 +1,23 @@
-"""Per provider × course consent before any audio leaves the machine (CONSENT-001, D-019)."""
+"""Per provider × course consent before any audio leaves the machine (CONSENT-001, D-019, D-052).
+
+Each entry carries an ``authority``:
+- ``confirmed_by_user``: the user said yes to the notice (CLI prompt or app dialog).
+- ``synthetic_test``: recorded by an agent for synthetic test audio; never counts
+  as consent for a real course.
+- ``invalid``: kept for the record but never honoured (e.g. a blank course).
+
+A blank course ("과목 미지정") is never a course: a yes there applies to that one
+job only and is not stored, so unmatched real lectures are never sent silently.
+Entries are annotated, never deleted.
+"""
 from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
 
 from .store import read_json, write_json
+
+CONFIRMED, SYNTHETIC, INVALID = "confirmed_by_user", "synthetic_test", "invalid"
 
 NOTICES = {
     "gemini_transcribe": (
@@ -15,26 +28,74 @@ NOTICES = {
 }
 
 
+def authority_of(course: str, entry: dict) -> str:
+    """Explicit authority wins; legacy entries are judged conservatively."""
+    if not course.strip():
+        return INVALID
+    if entry.get("authority") in (CONFIRMED, SYNTHETIC, INVALID):
+        return entry["authority"]
+    return CONFIRMED if str(entry.get("granted_by", "")).startswith("user") else INVALID
+
+
 class ConsentStore:
     def __init__(self, path: Path):
         self.path = Path(path)
 
-    def granted(self, provider: str, course: str) -> bool:
-        return course in (read_json(self.path, {}) or {}).get(provider, {})
+    def entries(self) -> dict:
+        return read_json(self.path, {}) or {}
 
-    def grant(self, provider: str, course: str, at_ms: int, notice: str, by: str = "user") -> None:
-        data = read_json(self.path, {}) or {}
-        data.setdefault(provider, {})[course] = {"granted_at": at_ms, "granted_by": by, "notice": notice}
+    def granted(self, provider: str, course: str, *, allow_synthetic: bool = False) -> bool:
+        entry = self.entries().get(provider, {}).get(course)
+        if entry is None:
+            return False
+        authority = authority_of(course, entry)
+        return authority == CONFIRMED or (allow_synthetic and authority == SYNTHETIC)
+
+    def grant(self, provider: str, course: str, at_ms: int, notice: str, by: str = "user",
+              authority: str = CONFIRMED) -> None:
+        if not course.strip():
+            raise ValueError("과목 미지정 녹음에는 동의를 저장하지 않습니다(그 작업에만 적용).")
+        if authority not in (CONFIRMED, SYNTHETIC):
+            raise ValueError("authority must be confirmed_by_user or synthetic_test")
+        data = self.entries()
+        data.setdefault(provider, {})[course] = {"granted_at": at_ms, "granted_by": by, "notice": notice,
+                                                 "authority": authority}
         write_json(self.path, data)
+
+    def audit(self, at_ms: int, *, apply: bool = False) -> list[dict]:
+        """Annotate legacy entries that must not count as real course consent (append fields only)."""
+        data = self.entries()
+        changes = []
+        for provider, courses in data.items():
+            for course, entry in courses.items():
+                if "authority" in entry:
+                    continue
+                if not course.strip():
+                    verdict, reason = INVALID, "과목 미지정 동의는 과목 동의가 아님(D-052)"
+                elif "합성" in course:
+                    verdict, reason = SYNTHETIC, "합성 음성 드라이런을 위해 에이전트가 대리 기록(D-052)"
+                else:
+                    continue
+                changes.append({"provider": provider, "course": course, "authority": verdict, "reason": reason})
+                if apply:
+                    entry.update(authority=verdict, audited_at=at_ms, audit_reason=reason)
+        if apply and changes:
+            write_json(self.path, data)
+        return changes
 
 
 def ensure_consent(store: ConsentStore, provider: str, course: str, confirm: Callable[[str], bool],
                    now_ms: int) -> bool:
-    """Show the notice and ask once per provider×course. Nothing is uploaded before a yes."""
-    if store.granted(provider, course):
+    """Show the notice and ask once per provider×course. Nothing is uploaded before a yes.
+
+    A blank course is asked every time and never stored.
+    """
+    if course.strip() and store.granted(provider, course):
         return True
     notice = NOTICES.get(provider, f"{provider}로 오디오를 보냅니다.")
-    if not confirm(f"{notice}\n과목: {course or '(미지정)'} — 보내도 됩니까?"):
+    scope = f"과목: {course}" if course.strip() else "과목 미지정 — 이번 녹음에만 적용됩니다"
+    if not confirm(f"{notice}\n{scope} — 보내도 됩니까?"):
         return False
-    store.grant(provider, course, now_ms, notice)
+    if course.strip():
+        store.grant(provider, course, now_ms, notice)
     return True

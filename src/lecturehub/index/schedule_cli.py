@@ -12,6 +12,7 @@ from typing import Annotated
 
 import typer
 
+from . import confirmation
 from .cli import RootOption, _fail, _library
 from .schedule import add_exceptions, exception_dates, resolve_course
 
@@ -52,6 +53,7 @@ def register(app: typer.Typer) -> None:
         weekday: Annotated[str | None, typer.Option("--weekday", help="반복 요일 월~일")] = None,
         course: Annotated[str | None, typer.Option("--course", help="과목 ID, 폴더 이름, 코드 또는 약어")] = None,
         all_courses: Annotated[bool, typer.Option("--all-courses", help="모든 과목에 적용")] = False,
+        by_user: Annotated[bool, typer.Option("--by-user", help="사용자가 직접 확인했음(없으면 inferred로 남김)")] = False,
         as_json: Annotated[bool, typer.Option("--json")] = False,
     ) -> None:
         """원본 시간표를 바꾸지 않고 DB에 사용자 예외와 근거·이벤트를 저장한다."""
@@ -66,6 +68,10 @@ def register(app: typer.Typer) -> None:
             with _library(root) as connection, connection:
                 course_id = None if all_courses else resolve_course(connection, course)
                 result = add_exceptions(connection, dates, course_id=course_id, kind=kind, note=note)
+                if by_user:
+                    for identity in result.created + result.existing:
+                        confirmation.record(connection, "ScheduleException", identity, confirmation.CONFIRMED,
+                                            "사용자가 schedule except add --by-user로 직접 확인")
         except (OSError, ValueError, sqlite3.Error) as exc:
             _fail(exc)
         if as_json:
@@ -75,6 +81,57 @@ def register(app: typer.Typer) -> None:
         typer.echo(f"일정 예외: {scope} · {kind} · {len(result.dates)}일")
         typer.echo(f"신규 {len(result.created)}건 · 기존 {len(result.existing)}건")
         typer.echo("날짜: " + ", ".join(result.dates))
+
+    @exception_app.command("list")
+    def list_exceptions(root: RootOption = Path("."), as_json: Annotated[bool, typer.Option("--json")] = False) -> None:
+        """일정 예외와 확인 상태(inferred / confirmed_by_user)를 보여 준다."""
+        try:
+            with _library(root) as connection:
+                items = confirmation.schedule_exceptions(connection)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            _fail(exc)
+        if as_json:
+            typer.echo(json.dumps(items, ensure_ascii=False, indent=2))
+            return
+        for item in items:
+            mark = "확인됨" if item["confirmation"] == confirmation.CONFIRMED else "추정(확인 필요)"
+            typer.echo(f"{item['date']} {item['course']} {item['kind']} · {mark} · {item['id']}")
+
+    @exception_app.command("confirm")
+    def confirm(
+        ids: Annotated[list[str] | None, typer.Argument(help="확인할 예외 ID")] = None,
+        root: RootOption = Path("."),
+        note: Annotated[str, typer.Option("--note", help="확인 근거")] = "사용자가 직접 확인",
+    ) -> None:
+        """사용자가 직접 확인한 예외를 confirmed_by_user로 기록한다(원래 행은 그대로)."""
+        if not ids:
+            raise typer.BadParameter("확인할 예외 ID를 하나 이상 주세요(schedule except list).")
+        try:
+            with _library(root) as connection, connection:
+                known = {item["id"] for item in confirmation.schedule_exceptions(connection)}
+                for identity in ids:
+                    if identity not in known:
+                        raise ValueError(f"없는 예외 ID: {identity}")
+                    confirmation.record(connection, "ScheduleException", identity, confirmation.CONFIRMED, note)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            _fail(exc)
+        typer.echo(f"확인 기록 {len(ids)}건")
+
+    @exception_app.command("mark-inferred")
+    def mark_inferred(
+        reason: Annotated[str, typer.Option("--reason", help="추정으로 남기는 이유")],
+        root: RootOption = Path("."),
+    ) -> None:
+        """사용자 확인이 없는 예외 전부에 inferred 재판정 근거를 덧붙인다(append-only)."""
+        try:
+            with _library(root) as connection, connection:
+                pending = [item for item in confirmation.schedule_exceptions(connection)
+                           if item["confirmation"] != confirmation.CONFIRMED]
+                for item in pending:
+                    confirmation.record(connection, "ScheduleException", item["id"], confirmation.INFERRED, reason)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            _fail(exc)
+        typer.echo(f"inferred 근거 {len(pending)}건 추가")
 
     schedule_app.add_typer(exception_app, name="except")
     app.add_typer(schedule_app, name="schedule")

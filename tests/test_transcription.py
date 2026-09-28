@@ -441,3 +441,62 @@ def test_reparse_rebuilds_from_raw_without_api_calls(semester):
     assert len(client.calls) == calls and state["state"] == "done"
     assert Path(state["output"]).name == "26.9.29 수리학 (2).txt"
     assert parse_file(Path(state["output"])).engine == "gemini_transcribe"
+
+
+def test_D052_blank_course_consent_is_never_stored_or_honoured(tmp_path):
+    """R2/D-052: a yes for a recording with no course applies to that job only."""
+    import json as _json
+
+    from lecturehub.transcription.consent import ConsentStore, ensure_consent
+
+    path = tmp_path / "consent.json"
+    path.write_text(_json.dumps({"gemini_transcribe": {"": {"granted_by": "user_app_dialog"}}}), encoding="utf-8")
+    store = ConsentStore(path)
+    assert not store.granted("gemini_transcribe", "")  # the legacy blank entry grants nothing
+    with pytest.raises(ValueError):
+        store.grant("gemini_transcribe", "", 0, "notice")
+    asked = []
+    assert ensure_consent(store, "gemini_transcribe", "", lambda text: asked.append(text) or True, 0)
+    assert ensure_consent(store, "gemini_transcribe", "", lambda text: asked.append(text) or True, 0)
+    assert len(asked) == 2 and "이번 녹음에만" in asked[0]  # asked every time
+
+
+def test_D052_synthetic_consent_never_counts_for_a_real_course(tmp_path):
+    from lecturehub.transcription.consent import SYNTHETIC, ConsentStore
+
+    store = ConsentStore(tmp_path / "consent.json")
+    store.grant("gemini_transcribe", "합성 드라이런", 0, "notice", by="agent", authority=SYNTHETIC)
+    assert not store.granted("gemini_transcribe", "합성 드라이런")
+    assert store.granted("gemini_transcribe", "합성 드라이런", allow_synthetic=True)
+
+
+def test_D052_audit_annotates_legacy_entries_without_deleting(tmp_path):
+    import json as _json
+
+    from lecturehub.transcription.consent import ConsentStore
+
+    path = tmp_path / "consent.json"
+    legacy = {"gemini_transcribe": {"합성 드라이런": {"granted_by": "user", "granted_at": 1, "notice": "n"},
+                                    "": {"granted_by": "user_app_dialog", "granted_at": 2, "notice": "n"},
+                                    "수리학": {"granted_by": "user_app_dialog", "granted_at": 3, "notice": "n"}}}
+    path.write_text(_json.dumps(legacy, ensure_ascii=False), encoding="utf-8")
+    store = ConsentStore(path)
+    assert store.granted("gemini_transcribe", "합성 드라이런")  # before the audit (legacy judgement)
+    changes = store.audit(10, apply=True)
+    assert {(c["course"], c["authority"]) for c in changes} == {("합성 드라이런", "synthetic_test"), ("", "invalid")}
+    after = _json.loads(path.read_text(encoding="utf-8"))["gemini_transcribe"]
+    assert set(after) == {"합성 드라이런", "", "수리학"} and after["합성 드라이런"]["granted_at"] == 1
+    assert not store.granted("gemini_transcribe", "합성 드라이런") and store.granted("gemini_transcribe", "수리학")
+
+
+def test_consent_once_job_uploads_without_storing_consent(semester):
+    root, source = semester
+    asked = []
+    client = FakeClient()
+    job = Job.create(source, root, "gemini_transcribe", load_preset("gemini"), course="", now_ms=0,
+                     consent_once=True)
+    state = run(job, make_deps(client, confirm=lambda text: asked.append(text) or False))
+    assert state["state"] == "done" and asked == [] and client.calls
+    assert any(e["type"] == "consent_once" for e in state["events"])
+    consent = root / "_lecturehub" / "consent.json"
+    assert not consent.exists() or '""' not in consent.read_text(encoding="utf-8")

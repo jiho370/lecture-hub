@@ -403,8 +403,9 @@ class Backend:
         course = (self._state.get("status") or {}).get("course", "")
         store = ConsentStore(self.root / "_lecturehub" / "consent.json")
         return {"master": summary.get("master"), "course": course,
-                "needs_consent": not store.granted("gemini_transcribe", course),
-                "notice": NOTICES["gemini_transcribe"]}
+                # A blank course is asked every time and never stored (D-052).
+                "needs_consent": not course.strip() or not store.granted("gemini_transcribe", course),
+                "once_only": not course.strip(), "notice": NOTICES["gemini_transcribe"]}
 
     def transcription_start(self, consent: bool) -> dict:
         from lecturehub.transcription.consent import NOTICES, ConsentStore
@@ -413,18 +414,22 @@ class Backend:
         if not info["master"]:
             return {"ok": False, "reason": "병합된 녹음 파일이 없습니다."}
         store = ConsentStore(self.root / "_lecturehub" / "consent.json")
+        extra: list[str] = []
         if info["needs_consent"]:
             if not consent:
                 return {"ok": False, "reason": "동의하지 않아 업로드하지 않았습니다."}
-            store.grant("gemini_transcribe", info["course"], int(time.time() * 1000),
-                        NOTICES["gemini_transcribe"], by="user_app_dialog")
+            if info["once_only"]:
+                extra = ["--consent-once"]  # this recording only; nothing stored
+            else:
+                store.grant("gemini_transcribe", info["course"], int(time.time() * 1000),
+                            NOTICES["gemini_transcribe"], by="user_app_dialog")
         logs = self.root / "_lecturehub" / "logs"
         logs.mkdir(parents=True, exist_ok=True)
         log = logs / f"transcribe_{datetime.now().astimezone():%Y%m%d_%H%M%S}.log"
         started_at = time.time()
         handle = log.open("wb")
         process = spawn([self.python, "-m", "lecturehub", "transcribe", "run", info["master"],
-                         "--course", info["course"], "--root", str(self.root)], stdout=handle)
+                         "--course", info["course"], "--root", str(self.root), *extra], stdout=handle)
         handle.close()
         self._set(transcription={"state": "running", "log": str(log), "pid": process.pid,
                                  "started_at": started_at, "master": info["master"], "job": None})

@@ -144,3 +144,19 @@ def test_closing_the_window_while_recording_asks_first():
     FakeBackend.recording = False
     api._main = FakeWindow(False)
     assert api._on_main_closing() is True and api._main.asked == []
+
+
+def test_blank_course_transcription_asks_each_time_and_passes_consent_once(semester, monkeypatch):
+    spawned = []
+    monkeypatch.setattr(backend_module, "spawn", lambda args, **kw: spawned.append(args) or subprocess.Popen(
+        [sys.executable, "-c", "pass"]))
+    app = Backend(clock=tuesday, fake_engine=True)
+    master = semester / "_lecturehub" / "recordings" / "s" / "master.m4a"
+    master.parent.mkdir(parents=True)
+    master.write_bytes(b"x")
+    app._state.update(phase="done", summary={"master": str(master)}, status={"course": ""})
+    assert app.transcription_check()["needs_consent"] and app.transcription_check()["once_only"]
+    assert app.transcription_start(consent=True)["ok"]
+    assert "--consent-once" in spawned[0]
+    assert not (semester / "_lecturehub" / "consent.json").exists()
+    assert app.transcription_check()["needs_consent"]  # still asked next time

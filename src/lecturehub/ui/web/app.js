@@ -161,7 +161,7 @@
     const info = await api.transcription_check();
     let consent = !info.needs_consent;
     if (info.needs_consent) {
-      consent = await dialog({ title: "Google로 녹음을 보낼까요?", body: `${info.notice}\n과목: ${info.course || "(미지정)"}\n\n이 과목에서는 한 번만 묻습니다.`, ok: "보내고 전사", cancel: "취소" });
+      consent = await dialog({ title: "Google로 녹음을 보낼까요?", body: `${info.notice}\n과목: ${info.course || "(미지정)"}\n\n${info.once_only ? "과목이 정해지지 않아 이번 녹음에만 적용합니다(저장하지 않음)." : "이 과목에서는 한 번만 묻습니다."}`, ok: "보내고 전사", cancel: "취소" });
       if (!consent) return;
     }
     const r = await api.transcription_start(consent);

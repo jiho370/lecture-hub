@@ -70,7 +70,8 @@ def test_ambiguous_exception_does_not_invent_new_time(connection):
     result = today(connection, datetime(2026, 9, 29, 10, 0, tzinfo=KST), horizon_days=0)
     assert result.classes == []
     assert result.next is None
-    assert len(result.warnings) == 1 and "HH:MM-HH:MM" in result.warnings[0]
+    assert [w for w in result.warnings if "HH:MM-HH:MM" in w] and len(result.warnings) == 2
+    assert any("추정 — 사용자 확인 전" in w for w in result.warnings)  # D-052: not confirmed by the user
 
 
 def add_lecture(connection, lecture_id, lecture_date, *, recording=True, engine=None):
@@ -217,3 +218,25 @@ def test_status_rejects_start_after_cutoff(connection):
     """STATUS-RANGE: reversed comparison ranges produce a clear error."""
     with pytest.raises(ValueError, match="기준 날짜"):
         library_status(connection, as_of=date(2026, 9, 4), start_date=date(2026, 9, 5))
+
+
+
+def test_D052_exceptions_stay_inferred_until_the_user_confirms(connection):
+    """D-052: calendar/agent-registered exceptions are estimates; confirmation is append-only."""
+    from lecturehub.index import confirmation
+
+    closure = new_ulid()
+    insert(connection, "ScheduleException", id=closure, course_id=None, date="2026-10-05", kind="휴강",
+           note="추정 휴강(합성)")
+    insert(connection, "Evidence", id=new_ulid(), subject_type="ScheduleException", subject_id=closure,
+           kind="user", detail="대리 기록(합성)", source="user", created_at=1)  # an old agent-typed 'user' row
+    assert confirmation.state_of(connection, "ScheduleException", closure) == confirmation.INFERRED
+    result = today(connection, datetime(2026, 10, 5, 9, 0, tzinfo=KST), horizon_days=0)
+    assert result.classes == [] and any("추정" in w for w in result.warnings)
+    before = connection.execute("SELECT * FROM ScheduleException WHERE id=?", (closure,)).fetchone()
+    confirmation.record(connection, "ScheduleException", closure, confirmation.CONFIRMED, "사용자 확인(합성)")
+    assert confirmation.state_of(connection, "ScheduleException", closure) == confirmation.CONFIRMED
+    assert not today(connection, datetime(2026, 10, 5, 9, 0, tzinfo=KST), horizon_days=0).warnings
+    assert connection.execute("SELECT * FROM ScheduleException WHERE id=?", (closure,)).fetchone() == before
+    source = connection.execute("SELECT source FROM Evidence WHERE field='confirmation'").fetchone()[0]
+    assert source == "user"

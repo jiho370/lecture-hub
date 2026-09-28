@@ -84,6 +84,8 @@ def run(
     dry_run_1min: Annotated[bool, typer.Option("--dry-run-1min", help="앞 1분만 한 조각으로 시험")] = False,
     root: RootOption = DEFAULT_ROOT,
     force: Annotated[bool, typer.Option(help="녹음 중이어도 실행")] = False,
+    consent_once: Annotated[bool, typer.Option("--consent-once", hidden=True,
+                                               help="앱이 이 녹음에 한해 동의를 받았음(저장 안 함)")] = False,
 ):
     """Google Transcribe 원클릭: 동의 → 조각 → API → QA → 병합 → _lecturehub\\out\\*.txt"""
     from .gemini import GeminiError
@@ -101,7 +103,8 @@ def run(
             raise ValueError(f"{preset['provider']}는 자동 전사 제공자가 아닙니다. 'transcribe plan'을 쓰세요.")
         deps = _deps()
         job = Job.create(audio, root, preset["provider"], preset, course=_course_for(audio.resolve(), course),
-                         dry_run_1min=dry_run_1min, now_ms=int(deps.clock().timestamp() * 1000))
+                         dry_run_1min=dry_run_1min, now_ms=int(deps.clock().timestamp() * 1000),
+                         consent_once=consent_once)
         typer.echo(f"작업 {job.id} 시작: {audio.name}")
         state = run_job(job, deps)
     except (OSError, ValueError, RuntimeError, GeminiError) as exc:
@@ -208,3 +211,34 @@ def reparse(job_id: str, root: RootOption = DEFAULT_ROOT):
 
     state = reparse_job(job, Deps(client_factory=lambda: None, confirm=lambda text: False))
     _report(state)
+
+
+consent_app = typer.Typer(no_args_is_help=True, help="외부 전송 동의(제공자 × 과목)")
+transcribe_app.add_typer(consent_app, name="consent")
+
+
+@consent_app.command("list")
+def consent_list(root: RootOption = DEFAULT_ROOT):
+    """저장된 동의와 권한(confirmed_by_user / synthetic_test / invalid)을 보여 준다."""
+    from .consent import ConsentStore, authority_of
+
+    store = ConsentStore(root / "_lecturehub" / "consent.json")
+    for provider, courses in store.entries().items():
+        for course, entry in courses.items():
+            typer.echo(f"{provider} · {course or '(과목 미지정)'} · {authority_of(course, entry)} · "
+                       f"{entry.get('granted_by')}")
+
+
+@consent_app.command("audit")
+def consent_audit(root: RootOption = DEFAULT_ROOT,
+                  apply: Annotated[bool, typer.Option(help="표시를 실제로 덧붙인다(삭제 없음)")] = False):
+    """실제 과목 동의로 취급하면 안 되는 옛 항목(과목 미지정, 합성 시험)을 찾아 표시한다."""
+    import time
+
+    from .consent import ConsentStore
+
+    changes = ConsentStore(root / "_lecturehub" / "consent.json").audit(int(time.time() * 1000), apply=apply)
+    for change in changes:
+        typer.echo(f"{change['provider']} · {change['course'] or '(과목 미지정)'} → {change['authority']} "
+                   f"({change['reason']})")
+    typer.echo(("표시함" if apply else "표시할 항목") + f" {len(changes)}건")
