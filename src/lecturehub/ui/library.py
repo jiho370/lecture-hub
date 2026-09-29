@@ -81,7 +81,9 @@ class Library:
                 detail["media"] = {"id": first["id"], "path": first["path"], "duration_ms": first["duration_ms"],
                                    "exists": first["exists"]}
             detail["note"] = self._note(connection, lecture_id, notes)
-            master = detail["recordings"][0]["id"] if detail["recordings"] else None
+            # the range card goes to the recording that ran long (not always the first one of the lecture)
+            asks = [r["id"] for r in detail["recordings"] if media_range.suggest(connection, r["id"]).get("ask")]
+            master = asks[0] if asks else detail["recordings"][0]["id"] if detail["recordings"] else None
             detail["range"] = ({"media_id": master, "suggest": media_range.suggest(connection, master),
                                 "decided": media_range.decided_range(connection, master)} if master else None)
         return {"lecture": detail}
@@ -285,6 +287,13 @@ class Library:
 
         with self._open() as connection, connection:
             return discard.discard(connection, self.root, media_id, with_pair=bool(with_pair))
+
+    @_safe
+    def range_plan(self, media_id: str) -> dict:
+        from lecturehub.index import media_range
+
+        with self._open() as connection:
+            return media_range.plan(connection, media_id)
 
     @_safe
     def lecture_discard_plan(self, lecture_id: str) -> dict:

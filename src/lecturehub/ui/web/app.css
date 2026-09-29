@@ -506,3 +506,18 @@ body.home-view #r-tr{display:none!important}
 .lec-trash:hover{color:var(--danger,#c0392b);background:var(--chip)}
 body.html-full .html-float > button.float-trash{font-size:12px;color:var(--sub)}
 body.html-full .html-float > button.float-trash:hover{color:var(--danger,#c0392b)}
+
+/* the month grid lives on the start screen; the pop-up keeps only the side (form, upcoming, candidates, eTL) */
+.cal-panel.compact{width:min(460px,calc(100vw - 32px))}
+.cal-panel.compact .cal-body{grid-template-columns:1fr}
+.cal-panel.compact .cal-grid{display:none}
+
+/* forgot-to-stop notices and the manual cut (user 2026-09-30) */
+.over-card .auto{display:block;color:var(--warn)}
+.next-card b{color:var(--accent)}
+.trim-dialog .trim-row{display:flex;align-items:center;gap:8px;margin:6px 0}
+.trim-dialog .trim-row label{width:32px;color:var(--sub);font-size:13px}
+.trim-dialog .trim-row input{width:96px;font:inherit;font-variant-numeric:tabular-nums;border:1px solid var(--line);border-radius:8px;padding:4px 8px;background:var(--panel);color:var(--ink)}
+.trim-dialog .trim-row .wall{flex:1;font-size:12px;color:var(--faint)}
+.trim-dialog .faint{font-size:12px;color:var(--faint)}
+.next-card small{display:block;margin-top:2px}

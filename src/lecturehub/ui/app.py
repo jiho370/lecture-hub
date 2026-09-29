@@ -113,6 +113,9 @@ class Api:
     def class_over_answer(self, action):
         return self._backend.class_over_answer(str(action))
 
+    def next_class_answer(self, action):
+        return self._backend.next_class_answer(str(action))
+
     def bookmark(self):
         return self._backend.bookmark()
 
@@ -191,6 +194,9 @@ class Api:
         if self._busy():
             return {"ok": False, "error": "녹음 중에는 버리지 않습니다. 녹음이 끝난 뒤 다시 누르세요."}
         return self._library.discard(media_id, with_pair)
+
+    def range_plan(self, media_id):
+        return self._library.range_plan(media_id)
 
     def lecture_discard_plan(self, lecture_id):
         return self._library.lecture_discard_plan(lecture_id)
@@ -411,6 +417,10 @@ class Api:
 
     # window events
     def _on_main_closing(self):
+        if self._backend.recording and self._mini is not None and not self._quitting:
+            # a recording nobody can see runs for hours (user 2026-09-30): keep it visible in the mini window
+            self.show_mini()
+            return False
         if self._backend.recording:
             keep_going = self._main.create_confirmation_dialog(
                 "녹음 중입니다",
@@ -420,6 +430,38 @@ class Api:
                 return False
         self._quitting = True
         return True
+
+    def _attention(self, kind):
+        """A notice appeared (class over, next class, long pause): beep and flash the taskbar button; when the
+        big window is minimized, bring up the mini window, which stays on top and has the same buttons."""
+        if sys.platform != "win32":
+            return
+        import ctypes
+        from ctypes import wintypes
+
+        try:
+            import winsound
+
+            winsound.MessageBeep(0x30)
+        except (ImportError, RuntimeError):
+            pass
+        user32 = ctypes.windll.user32
+        main = user32.FindWindowW(None, "Lecture Hub")
+        if main and (user32.IsIconic(main) or not user32.IsWindowVisible(main)) and self._mini is not None:
+            try:
+                self.show_mini()
+            except Exception:  # noqa: BLE001, S110 - the notice is also on the page; never break the recorder
+                pass
+
+        class FLASHWINFO(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.UINT), ("hwnd", wintypes.HWND), ("dwFlags", wintypes.DWORD),
+                        ("uCount", wintypes.UINT), ("dwTimeout", wintypes.DWORD)]
+
+        for title in ("Lecture Hub", "수업 녹음 · 미니"):
+            hwnd = user32.FindWindowW(None, title)
+            if hwnd:
+                info = FLASHWINFO(ctypes.sizeof(FLASHWINFO), hwnd, 0x3 | 0xC, 0, 0)  # FLASHW_ALL | TIMERNOFG
+                user32.FlashWindowEx(ctypes.byref(info))
 
     def _on_main_closed(self):
         if self._mini is not None:
@@ -444,6 +486,7 @@ def main() -> int:
     room = open_room(backend)
     api = Api(backend, open_library(backend.root), MediaServer(), room)
     backend.discard_hook = lambda name: api._library.discard_session(name)  # D-058 path, Recycle Bin only
+    backend.attention_hook = api._attention
     import threading
 
     threading.Thread(target=backend.resume_jobs, daemon=True).start()  # S2: carry on after a restart

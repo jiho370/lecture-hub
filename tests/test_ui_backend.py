@@ -139,7 +139,18 @@ def test_closing_the_window_while_recording_asks_first():
             self.asked.append(message)
             return self.answer
 
+    class FakeMini:
+        shown = 0
+
+        def show(self):
+            FakeMini.shown += 1
+
     api = Api(FakeBackend())
+    api._main, api._mini = FakeWindow(True), FakeMini()
+    api._main.hide = lambda: None
+    assert api._on_main_closing() is False and FakeMini.shown == 1  # user 2026-09-30: to the mini window, not away
+    assert api._main.asked == []
+    api._mini = None  # no mini window (older setups): ask as before
     api._main = FakeWindow(False)
     assert api._on_main_closing() is False and "녹음은 계속" in api._main.asked[0]
     api._main = FakeWindow(True)
@@ -586,3 +597,152 @@ def test_a_synthetic_source_never_records_into_a_real_library(semester, tmp_path
     assert app._synthetic_out_refused() is None
     app.out_dir, app.fake_engine = semester / "_lecturehub" / "recordings", False  # the real source: allowed
     assert app._synthetic_out_refused() is None
+
+
+def _recording(app, folder, monkeypatch, course="수리학", mode="mic"):
+    monkeypatch.setattr(backend_module.EngineLink, "spawn", lambda self, args, cwd=None: None)
+    assert app.start(course, mode, "Fake", "user_pick")["ok"]
+    session = folder / f"s_{mode}"
+    session.mkdir(parents=True, exist_ok=True)
+    app.engine.session_dir = session
+    app._on_event({"type": "started", "device": "Fake", "course": course, "mode": mode, "session_dir": str(session)})
+    return session
+
+
+def test_auto_stop_after_fifteen_quiet_minutes_saves_and_marks_the_point(semester, monkeypatch, tmp_path):
+    """User 2026-09-30 ("조용할 때만 멈춤"): no sound for 15 minutes → stop and save by itself; sound coming back
+    or [계속] restarts the count; [이번 수업은 묻지 않기] turns it off."""
+    from datetime import timedelta
+
+    now = {"at": datetime(2026, 9, 29, 10, 20).astimezone()}
+    app = Backend(clock=lambda: now["at"], fake_engine=True)
+    session = _recording(app, tmp_path / "a", monkeypatch)
+
+    def minute(m, quiet=True):
+        now["at"] = datetime(2026, 9, 29, 10, 20).astimezone() + timedelta(minutes=m)
+        app._on_event({"type": "status", "elapsed_ms": 900_000 + m * 60_000, "course": "수리학", "quiet": quiet})
+
+    minute(0)
+    minute(5)
+    notice = app.state()["class_over"]
+    assert notice and notice["auto_stop_at_ms"]  # the card says when it will stop
+    minute(6, quiet=False)  # someone speaks: no automatic stop is pending any more
+    assert not app.state()["class_over"].get("auto_stop_at_ms") and not (session / "control.stop").exists()
+    app.class_over_answer("snooze")
+    for m in range(7, 22):
+        minute(m)
+    assert not (session / "control.stop").exists()  # 14.5 quiet minutes since minute 7
+    minute(23)
+    time.sleep(0.3)
+    assert (session / "control.stop").exists()
+    auto = json.loads((session / "auto_stop.json").read_text(encoding="utf-8"))
+    assert auto["quiet_since_ms"] == 900_000 + 7 * 60_000 - 30_000 and "15분" in auto["reason"]
+    app._on_event({"type": "stopped", "report": {"total_ms": 1, "cause": "user_stop"}, "session_dir": str(session)})
+    assert "자동" in app.state()["summary"]["auto_stop"]["reason"]
+
+    muted = Backend(clock=lambda: now["at"], fake_engine=True)
+    other = _recording(muted, tmp_path / "b", monkeypatch)
+    muted.class_over_answer("mute")
+    for m in range(40):
+        now["at"] = datetime(2026, 9, 29, 13, 0).astimezone() + timedelta(minutes=m)
+        muted._on_event({"type": "status", "elapsed_ms": m * 60_000, "course": "수리학", "quiet": True})
+    time.sleep(0.2)
+    assert not (other / "control.stop").exists()
+
+
+def test_no_auto_stop_while_the_pc_sound_partner_still_plays(semester, monkeypatch, tmp_path):
+    from datetime import timedelta
+
+    now = {"at": datetime(2026, 9, 29, 20, 0).astimezone()}
+    app = Backend(clock=lambda: now["at"], fake_engine=True)
+    session = _recording(app, tmp_path, monkeypatch, course="AI 외부 강의")
+    app.start_companion()
+    app._on_pc_event({"type": "started", "session_dir": str(tmp_path / "pc")})
+    for m in range(30):
+        now["at"] += timedelta(minutes=1)
+        app._on_pc_event({"type": "status", "elapsed_ms": m * 60_000, "quiet": False})
+        app._on_event({"type": "status", "elapsed_ms": m * 60_000, "course": "AI 외부 강의", "quiet": True})
+    time.sleep(0.2)
+    assert not (session / "control.stop").exists() and app.state()["class_over"] is None
+
+
+def test_a_long_pause_is_reminded_but_never_stopped(semester, monkeypatch, tmp_path):
+    from datetime import timedelta
+
+    now = {"at": datetime(2026, 9, 29, 10, 20).astimezone()}
+    app = Backend(clock=lambda: now["at"], fake_engine=True)
+    session = _recording(app, tmp_path, monkeypatch)
+    for m in range(40):
+        now["at"] += timedelta(minutes=1)
+        app._on_event({"type": "status", "elapsed_ms": 1, "course": "수리학", "quiet": True, "paused": True})
+        if m == 8:
+            assert app.state()["class_over"] is None
+    time.sleep(0.2)
+    notice = app.state()["class_over"]
+    assert notice["kind"] == "paused" and "일시정지" in notice["reason"] and not (session / "control.stop").exists()
+
+
+def test_next_class_is_offered_and_switch_saves_then_records_it(semester, monkeypatch, tmp_path):
+    """User 2026-09-30: ten minutes before the next class (another course) ask; [바꾸기] saves this recording and
+    starts the next class with the same source."""
+    now = {"at": datetime(2026, 9, 29, 13, 45).astimezone()}
+    app = Backend(clock=lambda: now["at"], fake_engine=True)
+    spawned = []
+    session = _recording(app, tmp_path, monkeypatch)
+    monkeypatch.setattr(backend_module.EngineLink, "spawn", lambda self, args, cwd=None: spawned.append(args))
+    monkeypatch.setattr(app, "_after_recording", lambda *a, **k: None)
+    app._on_event({"type": "status", "elapsed_ms": 1, "course": "수리학", "quiet": False})
+    assert app.state().get("next_class") is None  # 15 minutes before 14:00
+    now["at"] = datetime(2026, 9, 29, 13, 51).astimezone()
+    app._on_event({"type": "status", "elapsed_ms": 1, "course": "수리학", "quiet": False})
+    offer = app.state()["next_class"]
+    assert offer["course"] == "저수지" and offer["start"] == "14:00"
+    result = app.next_class_answer("switch")
+    assert result == {"ok": True, "course": "저수지"} and (session / "control.stop").exists()
+    app._on_event({"type": "stopped", "report": {"total_ms": 1}, "session_dir": str(session)})
+    app._on_event({"type": "finalized", "master": "m.mp3", "session_dir": str(session)})
+    for _ in range(40):
+        if spawned:
+            break
+        time.sleep(0.1)
+    assert spawned and spawned[-1][spawned[-1].index("--course") + 1] == "저수지"
+    assert spawned[-1][spawned[-1].index("--mode") + 1] == "mic"
+    app._on_event({"type": "started", "device": "Fake", "course": "저수지", "mode": "mic", "session_dir": str(session)})
+    app._on_event({"type": "status", "elapsed_ms": 1, "course": "저수지", "quiet": False})
+    assert app.state().get("next_class") is None
+
+
+def test_discard_while_recording_also_throws_away_a_source_started_on_its_own(semester, monkeypatch, tmp_path):
+    """User 2026-09-30: "1번째껀 버릴 수 있는데 2번째껀 못버림" — the trash took only the first source."""
+    app = Backend(clock=tuesday, fake_engine=True)
+    main = _recording(app, tmp_path, monkeypatch)
+    app.start_companion()
+    second = tmp_path / "second"
+    second.mkdir()
+    app.pc_engine.session_dir = second
+    app._on_pc_event({"type": "started", "session_dir": str(second)})
+    assert app.discard()["ok"]
+    assert (main / "control.discard").exists() and (second / "control.discard").exists()
+
+
+def test_reattached_recording_gets_the_notice_and_the_auto_stop(semester, monkeypatch, tmp_path):
+    """Audit 2026-09-30: after an app restart the found recording never showed "수업이 끝난 것 같아요"."""
+    from datetime import timedelta
+
+    monkeypatch.setattr(backend_module.EngineLink, "attach",
+                        lambda self, session_dir: setattr(self, "session_dir", session_dir))
+    now = {"at": datetime(2026, 9, 29, 12, 30).astimezone()}
+    app = Backend(clock=lambda: now["at"], fake_engine=True)
+    session = tmp_path / "found"
+    session.mkdir()
+    started = int(datetime(2026, 9, 29, 10, 2).astimezone().timestamp() * 1000)
+    (session / "session.json").write_text(json.dumps({"started_at": started, "course": "수리학", "mode": "mic",
+                                                      "device_name": "Fake"}), encoding="utf-8")
+    app._attach(session)
+    app._on_event({"type": "status", "elapsed_ms": 1, "course": "수리학", "quiet": False})
+    assert "11:50" in app.state()["class_over"]["reason"]
+    for m in range(1, 17):
+        now["at"] += timedelta(minutes=1)
+        app._on_event({"type": "status", "elapsed_ms": m, "course": "수리학", "quiet": True})
+    time.sleep(0.3)
+    assert (session / "control.stop").exists()

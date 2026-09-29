@@ -23,8 +23,11 @@ from lecturehub.recorder.service import BOOKMARK_FILE, DISCARD_FILE, LIVE, PAUSE
 
 WEEKDAYS = "월화수목금토일"
 CLASS_OVER_GRACE_MIN = 5      # "수업이 끝난 것 같아요": timetable end + 5 minutes…
-CLASS_OVER_QUIET_MIN = 5      # …or this long with almost no sound (never stops by itself, D-050)
+CLASS_OVER_QUIET_MIN = 5      # …or this long with almost no sound
 CLASS_OVER_SNOOZE_MIN = 10
+AUTO_STOP_QUIET_MIN = 15      # user 2026-09-30 ("조용할 때만 멈춤"): stop and save after this long with no sound
+PAUSED_REMIND_MIN = 10        # a pause left on: remind (never stops)
+NEXT_CLASS_LEAD_MIN = 10      # user 2026-09-30: offer to switch to the next class this long before it starts
 AUDIO_SUFFIXES = {".m4a", ".mp3", ".wav"}
 CREATE_NO_WINDOW = 0x08000000
 CREATE_BREAKAWAY_FROM_JOB = 0x01000000
@@ -357,36 +360,154 @@ class Backend:
                 best = end if best is None else min(best, end)
         return best
 
+    @staticmethod
+    def _new_over(started: datetime) -> dict:
+        return {"started": started, "quiet_since": None, "quiet_since_ms": None, "snooze_until": None,
+                "muted": False, "paused_since": None, "next_offered": set(), "auto_stopping": False}
+
+    def _all_quiet(self, status: dict) -> bool:
+        """No sound on every source that is recording (a PC-sound partner playing a lecture counts as sound)."""
+        if not status.get("quiet"):
+            return False
+        pc = self._state.get("pc") or {}
+        return not (pc.get("state") == "recording" and pc.get("status") and not pc["status"].get("quiet"))
+
+    def _next_class(self, course: str, now: datetime) -> dict | None:
+        """Today's next class of another course starting within NEXT_CLASS_LEAD_MIN (or started < 15 min ago)."""
+        best = None
+        for slot in today_slots(self.courses, now):
+            try:
+                begin = now.replace(hour=int(slot["start"].zfill(5)[:2]), minute=int(slot["start"].zfill(5)[3:5]),
+                                    second=0, microsecond=0)
+            except ValueError:
+                continue
+            if slot["folder"] == course or not (begin - timedelta(minutes=NEXT_CLASS_LEAD_MIN) <= now
+                                                 <= begin + timedelta(minutes=15)):
+                continue
+            if best is None or begin < best["begin"]:
+                best = {"course": slot["folder"], "start": f"{begin:%H:%M}", "begin": begin}
+        return best
+
     def _check_class_over(self, status: dict) -> None:
-        """Called with the lock held on each status line. Sets state["class_over"]; never stops anything."""
+        """Called with the lock held on each status line. Sets state["class_over"] / state["next_class"].
+        Stops by itself only after AUTO_STOP_QUIET_MIN with no sound on any source (user 2026-09-30)."""
         over = getattr(self, "_over", None)
-        if not over or over["muted"] or self._state.get("class_over") or status.get("paused"):
+        if not over:
             return
         now = self.clock()
-        if over["snooze_until"] and now < over["snooze_until"]:
+        if status.get("paused"):  # a pause is on purpose: no silence counting, but a long one is reminded
+            over["quiet_since"] = over["quiet_since_ms"] = None
+            over["paused_since"] = over["paused_since"] or now
+            if (not over["muted"] and not self._state.get("class_over")
+                    and now - over["paused_since"] >= timedelta(minutes=PAUSED_REMIND_MIN)
+                    and not (over["snooze_until"] and now < over["snooze_until"])):
+                self._state["class_over"] = {"reason": f"{PAUSED_REMIND_MIN}분 넘게 일시정지 중 — 지금 소리는 저장되지 않습니다",
+                                             "kind": "paused", "at_ms": int(now.timestamp() * 1000)}
             return
-        over["quiet_since"] = (over["quiet_since"] or now) if status.get("quiet") else None
+        over["paused_since"] = None
+        if self._all_quiet(status):
+            if over["quiet_since"] is None:  # the engine says "quiet" after 30 s of it
+                over["quiet_since"] = now - timedelta(seconds=30)
+                over["quiet_since_ms"] = max(0, int(status.get("elapsed_ms") or 0) - 30_000)
+        else:
+            over["quiet_since"] = over["quiet_since_ms"] = None
+            notice = self._state.get("class_over") or {}
+            if notice.get("auto_stop_at_ms"):  # sound came back: no automatic stop any more
+                notice.pop("auto_stop_at_ms", None)
+        course = status.get("course") or ""
+        nxt = self._next_class(course, now)
+        if nxt and nxt["course"] not in over["next_offered"] and not over["muted"]:
+            over["next_offered"].add(nxt["course"])
+            self._state["next_class"] = {"course": nxt["course"], "start": nxt["start"],
+                                         "at_ms": int(now.timestamp() * 1000)}
+            self._attention("next_class")
+        quiet_for = now - over["quiet_since"] if over["quiet_since"] else timedelta(0)
+        if not over["muted"] and quiet_for >= timedelta(minutes=AUTO_STOP_QUIET_MIN) and not over["auto_stopping"]:
+            over["auto_stopping"] = True
+            reason = f"{AUTO_STOP_QUIET_MIN}분 넘게 소리가 없어 자동으로 멈춤"
+            self._state["auto_stop"] = {"reason": reason, "quiet_since_ms": over["quiet_since_ms"],
+                                        "at_ms": int(now.timestamp() * 1000)}
+            threading.Thread(target=self._auto_stop, args=(reason, over["quiet_since_ms"]), daemon=True).start()
+            return
+        if self._state.get("class_over") or over["muted"] or (over["snooze_until"] and now < over["snooze_until"]):
+            return
         reason = None
-        end = self._class_end(status.get("course") or "", over["started"])
+        end = self._class_end(course, over["started"])
         if end and now >= end + timedelta(minutes=CLASS_OVER_GRACE_MIN):
             reason = f"시간표 수업 종료 {end:%H:%M}에서 {CLASS_OVER_GRACE_MIN}분 지남"
-        elif over["quiet_since"] and now - over["quiet_since"] >= timedelta(minutes=CLASS_OVER_QUIET_MIN):
+        elif quiet_for >= timedelta(minutes=CLASS_OVER_QUIET_MIN):
             reason = f"{CLASS_OVER_QUIET_MIN}분 넘게 소리가 거의 없음"
         if reason:
-            self._state["class_over"] = {"reason": reason, "at_ms": int(now.timestamp() * 1000)}
+            notice = {"reason": reason, "kind": "over", "at_ms": int(now.timestamp() * 1000)}
+            if over["quiet_since"]:
+                notice["auto_stop_at_ms"] = int((over["quiet_since"] + timedelta(minutes=AUTO_STOP_QUIET_MIN)).timestamp() * 1000)
+            self._state["class_over"] = notice
+            self._attention("class_over")
+
+    attention_hook = None  # set by the app: flash the taskbar button, beep, show the mini window's card
+
+    def _attention(self, kind: str) -> None:
+        hook = self.attention_hook
+        if hook:
+            threading.Thread(target=hook, args=(kind,), daemon=True).start()
+
+    def _auto_stop(self, reason: str, quiet_since_ms: int | None) -> None:
+        """Save the recording the user forgot to stop; the silent tail is suggested for cutting afterwards."""
+        with self._lock:
+            sessions = [str(e.session_dir) for e in self._each_engine() if getattr(e, "session_dir", None)]
+        for session in sessions:
+            try:
+                (Path(session) / "auto_stop.json").write_text(json.dumps(
+                    {"reason": reason, "quiet_since_ms": quiet_since_ms, "at": int(time.time() * 1000)},
+                    ensure_ascii=False), encoding="utf-8")
+            except OSError:
+                pass
+        self.stop(everything=True)
+        with self._lock:
+            self._state["class_over"] = None
 
     def class_over_answer(self, action: str) -> dict:
-        """[지금 멈추고 저장] / [계속: 10분 뒤 다시] / [이번 수업은 묻지 않기]."""
+        """[지금 멈추고 저장] / [계속: 10분 뒤 다시] / [이번 수업은 묻지 않기]. "계속" also restarts the silence
+        count (the user is there); "묻지 않기" also turns the automatic stop off for this recording."""
         over = getattr(self, "_over", None)
         with self._lock:
             self._state["class_over"] = None
             if over and action == "snooze":
                 over["snooze_until"] = self.clock() + timedelta(minutes=CLASS_OVER_SNOOZE_MIN)
+                if over["quiet_since"]:
+                    over["quiet_since"] = self.clock()
             elif over and action == "mute":
                 over["muted"] = True
         if action == "stop":
-            return self.stop()
+            return self.stop(everything=True)
         return {"ok": True}
+
+    def next_class_answer(self, action: str) -> dict:
+        """[다음 수업 녹음으로 바꾸기]: save this recording, then record the next class with the same source(s)."""
+        with self._lock:
+            offer = self._state.get("next_class")
+            self._state["next_class"] = None
+        if action != "switch" or not offer:
+            return {"ok": True}
+        status = self._state.get("status") or {}
+        mode = status.get("mode") or self.selection.get("mode", "mic")
+        with_pc = bool(self._pair and not self._pair.get("independent") and self._pair.get("pc"))
+        result = self.stop(everything=True)
+        if not result.get("ok"):
+            return result
+        threading.Thread(target=self._start_when_saved, args=(offer["course"], mode, with_pc), daemon=True).start()
+        return {"ok": True, "course": offer["course"]}
+
+    def _start_when_saved(self, course: str, mode: str, with_pc: bool, timeout_s: float = 600) -> None:
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            if self._state["phase"] not in ("starting", "recording", "stopping", "finalizing") \
+                    and not self._companion_active():
+                break
+            time.sleep(0.5)
+        result = self.start(course, mode, self.selection.get("device_name"), "user_pick", with_pc)
+        with self._lock:
+            self._state["switched"] = {"course": course, "ok": bool(result.get("ok")), "reason": result.get("reason")}
 
     def _log_start(self, **decision) -> None:
         """One JSON line per recording start: which course was asked for and what was used (diagnostics)."""
@@ -411,7 +532,7 @@ class Backend:
                                                               "session_dir": event["session_dir"]},
                                    bookmarks=[], summary=None, error=None, keep_awake=event.get("keep_awake"),
                                    class_over=None)
-                self._over = {"started": self.clock(), "quiet_since": None, "snooze_until": None, "muted": False}
+                self._over = self._new_over(self.clock())
                 if self._pair is not None:
                     self._pair["mic"] = event["session_dir"]
                     self._write_pair()
@@ -426,7 +547,10 @@ class Backend:
                 self._state["bookmarks"].append({"n": event["n"], "at_ms": event["at_ms"]})
             elif kind == "stopped":
                 report = event.get("report") or {}
+                auto = self._state.get("auto_stop")
+                self._state.update(class_over=None, next_class=None)
                 self._state.update(phase="finalizing", summary={
+                    "auto_stop": auto,
                     "total_ms": report.get("total_ms"), "dropped_samples": report.get("dropped_samples"),
                     "partial": report.get("partial"), "cause": report.get("cause"),
                     "certainty": report.get("certainty"), "session_dir": event.get("session_dir"),
@@ -438,7 +562,8 @@ class Backend:
                 self._state.update(phase="done", summary=summary, link={"state": "linking"})
                 session_dir = summary.get("session_dir") or event.get("session_dir")
                 if session_dir:  # S2: link to the lecture and maybe transcribe - never blocks the recording
-                    threading.Thread(target=self._after_recording, args=(Path(session_dir),), daemon=True).start()
+                    threading.Thread(target=self._after_recording, args=(Path(session_dir), "main", self._pair),
+                                     daemon=True).start()
             elif kind == "discarded":
                 self._state.update(phase="done", summary={"discarded": True, "session_dir": event.get("session_dir"),
                                                           "total_ms": (event.get("report") or {}).get("total_ms")},
@@ -483,7 +608,7 @@ class Backend:
                 pc.update(state="done", master=event.get("master"))
                 session_dir = pc.get("session_dir") or event.get("session_dir")
                 if session_dir:
-                    threading.Thread(target=self._after_recording, args=(Path(session_dir), "pc"),
+                    threading.Thread(target=self._after_recording, args=(Path(session_dir), "pc", self._pair),
                                      daemon=True).start()
             elif kind == "discarded":
                 pc.update(state="discarded")
@@ -621,7 +746,8 @@ class Backend:
             if self._state["phase"] in ("starting", "recording", "stopping", "finalizing"):
                 return {"ok": False, "reason": "이미 녹음 중입니다."}
             self._state.update(phase="starting", error=None, summary=None, bookmarks=[], transcription=None,
-                               link=None, mai=None, pc=None)
+                               link=None, mai=None, pc=None, auto_stop=None, next_class=None, class_over=None,
+                               switched=None)
             self._pair = {"mic": None, "pc": None, "pc_failed": False} if with_pc else None
             self._companion_mode = "loopback" if with_pc else None
         if self.probe_engine and self.probe_engine.process and self.probe_engine.process.poll() is None:
@@ -703,12 +829,20 @@ class Backend:
             "mode": meta.get("mode"), "session_dir": str(session_dir)},
             bookmarks=_read_bookmarks(session_dir))
         self.engine.attach(session_dir)
+        started = meta.get("started_at")
+        # the "class is over" notice and the automatic stop also cover a recording found at app start
+        self._over = self._new_over(datetime.fromtimestamp(started / 1000).astimezone()
+                                    if isinstance(started, int | float) else self.clock())
         pair = _read_json(session_dir / "pair.json") or {}
-        other = pair.get("pc") if pair.get("mic") == str(session_dir) else None
+        me = str(session_dir)
+        other = pair.get("pc") if pair.get("mic") == me else pair.get("mic") if pair.get("pc") == me else None
         if other and Path(other).is_dir() and not (Path(other) / "stop.json").exists():
-            self._pair = {"mic": str(session_dir), "pc": other, "pc_failed": False}
+            other_mode = "loopback" if pair.get("pc") == other else "mic"
+            self._pair = {"mic": other if other_mode == "mic" else me, "pc": other if other_mode == "loopback" else me,
+                          "pc_failed": False, **({"independent": True} if pair.get("independent") else {})}
+            self._companion_mode = other_mode
             self.pc_engine = EngineLink(self._on_pc_event)
-            self._state["pc"] = {"state": "recording", "session_dir": other, "status": None}
+            self._state["pc"] = {"state": "recording", "session_dir": other, "status": None, "mode": other_mode}
             self.pc_engine.attach(Path(other))
 
     def _each_engine(self):
@@ -734,8 +868,12 @@ class Backend:
         if self._state["phase"] != "recording" or not self.engine:
             return {"ok": False}
         self._set(phase="stopping")
-        for engine in self._first_engines():
+        for engine in self._each_engine():  # a source started on its own is thrown away too (user 2026-09-30)
             engine.request_discard()
+        with self._lock:
+            pc = self._state.get("pc") or {}
+            if pc.get("state") in ("starting", "recording"):
+                pc["state"] = "stopping"
         return {"ok": True}
 
     discard_hook = None  # set by the app: recycles a session folder through the library (D-058)
@@ -757,12 +895,19 @@ class Backend:
                 summary["recycle_error"] = None if result.get("ok") else result.get("error")
         self._bump_library()
 
-    def stop(self) -> dict:
+    def stop(self, everything: bool = False) -> dict:
+        """The main button stops what started with it; ``everything`` (auto-stop, class switch) stops all."""
         if self._state["phase"] != "recording" or not self.engine:
             return {"ok": False}
         self._set(phase="stopping")
-        for engine in self._first_engines():
+        engines = self._each_engine() if everything else self._first_engines()
+        for engine in engines:
             engine.request_stop()
+        if everything and self.pc_engine in engines:
+            with self._lock:
+                pc = self._state.get("pc") or {}
+                if pc.get("state") in ("starting", "recording"):
+                    pc["state"] = "stopping"
         return {"ok": True}
 
     def _first_engines(self):
@@ -895,7 +1040,11 @@ class Backend:
         return bool(course.strip()) and ConsentStore(self.root / "_lecturehub" / "consent.json").granted(
             "gemini_transcribe", course)
 
-    def _after_recording(self, session_dir: Path, role: str = "main") -> None:
+    def _after_recording(self, session_dir: Path, role: str = "main", pair: dict | None | object = ...) -> None:
+        """``pair``: the mic/PC pair as it was when this recording finished (a new recording may start while
+        linking runs); omitted → the current one."""
+        if pair is ...:
+            pair = self._pair
         if self._synthetic_only():
             with self._lock:
                 (self._state.get("pc") or {} if role == "pc" else self._state)["link"] = {
@@ -906,7 +1055,6 @@ class Backend:
             link = self._cli("lecture", "ingest-app", str(session_dir), "--lead-min", lead)
         except Exception as exc:  # noqa: BLE001 - linking may fail; the recording is already safe
             link = {"state": "error", "reason": str(exc)}
-        pair = self._pair
         with self._lock:
             if role == "pc":
                 (self._state.get("pc") or {})["link"] = link

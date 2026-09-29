@@ -284,7 +284,7 @@ def sessions(connection: sqlite3.Connection, root: Path) -> list[dict]:
         size = sum(p.stat().st_size for p in session.rglob("*") if p.is_file())
         out.append({"name": session.name, "path": str(session), "state": state, "media_id": media_id,
                     "lecture_id": lecture_id, "bytes": size, "lecture": _lecture_label(connection, lecture_id),
-                    "segments": segments.get(media_id, 0)})
+                    "segments": segments.get(media_id, 0) if media_id else 0})
     return out
 
 
