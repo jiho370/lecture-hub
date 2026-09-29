@@ -155,6 +155,12 @@ def lecture_list(connection: sqlite3.Connection) -> list[dict]:
     return lectures[::-1]
 
 
+def ordinal(connection: sqlite3.Connection, lecture_id: str) -> int | None:
+    """The n-th lecture of its course as the sidebar counts it (lectures left with only thrown-away
+    recordings are not counted), so a header, a dialog and the sidebar say the same "3강"."""
+    return next((x["n"] for x in lecture_list(connection) if x["id"] == lecture_id), None)
+
+
 def group_label(day: str, today: date) -> str:
     """오늘 / 어제 / week range such as "9월 21일 – 27일" (Monday–Sunday)."""
     d = date.fromisoformat(day)
@@ -174,7 +180,7 @@ def lecture_detail(connection: sqlite3.Connection, lecture_id: str) -> dict:
         "FROM Lecture l JOIN Course c ON c.id = l.course_id WHERE l.id = ?", (lecture_id,)).fetchone()
     if row is None:
         raise ValueError("없는 회차입니다.")
-    n = connection.execute(
+    n = ordinal(connection, lecture_id) or connection.execute(
         "SELECT count(*) FROM Lecture WHERE course_id = ? AND (date < ? OR (date = ? AND (session_index < ? "
         "OR (session_index = ? AND id <= ?))))", (row[5], row[1], row[1], row[2], row[2], row[0])).fetchone()[0]
     d = date.fromisoformat(row[1])

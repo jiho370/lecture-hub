@@ -238,3 +238,40 @@ def test_D058_refuses_while_a_live_job_follows_the_session(library):
                                                 "live": {"session_dir": str(f["mic"])}}), encoding="utf-8")
     with pytest.raises(ValueError, match="전사가 진행 중"):
         discard.plan(c, root, "m")
+
+
+def test_D058_lecture_discard_bins_all_its_recordings_and_numbers_match_the_sidebar(library):
+    """User 2026-09-29: "3강 폐기하고 다시 녹음" — one [이 회차 버리기] for the whole lecture."""
+    root, c, fake, f = library
+    # a later lecture of the same course that only had a recording thrown away earlier: not counted
+    c.execute("INSERT INTO Lecture VALUES ('old','rw','2026-09-29',0,NULL,NULL)")
+    gone = root / "_lecturehub" / "recordings" / "20260929_090000_mic"
+    gone.mkdir()
+    (gone / "stop.json").write_text("{}", encoding="utf-8")
+    (gone / "master.mp3").write_bytes(b"synthetic gone")
+    c.execute("INSERT INTO MediaAsset VALUES ('g0','old',?, 'g0h', 60000, 'mp3', 48000, 1, 9, 'app_mic', 'laptop', 1, "
+              "NULL, NULL, 0, 0, '{}', 'metadata', 'medium')", (str(gone / "master.mp3"),))
+    discard.discard(c, root, "g0", trash=fake)
+    c.commit()
+    assert lectures.ordinal(c, "l") == 2 and lectures.lecture_detail(c, "l")["n"] == 2
+    what = discard.lecture_plan(c, root, "l")
+    assert what["lecture"] == "저수지 2강 (9/29)" and [p["media_id"] for p in what["recordings"]] == ["m"]
+    assert what["transcripts"] == 1 and what["stays"] == {"transcripts": 1, "slides": 0}  # the imported daglo one
+    assert what["pairs"] and what["pairs"][0]["session"] == "20260929_140121_loopback"
+    discard.discard_lecture(c, root, "l", with_pair=True, trash=fake)
+    c.commit()
+    assert not f["mic"].exists() and not f["pc"].exists() and not f["archive"].exists()
+    assert "m" in discard.discarded_ids(c)
+    kinds = [r[0] for r in c.execute("SELECT type FROM Event WHERE subject_type='Lecture' AND subject_id='l'")]
+    assert "LECTURE_RECORDINGS_DISCARDED" in kinds
+    with pytest.raises(ValueError, match="버릴 녹음이 없습니다"):
+        discard.lecture_plan(c, root, "l")
+    with pytest.raises(ValueError, match="버릴 녹음이 없습니다"):
+        discard.lecture_plan(c, root, "k")  # a lecture without app recordings
+
+
+def test_D058_lecture_discard_refuses_while_recording(library, monkeypatch):
+    root, c, fake, _f = library
+    monkeypatch.setattr(discard, "_recording_now", lambda folder: True)
+    with pytest.raises(ValueError, match="녹음 중인 세션"):
+        discard.discard_lecture(c, root, "l", trash=fake)

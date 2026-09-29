@@ -82,7 +82,7 @@
     if (home) {
       $("title").firstChild.nodeValue = "오늘 ";
       $("subtitle").textContent = info.date;
-      $("lstate").hidden = true; $("lnext").hidden = true;
+      $("lstate").hidden = true; $("lnext").hidden = true; $("lecDiscard").hidden = true;
     } else if (L) {
       $("title").firstChild.nodeValue = `${L.course} ${L.n}강 `;
       $("subtitle").textContent = `${mdText(L.date)}(${L.weekday})` + (courseName(L.course) ? " · " + courseName(L.course) : "");
@@ -93,12 +93,14 @@
       $("lstate").textContent = running ? `전사 중 · ${tr.label || "준비"}` : st.label; $("lstate").hidden = false;
       $("lnext").hidden = running || !st.action; $("lnext").textContent = st.action_label || "";
       $("lnext").title = st.why ? `이유: ${st.why}` : "";
+      const canDiscard = L.recordings.length > 0;
+      $("lecDiscard").hidden = !canDiscard; $("htmlDiscard").hidden = !canDiscard;
     } else {
       const c = info.courses.find((x) => x.folder === ui.course);
       const slot = info.today.find((x) => x.folder === ui.course);
       $("title").firstChild.nodeValue = (c ? c.folder : ui.course || "새 녹음") + " ";
       $("subtitle").textContent = info.date + (slot ? " " + slot.start : "") + (c && c.name !== c.folder ? " · " + c.name : "");
-      $("lstate").hidden = true; $("lnext").hidden = true;
+      $("lstate").hidden = true; $("lnext").hidden = true; $("lecDiscard").hidden = true;
     }
     // one dot + Google's remaining requests; MAI and Whisper details live in the tooltip (a problem still shows as the dot colour)
     const e = info.engines, q = ui.quota;
@@ -550,6 +552,33 @@
     const r = await api.discard(mediaId, withPair);
     if (!r.ok) { toast(r.error); return false; }
     toast("휴지통으로 보냈습니다 · 녹음 정리에서 되살릴 수 있습니다"); loadSidebar(); return true;
+  }
+  /* the whole lecture at once (user 2026-09-29: "3강 폐기하고 다시 녹음하려는데 왜 삭제가 없냐") */
+  async function discardLecture(lectureId) {
+    const p = await api.lecture_discard_plan(lectureId);
+    if (!p.ok) { toast(p.error); return false; }
+    const files = p.trash.map((x) => "· " + x.split("\\").slice(-2).join("\\")).join("\n");
+    const stays = [p.stays.transcripts ? `가져온 전사 ${p.stays.transcripts}개` : "", p.stays.slides ? "슬라이드 연결" : ""].filter(Boolean);
+    const body = `녹음 ${p.recordings.length}개를 휴지통으로 보냅니다(${mb(p.bytes)}). [녹음 정리]에서 되살릴 수 있습니다.\n${files}` +
+      (p.transcripts ? `\n⚠ 이 녹음들의 전사 ${p.transcripts}개가 앱에서 사라집니다.` : "") +
+      (stays.length ? `\n${stays.join("·")}은(는) 남으므로 회차는 목록에 남습니다.` : "\n회차가 목록에서 사라지고, 다시 녹음하면 이 번호로 새로 잡힙니다.");
+    if (!(await dialog({ title: `${p.lecture || "이 회차"}를 버릴까요?`, body, ok: "휴지통으로", tone: "danger" }))) return false;
+    let withPair = false;
+    if (p.pairs.length) {
+      const t = p.pairs.reduce((n, x) => n + (x.transcripts || 0), 0);
+      withPair = await dialog({ title: `같이 녹음한 ${p.pairs.map((x) => x.kind).join("·")} 녹음도 버릴까요?`,
+        body: t ? `⚠ 그 녹음에 전사 ${t}개가 있습니다. 같이 버리면 그 전사도 사라집니다.` : `${p.pairs.map((x) => x.session).join(", ")} (전사 없음)`,
+        ok: "같이 버리기", cancel: "이것만", tone: "danger" });
+    }
+    const r = await api.lecture_discard(lectureId, withPair);
+    if (!r.ok) { toast(r.error); return false; }
+    toast(`${p.lecture || "회차"}를 휴지통으로 보냈습니다 · 녹음 정리에서 되살릴 수 있습니다`);
+    if (ui.view === "lecture" && ui.lecture && ui.lecture.id === lectureId) {
+      if (stays.length) openLecture(lectureId);
+      else { ui.lecture = null; ui.view = "live"; setHtmlSize("pane"); renderTop(); loadMaterial(); }
+    }
+    loadSidebar();
+    return true;
   }
   async function openSessions() {
     if (document.querySelector(".hold-panel")) return;
@@ -1405,6 +1434,14 @@
       if (a.dataset.act === "transcribe") onTranscribe();
       if (a.dataset.act === "open-linked") openLecture(ui.state.link.lecture_id);
       if (a.dataset.act === "confirm-pending") { e.stopPropagation(); confirmPendingMenu(a); }
+    });
+    $("lecDiscard").onclick = () => ui.lecture && discardLecture(ui.lecture.id);
+    $("htmlDiscard").onclick = () => ui.lecture && discardLecture(ui.lecture.id);
+    document.querySelector(".side").addEventListener("contextmenu", (e) => {  // right-click a lecture → 버리기
+      const it = e.target.closest("[data-lecture]"); if (!it) return;
+      e.preventDefault();
+      menu(it, [{ items: [{ value: "open", text: "열기" }, { value: "discard", text: "이 회차 버리기", note: "휴지통으로 · 되살릴 수 있음" }] }],
+        (v) => { if (v === "open") openLecture(it.dataset.lecture); if (v === "discard") discardLecture(it.dataset.lecture); });
     });
     document.querySelector(".side").addEventListener("click", (e) => {
       const tg = e.target.closest("[data-toggle]");

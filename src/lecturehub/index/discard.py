@@ -151,8 +151,11 @@ def _lecture_label(connection: sqlite3.Connection, lecture_id: str | None) -> st
                              "ON c.id = l.course_id WHERE l.id = ?", (lecture_id,)).fetchone()
     if row is None:
         return None
-    n = connection.execute("SELECT count(*) FROM Lecture WHERE course_id = ? AND (date < ? OR (date = ? AND "
-                           "session_index <= ?))", (row[0], row[2], row[2], row[3])).fetchone()[0]
+    from .lectures import ordinal
+
+    n = ordinal(connection, lecture_id) or connection.execute(
+        "SELECT count(*) FROM Lecture WHERE course_id = ? AND (date < ? OR (date = ? AND session_index <= ?))",
+        (row[0], row[2], row[2], row[3])).fetchone()[0]
     month, day = int(row[2][5:7]), int(row[2][8:10])
     return f"{row[1]} {n}강 ({month}/{day})"
 
@@ -197,6 +200,45 @@ def discard(connection: sqlite3.Connection, root: Path, media_id: str, *, with_p
             discard(connection, root, pair["media_id"], trash=trash)
         elif not pair["media_id"]:
             discard_session(connection, root, pair["session"], trash=trash)
+    return what
+
+
+def lecture_plan(connection: sqlite3.Connection, root: Path, lecture_id: str) -> dict:
+    """[이 회차 버리기] (user 2026-09-29: "3강 폐기하고 다시 녹음"): every recording of the lecture that is
+    still shown, in one confirmation. Transcripts imported without a recording and matched slides stay."""
+    gone = hidden_ids(connection)
+    masters = [r[0] for r in connection.execute(
+        "SELECT id FROM MediaAsset WHERE lecture_id = ? AND is_master = 1 ORDER BY recorded_start, id", (lecture_id,))
+        if r[0] not in gone]
+    if not masters:
+        raise ValueError("이 회차에는 버릴 녹음이 없습니다(가져온 전사만 있는 회차는 여기서 버리지 않습니다)")
+    plans = [plan(connection, root, media_id) for media_id in masters]
+    pairs, seen = [], set(masters)
+    for p in plans:
+        pair = p.get("pair")
+        if pair and pair.get("media_id") not in seen and pair.get("media_id") not in gone and pair["session"] not in seen:
+            seen.add(pair.get("media_id") or pair["session"])
+            pairs.append(pair)
+    leaving = [*masters, *gone]  # transcripts of recordings already thrown away are not shown either
+    stays = connection.execute(
+        f"SELECT count(*) FROM Transcript WHERE lecture_id = ? AND (media_id IS NULL OR media_id NOT IN "
+        f"({','.join('?' * len(leaving))}))", (lecture_id, *leaving)).fetchone()[0]
+    slides = connection.execute("SELECT count(*) FROM MaterialMatch WHERE lecture_id = ?", (lecture_id,)).fetchone()[0]
+    return {"lecture_id": lecture_id, "lecture": _lecture_label(connection, lecture_id), "recordings": plans,
+            "trash": [t for p in plans for t in p["trash"]], "bytes": sum(p["bytes"] for p in plans),
+            "transcripts": sum(p["transcripts"] for p in plans), "pairs": pairs,
+            "stays": {"transcripts": stays, "slides": slides}}
+
+
+def discard_lecture(connection: sqlite3.Connection, root: Path, lecture_id: str, *, with_pair: bool = False,
+                    trash: Callable[[list[Path]], None] | None = None) -> dict:
+    """Throw away all shown recordings of a lecture (Recycle Bin, same as [버리기] one by one). Caller commits."""
+    what = lecture_plan(connection, root, lecture_id)
+    for p in what["recordings"]:
+        if p["media_id"] not in discarded_ids(connection):
+            discard(connection, root, p["media_id"], with_pair=with_pair, trash=trash)
+    append(connection, "LECTURE_RECORDINGS_DISCARDED", "Lecture", lecture_id,
+           {"media": [p["media_id"] for p in what["recordings"]], "with_pair": bool(with_pair)})
     return what
 
 

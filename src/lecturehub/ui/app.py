@@ -192,6 +192,14 @@ class Api:
             return {"ok": False, "error": "녹음 중에는 버리지 않습니다. 녹음이 끝난 뒤 다시 누르세요."}
         return self._library.discard(media_id, with_pair)
 
+    def lecture_discard_plan(self, lecture_id):
+        return self._library.lecture_discard_plan(lecture_id)
+
+    def lecture_discard(self, lecture_id, with_pair=False):
+        if self._busy():
+            return {"ok": False, "error": "녹음 중에는 버리지 않습니다. 녹음이 끝난 뒤 다시 누르세요."}
+        return self._library.lecture_discard(lecture_id, with_pair)
+
     def discard_restore(self, media_id):
         return self._library.discard_restore(media_id)
 

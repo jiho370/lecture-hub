@@ -287,6 +287,20 @@ class Library:
             return discard.discard(connection, self.root, media_id, with_pair=bool(with_pair))
 
     @_safe
+    def lecture_discard_plan(self, lecture_id: str) -> dict:
+        from lecturehub.index import discard
+
+        with self._open() as connection:
+            return discard.lecture_plan(connection, self.root, lecture_id)
+
+    @_safe
+    def lecture_discard(self, lecture_id: str, with_pair: bool = False) -> dict:
+        from lecturehub.index import discard
+
+        with self._open() as connection, connection:
+            return discard.discard_lecture(connection, self.root, lecture_id, with_pair=bool(with_pair))
+
+    @_safe
     def discard_restore(self, media_id: str) -> dict:
         from lecturehub.index import discard
 

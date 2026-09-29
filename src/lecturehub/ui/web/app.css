@@ -499,3 +499,10 @@ body.home-view #r-tr{display:none!important}
 .toolbar .tb .v{max-width:150px}
 /* calendar form: the date field shows the whole date */
 .cal-form .row input[type=date]{flex:1.6;min-width:128px}
+
+/* [이 회차 버리기] in the lecture header and on the full-window note bar (user 2026-09-29) */
+.lec-trash[hidden],.float-trash[hidden]{display:none}
+.lec-trash{margin-left:4px;color:var(--sub)}
+.lec-trash:hover{color:var(--danger,#c0392b);background:var(--chip)}
+body.html-full .html-float > button.float-trash{font-size:12px;color:var(--sub)}
+body.html-full .html-float > button.float-trash:hover{color:var(--danger,#c0392b)}
