@@ -18,7 +18,7 @@ from pathlib import Path
 
 from lecturehub.core.timeutil import add_chunk_offset
 
-from .consent import ConsentStore, authority_of, ensure_consent
+from .consent import CONFIRMED, ConsentStore, authority_of, ensure_consent
 from .job import Deps, Job, _now_ms, clock_text, prepare
 from .qa import QAIssue, check_chunk
 from .store import app_dir, ensure_inside, read_json, write_json
@@ -45,11 +45,18 @@ def create(audio: Path, root: Path, preset: dict, *, course: str, runs: int, dep
     store = ConsentStore(ensure_inside(app_dir(root) / "consent.json", root))
     if not ensure_consent(store, PROVIDER, course, confirm, _now_ms(deps)):
         raise PermissionError("동의하지 않아 MAI 조각을 만들지 않았습니다.")
-    entry = store.entries().get(PROVIDER, {}).get(course) if course.strip() else None
+    courses = store.entries().get(PROVIDER, {})
+    entry = courses.get(course) if course.strip() else None
+    if entry:
+        authority = authority_of(course, entry)
+    elif course.strip() and store.granted(PROVIDER, course):
+        authority = CONFIRMED  # the user's standing consent for every named course (D-062)
+    else:
+        authority = "once_for_this_recording"
     job = Job.create(audio, root, PROVIDER, preset, course=course, now_ms=_now_ms(deps),
                      consent_once=not course.strip())
-    job.state["consent"] = {"provider": PROVIDER, "course": course,
-                            "authority": authority_of(course, entry) if entry else "once_for_this_recording"}
+    job.state["consent"] = {"provider": PROVIDER, "course": course, "authority": authority,
+                            **({"scope": "all_named_courses"} if course.strip() and not entry else {})}
     job.state["runs"] = runs
     job.event("consent_checked", _now_ms(deps), **job.state["consent"])
     prepare(job, deps)
@@ -143,6 +150,7 @@ def import_results(job: Job, deps: Deps, folders: list[Path] | None = None) -> d
             job.event("mai_result_imported", _now_ms(deps), chunk=entry["index"], run=run, source=source.name)
             found += 1
         _compare_runs(entry)
+    _compare_other_engines(job)
     _update_state(job)
     job.save()
     write_manifest(job)
@@ -160,6 +168,50 @@ def _compare_runs(entry: dict) -> None:
         if best and result["chars"] < best * EARLY_STOP_RATIO:
             result["qa"].append(QAIssue("coverage", f"같은 조각의 다른 실행보다 글자가 {result['chars']}/{best} "
                                                     "— 조기 종료 의심").as_dict())
+
+
+def _hangul(text: str) -> int:
+    return sum(1 for ch in text if "가" <= ch <= "힣")
+
+
+def _other_engine_counts(job: Job) -> dict[str, list[int]]:
+    """Hangul syllables per MAI chunk window in finished Google/Whisper outputs of the same recording."""
+    from lecturehub.parsers import parse_file
+
+    from .providers import PROVIDERS
+
+    counts: dict[str, list[int]] = {}
+    for info in PROVIDERS.values():
+        if info.name == PROVIDER:
+            continue
+        base = app_dir(job.root) / info.job_folder
+        for state_path in base.glob("*/state.json") if base.is_dir() else []:
+            state = read_json(state_path) or {}
+            same = state.get("audio_sha256") == job.state.get("audio_sha256") or state.get("audio") == job.state["audio"]
+            if not same or state.get("state") not in ("done", "qa_warning") or not state.get("output") \
+                    or state.get("mock") or state.get("dry_run_1min") or not Path(state["output"]).is_file():
+                continue
+            segments = parse_file(Path(state["output"])).segments
+            counts[info.engine] = [sum(_hangul(s.text) for s in segments if c["start_ms"] <= s.start_ms < c["end_ms"])
+                                   for c in job.state["chunks"]]
+    return counts
+
+
+def _compare_other_engines(job: Job) -> None:
+    """With one MAI run (D-064), an early stop shows up against Google/Whisper for the same chunk window."""
+    counts = _other_engine_counts(job)
+    if not counts:
+        return
+    for i, entry in enumerate(job.state["chunks"]):
+        ref_engine, ref = max(((name, values[i]) for name, values in counts.items()), key=lambda item: item[1])
+        if ref < 200:  # too little speech in the window to judge
+            continue
+        for result in entry.get("results", {}).values():
+            mine = _hangul(" ".join(p["text"] for p in read_json(Path(result["parsed"]), [])))
+            result["qa"] = [q for q in result["qa"] if not q["detail"].startswith("다른 엔진")]
+            if mine < ref * EARLY_STOP_RATIO:
+                result["qa"].append(QAIssue("coverage", f"다른 엔진({ref_engine})보다 한글이 {mine}/{ref}자 "
+                                                        "— 조기 종료 의심").as_dict())
 
 
 def _complete_runs(job: Job) -> list[int]:

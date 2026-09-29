@@ -17,7 +17,9 @@ ROOT = C:\Users\JH\Documents\대학\26-2
 
 ## 지킬 것 (먼저 읽기)
 1. **동의는 사용자만 한다.** `mai prepare`의 동의 질문에 대신 답하지 않는다(입력 파이프·`y` 전달 금지).
-   manifest의 `consent.authority`가 `confirmed_by_user` 또는 `once_for_this_recording`이 아니면 멈춘다.
+   사용자가 이름 있는 모든 과목에 미리 동의해 두었다(D-062, `consent.json`의 `"*"`) — 그래서 보통은 묻지 않는다.
+   과목 미지정 녹음만 그 녹음마다 묻는다. manifest의 `consent.authority`가 `confirmed_by_user` 또는
+   `once_for_this_recording`이 아니면 멈춘다.
 2. **manifest에 있는 조각 파일만** 올린다. 원본 녹음·다른 파일은 올리지 않는다.
 3. 로그인은 **사용자 Chrome에 저장된 세션만** 쓴다. 비밀번호를 입력하거나 읽지 않는다. 로그인이 필요하면 사용자에게 부탁한다.
 4. **녹음 중에도 이 스킬 자체는 가볍다**(브라우저만). 다만 `mai prepare`(ffmpeg)는 녹음 중에 앱이 거절한다.
@@ -30,6 +32,7 @@ ROOT = C:\Users\JH\Documents\대학\26-2
 
 ### 1. 작업 확인
 - 인자가 없으면 `%ROOT%\_lecturehub\jobs_mai\*\manifest.json` 중 `waiting_agent`인 것을 찾는다.
+- 조각당 실행은 **1회**가 기본이다(D-064: 같은 파일은 바이트까지 같은 결과). 조기 종료는 앱이 Google·Whisper 결과와 비교해 잡는다.
 - `mai status <job>`으로 남은 조각×실행을 본다. `done_runs`에 있는 것은 건너뛴다.
 - 동의 확인(규칙 1). 조각 파일이 모두 있고 10 MB 이하인지 본다.
 

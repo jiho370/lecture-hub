@@ -80,13 +80,17 @@ def detect_silences(path: Path, start_ms: int, end_ms: int, *, noise_db: float =
     return [(max(start_ms, s), min(end_ms, e)) for s, e in silences if e > s]
 
 
-def make_chunk(source: Path, out: Path, start_ms: int, end_ms: int, provider: str) -> Path:
-    """Encode [start_ms, end_ms) of ``source`` with the provider profile; never overwrite."""
+def make_chunk(source: Path, out: Path, start_ms: int, end_ms: int, provider: str, *,
+               threads: int | None = None) -> Path:
+    """Encode [start_ms, end_ms) of ``source`` with the provider profile; never overwrite.
+
+    ``threads=1`` while a recording is running (D-059/D-063: remote engines may work during class)."""
     if provider not in PROFILES:
         raise ValueError(f"알 수 없는 제공자 프로필: {provider}")
     out.parent.mkdir(parents=True, exist_ok=True)
     _run([
         _tool("ffmpeg"), "-hide_banner", "-nostdin", "-v", "error", "-n",
+        *(["-threads", str(threads)] if threads else []),
         "-ss", f"{start_ms / 1000:.3f}", "-t", f"{(end_ms - start_ms) / 1000:.3f}", "-i", str(source),
         "-vn", *PROFILES[provider], str(out),
     ])

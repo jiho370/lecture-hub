@@ -162,3 +162,57 @@ def test_cli_mai_prepare_refuses_a_second_job_for_the_same_recording(semester):
     job = make_job(root, source)
     result = CliRunner().invoke(cli.app, ["mai", "prepare", str(source), "--course", "그지계", "--root", str(root)])
     assert result.exit_code == 1 and job.id in result.output
+
+
+def test_D064_one_run_early_stop_is_caught_against_other_engines(semester):
+    """With one MAI run, a chunk with clearly less text than Whisper/Google in the same window is flagged."""
+    from lecturehub.transcription.store import write_json
+
+    root, source = semester
+    job = make_job(root, source, runs=1)
+    other = root / "_lecturehub" / "out" / "26.9.28 그지계 (Whisper).txt"
+    other.parent.mkdir(parents=True, exist_ok=True)
+    blocks = [f"{m:02d}:00 \r\n" + "가나다라마바사아자차 " * 90 + "\r\n" for m in range(0, 75, 5)]
+    other.write_bytes(codecs.BOM_UTF8 + "\r\n".join(blocks).encode("utf-8"))
+    write_json(root / "_lecturehub" / "jobs_whisper" / "w1" / "state.json",
+               {"job_id": "w1", "provider": "whisper_groq", "state": "done", "audio": job.state["audio"],
+                "audio_sha256": job.state["audio_sha256"], "output": str(other)})
+    inbox = job.dir / "inbox"
+    inbox.mkdir()
+    for index in range(3):
+        minutes = [(0, 0)] if index == 2 else [(0, 0), (10, 0)]
+        (inbox / mai.result_name(job, index, 1)).write_text(result_text(minutes, words=400), encoding="utf-8")
+    assert mai.import_results(job, deps())["state"] == "qa_warning"
+    flagged = [i for i, c in enumerate(job.state["chunks"]) if any("다른 엔진(whisper)" in q["detail"] for q in c["qa"])]
+    assert flagged == [2]
+
+
+def test_D062_standing_consent_covers_named_courses_but_never_a_blank_one(tmp_path):
+    from lecturehub.transcription.consent import ConsentStore, ensure_consent
+
+    store = ConsentStore(tmp_path / "consent.json")
+    store.grant_all("mai_playground", 0, "user_chat", "D-062")
+    assert store.granted("mai_playground", "저수지") and store.granted("mai_playground", "AI 외부 강의")
+    assert not store.granted("mai_playground", "") and not store.granted("whisper_groq", "저수지")
+    asked = []
+    assert ensure_consent(store, "mai_playground", "수리학", lambda text: asked.append(text) or False, 0)
+    assert asked == []  # nothing asked for a named course
+    assert not ensure_consent(store, "mai_playground", "", lambda text: asked.append(text) or False, 0)
+    assert len(asked) == 1  # a blank course is still asked, per recording
+
+
+def test_D062_cli_grant_all_only_for_a_user(tmp_path):
+    from typer.testing import CliRunner
+
+    from lecturehub import cli
+
+    cli._register_all()
+    root = tmp_path / "합성 학기"
+    bad = CliRunner().invoke(cli.app, ["transcribe", "consent", "grant-all", "--provider", "mai", "--by", "agent",
+                                       "--reason", "x", "--root", str(root)])
+    assert bad.exit_code == 1
+    ok = CliRunner().invoke(cli.app, ["transcribe", "consent", "grant-all", "--provider", "mai", "--provider",
+                                      "whisper", "--by", "user_chat", "--reason", "D-062", "--root", str(root)])
+    assert ok.exit_code == 0, ok.output
+    data = json.loads((root / "_lecturehub" / "consent.json").read_text(encoding="utf-8"))
+    assert data["mai_playground"]["*"]["scope"] == "all_named_courses" and "*" in data["whisper_groq"]

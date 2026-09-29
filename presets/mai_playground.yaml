@@ -7,7 +7,8 @@ sample_rate: 16000
 channels: 1
 max_file_bytes: 10000000
 chunk_max_duration_s: 1800
-runs_per_chunk: {default: 2, qa_warning: 3, important: 3}
+# 2026-09-29 L-006: 2회 결과가 3조각 모두 바이트 동일 → 사용자 결정으로 1회(D-064). 조기 종료는 Google·Whisper와 비교해 본다
+runs_per_chunk: {default: 1}
 post_checks: [coverage_early_stop, speaker_label_strip, monotonic_timestamps]
 requires_consent: true
-verified_at: "2026-09-28"
+verified_at: "2026-09-29"

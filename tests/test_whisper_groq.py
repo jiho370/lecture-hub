@@ -271,3 +271,31 @@ def test_whisper_output_registers_as_reference_and_never_outranks_google(tmp_pat
         assert lectures.in_use(connection, linked["lecture_id"])["transcript_id"] == g["transcript_id"]
         labels = {t["label"] for t in lectures.lecture_detail(connection, linked["lecture_id"])["transcripts"]}
         assert labels == {"Google", "Whisper"}
+
+
+def test_D063_whisper_may_start_during_a_recording_but_google_may_not(semester, monkeypatch):
+    from typer.testing import CliRunner
+
+    from lecturehub import cli
+    from lecturehub.recorder.heartbeat import SessionLock
+    from lecturehub.transcription import cli as tcli
+
+    cli._register_all()
+    root, source = semester
+    started, lowered = [], []
+    monkeypatch.setattr(tcli, "_lower_priority", lambda: lowered.append(True))
+
+    def fake_run(job, deps):
+        started.append(job.state["provider"])
+        return {**job.state, "state": "done", "chunks": [], "output": None}
+
+    monkeypatch.setattr("lecturehub.transcription.job.run", fake_run)
+    live = root / "_lecturehub" / "recordings" / "20260929_140000_mic"
+    live.mkdir(parents=True)
+    with SessionLock(live):
+        google = CliRunner().invoke(cli.app, ["transcribe", "run", str(source), "--root", str(root)])
+        whisper = CliRunner().invoke(cli.app, ["transcribe", "run", str(source), "--provider", "whisper",
+                                               "--course", "그지계", "--root", str(root)])
+    assert google.exit_code == 1 and "녹음 중" in google.output
+    assert whisper.exit_code == 0, whisper.output
+    assert started == ["whisper_groq"] and lowered == [True]

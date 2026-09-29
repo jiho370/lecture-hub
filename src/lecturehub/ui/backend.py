@@ -988,7 +988,7 @@ class Backend:
             waiting = state.get("state") == "waiting_for_quota" and (state.get("next_eligible_at") or 0) <= now_ms
             stale = (state.get("state") in ("running", "queued")
                      and time.time() - (folder / "state.json").stat().st_mtime > 600)
-            if (waiting or stale) and not state.get("dry_run_1min") and not self.recording:
+            if (waiting or stale) and not state.get("dry_run_1min"):  # remote: allowed during class (D-063)
                 self._resume_job(state["job_id"])
                 resumed.append(state["job_id"])
         return resumed

@@ -44,6 +44,20 @@ def is_synthetic_root(root: Path) -> bool:
     return (Path(root) / "_lecturehub" / SYNTHETIC_MARKER).is_file()
 
 
+REMOTE_DURING_RECORDING = {"whisper_groq"}  # D-063 (user 2026-09-29); Google's own path is live.py (D-059)
+ALIASES_REMOTE_DURING_RECORDING = {"whisper": "whisper_groq", "groq": "whisper_groq"}
+
+
+def _lower_priority() -> None:
+    """This process and its ffmpeg children run below normal (children inherit BELOW_NORMAL on Windows)."""
+    if os.name != "nt":
+        return
+    import ctypes
+
+    kernel32 = ctypes.windll.kernel32
+    kernel32.SetPriorityClass(kernel32.GetCurrentProcess(), 0x00004000)
+
+
 def _recording_in_progress(root: Path) -> str | None:
     """AGENTS §2.7: no heavy work while a recorder session holds its lock."""
     from lecturehub.recorder.heartbeat import SessionLock
@@ -170,9 +184,12 @@ def run(
     from .presets import load_preset
 
     busy = _recording_in_progress(root)
-    if busy and not force:
+    remote_ok = ALIASES_REMOTE_DURING_RECORDING.get(provider, provider) in REMOTE_DURING_RECORDING
+    if busy and not force and not remote_ok:
         typer.echo(f"녹음 중인 세션이 있습니다({busy}). 녹음이 끝난 뒤 실행하세요(--force로 무시).", err=True)
         raise typer.Exit(1)
+    if busy:  # D-063: the remote engine may run during class, gently (below normal, one ffmpeg thread)
+        _lower_priority()
     try:
         preset = load_preset(provider)
         if preset.get("mode") != "automatic":
@@ -186,6 +203,10 @@ def run(
             raise ValueError(f"이 녹음은 이미 같은 엔진의 작업이 있습니다({previous['job_id']}, {previous['state']}). "
                              f"이어서 하려면 'transcribe resume {previous['job_id']}', 다시 보내려면 --again")
         deps = _deps(preset["provider"], preset)
+        if busy:
+            from . import audio as audio_tools
+
+            deps.make_chunk = lambda s, o, a, b, p: audio_tools.make_chunk(s, o, a, b, p, threads=1)
         job = Job.create(audio, root, preset["provider"], preset, course=_course_for(audio.resolve(), course),
                          dry_run_1min=dry_run_1min, now_ms=int(deps.clock().timestamp() * 1000),
                          consent_once=consent_once, mock=mock)
@@ -352,8 +373,31 @@ def consent_list(root: RootOption = DEFAULT_ROOT):
     store = ConsentStore(root / "_lecturehub" / "consent.json")
     for provider, courses in store.entries().items():
         for course, entry in courses.items():
-            typer.echo(f"{provider} · {course or '(과목 미지정)'} · {authority_of(course, entry)} · "
-                       f"{entry.get('granted_by')}")
+            label = "(이름 있는 모든 과목)" if course == "*" else course or "(과목 미지정)"
+            typer.echo(f"{provider} · {label} · {authority_of(course, entry)} · {entry.get('granted_by')}")
+
+
+@consent_app.command("grant-all")
+def consent_grant_all(
+    provider: Annotated[list[str], typer.Option("--provider", help="gemini | whisper | mai (여러 번)")],
+    by: Annotated[str, typer.Option("--by", help="누가 어떻게 동의했는지(예: user_chat)")],
+    reason: Annotated[str, typer.Option("--reason", help="근거(결정 ID·사용자 말)")],
+    root: RootOption = DEFAULT_ROOT,
+):
+    """사용자가 모든 과목에 대해 미리 동의했을 때만 쓴다(D-062). 과목 미지정 녹음은 계속 그 녹음마다 묻는다."""
+    import time
+
+    from .consent import ConsentStore
+    from .presets import ALIASES
+
+    if not by.startswith("user"):
+        typer.echo("동의 주체는 사용자여야 합니다(--by user_…).", err=True)
+        raise typer.Exit(1)
+    store = ConsentStore(root / "_lecturehub" / "consent.json")
+    for name in provider:
+        full = ALIASES.get(name, name)
+        store.grant_all(full, int(time.time() * 1000), by, reason)
+        typer.echo(f"{full} · (이름 있는 모든 과목) · confirmed_by_user · {by}")
 
 
 @consent_app.command("audit")

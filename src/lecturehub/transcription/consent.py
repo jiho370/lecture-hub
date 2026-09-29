@@ -18,6 +18,7 @@ from pathlib import Path
 from .store import read_json, write_json
 
 CONFIRMED, SYNTHETIC, INVALID = "confirmed_by_user", "synthetic_test", "invalid"
+ALL_COURSES = "*"  # D-062: a provider-wide entry; a blank course is still asked per recording
 
 NOTICES = {
     "gemini_transcribe": (
@@ -55,11 +56,22 @@ class ConsentStore:
         return read_json(self.path, {}) or {}
 
     def granted(self, provider: str, course: str, *, allow_synthetic: bool = False) -> bool:
-        entry = self.entries().get(provider, {}).get(course)
+        courses = self.entries().get(provider, {})
+        entry = courses.get(course)
         if entry is None:
-            return False
+            # D-062: the user's standing consent for every named course. Never covers a blank course.
+            every = courses.get(ALL_COURSES)
+            return bool(course.strip()) and every is not None and every.get("authority") == CONFIRMED
         authority = authority_of(course, entry)
         return authority == CONFIRMED or (allow_synthetic and authority == SYNTHETIC)
+
+    def grant_all(self, provider: str, at_ms: int, by: str, reason: str) -> None:
+        """Standing consent for every named course of this provider (user decision D-062)."""
+        data = self.entries()
+        data.setdefault(provider, {})[ALL_COURSES] = {
+            "granted_at": at_ms, "granted_by": by, "notice": NOTICES.get(provider, provider),
+            "authority": CONFIRMED, "scope": "all_named_courses", "reason": reason}
+        write_json(self.path, data)
 
     def grant(self, provider: str, course: str, at_ms: int, notice: str, by: str = "user",
               authority: str = CONFIRMED) -> None:
