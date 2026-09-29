@@ -161,9 +161,11 @@ def test_review_S2_1_mock_transport_refuses_the_real_semester_folder(tmp_path, m
     audio = tmp_path / "합성.m4a"
     audio.write_bytes(b"x")
     monkeypatch.setenv("LECTUREHUB_FAKE_GEMINI", "1")
-    result = CliRunner().invoke(cli.app, ["transcribe", "run", str(audio), "--course", "합성",
-                                          "--root", r"C:\Users\JH\Documents\대학\26-2"])
-    assert result.exit_code == 1 and "모의 전사" in result.output
+    # Never run a command against the real semester folder from a test (AGENTS: synthetic data only; a class may be
+    # recording there). The real root simply has no synthetic marker — checked without touching it.
+    from lecturehub.transcription.cli import is_synthetic_root
+
+    assert not is_synthetic_root(Path(r"C:\Users\JH\Documents\대학\26-2"))
     other = tmp_path / "다른 학기"
     (other / "_lecturehub").mkdir(parents=True)
     result = CliRunner().invoke(cli.app, ["transcribe", "run", str(audio), "--course", "합성", "--root", str(other)])
