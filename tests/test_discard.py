@@ -180,3 +180,14 @@ def test_D058_refuses_while_recording(library, monkeypatch):
     monkeypatch.setattr(discard, "_recording_now", lambda folder: True)
     with pytest.raises(ValueError, match="녹음 중"):
         discard.plan(c, root, "m")
+
+
+def test_D058_refuses_while_a_live_job_follows_the_session(library):
+    """D-059 live jobs know only the session folder until the master exists."""
+    root, c, _fake, f = library
+    job = root / "_lecturehub" / "jobs" / "live1"
+    job.mkdir(parents=True)
+    (job / "state.json").write_text(json.dumps({"state": "running", "audio": None,
+                                                "live": {"session_dir": str(f["mic"])}}), encoding="utf-8")
+    with pytest.raises(ValueError, match="전사가 진행 중"):
+        discard.plan(c, root, "m")

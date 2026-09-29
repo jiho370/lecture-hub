@@ -82,7 +82,7 @@
     } else {
       const c = info.courses.find((x) => x.folder === ui.course);
       const slot = info.today.find((x) => x.folder === ui.course);
-      $("title").firstChild.nodeValue = (c ? c.folder : "새 녹음") + " ";
+      $("title").firstChild.nodeValue = (c ? c.folder : ui.course || "새 녹음") + " ";
       $("subtitle").textContent = info.date + (slot ? " " + slot.start : "") + (c && c.name !== c.folder ? " · " + c.name : "");
       $("lstate").hidden = true; $("lnext").hidden = true;
     }
@@ -117,8 +117,10 @@
     const counts = {}; (side ? side.courses : []).forEach((c) => { counts[c.folder] = c.count; });
     const folders = ui.info.courses.map((c) => c.folder);
     (side ? side.courses : []).forEach((c) => { if (!folders.includes(c.folder)) folders.push(c.folder); });
-    $("courseList").innerHTML = folders.map((f) =>
-      `<div class="item${ui.filter === f ? " sel" : ""}" data-course="${esc(f)}"><svg><use href="#i-folder"/></svg>${esc(f)}${counts[f] ? `<span class="count num">${counts[f]}</span>` : ""}</div>`).join("");
+    const extraSet = new Set((side ? side.courses : []).filter((c) => c.extra).map((c) => c.folder));
+    const courseItem = (f) => `<div class="item${ui.filter === f ? " sel" : ""}" data-course="${esc(f)}"><svg><use href="#i-folder"/></svg>${esc(f)}${counts[f] ? `<span class="count num">${counts[f]}</span>` : ""}</div>`;
+    $("courseList").innerHTML = folders.filter((f) => !extraSet.has(f)).map(courseItem).join("") +
+      (extraSet.size ? `<div class="slabel">수업 외</div>` + [...extraSet].map(courseItem).join("") : "");
     const todayIso = ui.info.today_iso, selected = ui.view === "lecture" && ui.lecture ? ui.lecture.id : null;
     const byKey = {}; (side ? side.groups : []).forEach((g) => g.items.forEach((it) => { byKey[it.course + "|" + it.date] = it; }));
     let html = "";
@@ -316,7 +318,7 @@
     const noteHtml = renderNote(L) + (fileNotes ? `<div class="nfiles"><div class="nlabel">노트 파일</div>${fileNotes}</div>` : "");
     $("noteList").innerHTML = noteHtml; $("noteList").style.display = noteHtml ? "" : "none"; $("noteEmpty").style.display = noteHtml ? "none" : "";
     const fileHtml = L.materials.map((m) => `<div class="item" data-open="${esc(m.path)}"><svg><use href="#i-file"/></svg>${esc(m.title)}<span class="meta num">${m.page_from ? `${m.page_from}–${m.page_to}쪽` : ""}${m.decided_by === "user" ? "" : " · 추정"}</span></div>`).join("")
-      + L.recordings.map((r) => `<div class="item" data-open="${esc(r.path)}"><svg><use href="#i-wave"/></svg>${esc(r.path.split("\\").pop())}<span class="meta num">${r.duration_ms ? clock(r.duration_ms) : ""}${r.exists ? "" : " · 파일 없음"}</span><span class="link drop" data-discard="${r.id}" title="휴지통으로 보내고 앱에서 숨깁니다">버리기</span></div>`).join("");
+      + L.recordings.map((r) => `<div class="item" data-open="${esc(r.path)}"><svg><use href="#i-wave"/></svg>${esc(r.path.split("\\").pop())}<span class="meta num">${r.duration_ms ? clock(r.duration_ms) : ""}${r.exists ? "" : " · 파일 없음"}</span><span class="link drop" data-move="${r.id}" title="다른 회차나 수업 외 항목으로 옮깁니다">옮기기</span><span class="link drop" data-discard="${r.id}" title="휴지통으로 보내고 앱에서 숨깁니다">버리기</span></div>`).join("");
     $("filesList").innerHTML = fileHtml; $("filesList").style.display = fileHtml ? "" : "none"; $("filesEmpty").style.display = fileHtml ? "none" : "";
   }
 
@@ -394,6 +396,26 @@
     const r = await api.correct(L.in_use.transcript_id, g.seq, from, to, after, g.text);
     if (!r.ok) { toast(r.error); return; }
     toast("고쳤습니다 · 이 구간을 인용한 노트 블록에 '갱신 필요'가 붙습니다"); openLecture(L.id);
+  }
+
+  /* ---------- '수업 외' / move a recording to another lecture ---------- */
+  function moveRecording(anchor) {
+    const L = ui.lecture, id = anchor.dataset.move;
+    const courses = ui.info.courses.map((c) => ({ value: "c:" + c.folder, text: c.folder, note: `${mdText(L.date)} 회차` }));
+    const extras = (ui.info.extras || []).map((x) => ({ value: "c:" + x, text: x, note: "수업 외" }));
+    menu(anchor, [{ label: "어디로 옮길까요?", items: courses.filter((c) => c.text !== L.course) }, { label: "수업 외", items: extras.concat([{ value: "new", text: "+ 새로 만들기" }]) }], async (v) => {
+      let course = v.slice(2);
+      if (v === "new") {
+        const name = await askText({ title: "수업 외 항목 만들기", body: "예: AI 외부 강의", value: "" }); if (!name) return;
+        const a = await api.add_extra(name); if (!a.ok) { toast(a.error); return; }
+        ui.info.extras = a.extras; course = name.trim().split(/\s+/).join(" ");
+      }
+      if (!(await dialog({ title: `${course}(으)로 옮길까요?`, body: `${mdText(L.date)} 녹음을 옮깁니다. 녹음본 폴더에 잘못 복사된 파일이 있으면 휴지통으로 보내고 새 폴더로 다시 복사합니다.`, ok: "옮기기" }))) return;
+      const r = await api.relink(id, course, L.date);
+      if (!r.ok) { toast(r.error); return; }
+      toast(r.recycled_copy ? "옮겼습니다 · 잘못된 녹음본 복사본은 휴지통으로" : "옮겼습니다");
+      loadSidebar(); openLecture(r.lecture_id);
+    });
   }
 
   /* ---------- D-058: throw away a recording (Recycle Bin, never a hard delete) ---------- */
@@ -951,8 +973,17 @@
       const today = new Set(ui.info.today.map((s) => s.folder));
       menu($("courseBtn"), [
         { label: "과목", items: ui.info.courses.map((c) => ({ value: c.folder, text: c.folder, note: today.has(c.folder) ? "오늘 " + ui.info.today.find((s) => s.folder === c.folder).start : c.name !== c.folder ? c.name : "", sel: c.folder === ui.course })) },
+        { label: "수업 외", items: (ui.info.extras || []).map((x) => ({ value: x, text: x, sel: x === ui.course })).concat([{ value: "\u0000new", text: "+ 새로 만들기", note: "예: AI 외부 강의" }]) },
         { items: [{ value: "", text: "과목 없음", sel: !ui.course }] },
-      ], (v) => { ui.course = v; ui.courseSource = v ? "user_pick" : "unknown"; renderAll(); syncSelection(); });
+      ], async (v) => {
+        if (v === "\u0000new") {
+          const name = await askText({ title: "수업 외 항목 만들기", body: "학교 수업이 아닌 녹음(외부 강의 등)을 모아 둘 이름입니다. 녹음본\\수업 외\\<이름>에 복사됩니다.", value: "" });
+          if (!name) return;
+          const r = await api.add_extra(name); if (!r.ok) { toast(r.error); return; }
+          ui.info.extras = r.extras; v = name.trim().split(/\s+/).join(" ");
+        }
+        ui.course = v; ui.courseSource = v ? "user_pick" : "unknown"; renderAll(); syncSelection();
+      });
     };
     $("micBtn").onclick = (e) => {
       e.stopPropagation();
@@ -1015,6 +1046,7 @@
       if (cm) { if (!cm.dataset.citeM) { toast("자료 파일을 찾지 못했습니다"); return; }
         const o = await api.open_material(cm.dataset.citeM, +cm.dataset.page || 1); if (!o.ok) toast(o.error); else if (o.note) toast(o.note); return; }
       const na = e.target.closest("[data-note]"); if (na && !na.disabled) { noteAction(na); return; }
+      const mv = e.target.closest("[data-move]"); if (mv) { e.stopPropagation(); moveRecording(mv); return; }
       const dc = e.target.closest("[data-discard]"); if (dc) { e.stopPropagation(); if (await discardRecording(dc.dataset.discard)) openLecture(ui.lecture.id); return; }
       const it = e.target.closest("[data-open]"); if (!it) return;
       const r = await api.open_path(it.dataset.open); if (!r.ok) toast(r.error);

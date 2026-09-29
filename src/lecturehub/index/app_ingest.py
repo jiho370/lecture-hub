@@ -125,6 +125,22 @@ def link_recording(connection: sqlite3.Connection, session_dir: Path, *, lead_mi
     if pending:
         return {"state": "pending", "ingest_id": pending[0], "master": str(master), **json.loads(pending[1])}
     started = datetime.fromisoformat(session["started_local"])
+    app_course = session.get("course") or ""
+    root = session_dir.parent.parent.parent  # <root>/_lecturehub/recordings/<session>
+    from lecturehub.core import extra_courses
+
+    if app_course and extra_courses.is_extra(root, app_course):  # '수업 외': no timetable, a lecture per recording
+        from .extra import ensure_course, new_lecture
+
+        picked = (session.get("course_source") or "unknown") == "user_pick"
+        lecture_id = new_lecture(connection, ensure_course(connection, app_course), started.date().isoformat())
+        decided_by, confidence = ("metadata", "high") if picked else ("policy", "medium")
+        media_id = _register_media(connection, lecture_id, master, digest, session, stop, decided_by, confidence, ffprobe)
+        _evidence(connection, "MediaAsset", media_id, "extra_topic",
+                  {"topic": app_course, "course_source": session.get("course_source") or "unknown"},
+                  "metadata" if picked else "heuristic")
+        return {"state": "linked", "lecture_id": lecture_id, "media_id": media_id, "course": app_course,
+                "confidence": confidence, "decided_by": decided_by, "reason": "수업 외 항목으로 녹음", "master": str(master)}
     found = candidates(connection, started, lead_min)
     course, confidence, decided_by, reason = decide(session.get("course") or "", found,
                                                     session.get("course_source") or "unknown")
@@ -161,14 +177,21 @@ def confirm_pending(connection: sqlite3.Connection, ingest_id: str, course: str,
         raise ValueError("확인할 미확정 녹음이 없습니다")
     suggestion = json.loads(row[1])
     master = Path(row[0])
-    course_row = connection.execute("SELECT id FROM Course WHERE folder_name=?", (course,)).fetchone()
-    if course_row is None:
-        raise ValueError(f"없는 과목: {course}")
     day = day or suggestion["date"]
     date.fromisoformat(day)
     session_dir = Path(suggestion["session_dir"])
     session, _master, stop = session_master(session_dir)
-    lecture_id = _lecture_for(connection, course_row[0], day)
+    from lecturehub.core import extra_courses
+
+    if extra_courses.is_extra(session_dir.parent.parent.parent, course):  # '수업 외' picked for a pending one
+        from .extra import ensure_course, new_lecture
+
+        lecture_id = new_lecture(connection, ensure_course(connection, course), day)
+    else:
+        course_row = connection.execute("SELECT id FROM Course WHERE folder_name=?", (course,)).fetchone()
+        if course_row is None:
+            raise ValueError(f"없는 과목: {course}")
+        lecture_id = _lecture_for(connection, course_row[0], day)
     media_id = _register_media(connection, lecture_id, master, suggestion["sha256"], session, stop, "user", "exact",
                                ffprobe)
     _evidence(connection, "MediaAsset", media_id, "user", {"ingest_id": ingest_id, "course": course, "date": day,

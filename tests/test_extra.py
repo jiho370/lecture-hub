@@ -1,0 +1,104 @@
+"""'수업 외' topics (no timetable) and moving a recording to another lecture. Synthetic data only."""
+import json
+import shutil
+from contextlib import closing
+
+import pytest
+
+from lecturehub.core import db, extra_courses
+from lecturehub.index import app_ingest, archive_copy, relink
+from lecturehub.index.media import MediaMetadata
+
+
+@pytest.fixture
+def library(tmp_path, monkeypatch):
+    root = tmp_path / "학기 (합성)"
+    (root / "_lecturehub").mkdir(parents=True)
+    monkeypatch.setattr("lecturehub.index.app_ingest.probe_media", lambda path, ffprobe=None: MediaMetadata(
+        30 * 60_000, "mp3", 48000, 1))
+    path = root / "_lecturehub" / "lecturehub.sqlite"
+    db.init_db(path)
+    with closing(db.connect(path)) as c:
+        c.execute("INSERT INTO Course VALUES ('rw','RW','저수지','rw','26-2')")
+        c.execute("INSERT INTO Schedule (course_id,weekday,start,end,id) VALUES ('rw',1,?,?,'s1')",
+                  (14 * 3_600_000, 17 * 3_600_000 + 50 * 60_000))
+        c.commit()
+        yield root, c
+
+
+def session(root, name, course, source="user_pick", mode="loopback", started="2026-09-29T15:34:47+09:00"):
+    folder = root / "_lecturehub" / "recordings" / name
+    folder.mkdir(parents=True)
+    (folder / "master_합성.mp3").write_bytes(f"synthetic {name}".encode())
+    (folder / "session.json").write_text(json.dumps({"course": course, "course_source": source, "mode": mode,
+                                                     "started_local": started, "started_at": 1790664887000}),
+                                         encoding="utf-8")
+    (folder / "stop.json").write_text(json.dumps({"cause": "user_stop"}), encoding="utf-8")
+    (folder / "finalize_1.json").write_text(json.dumps({"master": str(folder / "master_합성.mp3")}), encoding="utf-8")
+    return folder
+
+
+def test_extra_names_are_validated_and_kept_outside_the_db(library):
+    root, _c = library
+    assert extra_courses.add(root, "  AI   외부 강의 ", ["저수지"]) == ["AI 외부 강의"]
+    assert extra_courses.add(root, "AI 외부 강의") == ["AI 외부 강의"]  # idempotent
+    for bad in ("", "a/b", "저수지", "수업 외", "x" * 41):
+        with pytest.raises(ValueError):
+            extra_courses.add(root, bad, ["저수지"])
+    assert (root / "_lecturehub" / "extra_courses.json").is_file()
+
+
+def test_extra_recording_ignores_the_timetable_and_gets_its_own_lecture(library):
+    root, c = library
+    extra_courses.add(root, "AI 외부 강의")
+    first = app_ingest.link_recording(c, session(root, "20260929_153447_loopback", "AI 외부 강의"))
+    second = app_ingest.link_recording(c, session(root, "20260929_155427_loopback", "AI 외부 강의"))
+    c.commit()
+    assert first["state"] == second["state"] == "linked" and first["lecture_id"] != second["lecture_id"]
+    assert (first["confidence"], first["decided_by"]) == ("high", "metadata")
+    course = c.execute("SELECT c.folder_name FROM Lecture l JOIN Course c ON c.id=l.course_id WHERE l.id=?",
+                       (first["lecture_id"],)).fetchone()[0]
+    assert course == "AI 외부 강의"  # not 저수지, although 저수지 is on the timetable at 15:34
+    from lecturehub.index.extra import extra_course_ids
+
+    assert len(extra_course_ids(c)) == 1
+
+
+def test_extra_copy_goes_under_the_outside_class_group(library):
+    root, c = library
+    extra_courses.add(root, "AI 외부 강의")
+    linked = app_ingest.link_recording(c, session(root, "20260929_153447_loopback", "AI 외부 강의"))
+    out = archive_copy.copy_media(c, root, linked["media_id"])
+    assert out["state"] == "copied"
+    assert out["path"].endswith(str(root / "녹음본" / "수업 외" / "AI 외부 강의" / "26.9.29 AI 외부 강의 (PC 소리).mp3")[-30:])
+
+
+def test_move_a_wrongly_linked_recording_to_an_outside_topic(library):
+    root, c = library
+    linked = app_ingest.link_recording(c, session(root, "20260929_153447_loopback", "", source="unknown"))
+    assert linked["course"] == "저수지"  # the timetable guess
+    wrong = archive_copy.copy_media(c, root, linked["media_id"])["path"]
+    c.commit()
+    extra_courses.add(root, "AI 외부 강의")
+    bin_dir = root.parent / "bin"
+    bin_dir.mkdir()
+    moved = relink.move(c, root, linked["media_id"], "AI 외부 강의", "2026-09-29",
+                        trash=lambda paths: [shutil.move(str(p), bin_dir / p.name) for p in paths])
+    again = archive_copy.copy_media(c, root, linked["media_id"])
+    c.commit()
+    assert moved["moved"] and moved["recycled_copy"] == wrong and (bin_dir / "26.9.29 저수지 (PC 소리).mp3").exists()
+    assert "수업 외" in again["path"] and again["state"] == "copied"
+    kinds = [r[0] for r in c.execute("SELECT kind FROM Evidence WHERE subject_id=? ORDER BY rowid", (linked["media_id"],))]
+    assert "user_relink" in kinds
+
+
+def test_move_refuses_a_recording_that_already_has_transcripts(library):
+    root, c = library
+    linked = app_ingest.link_recording(c, session(root, "20260929_140120_mic", "저수지", mode="mic",
+                                                  started="2026-09-29T14:01:20+09:00"))
+    c.execute("INSERT INTO Transcript (id,lecture_id,media_id,engine,role,role_decided_by,status,source_file,sha256) "
+              "VALUES ('t',?,?,'gemini_transcribe','timeline','policy','done','t','t')",
+              (linked["lecture_id"], linked["media_id"]))
+    extra_courses.add(root, "AI 외부 강의")
+    with pytest.raises(ValueError, match="전사가 이미"):
+        relink.move(c, root, linked["media_id"], "AI 외부 강의", "2026-09-29", trash=lambda p: None)
