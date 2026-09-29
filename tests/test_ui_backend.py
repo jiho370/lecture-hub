@@ -821,3 +821,51 @@ def test_mai_button_never_consents_for_a_blank_course(semester, monkeypatch):
     while (app.state().get("mai") or {}).get("state") == "running" and time.monotonic() < end:
         time.sleep(0.05)
     assert app.state()["mai"]["state"] == "failed" and "동의" in app.state()["mai"]["error"]
+
+
+def test_source_is_remembered_per_course_from_real_starts(semester, monkeypatch):
+    """User 2026-09-30 (22:15 on 9/29: started with the mic, restarted with PC sound 30 s later): the source each
+    course was last recorded with comes back; the last 수업 외 item is remembered for the course question."""
+    monkeypatch.setattr(backend_module.EngineLink, "spawn", lambda self, args, cwd=None: None)
+    app = Backend(clock=tuesday, fake_engine=True)
+    app.add_extra("AI 외부 강의")
+    assert app.init_info()["prefs"] == {"source_by_course": {}, "last_extra": None}
+    assert app.start("AI 외부 강의", "loopback", None, "user_pick")["ok"]
+    app._state["phase"] = "idle"
+    assert app.start("수리학", "mic", "Fake", "user_pick", with_pc=True)["ok"]
+    prefs = Backend(clock=tuesday, fake_engine=True).init_info()["prefs"]
+    assert prefs == {"source_by_course": {"AI 외부 강의": "pc", "수리학": "both"}, "last_extra": "AI 외부 강의"}
+    assert json.loads((semester / "_lecturehub" / "ui_prefs.json").read_text(encoding="utf-8"))["last_extra"] == "AI 외부 강의"
+
+
+def test_a_recording_under_a_minute_waits_for_keep_or_discard(semester, monkeypatch, tmp_path):
+    """User 2026-09-30: a mis-press must not become a lecture by itself — [버리기] or [남기기]."""
+    monkeypatch.setattr(backend_module.EngineLink, "spawn", lambda self, args, cwd=None: None)
+    app = Backend(clock=tuesday, fake_engine=True)
+    linked, recycled = [], []
+    monkeypatch.setattr(app, "_after_recording", lambda *a, **k: linked.append(a))
+    app.discard_hook = lambda name: recycled.append(name) or {"ok": True}
+
+    def record(seconds, name):
+        app._state["phase"] = "idle"
+        assert app.start("수리학", "mic", "Fake", "user_pick")["ok"]
+        session = tmp_path / name
+        session.mkdir()
+        app._on_event({"type": "started", "device": "Fake", "course": "수리학", "mode": "mic", "session_dir": str(session)})
+        app._on_event({"type": "stopped", "report": {"total_ms": seconds * 1000}, "session_dir": str(session)})
+        app._on_event({"type": "finalized", "master": str(session / "m.mp3"), "session_dir": str(session)})
+        return session
+
+    record(20, "short1")
+    assert app.state()["link"]["state"] == "short" and linked == []
+    assert app.short_answer("discard")["ok"]
+    time.sleep(0.2)
+    assert recycled == ["short1"] and app.state()["link"]["state"] == "discarded" and app.state()["short"] is None
+    record(40, "short2")
+    assert app.short_answer("keep")["ok"]
+    time.sleep(0.2)
+    assert [Path(a[0]).name for a in linked] == ["short2"]
+    record(61, "long")
+    time.sleep(0.2)
+    assert [Path(a[0]).name for a in linked] == ["short2", "long"] and app.state()["short"] is None
+    assert app.short_answer("keep")["ok"] is False  # nothing held

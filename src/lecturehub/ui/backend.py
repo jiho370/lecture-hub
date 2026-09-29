@@ -296,7 +296,30 @@ class Backend:
             "out_dir": str(self.out_dir),
             "config_error": self.config_error,
             "engines": self.engine_status(),
+            "prefs": self.prefs(),
         }
+
+    # ---------- small UI memory (user 2026-09-30): the source each course was last recorded with
+    def _prefs_path(self) -> Path:
+        return self.root / "_lecturehub" / "ui_prefs.json"
+
+    def prefs(self) -> dict:
+        data = _read_json(self._prefs_path()) or {}
+        return {"source_by_course": data.get("source_by_course") or {}, "last_extra": data.get("last_extra")}
+
+    def _remember_source(self, course: str, mode: str, with_pc: bool) -> None:
+        """Remembered from a recording that actually started, not from menu clicks; never blocks a recording."""
+        if not course:
+            return
+        data = _read_json(self._prefs_path()) or {}
+        data.setdefault("source_by_course", {})[course] = "both" if with_pc else "pc" if mode == "loopback" else "mic"
+        if course in self.extras():
+            data["last_extra"] = course
+        try:
+            self._prefs_path().parent.mkdir(parents=True, exist_ok=True)
+            self._prefs_path().write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        except OSError:
+            pass
 
     def extras(self) -> list[str]:
         """'수업 외' topics (e.g. an online AI lecture) from _lecturehub/extra_courses.json — no DB (D-050)."""
@@ -615,6 +638,50 @@ class Backend:
             return self.stop(everything=True)
         return {"ok": True}
 
+    @staticmethod
+    def _is_short(total_ms) -> bool:
+        return isinstance(total_ms, int | float) and total_ms < AUTO_MIN_MS
+
+    def _hold_short(self, session_dir: str, role: str, total_ms) -> None:
+        """Called with the lock held. A mis-press (under a minute) waits for the user instead of becoming a lecture
+        (user 2026-09-30; 9/29 had several such test recordings that each became a lecture)."""
+        short = self._state.get("short") or {"sessions": [], "pair": self._pair}
+        short["sessions"].append({"session_dir": session_dir, "role": role, "total_ms": total_ms})
+        self._state["short"] = short
+        if role == "main":
+            self._state["link"] = {"state": "short", "total_ms": total_ms}
+        else:
+            (self._state.get("pc") or {})["link"] = {"state": "short", "total_ms": total_ms}
+
+    def short_answer(self, action: str) -> dict:
+        """[버리기] → the held sessions go to the Recycle Bin (D-058); [남기기] → linked like any recording."""
+        with self._lock:
+            short = self._state.get("short")
+            self._state["short"] = None
+        if not short:
+            return {"ok": False}
+        for item in short["sessions"]:
+            if action == "discard":
+                with self._lock:
+                    if item["role"] == "main":
+                        self._state["link"] = {"state": "discarding"}
+                threading.Thread(target=self._discard_short, args=(item,), daemon=True).start()
+            else:
+                with self._lock:
+                    if item["role"] == "main":
+                        self._state["link"] = {"state": "linking"}
+                threading.Thread(target=self._after_recording, args=(Path(item["session_dir"]), item["role"],
+                                                                     short["pair"]), daemon=True).start()
+        return {"ok": True}
+
+    def _discard_short(self, item: dict) -> None:
+        result = self.discard_hook(Path(item["session_dir"]).name) if self.discard_hook else {"ok": False}
+        with self._lock:
+            target = self._state if item["role"] == "main" else (self._state.get("pc") or {})
+            target["link"] = {"state": "discarded" if result.get("ok") else "error",
+                              "reason": None if result.get("ok") else result.get("error")}
+        self._bump_library()
+
     def next_class_answer(self, action: str) -> dict:
         """[다음 수업 녹음으로 바꾸기]: save this recording, then record the next class with the same source(s)."""
         with self._lock:
@@ -694,7 +761,9 @@ class Backend:
                 summary.update(master=event.get("master"))
                 self._state.update(phase="done", summary=summary, link={"state": "linking"})
                 session_dir = summary.get("session_dir") or event.get("session_dir")
-                if session_dir:  # S2: link to the lecture and maybe transcribe - never blocks the recording
+                if session_dir and self._is_short(summary.get("total_ms")):
+                    self._hold_short(session_dir, "main", summary.get("total_ms"))
+                elif session_dir:  # S2: link to the lecture and maybe transcribe - never blocks the recording
                     threading.Thread(target=self._after_recording, args=(Path(session_dir), "main", self._pair),
                                      daemon=True).start()
             elif kind == "discarded":
@@ -740,7 +809,9 @@ class Backend:
             elif kind == "finalized":
                 pc.update(state="done", master=event.get("master"))
                 session_dir = pc.get("session_dir") or event.get("session_dir")
-                if session_dir:
+                if session_dir and self._is_short(pc.get("total_ms")):
+                    self._hold_short(session_dir, "pc", pc.get("total_ms"))
+                elif session_dir:
                     threading.Thread(target=self._after_recording, args=(Path(session_dir), "pc", self._pair),
                                      daemon=True).start()
             elif kind == "discarded":
@@ -875,12 +946,13 @@ class Backend:
             if self._companion_active():
                 return {"ok": False, "reason": "따로 녹음 중인 것이 아직 돌고 있습니다. 작은 버튼으로 먼저 멈추세요."}
         self._log_start(**asked, course=course, source=course_source, mode=mode, with_pc=with_pc)
+        self._remember_source(course, mode, with_pc)
         with self._lock:
             if self._state["phase"] in ("starting", "recording", "stopping", "finalizing"):
                 return {"ok": False, "reason": "이미 녹음 중입니다."}
             self._state.update(phase="starting", error=None, summary=None, bookmarks=[], transcription=None,
                                link=None, mai=None, pc=None, auto_stop=None, next_class=None, class_over=None,
-                               switched=None)
+                               switched=None, short=None)
             self._pair = {"mic": None, "pc": None, "pc_failed": False} if with_pc else None
             self._companion_mode = "loopback" if with_pc else None
         if self.probe_engine and self.probe_engine.process and self.probe_engine.process.poll() is None:

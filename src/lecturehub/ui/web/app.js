@@ -332,13 +332,16 @@
       html += `<span class="${warn ? "warn" : ""}"><i class="dot ${warn ? "warn" : "ok"}"></i>저장됨 · <span class="num">${fmt(sum.total_ms)}</span> · 누락 ${sum.dropped_samples || 0}${sum.paused_ms ? " · 일시정지 " + fmt(sum.paused_ms) + " 제외" : ""}${sum.bookmarks ? " · ★ " + sum.bookmarks : ""}${st.pc ? (st.pc.state === "error" ? " · PC 소리 저장 실패" : st.pc.state === "done" ? " · PC 소리 따로 저장" : " · PC 소리 저장 중…") : ""}</span>`;
       html += `<span class="link" data-act="folder" title="${esc(sum.session_dir)}">저장 위치</span>`;
       const link = st.link || {};
-      if (link.state === "linking") html += `<span class="faint">회차 연결 중…</span>`;
+      if (link.state === "short") html += `<span class="warn">1분 미만 녹음 — 실수로 누른 거면 버리세요</span><span class="link danger-t" data-act="short-discard">버리기</span><span class="link" data-act="short-keep">회차에 남기기</span>`;
+      else if (link.state === "discarding") html += `<span class="faint">휴지통으로 보내는 중…</span>`;
+      else if (link.state === "discarded") html += `<span class="faint">버렸습니다(녹음 정리에서 되살릴 수 있음)</span>`;
+      else if (link.state === "linking") html += `<span class="faint">회차 연결 중…</span>`;
       else if (link.state === "linked") html += `<span class="link" data-act="open-linked" title="${esc(link.reason || "")}">회차 열기${link.confidence === "medium" ? "(추정)" : ""}</span>`;
       else if (link.state === "pending") html += `<span class="link warn" data-act="confirm-pending" title="${esc(link.reason || "")}">미확정 회차 · 과목 확인</span>`;
       else if (link.state === "error") html += `<span class="warn" title="${esc(link.reason || "")}">회차 연결 실패(녹음은 저장됨)</span>`;
       const tr = st.transcription;
       if (tr) html += `<span class="${tr.state === "failed" ? "err" : ""}">전사 ${esc(tr.label || "시작됨")}${tr.auto ? " · 자동" : ""}</span>`;
-      else if (sum.master && !["linking", "pending"].includes(link.state)) html += `<span class="link" data-act="transcribe">Google 전사 시작 →</span>`;
+      else if (sum.master && !["linking", "pending", "short", "discarding", "discarded"].includes(link.state)) html += `<span class="link" data-act="transcribe">Google 전사 시작 →</span>`;
       return html;
     }
     if (st.phase === "error") return `<span class="err"><i class="dot rec"></i>${esc(st.error || "오류")}</span>`;
@@ -1407,11 +1410,28 @@
       const r = await api.suggest_course();
       if (r.course !== ui.course) {
         ui.course = r.course; ui.courseSource = r.course ? "timetable_auto" : "unknown";
-        renderAll(); await syncSelection();
+        renderAll(); await syncSelection(); applySourceFor(ui.course);
       }
     } catch (err) { /* keep the current choice */ }
   }
   // [마이크] and [PC 소리] are separate switches (user 2026-09-29): mic only, PC sound only, or both (two files).
+  function sourceFor(course) {
+    const remembered = ((ui.info.prefs || {}).source_by_course || {})[course];
+    if (remembered) return { src: remembered, why: "지난번 이 과목" };
+    if ((ui.info.extras || []).includes(course)) return { src: "pc", why: "수업 외 기본" };
+    return null;
+  }
+  function applySourceFor(course, quiet) {
+    const st = ui.state || {};
+    if (["starting", "recording", "stopping", "finalizing"].includes(st.phase)) return;
+    const s = sourceFor(course);
+    if (!s) return;
+    const mic = s.src !== "pc", pc = s.src !== "mic";
+    if (mic === ui.mic && pc === ui.pc) return;
+    ui.mic = mic; ui.pc = pc;
+    renderMic(); syncSelection(); probe();
+    if (!quiet) toast(`녹음할 소리를 ${s.src === "both" ? "마이크 + PC 소리" : s.src === "pc" ? "PC 소리" : "마이크"}로 맞췄습니다(${s.why})`);
+  }
   function recMode() {
     if (ui.mic) return { mode: "mic", withPc: ui.pc };
     return { mode: ui.pc ? "loopback" : null, withPc: false };
@@ -1433,12 +1453,40 @@
     const m = recMode();
     if (!m.mode) { toast("마이크나 PC 소리 중 하나는 켜 주세요"); return; }
     await refreshCourse();
+    if (!ui.course) {
+      const picked = await askCourse();
+      if (picked === null) return;  // closed the question: nothing starts
+      if (picked) { ui.course = picked; ui.courseSource = "user_pick"; applySourceFor(picked, true); }
+    }
+    const m2 = recMode();
     ui.levels = []; ui.view = "live"; renderTop(); renderSide(); loadMaterial();
     setHtmlSize("pane"); document.querySelector(".center").classList.remove("has-html");
     $("htmlTab").hidden = true; $("htmlTools").hidden = true; selectTab("c", "c-slide");
     await syncSelection();
-    const r = await api.start(ui.course, m.mode, ui.device, ui.courseSource, m.withPc);
-    if (!r.ok) toast(r.reason || "시작하지 못했습니다");
+    const r = await api.start(ui.course, m2.mode, ui.device, ui.courseSource, m2.withPc);
+    if (!r.ok) { toast(r.reason || "시작하지 못했습니다"); return; }
+    if (ui.course) {  // the backend remembers it too (ui_prefs.json); keep this window's copy in step
+      const P = ui.info.prefs || (ui.info.prefs = {});
+      (P.source_by_course || (P.source_by_course = {}))[ui.course] = m2.withPc ? "both" : m2.mode === "loopback" ? "pc" : "mic";
+      if ((ui.info.extras || []).includes(ui.course)) P.last_extra = ui.course;
+    }
+  }
+  /* "어느 과목 녹음인가요?" — the last 수업 외 item first (a series of online lectures), then today's classes */
+  function askCourse() {
+    return new Promise((resolve) => {
+      const last = (ui.info.prefs || {}).last_extra, today = ui.info.today.map((s) => s.folder);
+      const items = [];
+      if (last) items.push({ value: last, text: last, note: "지난번 수업 외" });
+      today.filter((f) => f !== last).forEach((f) => items.push({ value: f, text: f, note: "오늘 " + ui.info.today.find((s) => s.folder === f).start }));
+      ui.info.courses.filter((c) => !today.includes(c.folder)).forEach((c) => items.push({ value: c.folder, text: c.folder }));
+      (ui.info.extras || []).filter((x) => x !== last).forEach((x) => items.push({ value: x, text: x, note: "수업 외" }));
+      let done = false;
+      const finish = (v) => { if (!done) { done = true; resolve(v); } };
+      menu($("recBtn"), [{ label: "어느 과목 녹음인가요? (지금 시간표에 수업이 없습니다)", items },
+        { items: [{ value: "\u0000none", text: "과목 없이 녹음", note: "끝난 뒤 과목을 고릅니다" }] }],
+        (v) => finish(v === "\u0000none" ? "" : v));
+      setTimeout(() => document.addEventListener("click", () => setTimeout(() => finish(null), 0), { once: true }), 0);
+    });
   }
 
   async function runTranscription(master, course) {
@@ -1574,7 +1622,7 @@
           const r = await api.add_extra(name); if (!r.ok) { toast(r.error); return; }
           ui.info.extras = r.extras; v = name.trim().split(/\s+/).join(" ");
         }
-        ui.course = v; ui.courseSource = v ? "user_pick" : "unknown"; renderAll(); syncSelection();
+        ui.course = v; ui.courseSource = v ? "user_pick" : "unknown"; renderAll(); syncSelection(); applySourceFor(v);
       });
     };
     $("srcBtn").onclick = (e) => {  // what to record + which microphone, in one menu
@@ -1598,6 +1646,8 @@
       if (a.dataset.act === "folder") api.open_folder(ui.state.summary.session_dir);
       if (a.dataset.act === "transcribe") onTranscribe();
       if (a.dataset.act === "open-linked") openLecture(ui.state.link.lecture_id);
+      if (a.dataset.act === "short-discard") api.short_answer("discard");
+      if (a.dataset.act === "short-keep") api.short_answer("keep");
       if (a.dataset.act === "confirm-pending") { e.stopPropagation(); confirmPendingMenu(a); }
     });
     $("lecDiscard").onclick = () => ui.lecture && discardLecture(ui.lecture.id);
@@ -1713,6 +1763,17 @@
           if (ui.view === "lecture" && ui.lecture) openLecture(ui.lecture.id); else loadMaterial();
         }
       }
+      if (ui.state.phase !== ui.lastPhase) {
+        const was = ui.lastPhase; ui.lastPhase = ui.state.phase;
+        if (was && ["recording", "stopping", "finalizing"].includes(was) && ["done", "idle", "error"].includes(ui.state.phase)
+            && ui.courseSource === "user_pick") {
+          const r = await api.suggest_course();  // e.g. "AI 외부 강의" picked last night must not label today's class
+          if (r.course && r.course !== ui.course) {
+            ui.course = r.course; ui.courseSource = "timetable_auto"; syncSelection(); applySourceFor(r.course, true);
+            toast(`다음 녹음 과목을 지금 수업(${r.course})으로 바꿨습니다`);
+          }
+        }
+      }
       const link = ui.state.link || {};
       if (link.state === "linked" && link.media_id && ui.openedLink !== link.media_id && ui.state.phase === "done") {
         ui.openedLink = link.media_id;  // S2: show the lecture this recording now belongs to (once per recording)
@@ -1731,6 +1792,7 @@
     ui.info = await api.init();
     ui.course = ui.info.course || "";
     ui.courseSource = ui.course ? "timetable_auto" : "unknown";  // D-052: a timetable pre-fill is not a user pick
+    { const s = ui.course && sourceFor(ui.course); if (s) { ui.mic = s.src !== "pc"; ui.pc = s.src !== "mic"; } }
     const mics = ui.info.devices.mic || [], want = ui.info.device_name;
     const pick = mics.find((d) => want && d.name.toLowerCase().includes(want.toLowerCase())) || mics.find((d) => d.default) || mics[0];
     ui.device = pick ? pick.name : null;
