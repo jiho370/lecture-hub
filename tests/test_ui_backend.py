@@ -328,7 +328,7 @@ def test_class_seems_over_after_long_silence(semester):
     now = {"at": datetime(2026, 9, 29, 10, 5).astimezone()}
     app = Backend(clock=lambda: now["at"], fake_engine=True)
     app._on_event({"type": "started", "device": "Fake", "course": "수리학", "mode": "mic", "session_dir": "s"})
-    for minutes in range(0, 7):
+    for minutes in range(7):
         now["at"] = datetime(2026, 9, 29, 10, 20).astimezone() + timedelta(minutes=minutes)
         app._on_event({"type": "status", "elapsed_ms": 1, "course": "수리학", "quiet": True, "paused": minutes == 6})
         if minutes == 5:
