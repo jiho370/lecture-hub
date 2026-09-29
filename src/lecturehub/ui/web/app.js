@@ -102,12 +102,108 @@
       $("subtitle").textContent = info.date + (slot ? " " + slot.start : "") + (c && c.name !== c.folder ? " · " + c.name : "");
       $("lstate").hidden = true; $("lnext").hidden = true; $("lecDiscard").hidden = true;
     }
-    // one dot + Google's remaining requests; MAI and Whisper details live in the tooltip (a problem still shows as the dot colour)
-    const e = info.engines, q = ui.quota;
-    const left = e.google === "ok" && q && q.ok ? ` <b class="num">${q.remaining}/${q.limit}</b>` : e.google === "ok" ? "" : " · 키 없음";
-    const gdot = e.google !== "ok" ? "wait" : q && q.ok && q.remaining === 0 ? "wait" : "ok";
-    const tip = [e.google === "ok" ? quotaTitle() : "Google 전사: API 키 없음", "", "MAI: 수동 보강", "Whisper: 준비 전"].join("\n");
-    $("engines").innerHTML = `<span title="${esc(tip)}"><i class="dot ${gdot}"></i>전사${left}</span>`;
+    renderEnginesChip();
+  }
+
+  /* ---------- transcription engines: Google (requests/day) · Whisper (Groq audio hours) · MAI (chunks/day) ---------- */
+  const hours = (s) => `${(Math.max(0, s || 0) / 3600).toFixed(1)}시간`;
+  function engineSummary() {
+    const E = ui.engines, q = ui.quota, info = ui.info.engines || {};
+    const g = E ? E.google : { state: info.google, quota: q };
+    const gq = g && g.quota;
+    const google = g && g.state === "ok" ? (gq && gq.ok ? `Google ${gq.remaining}/${gq.limit}` : "Google") : "Google 키 없음";
+    if (!E) return { text: google, bad: !(g && g.state === "ok") || (gq && gq.ok && gq.remaining === 0) };
+    const w = E.whisper, m = E.mai;
+    const whisper = w.state === "ok" ? `Whisper ${hours(w.usage.day_left_s)} 남음` : "Whisper 키 없음";
+    const mai = m.state === "agent" ? `MAI 오늘 ${m.usage.today_chunks}조각` : "MAI 수동";
+    const bad = g.state !== "ok" || (gq && gq.ok && gq.remaining === 0) || (w.state === "ok" && w.usage.day_left_s <= 0);
+    return { text: [google, whisper, mai].join(" · "), bad };
+  }
+  function renderEnginesChip() {
+    const s = engineSummary();
+    const html = `<span><i class="dot ${s.bad ? "wait" : "ok"}"></i>${esc(s.text)}</span>`;
+    if ($("engines").dataset.h !== html) { $("engines").innerHTML = html; $("engines").dataset.h = html; }
+    $("engines").title = "누르면 엔진별 한도·사용량";
+  }
+  async function loadEngines() {
+    try {
+      const r = await api.engines();
+      if (r && r.ok) { ui.engines = r; ui.quota = r.google.quota; } else ui.quota = await api.quota();
+    } catch (err) { /* keep the last value */ }
+    renderEnginesChip();
+    const pop = document.querySelector(".eng-pop"); if (pop) pop.innerHTML = enginePopHtml();
+  }
+  function enginePopHtml() {
+    const E = ui.engines;
+    if (!E) return `<div class="ep"><b>Google</b><pre>${esc(quotaTitle())}</pre></div>`;
+    const w = E.whisper, m = E.mai, u = w.usage || {}, mu = m.usage || {};
+    const google = E.google.state === "ok" ? quotaTitle() : "API 키가 없습니다";
+    const whisper = w.state === "ok"
+      ? [`오늘(24시간) 남은 오디오 ${hours(u.day_left_s)} / ${hours(u.day_limit_s)}`, `최근 1시간 남은 오디오 ${Math.floor((u.hour_left_s || 0) / 60)}분 / ${Math.floor((u.hour_limit_s || 0) / 60)}분`, u.basis || ""].join("\n")
+      : "Groq API 키(GROQ_API_KEY)가 없습니다";
+    const mai = m.state === "agent"
+      ? [`오늘 가져온 조각 ${mu.today_chunks}개 · 거절 ${mu.today_rejections}번`, `막히지 않았던 관찰값: 하루 ${mu.observed_ok_per_day}조각`, mu.basis || ""].join("\n")
+      : "Claude Code를 찾지 못해 수동으로만 올릴 수 있습니다";
+    return [["Google", E.google.note, google], ["Whisper (Groq)", w.note, whisper], ["MAI", m.note, mai]]
+      .map(([t, note, body]) => `<div class="ep"><b>${esc(t)}</b><small>${esc(note || "")}</small><pre>${esc(body)}</pre></div>`).join("") +
+      (E.recording ? `<div class="ep-rec">녹음 중: Google 새 시작·MAI는 녹음이 끝난 뒤, Whisper는 녹음 중에도 보냅니다</div>` : "");
+  }
+  function openEnginePop() {
+    const old = document.querySelector(".eng-pop"); if (old) { old.remove(); return; }
+    const pop = document.createElement("div");
+    pop.className = "eng-pop";
+    pop.innerHTML = enginePopHtml();
+    const r = $("engines").getBoundingClientRect();
+    pop.style.top = `${r.bottom + 6}px`; pop.style.right = `${Math.max(8, window.innerWidth - r.right)}px`;
+    document.body.appendChild(pop);
+    const off = (e) => { if (!pop.contains(e.target) && !$("engines").contains(e.target)) { pop.remove(); document.removeEventListener("mousedown", off); } };
+    setTimeout(() => document.addEventListener("mousedown", off), 0);
+    loadEngines();
+  }
+
+  /* per recording: which engines ran, what they are doing, and [실행]/[다시] (why a button is off in its tooltip) */
+  const ENGINES = [["gemini_transcribe", "google", "Google"], ["whisper", "whisper", "Whisper"], ["mai", "mai", "MAI"]];
+  async function renderLectureEngines() {
+    const L = ui.view === "lecture" && ui.lecture, box = $("lvEngines");
+    const recs = L ? L.recordings.filter((r) => r.exists) : [];
+    if (!recs.length) { box.style.display = "none"; box.innerHTML = ""; return; }
+    const id = L.id;
+    const rows = await Promise.all(recs.map(async (rec) => {
+      let r;
+      try { r = await api.recording_engines(rec.path, L.course); } catch (err) { r = null; }
+      if (!r || !r.ok) return "";
+      const name = rec.origin === "app_loopback" ? "PC 소리" : "녹음";
+      // a transcript can exist without an app job (imported files, older runs): show it as done
+      const have = new Set(L.transcripts.filter((t) => t.media_id === rec.id || !t.media_id).map((t) => t.engine));
+      const cells = ENGINES.map(([key, arg, label]) => {
+        const x = r.engines[key] || {}, j = x.job, exists = !j && have.has(key);
+        let st = j ? j.label || j.state : exists ? "전사본 있음" : "없음";
+        if (j && j.chunks_total && !["done", "qa_warning"].includes(j.state)) st += ` ${j.chunks_done}/${j.chunks_total}`;
+        if (j && j.next_eligible_at) st += ` · ${hm(j.next_eligible_at)} 이후`;
+        const tone = exists ? "ok" : !j ? "" : ["done", "qa_warning"].includes(j.state) ? "ok" : j.state === "failed" ? "err" : "wait";
+        const btn = exists ? (key === "gemini_transcribe" ? "" : "다시") : x.again ? (key === "gemini_transcribe" ? "" : "다시") : j && !["failed", "cancelled"].includes(j.state) ? "" : "실행";
+        const title = x.why || (j && j.error ? `오류: ${j.error}` : "");
+        const b = btn ? `<button class="mini${x.can_start ? "" : " off"}" data-eng="${arg}" data-master="${esc(rec.path)}"${x.can_start ? "" : " disabled"} title="${esc(title)}">${btn}</button>` : "";
+        return `<span class="ec ${tone}" title="${esc(title)}"><b>${label}</b> ${esc(st)}${b}</span>`;
+      }).join("");
+      return `<div class="er"><span class="en">${name} ${rec.duration_ms ? clock(rec.duration_ms) : ""}</span>${cells}</div>`;
+    }));
+    if (!(ui.view === "lecture" && ui.lecture && ui.lecture.id === id)) return;  // moved on meanwhile
+    const html = rows.join("");
+    box.style.display = html ? "" : "none";
+    if (box.dataset.h !== html) { box.innerHTML = html; box.dataset.h = html; }
+  }
+  async function startEngine(button) {
+    const L = ui.lecture, engine = button.dataset.eng, master = button.dataset.master;
+    const label = { google: "Google", whisper: "Whisper", mai: "MAI" }[engine];
+    let r = await api.engine_start(engine, master, L.course, false);
+    if (!r.ok && r.needs_consent) {
+      if (!(await dialog({ title: `${label}로 이 녹음을 보낼까요?`, body: `${r.notice}\n과목이 정해지지 않은 녹음이라 이번에만 적용합니다(저장하지 않음).`, ok: "보내고 전사", cancel: "취소" }))) return;
+      r = await api.engine_start(engine, master, L.course, true);
+    }
+    if (!r.ok) { toast(r.reason || r.error || `${label} 전사를 시작하지 못했습니다`); return; }
+    toast(engine === "mai" ? (r.hint || "MAI 조각을 만들고 Claude 창을 열었습니다") : `${label} 전사를 시작했습니다`);
+    setTimeout(() => { renderLectureEngines(); loadEngines(); }, 1500);
   }
 
   const hm = (ms) => { const d = new Date(ms); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
@@ -124,7 +220,6 @@
     lines.push("이 앱이 보낸 요청만 셉니다(다른 곳에서 같은 키를 쓰면 실제로는 더 적을 수 있음)");
     return lines.join("\n");
   }
-  async function loadQuota() { try { ui.quota = await api.quota(); renderTop(); } catch (err) { /* keep the last value */ } }
 
   /* ---------- sidebar: course tree — every course collapsed until clicked (user 2026-09-29) ---------- */
   function renderSide() {
@@ -298,6 +393,7 @@
   function renderTranscript() {
     const st = ui.state || {}, lectureMode = ui.view === "lecture" && ui.lecture;
     ["lvHead", "player", "lvList"].forEach((id) => { $(id).style.display = lectureMode ? "" : "none"; });
+    if (!lectureMode) $("lvEngines").style.display = "none";
     if (lectureMode) { $("trEmpty").style.display = "none"; $("trList").style.display = "none"; return; }
     const show = ["starting", "recording", "stopping", "finalizing", "done"].includes(st.phase);
     $("trEmpty").style.display = show ? "none" : "";
@@ -389,6 +485,7 @@
     }
     $("lvList").innerHTML = rows.join("");
     $("lvList").scrollTop = 0;
+    $("lvEngines").dataset.h = ""; renderLectureEngines();
     renderLectureCenter();
   }
 
@@ -868,7 +965,10 @@
     if (mai.state !== "ready") return;
     const open = await dialog({
       title: "MAI 보강 — 조각을 만들었습니다",
-      body: `${mai.chunks.length}개 조각(30분 · 40 kbps · 16 kHz · 모노)을 만들었습니다.\n${mai.folder}\n\n지금은 수동 단계입니다: MAI 플레이그라운드에 조각을 올리고, 받은 결과(txt)를 이 폴더에 두세요. 앱으로 가져오기는 보강 단계에서 연결합니다.`,
+      body: `${mai.chunks.length}개 조각(30분)을 만들었습니다.\n` + (mai.claude
+        ? "Claude 창이 조각을 MAI에 올리고, 끝나면 자동으로 전사본이 됩니다."
+        : "Claude Code를 찾지 못했습니다. 폴더의 조각을 MAI 플레이그라운드에 직접 올리세요.") +
+        (mai.hint ? `\n${mai.hint}` : "") + `\n${mai.folder}`,
       ok: "폴더 열기", cancel: "닫기" });
     if (open) api.open_folder(mai.folder);
   }
@@ -1348,6 +1448,8 @@
     });
     $("miniBtn").onclick = async () => { await syncSelection(); api.show_mini(); };
     $("recBtn").onclick = onRec;
+    $("engines").onclick = openEnginePop;
+    $("lvEngines").addEventListener("click", (e) => { const b = e.target.closest("button[data-eng]"); if (b && !b.disabled) startEngine(b); });
     $("rec2Btn").onclick = async () => {
       const pc = (ui.state || {}).pc || {}, name = pc.mode === "mic" ? "마이크" : "PC 소리";
       if (pc.state === "recording") {
@@ -1571,8 +1673,9 @@
     if (ui.info.mask) document.body.classList.add("masked");  // content hidden until "전사 보기" (this app run)
     ui.view = "home";
     bind(); renderAll();
-    loadSidebar(); loadMaterial(); loadQuota(); loadExamChip();
-    setInterval(loadQuota, 30000);  // requests used by running jobs, and the Pacific-midnight refill
+    loadSidebar(); loadMaterial(); loadEngines(); loadExamChip();
+    setInterval(loadEngines, 60000);  // use by running jobs, Pacific-midnight refill, Groq's rolling hour/day
+    setInterval(() => { if (ui.view === "lecture") renderLectureEngines(); }, 20000);  // job progress on the open lecture
     setInterval(() => { refreshCourse(); if (ui.view !== "lecture") loadMaterial(); }, 60000);  // the class moves on
     await syncSelection();
     ui.state = await api.state();
