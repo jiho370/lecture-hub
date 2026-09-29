@@ -72,8 +72,11 @@ def build_input(connection: sqlite3.Connection, lecture_id: str, only_key: str |
     if pointer is None:
         raise ValueError("이 회차에는 사용할 전사가 없습니다")
     transcript_id = pointer["transcript_id"]
+    from lecturehub.index import media_range
+
     view = corrections.corrected_segments(connection, transcript_id)
-    segments = view["segments"]
+    span = media_range.in_range(connection, transcript_id)  # D-057: nothing after the lecture ended
+    segments = [s for s in view["segments"] if span is None or span[0] <= s["start_ms"] < span[1]]
     pages = [{"m": r[0], "p": r[1], "title": r[2], "text": r[3][:PAGE_CHARS]} for r in connection.execute(
         "SELECT mp.material_id, mp.page_no, m.title, mp.text FROM MaterialMatch mm "
         "JOIN MaterialPage mp ON mp.material_id = mm.material_id AND mp.page_no BETWEEN mm.page_from AND mm.page_to "

@@ -256,6 +256,8 @@
       ? L.transcripts.map((t) => `<span class="b${t.in_use ? " use" : ""}" title="${esc(t.source_file || "")}">${esc(t.label)}${t.in_use ? " · 사용본" : ""}</span>`).join("") +
         (L.transcripts.length > 1 ? `<span class="switch" id="switchUse">사용본 바꾸기 ▾</span>` : "")
       : `<span>전사본 없음</span>`;
+    const R = L.range, D = R && R.decided;
+    if (D && D.cut) $("lvHead").innerHTML += `<span class="b" title="원본 전체는 _lecturehub에 그대로 있습니다">녹음 범위 ${wall(R.suggest.recorded_start, D.start_ms)}–${wall(R.suggest.recorded_start, D.end_ms)} · 원본 보관${L.hidden_segments ? ` · 수업 뒤 ${L.hidden_segments}구간 숨김` : ""}</span><span class="switch" data-range="revert">되돌리기</span>`;
     if ((L.orphaned_corrections || []).length) $("lvHead").innerHTML += `<span class="b cue" title="사용본이 바뀌어 자리를 못 찾은 교정입니다. 전사를 보고 다시 고쳐 주세요">교정 ${L.orphaned_corrections.length}건 다시 확인 필요</span>`;
     const media = L.media;
     if (media && media.url) {
@@ -288,6 +290,15 @@
       rows.push(`<div class="empty"><svg style="width:34px;height:34px;color:var(--faint)"><use href="#i-wave"/></svg><div class="big">${st.key === "needs_transcript" ? "이 회차는 아직 전사가 없습니다" : "이 회차에는 녹음·전사가 없습니다"}</div>` +
         `<div>${st.key === "needs_transcript" ? "녹음은 있습니다. Google로 초벌 전사를 만들 수 있습니다." : "녹음이나 전사본을 가져오면 여기에서 읽고 들을 수 있습니다."}</div>` +
         (st.action === "transcribe" ? `<button class="ghost" data-act="transcribe-lecture">Google 전사 시작</button>` : "") + `</div>`);
+    }
+    const S = L.range && L.range.suggest;
+    if (S && S.ask) {
+      const t0 = S.recorded_start, spoke = S.speech_end_ms ?? S.class_end_ms;
+      rows.unshift(`<div class="range-card"><div><b>수업이 ${wall(t0, spoke)}쯤 끝난 것 같아요</b> · 녹음은 ${wall(t0, S.duration_ms)}까지(${Math.floor(S.duration_ms / 60000)}분)</div>` +
+        `<div class="nsub">근거: ${esc(S.reason)}. 자르면 원본은 그대로 두고 수업 부분만 따로 저장해 재생·전사·노트·녹음본 폴더에 씁니다.</div>` +
+        `<div class="acts"><button class="ghost primary" data-range="cut" data-end="${S.end_ms}">${wall(t0, S.end_ms)}까지로 자르기</button>` +
+        `<button class="ghost" data-range="adjust">끝 지점 조정</button><span class="link" data-range="listen" data-end="${S.end_ms}">끝 지점 들어 보기</span>` +
+        ` · <span class="link" data-range="keep">끝까지 수업 맞음</span></div></div>`);
     }
     $("lvList").innerHTML = rows.join("");
     $("lvList").scrollTop = 0;
@@ -378,6 +389,35 @@
     const r = await api.correct(L.in_use.transcript_id, g.seq, from, to, after, g.text);
     if (!r.ok) { toast(r.error); return; }
     toast("고쳤습니다 · 이 구간을 인용한 노트 블록에 '갱신 필요'가 붙습니다"); openLecture(L.id);
+  }
+
+  /* ---------- D-057: recording range fix (the original is kept; a derived clip is used) ---------- */
+  const wall = (t0, ms) => { const d = new Date((t0 || 0) + (ms || 0)); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`; };
+  async function rangeAction(el) {
+    const L = ui.lecture, R = L.range, S = R.suggest, act = el.dataset.range;
+    if (act === "listen") { jumpTo(Math.max(0, +el.dataset.end - 10000), true); return; }
+    let end = +el.dataset.end;
+    if (act === "adjust") {
+      const v = await askText({ title: "수업 끝 시각", body: "이 시각까지 남기고 뒤는 잘라 냅니다(원본은 그대로 보관). 예: 11:12", value: wall(S.recorded_start, S.end_ms) });
+      if (v === null) return;
+      const m = v.trim().match(/^(\d{1,2}):(\d{2})$/);
+      if (!m) { toast("11:12처럼 적어 주세요"); return; }
+      const d = new Date(S.recorded_start); d.setHours(+m[1], +m[2], 0, 0);
+      end = d.getTime() - S.recorded_start;
+      if (!(end > 60000 && end <= S.duration_ms)) { toast("녹음 시간 안의 시각을 적어 주세요"); return; }
+    }
+    if (act === "cut" || act === "adjust") {
+      const r = await api.range_cut(R.media_id, 0, end);
+      if (!r.ok) { toast(r.error); return; }
+      toast(`${wall(S.recorded_start, end)}까지로 잘랐습니다 · 원본은 그대로 보관`);
+    } else if (act === "keep") {
+      const r = await api.range_keep(R.media_id); if (!r.ok) { toast(r.error); return; }
+      toast("끝까지 수업으로 두었습니다");
+    } else if (act === "revert") {
+      if (!(await dialog({ title: "녹음 범위 되돌리기", body: "자르기 전 전체 녹음을 다시 씁니다. 잘라 둔 파일은 지우지 않습니다.", ok: "되돌리기" }))) return;
+      const r = await api.range_revert(R.media_id); if (!r.ok) { toast(r.error); return; }
+    }
+    openLecture(L.id);
   }
 
   /* ---------- S5: hold inbox — what is uncertain, answer once, only that file rejoins ---------- */
@@ -888,10 +928,11 @@
         ui.maiShown = "running"; api.mai_prepare(rec.path); toast("MAI용 조각을 만드는 중…");
       }
     };
-    $("lvHead").addEventListener("click", (e) => { if (e.target.id === "switchUse") chooseTranscript(e); });
+    $("lvHead").addEventListener("click", (e) => { if (e.target.id === "switchUse") chooseTranscript(e); const r = e.target.closest("[data-range]"); if (r) rangeAction(r); });
     $("lvList").addEventListener("click", (e) => {
       const t = e.target.closest("[data-seek]"); if (t) { jumpTo(+t.dataset.seek, true); return; }
       if (e.target.closest("[data-act='transcribe-lecture']")) transcribeLecture();
+      const rg = e.target.closest("[data-range]"); if (rg) rangeAction(rg);
       if (e.target.closest("[data-act='unmask']")) { document.body.classList.remove("masked"); renderLecture(); }
     });
     $("lvList").addEventListener("mouseup", () => {
