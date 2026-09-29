@@ -118,6 +118,29 @@ class Api:
     def search(self, query):
         return self._library.search(query)
 
+    # S5: hold inbox
+    def holds(self):
+        result = self._library.holds()
+        for card in result.get("cards", []) if result.get("ok") else []:
+            preview = card.get("preview") or {}
+            if preview.get("type") == "audio" and self._media is not None and Path(preview["path"]).is_file():
+                preview["url"] = self._media.url_for(preview["path"])
+        return result
+
+    def hold_answer(self, ids, value):
+        if self._busy():
+            return {"ok": False, "error": "녹음 중에는 등록하지 않습니다. 녹음이 끝난 뒤 답해 주세요."}
+        return self._library.hold_answer(ids, value)
+
+    def hold_defer(self, ids):
+        return self._library.hold_defer(ids)
+
+    def hold_reject(self, ids):
+        return self._library.hold_reject(ids)
+
+    def hold_undo(self, item_id):
+        return self._library.hold_undo(item_id)
+
     # S4: evidence-linked notes and corrections
     def correct(self, transcript_id, seq, char_from, char_to, after, shown_text):
         return self._library.correct(transcript_id, seq, char_from, char_to, after, shown_text)

@@ -261,3 +261,23 @@ textarea,input{user-select:text}
 .b.fix{background:var(--accent-soft);color:var(--accent-2)}
 .fixbtn{position:fixed;z-index:30;transform:translateX(-50%);border:1px solid var(--accent);background:var(--accent);color:#fff;border-radius:999px;padding:4px 12px;font-size:12.5px;box-shadow:var(--shadow)}
 .dialog .ask{width:100%;box-sizing:border-box;margin-top:8px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--panel-2);color:var(--ink);font:inherit;font-size:13.5px;resize:vertical}
+/* S5: hold inbox */
+.hold-panel{width:min(720px,calc(100vw - 32px));max-height:80vh;display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);overflow:hidden}
+.hhead{display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid var(--line-2)}
+.hhead .ibtn{margin-left:auto}
+.hlist{overflow:auto;padding:12px 16px 16px}
+.hcard{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:12px;background:var(--panel)}
+.hq{font-weight:600;margin-bottom:6px}
+.hev{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12.5px;color:var(--sub)}
+.hev b{color:var(--ink);font-weight:600;margin-right:4px}
+.hsub{font-size:12px;color:var(--sub);margin-top:6px}
+.hpre{margin:8px 0 0;padding:8px 10px;background:var(--panel-2);border-radius:8px;font-size:12px;white-space:pre-wrap;max-height:120px;overflow:auto}
+.hcard audio{margin-top:8px;width:100%;height:32px}
+.hopts,.hform{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center}
+.hform select,.hform input{border:1px solid var(--line);border-radius:8px;padding:5px 8px;background:var(--panel-2);color:var(--ink);font:inherit;font-size:13px}
+.ghost.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.hfoot{margin-top:10px;font-size:12px;color:var(--faint)}
+.hfoot .link,.hres .link{color:var(--accent);cursor:pointer}
+.hres{margin-top:6px;font-size:13px}
+.hres .err{color:var(--rec)}
+.item.inbox .count{background:var(--warn-soft);color:var(--warn)}

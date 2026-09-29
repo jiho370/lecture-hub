@@ -43,6 +43,9 @@ class Library:
             courses = [{"id": r[0], "folder": r[1], "count": r[2]} for r in connection.execute(
                 "SELECT c.id, c.folder_name, count(l.id) FROM Course c LEFT JOIN Lecture l ON l.course_id = c.id "
                 "GROUP BY c.id ORDER BY c.rowid")]
+            from lecturehub.index import holds
+
+            waiting = holds.open_count(connection)
             reviewable = {r[0] for r in connection.execute(
                 "SELECT DISTINCT lecture_id FROM Transcript t WHERE EXISTS "
                 "(SELECT 1 FROM TranscriptSegment s WHERE s.transcript_id = t.id)")}
@@ -53,7 +56,7 @@ class Library:
             if not groups or groups[-1]["label"] != label:
                 groups.append({"label": label, "items": []})
             groups[-1]["items"].append(item)
-        return {"courses": courses, "groups": groups}
+        return {"courses": courses, "groups": groups, "holds": waiting}
 
     @_safe
     def lecture(self, lecture_id: str) -> dict:
@@ -86,6 +89,55 @@ class Library:
                 if cite["kind"] == "material":
                     cite.update(materials.get(cite["material_id"], {"title": "", "path": None}))
         return note
+
+    # ---------- S5: hold inbox (answer once, then only that file is registered)
+    @_safe
+    def holds(self) -> dict:
+        from lecturehub.index import holds
+
+        with self._open() as connection:
+            return holds.questions(connection)
+
+    def _rejoin(self, connection, ids: list[str]) -> list[dict]:
+        from lecturehub.index import holds, index_root
+
+        connection.commit()
+        paths = {Path(r[0]) for r in connection.execute(
+            f"SELECT source_path FROM IngestItem WHERE id IN ({','.join('?' * len(ids))})", ids)}
+        index_root(self.root, connection, only_paths=paths)
+        return holds.outcome(connection, ids)
+
+    @_safe
+    def hold_answer(self, ids: list[str], value: dict) -> dict:
+        from lecturehub.index import holds
+
+        with self._open() as connection:
+            holds.answer(connection, list(ids), dict(value))
+            return {"outcome": self._rejoin(connection, list(ids))}
+
+    @_safe
+    def hold_defer(self, ids: list[str]) -> dict:
+        from lecturehub.index import holds
+
+        with self._open() as connection, connection:
+            holds.defer(connection, list(ids))
+        return {}
+
+    @_safe
+    def hold_reject(self, ids: list[str]) -> dict:
+        from lecturehub.index import holds
+
+        with self._open() as connection, connection:
+            holds.reject(connection, list(ids))
+        return {}
+
+    @_safe
+    def hold_undo(self, item_id: str) -> dict:
+        from lecturehub.index import holds
+
+        with self._open() as connection, connection:
+            previous = holds.undo(connection, item_id)
+        return {"previous_state": previous}
 
     @_safe
     def correct(self, transcript_id: str, seq: int, char_from: int, char_to: int, after: str, shown_text: str) -> dict:

@@ -151,3 +151,24 @@ def test_HOLD_005_undo_is_recorded_and_brings_a_rejected_file_back(semester):
     kinds = [r[0] for r in connection.execute("SELECT kind FROM Evidence WHERE subject_id=? ORDER BY rowid",
                                               (engine_item,))]
     assert kinds[-2:] == ["user_answer", "user_answer_revoked"]
+
+
+def test_S5_app_library_answers_and_rejoins_end_to_end(semester):
+    """The app's inbox: sidebar count, cards, one answer → that file registered, count goes down."""
+    from datetime import date as day
+
+    from lecturehub.ui.library import Library
+
+    root, connection = semester
+    connection.close()
+    library = Library(root)
+    assert library.sidebar(day(2026, 9, 29))["holds"] == 4
+    cards = library.holds()["cards"]
+    card = next(c for c in cards if c["question"] == "engine")
+    result = library.hold_answer([i["id"] for i in card["items"]], card["options"][2]["value"])  # daglo
+    assert result["ok"], result
+    assert result["outcome"][0]["state"] == "confirmed" and result["outcome"][0]["next"] == "지금 복습 가능"
+    assert library.sidebar(day(2026, 9, 29))["holds"] == 3
+    device = next(c for c in library.holds()["cards"] if c["question"] == "device")
+    assert library.hold_defer([i["id"] for i in device["items"]])["ok"]
+    assert library.sidebar(day(2026, 9, 29))["holds"] == 2

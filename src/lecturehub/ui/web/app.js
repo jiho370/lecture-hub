@@ -122,6 +122,7 @@
     const todayIso = ui.info.today_iso, selected = ui.view === "lecture" && ui.lecture ? ui.lecture.id : null;
     const byKey = {}; (side ? side.groups : []).forEach((g) => g.items.forEach((it) => { byKey[it.course + "|" + it.date] = it; }));
     let html = "";
+    if (side && side.holds) html += `<div class="slabel">확인</div><div class="item inbox" data-inbox="1"><svg><use href="#i-file"/></svg>확인함<span class="count num">${side.holds}</span></div>`;
     const today = ui.info.today.filter((s) => !ui.filter || s.folder === ui.filter);
     if (today.length) {
       html += `<div class="slabel">오늘</div>` + today.map((s) => {
@@ -367,6 +368,74 @@
     const r = await api.correct(L.in_use.transcript_id, g.seq, from, to, after, g.text);
     if (!r.ok) { toast(r.error); return; }
     toast("고쳤습니다 · 이 구간을 인용한 노트 블록에 '갱신 필요'가 붙습니다"); openLecture(L.id);
+  }
+
+  /* ---------- S5: hold inbox — what is uncertain, answer once, only that file rejoins ---------- */
+  async function openInbox() {
+    if (document.querySelector(".hold-panel")) return;
+    const scrim = document.createElement("div");
+    scrim.className = "scrim top";
+    scrim.innerHTML = `<div class="hold-panel"><div class="hhead"><b>확인함</b><span class="nsub">한 번 답하면 그 파일만 회차에 연결합니다. 파일은 옮기거나 지우지 않습니다.</span><button class="ibtn" data-close="1" title="닫기">✕</button></div><div class="hlist" id="hlist"><div class="hint">불러오는 중…</div></div></div>`;
+    document.body.appendChild(scrim);
+    const close = () => { scrim.remove(); document.removeEventListener("keydown", key); loadSidebar(); };
+    const key = (e) => { if (e.key === "Escape") close(); };
+    document.addEventListener("keydown", key);
+    let cards = [];
+    const draw = (data) => {
+      cards = data.cards || [];
+      const box = scrim.querySelector("#hlist");
+      if (!cards.length) { box.innerHTML = `<div class="hint">확인할 항목이 없습니다${data.deferred ? ` · 나중에 보기로 한 ${data.deferred}개는 내일 다시 보입니다` : ""}.</div>`; return; }
+      box.innerHTML = cards.map((c, i) => {
+        const ev = c.evidence.map((e) => `<span><b>${esc(e.label)}</b> ${esc(e.value)}</span>`).join("");
+        const same = c.items.length > 1 ? `<div class="hsub">내용이 같은 파일 ${c.items.length}개: ${c.items.map((x) => esc(x.name)).join(", ")}</div>` : "";
+        const p = c.preview || {};
+        const pv = p.type === "text" ? `<pre class="hpre">${p.lines.map(esc).join("\n")}${p.total_lines > p.lines.length ? "\n…" : ""}</pre>`
+          : p.type === "audio" ? (p.url ? `<audio controls preload="none" src="${esc(p.url)}"></audio>` : `<div class="hsub">녹음 파일을 찾지 못해 들을 수 없습니다</div>`) : "";
+        let ans = "";
+        if (c.question === "identity") {
+          const g = c.guesses || {};
+          ans = `<div class="hform"><select data-f="folder">${c.folders.map((f) => `<option${f === g.course ? " selected" : ""}>${esc(f)}</option>`).join("")}</select>` +
+            `<input data-f="date" type="date" value="${esc(g.date || "")}"><input data-f="session" placeholder="같은 날 두 번째면 2 (선택)" size="14">` +
+            `<button class="ghost primary" data-save="${i}">이 회차로 연결</button></div>`;
+        } else if (c.options.length) {
+          ans = `<div class="hopts">${c.options.map((o, j) => `<button class="ghost" data-opt="${i}:${j}">${esc(o.label)}</button>`).join("")}</div>`;
+        }
+        return `<div class="hcard" data-i="${i}"><div class="hq">${esc(c.text)}</div><div class="hev">${ev}</div>${same}${pv}${ans}` +
+          `<div class="hfoot"><span class="link" data-later="${i}">나중에</span> · <span class="link" data-reject="${i}">학습 대상 아님</span></div><div class="hres" id="hres${i}"></div></div>`;
+      }).join("");
+    };
+    const load = async () => { const r = await api.holds(); if (!r.ok) { scrim.querySelector("#hlist").innerHTML = `<div class="hint">${esc(r.error)}</div>`; return; } draw(r); };
+    const ids = (i) => cards[i].items.map((x) => x.id);
+    const result = (i, html) => { const el = scrim.querySelector("#hres" + i); if (el) el.innerHTML = html; };
+    const answer = async (i, value) => {
+      result(i, `<span class="nsub">연결하는 중…</span>`);
+      const r = await api.hold_answer(ids(i), value);
+      if (!r.ok) { result(i, `<span class="err">${esc(r.error)}</span>`); return; }
+      const lines = r.outcome.map((o) => o.state === "confirmed"
+        ? `✓ ${esc(o.name)} → ${esc(o.course || "")} ${o.date ? mdText(o.date) : ""} — ${esc(o.next || "연결됨")}${o.lecture_id ? ` <span class="link" data-go="${o.lecture_id}">회차 열기</span>` : ""}`
+        : `아직 보류: ${esc(o.name)} — ${esc(o.reason || "")} <span class="link" data-undo="${o.id}">답 되돌리기</span>`);
+      result(i, lines.join("<br>"));
+      loadSidebar();
+    };
+    scrim.addEventListener("click", async (e) => {
+      if (e.target === scrim || e.target.closest("[data-close]")) { close(); return; }
+      const t = e.target.closest("[data-opt],[data-save],[data-later],[data-reject],[data-go],[data-undo]"); if (!t) return;
+      if (t.dataset.opt) { const [i, j] = t.dataset.opt.split(":").map(Number); answer(i, cards[i].options[j].value); }
+      else if (t.dataset.save) {
+        const i = +t.dataset.save, card = t.closest(".hcard"), v = (f) => card.querySelector(`[data-f="${f}"]`).value.trim();
+        if (!v("date")) { result(i, `<span class="err">날짜를 골라 주세요</span>`); return; }
+        answer(i, { folder: v("folder"), date: v("date"), session: v("session") });
+      }
+      else if (t.dataset.later) { const r = await api.hold_defer(ids(+t.dataset.later)); if (r.ok) { toast("내일 다시 묻겠습니다"); load(); } else toast(r.error); }
+      else if (t.dataset.reject) {
+        const i = +t.dataset.reject;
+        if (!(await dialog({ title: "학습 대상 아님", body: "이 파일은 회차에 연결하지 않고 목록에서 뺍니다. 파일은 그대로 두며, 나중에 되돌릴 수 있습니다.", ok: "빼기" }))) return;
+        const r = await api.hold_reject(ids(i)); if (r.ok) { result(i, `빼 두었습니다 · <span class="link" data-undo="${ids(i)[0]}">되돌리기</span>`); loadSidebar(); } else toast(r.error);
+      }
+      else if (t.dataset.undo) { const r = await api.hold_undo(t.dataset.undo); if (r.ok) { toast("되돌렸습니다"); load(); } else toast(r.error); }
+      else if (t.dataset.go) { close(); openLecture(t.dataset.go); }
+    });
+    load();
   }
 
   /* ---------- S3: this class's material (preview here, read in the user's own PDF program — D-056) ---------- */
@@ -656,6 +725,7 @@
       if (a.dataset.act === "confirm-pending") { e.stopPropagation(); confirmPendingMenu(a); }
     });
     document.querySelector(".side").addEventListener("click", (e) => {
+      if (e.target.closest("[data-inbox]")) { openInbox(); return; }
       const lecture = e.target.closest("[data-lecture]");
       if (lecture) { openLecture(lecture.dataset.lecture); return; }
       const it = e.target.closest("[data-course]"); if (!it) return;

@@ -165,6 +165,16 @@ def questions(connection: sqlite3.Connection, *, now_ms: int | None = None, year
     return {"cards": list(cards.values()), "deferred": deferred}
 
 
+def open_count(connection: sqlite3.Connection, now_ms: int | None = None) -> int:
+    """Question cards waiting (identical bytes counted once, deferred ones left out) — for the sidebar."""
+    now_ms = now_ms if now_ms is not None else time.time_ns() // 1_000_000
+    groups = set()
+    for item_id, suggestion in connection.execute("SELECT id, suggestion FROM IngestItem WHERE state = 'held'"):
+        if _deferred_until(connection, item_id) <= now_ms:
+            groups.add(json.loads(suggestion).get("sha256") or item_id)
+    return len(groups)
+
+
 def answer(connection: sqlite3.Connection, item_ids: list[str], value: dict) -> list[str]:
     """Record the user's answer for these items (append-only). Caller commits, then re-indexes them."""
     rows = _items(connection, item_ids)
