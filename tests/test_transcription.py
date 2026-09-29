@@ -554,3 +554,25 @@ def test_L002_short_token_loop_is_caught():
     assert [i.check for i in issues] == ["tail_repetition"] and "'음.'" in issues[0].detail
     normal = _paras(range(0, 1200, 60)) + [(1_190_000, "네. 네. 네. 좋아요.")]  # a few repeats are normal speech
     assert check_chunk(normal, 20 * MIN) == []
+
+
+def test_cancelled_job_is_never_sent_again(semester):
+    """9/29: a duplicate job was resumed by the app. `transcribe cancel` makes a job permanently idle."""
+    from typer.testing import CliRunner
+
+    from lecturehub import cli
+
+    root, source = semester
+    clock = Clock()
+    QuotaLedger(root / "_lecturehub" / "quota.json", "gemini_transcribe", 25, clock).record(24)
+    client = FakeClient()
+    job = new_job(root, source)
+    assert run(job, make_deps(client, clock=clock))["state"] == "waiting_for_quota"
+    cli._register_all()
+    result = CliRunner().invoke(cli.app, ["transcribe", "cancel", job.dir.name, "--reason", "중복(합성)",
+                                          "--root", str(root)])
+    assert result.exit_code == 0, result.output
+    clock.at += timedelta(days=1)
+    state = run(Job(job.dir, root), make_deps(client, clock=clock))
+    assert state["state"] == "cancelled" and client.calls == ["chunk_01"]  # nothing more was sent
+    assert [c["state"] for c in state["chunks"]] == ["done", "queued", "queued"]  # finished work kept
