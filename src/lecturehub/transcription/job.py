@@ -286,6 +286,8 @@ def run(job: Job, deps: Deps) -> dict:
     state = job.state
     if state["state"] in ("done", "qa_warning") and state.get("output"):
         return state
+    if state["state"] == "cancelled":  # cancelled by the user (e.g. a duplicate): never sent again
+        return state
     provider, course = state["provider"], state["course"]
     consent = ConsentStore(ensure_inside(app_dir(job.root) / "consent.json", job.root))
     if state.get("consent_once") and not state.get("consent_once_used"):

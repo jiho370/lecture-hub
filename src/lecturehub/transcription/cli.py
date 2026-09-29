@@ -157,6 +157,30 @@ def resume(job_id: str, root: RootOption = DEFAULT_ROOT):
 
 
 @transcribe_app.command()
+def cancel(job_id: str, reason: Annotated[str, typer.Option("--reason", help="취소 이유")] = "사용자 취소",
+           root: RootOption = DEFAULT_ROOT):
+    """작업을 취소한다. 끝난 조각과 원시 응답은 그대로 두고, 다시 보내지 않는다(이어하기·자동 재시작 제외)."""
+    import time
+
+    from .job import Job
+
+    job = Job(root / "_lecturehub" / "jobs" / job_id, root)
+    if not job.state:
+        typer.echo(f"작업이 없습니다: {job_id}", err=True)
+        raise typer.Exit(1)
+    if job.state["state"] in ("done", "qa_warning"):
+        typer.echo("이미 끝난 작업입니다.", err=True)
+        raise typer.Exit(1)
+    for chunk in job.state.get("chunks", []):
+        if chunk.get("state") == "running":
+            chunk["state"] = "queued"  # the process was stopped mid-request; nothing will resume it
+    job.state["state"] = "cancelled"
+    job.event("cancelled", int(time.time() * 1000), reason=reason)
+    job.save()
+    typer.echo(f"취소함: {job_id}")
+
+
+@transcribe_app.command()
 def status(job_id: str, root: RootOption = DEFAULT_ROOT):
     """작업 상태를 보여 준다."""
     from .store import read_json

@@ -1,6 +1,7 @@
 """Desktop app backend: timetable, engine link, re-attach, consent gate (no webview needed)."""
 import codecs
 import json
+import os
 import subprocess
 import sys
 import time
@@ -266,3 +267,24 @@ def test_review_A2_course_is_taken_when_recording_starts_not_when_the_app_opened
     assert started("", "timetable_auto") == ("수리학", "timetable_auto")
     assert started("저수지", "user_pick") == ("저수지", "user_pick")  # the user's pick is kept
     assert started("", "user_pick") == ("", "unknown")  # "no course" is not a course choice
+
+
+def test_review_duplicate_jobs_are_never_started_or_resumed(semester, monkeypatch):
+    """9/29: a CLI job and an app job sent the same recording; a restart then resumed the stopped duplicate."""
+    jobs = semester / "_lecturehub" / "jobs"
+    audio = str(semester / "_lecturehub" / "recordings" / "s" / "master.mp3")
+    for job_id, state in (("A", "qa_warning"), ("B", "running")):
+        (jobs / job_id).mkdir(parents=True)
+        (jobs / job_id / "state.json").write_text(json.dumps({"job_id": job_id, "state": state, "audio": audio,
+                                                              "created_at": 1}), encoding="utf-8")
+    old = time.time() - 3600
+    os.utime(jobs / "B" / "state.json", (old, old))  # looks stalled
+    spawned = []
+    monkeypatch.setattr(backend_module, "spawn", lambda args, **kw: spawned.append(args))
+    app = Backend(clock=tuesday, fake_engine=True)
+    monkeypatch.setattr(app, "_register_finished_jobs", lambda: None)
+    monkeypatch.setattr(app, "_cli", lambda *a, **k: None)
+    assert app.resume_jobs() == [] and spawned == []  # B is a duplicate of finished A
+    monkeypatch.setattr(app, "transcription_check", lambda master, course: {"master": audio, "course": "수리학"})
+    result = app.transcription_start(True, audio, "수리학")
+    assert not result["ok"] and result["job"] in ("A", "B") and spawned == []

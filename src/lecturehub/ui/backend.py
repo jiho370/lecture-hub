@@ -460,12 +460,27 @@ class Backend:
                 "needs_consent": not course.strip() or not store.granted("gemini_transcribe", course),
                 "once_only": not course.strip(), "notice": NOTICES["gemini_transcribe"]}
 
+    def _jobs_for(self, audio: str) -> list[dict]:
+        """Existing transcription jobs for the same recording (by path), newest first."""
+        jobs = self.root / "_lecturehub" / "jobs"
+        found = []
+        for folder in jobs.iterdir() if jobs.is_dir() else []:
+            state = _read_json(folder / "state.json") or {}
+            if state.get("audio") and Path(state["audio"]) == Path(audio) and not state.get("dry_run_1min"):
+                found.append(state)
+        return sorted(found, key=lambda s: s.get("created_at") or 0, reverse=True)
+
     def transcription_start(self, consent: bool, master: str | None = None, course: str | None = None) -> dict:
         from lecturehub.transcription.consent import NOTICES, ConsentStore
 
         info = self.transcription_check(master, course)
         if not info["master"]:
             return {"ok": False, "reason": "병합된 녹음 파일이 없습니다."}
+        existing = [s for s in self._jobs_for(info["master"])
+                    if s.get("state") in ("running", "queued", "waiting_for_quota", "done", "qa_warning")]
+        if existing:  # never send the same recording twice (9/29: two jobs spent the quota twice)
+            return {"ok": False, "reason": f"이 녹음은 이미 전사 작업이 있습니다({existing[0]['state']})",
+                    "job": existing[0].get("job_id")}
         store = ConsentStore(self.root / "_lecturehub" / "consent.json")
         extra: list[str] = []
         if info["needs_consent"]:
@@ -596,6 +611,10 @@ class Backend:
         now_ms = int(time.time() * 1000)
         for folder in sorted(jobs.iterdir()) if jobs.is_dir() else []:
             state = _read_json(folder / "state.json") or {}
+            others = [s for s in self._jobs_for(state["audio"]) if s.get("job_id") != state.get("job_id")] \
+                if state.get("audio") else []
+            if any(s.get("state") in ("done", "qa_warning") for s in others):
+                continue  # the same recording was already transcribed by another job: do not send it again
             waiting = state.get("state") == "waiting_for_quota" and (state.get("next_eligible_at") or 0) <= now_ms
             stale = (state.get("state") in ("running", "queued")
                      and time.time() - (folder / "state.json").stat().st_mtime > 600)
