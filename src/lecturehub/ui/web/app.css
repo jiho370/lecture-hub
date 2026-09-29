@@ -36,8 +36,8 @@ svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.7;stroke
 .num{font-variant-numeric:tabular-nums}
 
 /* app shell */
-.app{height:100vh;display:grid;grid-template-rows:52px 1fr;min-width:1100px}
-.top{display:flex;align-items:center;gap:6px;padding:0 16px}
+.app{height:100vh;display:grid;grid-template-rows:52px 1fr;grid-template-columns:64px minmax(0,1fr);min-width:1100px}
+.top{grid-column:2;display:flex;align-items:center;gap:6px;padding:0 16px 0 6px}
 .ibtn{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;color:var(--sub)}
 .ibtn:hover{background:var(--chip);color:var(--ink)}
 .top .title{margin-left:10px;font-weight:600}
@@ -47,7 +47,7 @@ svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.7;stroke
 .dot{width:7px;height:7px;border-radius:50%;background:var(--faint);display:inline-block;margin-right:4px}
 .dot.ok{background:var(--accent)} .dot.wait{background:#d9a441} .dot.rec{background:var(--rec)}
 
-.body{display:grid;grid-template-columns:248px minmax(0,1fr) 420px;gap:10px;padding:0 10px 10px}
+.body{grid-column:2;display:grid;grid-template-columns:248px minmax(0,1fr) 420px;gap:10px;padding:0 10px 10px 0}
 .pane{background:var(--panel);border:1px solid var(--line-2);border-radius:var(--r);box-shadow:var(--shadow);min-height:0;display:flex;flex-direction:column;overflow:hidden}
 
 /* sidebar */
@@ -436,3 +436,48 @@ body.html-full .html-float > button:hover{background:var(--chip);color:var(--ink
 .room-next{display:flex;flex-direction:column;padding:8px 10px;border:1px solid var(--line-2);border-radius:10px;font-size:13px}
 .room-next small{color:var(--faint);font-size:11.5px}
 .room-next.off{opacity:.55}
+
+/* left rail (user pick "B안", 2026-09-29): labelled destinations, never clipped */
+.rail{grid-row:1/3;grid-column:1;display:flex;flex-direction:column;align-items:center;gap:2px;padding:10px 0 12px}
+.rail .grow{flex:1}
+.rb{position:relative;width:54px;padding:7px 0 5px;border-radius:12px;display:flex;flex-direction:column;align-items:center;gap:3px;color:var(--sub);font-size:11px;line-height:1.2}
+.rb svg{width:20px;height:20px}
+.rb:hover{background:var(--chip);color:var(--ink)}
+.rb.on{background:var(--sel);color:var(--ink);font-weight:600}
+.rb .badge{position:absolute;top:2px;right:7px;min-width:16px;height:16px;border-radius:8px;background:var(--warn);color:#fff;font-size:10px;font-style:normal;line-height:16px;padding:0 4px;text-align:center}
+.rb .badge[hidden]{display:none}
+/* sidebar: course tree */
+.side-head{font-size:12px;color:var(--faint);margin:4px 8px 8px}
+.item.crs{gap:6px}
+.item.crs .chev{width:14px;height:14px;color:var(--faint);transition:transform .15s}
+.item.crs.open .chev{transform:rotate(90deg)}
+.subs{margin:0 0 6px 16px;border-left:1px solid var(--line-2);padding-left:6px}
+.item.sub{padding:5px 8px;font-size:13px;gap:8px}
+.item.sub .d{color:var(--sub);font-size:12px;min-width:36px}
+/* start screen: calendar in the centre, to-do in the right pane */
+.center > .home{display:none}
+body.home-view .center{grid-template-rows:minmax(0,1fr)}
+body.home-view .center > .pane:not(.home){display:none}
+body.home-view .center > .home{display:flex}
+.home .phead{gap:4px}
+.home .phead b{font-size:15px}
+.home .phead .grow{flex:1}
+.home-grid{flex:1;min-height:0;grid-auto-rows:minmax(64px,1fr);padding:4px 12px 12px}
+.home-grid .day{min-height:64px}
+.home-grid .hint{grid-column:1/-1;color:var(--faint);font-size:13px;padding:12px}
+.todo{display:none}
+body.home-view .todo{display:block}
+body.home-view #r-tr{display:none!important}
+.todo .sl{font-size:12px;color:var(--faint);margin:14px 6px 6px}
+.todo .sl:first-child{margin-top:4px}
+.td{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:10px;cursor:pointer;font-size:13.5px}
+.td:hover{background:var(--panel-2)}
+.td .when{color:var(--sub);font-size:12.5px;min-width:44px}
+.td .dd{font-size:12px;font-weight:600;color:var(--accent);min-width:44px}
+.td .dd.urgent{color:var(--rec)}
+.td .what{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.td .what small{display:block;color:var(--faint);font-size:11.5px}
+.td .st{font-size:12px;color:var(--faint);white-space:nowrap}
+.td .hw-acts{display:flex;gap:6px}
+.td .mini{font-size:11.5px;padding:2px 9px;border-radius:999px;background:var(--chip);color:var(--ink);white-space:nowrap}
+.todo .none{color:var(--faint);font-size:13px;padding:6px 10px}
