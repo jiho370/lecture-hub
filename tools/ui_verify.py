@@ -126,10 +126,13 @@ def mockup_shots() -> None:
 
 # ------------------------------------------------------------------ app scenarios
 def fake_config(scratch: Path) -> Path:
+    """Synthetic recorder config. LH_VERIFY_ROOT points the app at another library root (e.g. a migrated copy
+    of the real DB in a scratch folder, so a dev build never migrates the real DB)."""
+    timetable = Path(os.environ.get("LH_VERIFY_ROOT", r"C:\Users\JH\Documents\대학\26-2")) / "시간표.csv"
     config = scratch / "fake.toml"
     config.write_text("\n".join([
         "[recorder]", f"out_dir = '{scratch / 'rec'}'", 'device_name = "FakeSource"', 'mode = "mic"',
-        r"timetable = 'C:\Users\JH\Documents\대학\26-2\시간표.csv'", "course_lead_minutes = 15",
+        f"timetable = '{timetable}'", "course_lead_minutes = 15",
         "quiet_dbfs = -50"]), encoding="utf-8")
     return config
 
@@ -301,6 +304,7 @@ def lecture(scratch: Path) -> None:
         log("badges:", page.eval("document.getElementById('lvHead').innerText"))
         log("rows:", page.eval("document.querySelectorAll('#lvList .seg-row').length"),
             "| player:", page.eval("document.getElementById('player').className + ' ' + document.getElementById('playTime').innerText"))
+        page.eval("document.querySelector('.seg[data-group=\"c\"] button[data-t=\"c-files\"]').click(); 1")
         shoot_both(page, "s1_lecture")
         target = page.eval("+document.querySelectorAll('#lvList [data-seek]')[5].dataset.seek")
         page.eval("document.querySelectorAll('#lvList [data-seek]')[5].click(); 1")
