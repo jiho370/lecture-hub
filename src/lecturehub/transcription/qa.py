@@ -43,4 +43,23 @@ def check_chunk(paragraphs: list[tuple[int, str]], duration_ms: int, *, tail_lin
     repeated = [s for s, n in Counter(sentences[-tail_lines:]).items() if n >= 2]
     if len(repeated) >= 2:
         issues.append(QAIssue("tail_repetition", f"끝 {tail_lines}문장 중 되풀이 {len(repeated)}종 — 반복 루프 의심"))
+    else:
+        # Short-token loops ("음. 음. 음. …", L-002) slip past the sentence check above (sentences < 8 chars
+        # are skipped): look for one token repeated many times in a row.
+        token, run = _longest_token_run(text)
+        if run >= TOKEN_RUN_LIMIT:
+            issues.append(QAIssue("tail_repetition", f"같은 말 '{token[:10]}'이 {run}번 연속 — 반복 환각 의심"))
     return issues
+
+
+TOKEN_RUN_LIMIT = 20
+
+
+def _longest_token_run(text: str) -> tuple[str, int]:
+    best, best_run, previous, run = "", 0, None, 0
+    for token in re.findall(r"\S+", text):
+        run = run + 1 if token == previous else 1
+        previous = token
+        if run > best_run:
+            best, best_run = token, run
+    return best, best_run

@@ -545,3 +545,12 @@ def test_D054_summary_shows_what_is_left_without_writing(tmp_path):
     assert info["provider_reset_at"] < info["personal_reset_at"]  # Pacific midnight = 16:00 KST, before local midnight
     assert path.read_bytes() == before
     assert summary(tmp_path / "none.json", "gemini_transcribe", 25, clock=clock)["remaining"] == 25
+
+
+def test_L002_short_token_loop_is_caught():
+    """2026-09-29 chunk 5: "음. 음. …" 4,732 chars passed QA; short sentences are skipped by the sentence check."""
+    looped = _paras(range(0, 1080, 60)) + [(1_080_000, "음. " * 1500)]
+    issues = check_chunk(looped, 20 * MIN)
+    assert [i.check for i in issues] == ["tail_repetition"] and "'음.'" in issues[0].detail
+    normal = _paras(range(0, 1200, 60)) + [(1_190_000, "네. 네. 네. 좋아요.")]  # a few repeats are normal speech
+    assert check_chunk(normal, 20 * MIN) == []

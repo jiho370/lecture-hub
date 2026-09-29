@@ -17,7 +17,7 @@ import os
 import shutil
 import sqlite3
 import time
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 from lecturehub.core.events import EventStore
@@ -27,6 +27,38 @@ ARCHIVE = "녹음본"
 APP_ORIGINS = ("app_mic", "app_loopback")
 ALIAS_KIND = "source_alias"
 ROLE = "archive_copy_D055"
+OVERLONG_MS = 15 * 60_000  # D-057: a recording running this far past the class end waits for its range
+
+
+def range_hold(connection: sqlite3.Connection, media_id: str) -> tuple[str | None, str]:
+    """(reason to wait, media id to copy). D-057: 녹음본 holds only the trimmed file, so a recording that runs
+    15+ minutes past the timetable end waits until its range is decided (trimmed, or "the end is right")."""
+    row = connection.execute(
+        "SELECT m.recorded_start, m.duration_ms, l.date, l.course_id FROM MediaAsset m "
+        "JOIN Lecture l ON l.id = m.lecture_id WHERE m.id = ?", (media_id,)).fetchone()
+    if row is None:
+        return None, media_id
+    try:
+        from .media_range import decided_range  # trim track (D-057); absent until it is merged
+    except ImportError:
+        decided_range = None
+    decided = decided_range(connection, media_id) if decided_range else None
+    if decided:
+        return None, decided.get("media_id_to_use") or media_id
+    from .schedule import daily_schedule
+
+    started, duration, day, course_id = row
+    end_local = datetime.fromtimestamp((started + duration) / 1000).astimezone()
+    classes = [c for c in daily_schedule(connection, date.fromisoformat(day)) if c.course_id == course_id]
+    if not classes or end_local.date().isoformat() != day:
+        return None, media_id
+    class_end = max(c.end_ms for c in classes)
+    end_ms = ((end_local.hour * 60 + end_local.minute) * 60 + end_local.second) * 1000
+    over = end_ms - class_end
+    if over >= OVERLONG_MS:
+        return (f"수업 끝 시각보다 {over // 60_000}분 길게 녹음됨 — 끝 지점을 정하면(자르기 또는 '끝까지 맞음') "
+                "그 녹음을 복사합니다"), media_id
+    return None, media_id
 
 
 def _sha256(path: Path) -> str:
@@ -72,6 +104,14 @@ def copy_media(connection: sqlite3.Connection, root: Path, media_id: str) -> dic
     done = copied_path(connection, media_id)
     if done and Path(done).is_file():
         return {"state": "already", "path": done}
+    hold, use_id = range_hold(connection, media_id)
+    if hold:
+        return {"state": "held", "reason": hold}
+    if use_id != media_id:  # the trimmed (derived) recording is the one that goes to 녹음본
+        derived = connection.execute("SELECT path, sha256 FROM MediaAsset WHERE id=?", (use_id,)).fetchone()
+        if derived is None:
+            return {"state": "failed", "reason": "잘라 둔 녹음을 찾지 못했습니다"}
+        source, digest = Path(derived[0]), derived[1]
     if not source.is_file():
         return {"state": "failed", "reason": f"원본 녹음이 없습니다: {source}"}
     folder = Path(root) / ARCHIVE / course
@@ -106,6 +146,7 @@ def copy_media(connection: sqlite3.Connection, root: Path, media_id: str) -> dic
 def pending(connection: sqlite3.Connection) -> list[str]:
     """Linked app recordings without an archive copy yet."""
     rows = connection.execute(
-        "SELECT id FROM MediaAsset WHERE lecture_id IS NOT NULL AND origin IN (?, ?) ORDER BY recorded_start",
+        "SELECT id FROM MediaAsset WHERE lecture_id IS NOT NULL AND is_master = 1 AND origin IN (?, ?) "
+        "ORDER BY recorded_start",
         APP_ORIGINS).fetchall()
     return [r[0] for r in rows if copied_path(connection, r[0]) is None]

@@ -19,6 +19,7 @@
 | # | 날짜 | 증상 | 원인 | 해결 | 전후 수치 |
 |---|---|---|---|---|---|
 | L-001 | 2026-09-28 | 1분 드라이런(합성 한국어 TTS, Heami)이 `empty_chunk`로 판정됐다. API는 정상 응답했다(출력 209 토큰, 단어 93개). | 응답의 `steps[].content`가 객체가 아니라 **배열**이다. transcribe.ps1은 `$json.steps \| % { $_.content }`가 배열을 자동으로 펼쳐서 문제가 드러나지 않았다. 이식 코드는 객체만 가정했다. | `parse_result()`가 배열과 객체를 모두 받게 고쳤다. `transcribe reparse`를 추가해 **API를 다시 부르지 않고** 저장된 원시 응답으로 복구했다. 회귀 테스트: `test_parse_result_accepts_list_and_dict_content`, `test_reparse_rebuilds_from_raw_without_api_calls` | 전: 문단 0, QA `empty_chunk`. 후: 문단 1(60초 조각), QA 통과, 추가 요청 0(하루 원장 1/25) |
+| L-002 | 2026-09-29 | 9/29 수리학(실제 녹음, 11:46까지 길게 녹음됨) Google 조각 5(11:28 부근)에 "음. 음. …" 4,732자 반복 환각. QA는 `empty_chunk`/`coverage`만 잡고 `tail_repetition`은 통과. | 문장 반복 검사가 8자 미만 문장을 건너뛰어 짧은 말 루프를 못 봤다. 수업이 끝난 뒤의 거의 무음 구간(장치 잡음 억제로 ±1 LSB, K7)에서 모델이 반복을 만든 것으로 보인다. | 같은 토큰이 **20번 이상 연속**이면 `tail_repetition`으로 표시(`qa._longest_token_run`). 회귀 테스트: `test_L002_short_token_loop_is_caught`(정상 대화의 "네. 네. 네."는 통과). 녹음 끝 자르기(D-057)가 근본 대책 | 전: 반복 조각 QA 통과. 후: 합성 재현 조각이 `tail_repetition`으로 잡힘. 실제 조각 재판정은 `transcribe reparse`로 API 재호출 없이 가능 |
 | L-002 | 2026-09-28 | 드라이런 결과에서 "수두"가 "수도"로 4회 전사됐다(합성 음성). | 전문용어 오인식. 합성 음성이라 실제 강의에서의 빈도는 모른다. | 조치 없음. E 트랙의 `material_term_accuracy`(자료 용어 대조)로 잴 대상으로 남긴다. | — |
 
 ## ps1 시절 교훈 (파이프라인 §3-2에서 옮김, 이식에 반영됨)

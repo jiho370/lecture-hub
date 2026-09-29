@@ -242,3 +242,24 @@ def test_wav_goes_to_recycle_bin_only_after_the_finished_transcript(library, tmp
     assert len(done) == 1 and {p.name.split("_")[0] for p in trashed} == {"segment", "master"}
     assert all(p.suffix == ".wav" for p in trashed)  # the compressed master and metadata stay
     assert Path(linked["master"]).suffix in (".mp3", ".m4a")
+
+
+def test_D057_recording_far_past_class_end_waits_for_its_range(library, tmp_path):
+    """녹음본 gets only the trimmed file: 15+ min past the timetable end → held until the range is decided."""
+    from lecturehub.index import archive_copy, wav_cleanup
+
+    folder = make_session(tmp_path, "수리학", "2026-09-29T10:05:00+09:00")
+    linked = app_ingest.link_recording(library, folder)
+    columns = [r[1] for r in library.execute("PRAGMA table_info(MediaAsset)")]
+    row = dict(zip(columns, library.execute("SELECT * FROM MediaAsset WHERE id=?", (linked["media_id"],)).fetchone(),
+                   strict=True))
+    row.update(id="LONG", sha256="long-sha", duration_ms=(2 * 60 + 1) * 60_000)  # 10:05 → 12:06, 16 min past 11:50
+    library.execute(f"INSERT INTO MediaAsset ({','.join(columns)}) VALUES ({','.join('?' * len(columns))})",
+                    tuple(row.values()))
+    reason, use = archive_copy.range_hold(library, "LONG")
+    assert "16분" in reason and use == "LONG"
+    result = archive_copy.copy_media(library, tmp_path / "학기(합성)", "LONG")
+    assert result["state"] == "held" and not (tmp_path / "학기(합성)" / "녹음본").exists()
+    assert archive_copy.range_hold(library, linked["media_id"])[0] is None  # a normal-length recording is not held
+    held = next(i for i in wav_cleanup.candidates(library) if i["media_id"] == "LONG")
+    assert held["reason"] == "녹음 범위(끝 지점) 결정 전"

@@ -6,7 +6,8 @@ during capture (crash safety) and the merged master WAV (~630 MB each per
 all of these hold:
 
 1. the compressed master (MP3/M4A) was verified by finalize (length within 100 ms);
-2. its D-055 copy in 녹음본\\<과목>\\ exists and has the same sha256;
+2. its range is decided when it ran long (D-057), and its D-055 copy in 녹음본\\<과목>\\ exists
+   (same sha256 as the recording that was copied);
 3. the lecture has a *finished* transcript: CanonicalTranscript at stage C3
    (three engines merged → material check → context cleanup) with a final status.
 
@@ -23,7 +24,7 @@ from pathlib import Path
 
 from lecturehub.core.events import EventStore
 
-from .archive_copy import APP_ORIGINS, copied_path
+from .archive_copy import APP_ORIGINS, copied_path, range_hold
 
 FINISHED_STAGE = "C3"
 FINISHED_STATUS = ("done", "final", "approved")
@@ -66,7 +67,8 @@ def candidates(connection: sqlite3.Connection) -> list[dict]:
     """Sessions whose WAV files may go to the Recycle Bin, with the reason each one is (not) ready."""
     out = []
     for media_id, path, lecture_id, sha in connection.execute(
-            "SELECT id, path, lecture_id, sha256 FROM MediaAsset WHERE lecture_id IS NOT NULL AND origin IN (?, ?)",
+            "SELECT id, path, lecture_id, sha256 FROM MediaAsset WHERE lecture_id IS NOT NULL AND is_master = 1 "
+            "AND origin IN (?, ?)",
             APP_ORIGINS):
         master = Path(path)
         session = master.parent
@@ -78,7 +80,10 @@ def candidates(connection: sqlite3.Connection) -> list[dict]:
         reports = [json.loads(p.read_text(encoding="utf-8")) for p in session.glob("finalize_*.json")]
         if not any(r.get("verified") and Path(r.get("master", "")) == master for r in reports):
             item["reason"] = "압축 마스터 검증 기록 없음"
-        elif not (copy := copied_path(connection, media_id)) or not Path(copy).is_file() or _sha256(Path(copy)) != sha:
+        elif (hold := range_hold(connection, media_id))[0]:
+            item["reason"] = "녹음 범위(끝 지점) 결정 전"
+        elif not (copy := copied_path(connection, media_id)) or not Path(copy).is_file() or (
+                hold[1] == media_id and _sha256(Path(copy)) != sha):
             item["reason"] = "녹음본 복사본이 없거나 원본과 다름"
         elif not _finished(connection, lecture_id):
             item["reason"] = "완성 전사본(3엔진 통합 → 자료 검증 → 문맥 정리) 전"
