@@ -172,3 +172,22 @@ def test_S5_app_library_answers_and_rejoins_end_to_end(semester):
     device = next(c for c in library.holds()["cards"] if c["question"] == "device")
     assert library.hold_defer([i["id"] for i in device["items"]])["ok"]
     assert library.sidebar(day(2026, 9, 29))["holds"] == 2
+
+
+def test_device_answer_with_start_time_registers_a_recording_that_had_no_start(semester, monkeypatch):
+    root, connection = semester
+    clip = root / "녹음본/합성과목/26.9.26 합성과목.m4a"
+    clip.write_bytes(b"synthetic audio with neither device nor start")
+    index_root(root, connection, only_paths={clip})  # probe gives no start for this file
+    item = connection.execute("SELECT id FROM IngestItem WHERE source_path=?", (str(clip),)).fetchone()[0]
+    holds.answer(connection, [item], {"device_type": "laptop"})
+    connection.commit()
+    index_root(root, connection, only_paths={clip})
+    assert connection.execute("SELECT state FROM IngestItem WHERE id=?", (item,)).fetchone()[0] == "held"
+    with pytest.raises(ValueError, match="10:05"):
+        holds.answer(connection, [item], {"device_type": "laptop", "start": "25:99"})
+    holds.answer(connection, [item], {"device_type": "laptop", "start": "10:05"})
+    connection.commit()
+    index_root(root, connection, only_paths={clip})
+    start = connection.execute("SELECT recorded_start FROM MediaAsset WHERE path=?", (str(clip),)).fetchone()[0]
+    assert start == int(datetime(2026, 9, 26, 10, 5, tzinfo=KST).timestamp() * 1000)

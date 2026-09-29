@@ -397,6 +397,10 @@
           ans = `<div class="hform"><select data-f="folder">${c.folders.map((f) => `<option${f === g.course ? " selected" : ""}>${esc(f)}</option>`).join("")}</select>` +
             `<input data-f="date" type="date" value="${esc(g.date || "")}"><input data-f="session" placeholder="같은 날 두 번째면 2 (선택)" size="14">` +
             `<button class="ghost primary" data-save="${i}">이 회차로 연결</button></div>`;
+        } else if (c.question === "device") {
+          ans = `<div class="hform"><select data-f="device_type">${c.options.map((o) => `<option value="${esc(o.value.device_type)}">${esc(o.label)}</option>`).join("")}</select>` +
+            `<input data-f="start" placeholder="녹음 시작 시각 예: 10:05 (알면)" size="22"><button class="ghost primary" data-dev="${i}">저장</button></div>` +
+            `<div class="hsub">시작 시각을 모르는 녹음은 기기만 알려 줘도 보류로 남습니다. 모르면 "나중에"를 누르세요.</div>`;
         } else if (c.options.length) {
           ans = `<div class="hopts">${c.options.map((o, j) => `<button class="ghost" data-opt="${i}:${j}">${esc(o.label)}</button>`).join("")}</div>`;
         }
@@ -419,8 +423,12 @@
     };
     scrim.addEventListener("click", async (e) => {
       if (e.target === scrim || e.target.closest("[data-close]")) { close(); return; }
-      const t = e.target.closest("[data-opt],[data-save],[data-later],[data-reject],[data-go],[data-undo]"); if (!t) return;
+      const t = e.target.closest("[data-opt],[data-save],[data-dev],[data-later],[data-reject],[data-go],[data-undo]"); if (!t) return;
       if (t.dataset.opt) { const [i, j] = t.dataset.opt.split(":").map(Number); answer(i, cards[i].options[j].value); }
+      else if (t.dataset.dev) {
+        const i = +t.dataset.dev, card = t.closest(".hcard"), v = (f) => card.querySelector(`[data-f="${f}"]`).value.trim();
+        answer(i, { device_type: v("device_type"), start: v("start") });
+      }
       else if (t.dataset.save) {
         const i = +t.dataset.save, card = t.closest(".hcard"), v = (f) => card.querySelector(`[data-f="${f}"]`).value.trim();
         if (!v("date")) { result(i, `<span class="err">날짜를 골라 주세요</span>`); return; }

@@ -595,6 +595,10 @@ def _index_media(root, connection, report, source, name, lecture_id, rows, moves
         device = answer["answer"]["device_type"]
         details["user_answer"] = {"device_type": device, "evidence_id": answer["evidence_id"]}
         references = list(references) + [_answer_reference(answer)]
+        if recorded is None and answer["answer"].get("start"):  # the user also knew when it started
+            recorded = int(datetime.fromisoformat(name.date).replace(tzinfo=_KST).timestamp() * 1000)
+            recorded += _clock_ms(answer["answer"]["start"])
+            details["user_answer"]["start"] = answer["answer"]["start"]
     if device is None or recorded is None:
         _held(connection, report, source, "recording device or start time is unconfirmed", digest, references)
         return

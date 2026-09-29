@@ -195,7 +195,10 @@ def _validate(question: str, value: dict) -> dict:
     if question == "device":
         if value.get("device_type") not in DEVICES:
             raise ValueError("기기를 골라 주세요")
-        return {"device_type": value["device_type"]}
+        start = str(value.get("start") or "").strip()
+        if start and not re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", start):
+            raise ValueError("녹음 시작 시각은 10:05처럼 적어 주세요")
+        return {"device_type": value["device_type"], "start": start}
     if question == "engine":
         if value.get("engine") not in ENGINES:
             raise ValueError("전사 형식을 골라 주세요")
