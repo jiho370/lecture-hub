@@ -71,11 +71,11 @@ class Api:
     def suggest_course(self):
         return {"course": self._backend.suggest_course()}
 
-    def start(self, course, mode="mic", device_name=None, course_source="unknown"):
-        return self._backend.start(course, mode, device_name, course_source)
+    def start(self, course, mode="mic", device_name=None, course_source="unknown", with_pc=False):
+        return self._backend.start(course, mode, device_name, course_source, bool(with_pc))
 
-    def set_selection(self, course, mode="mic", device_name=None, course_source="unknown"):
-        return self._backend.set_selection(course, mode, device_name, course_source)
+    def set_selection(self, course, mode="mic", device_name=None, course_source="unknown", with_pc=False):
+        return self._backend.set_selection(course, mode, device_name, course_source, bool(with_pc))
 
     def start_selected(self):
         return self._backend.start_selected()

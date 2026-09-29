@@ -218,8 +218,10 @@ class Backend:
                              "bookmarks": [], "error": None, "attached": False, "transcription": None,
                              "link": None, "mai": None, "library_version": 0}
         self.engine: EngineLink | None = None
+        self.pc_engine: EngineLink | None = None  # PC sound recorded alongside the mic (separate file)
+        self._pair: dict | None = None
         self.probe_engine: EngineLink | None = None
-        self.selection = {"course": "", "mode": "mic", "device_name": None}
+        self.selection = {"course": "", "mode": "mic", "device_name": None, "with_pc": False}
         running = find_running_session(self.out_dir)
         if running:
             self._attach(running)
@@ -366,6 +368,9 @@ class Backend:
                                    bookmarks=[], summary=None, error=None, keep_awake=event.get("keep_awake"),
                                    class_over=None)
                 self._over = {"started": self.clock(), "quiet_since": None, "snooze_until": None, "muted": False}
+                if self._pair is not None:
+                    self._pair["mic"] = event["session_dir"]
+                    self._write_pair()
             elif kind == "status":
                 if self._state["phase"] in ("starting", "recording"):
                     self._state["phase"] = "recording"
@@ -404,6 +409,50 @@ class Backend:
                     if self._state["phase"] == "error":
                         self._state["error"] = "녹음 엔진이 예기치 않게 끝났습니다. 세그먼트는 보존됩니다."
 
+    def _on_pc_event(self, event: dict) -> None:
+        """The companion PC-sound engine: its own status and file; the main (mic) engine drives the screen."""
+        kind = event.get("type")
+        with self._lock:
+            pc = self._state.get("pc") or {}
+            if kind == "started":
+                pc = {"state": "recording", "session_dir": event["session_dir"], "status": None}
+                if self._pair is not None:
+                    self._pair["pc"] = event["session_dir"]
+                    self._write_pair()
+            elif kind == "status":
+                pc["status"] = {k: event.get(k) for k in ("elapsed_ms", "rms", "peak", "quiet", "paused",
+                                                          "dropped_samples")}
+            elif kind == "stopped":
+                pc.update(state="finalizing", total_ms=(event.get("report") or {}).get("total_ms"))
+            elif kind == "finalized":
+                pc.update(state="done", master=event.get("master"))
+                session_dir = pc.get("session_dir") or event.get("session_dir")
+                if session_dir:
+                    threading.Thread(target=self._after_recording, args=(Path(session_dir), "pc"),
+                                     daemon=True).start()
+            elif kind in ("finalize_error", "error"):
+                pc.update(state="error", error=event.get("message"))
+                if self._pair is not None:
+                    self._pair["pc_failed"] = True
+                    if self._pair.get("mic_link"):  # the mic was waiting for the PC file: transcribe the mic
+                        threading.Thread(target=self._maybe_auto_transcribe, args=(self._pair["mic_link"],),
+                                         daemon=True).start()
+            elif kind == "exited" and pc.get("state") in ("recording", "finalizing"):
+                pc.update(state="error", error=pc.get("error") or "PC 소리 녹음이 예기치 않게 끝났습니다.")
+                if self._pair is not None:
+                    self._pair["pc_failed"] = True
+            self._state["pc"] = pc
+
+    def _write_pair(self) -> None:
+        """pair.json in both session folders: which mic and PC-sound sessions belong together."""
+        pair = {k: self._pair.get(k) for k in ("mic", "pc")}
+        for key in ("mic", "pc"):
+            if pair.get(key):
+                try:
+                    (Path(pair[key]) / "pair.json").write_text(json.dumps(pair, ensure_ascii=False), encoding="utf-8")
+                except OSError:
+                    pass
+
     def _on_probe(self, event: dict) -> None:
         kind = event.get("type")
         with self._lock:
@@ -440,7 +489,7 @@ class Backend:
         return {"ok": True}
 
     def start(self, course: str, mode: str = "mic", device_name: str | None = None,
-              course_source: str = "unknown") -> dict:
+              course_source: str = "unknown", with_pc: bool = False) -> dict:
         asked = {"course_in": course, "source_in": course_source}
         if course_source != "user_pick":
             # Not the user's pick: take the timetable's class at the moment recording starts (the window may
@@ -449,33 +498,40 @@ class Backend:
             course_source = "timetable_auto" if course else "unknown"
         elif not course:
             course_source = "unknown"  # "no course" is not a course choice (D-052)
-        self._log_start(**asked, course=course, source=course_source, mode=mode)
+        with_pc = bool(with_pc) and mode == "mic"
+        self._log_start(**asked, course=course, source=course_source, mode=mode, with_pc=with_pc)
         with self._lock:
             if self._state["phase"] in ("starting", "recording", "stopping", "finalizing"):
                 return {"ok": False, "reason": "이미 녹음 중입니다."}
             self._state.update(phase="starting", error=None, summary=None, bookmarks=[], transcription=None,
-                               link=None, mai=None)
+                               link=None, mai=None, pc=None)
+            self._pair = {"mic": None, "pc": None, "pc_failed": False} if with_pc else None
         if self.probe_engine and self.probe_engine.process and self.probe_engine.process.poll() is None:
             self.probe_engine.process.wait(timeout=10)  # let the level check release the device first
         self.out_dir.mkdir(parents=True, exist_ok=True)
         quiet = self.config.quiet_dbfs if self.config else -50.0
+        common = ["--course", course or "", "--course-source",
+                  course_source if course_source in ("user_pick", "timetable_auto") else "unknown",
+                  "--out", str(self.out_dir), "--quiet-dbfs", str(quiet)]
         self.engine = EngineLink(self._on_event)
-        self.engine.spawn(self._engine_args(mode, device_name) + [
-            "--course", course or "", "--course-source",
-            course_source if course_source in ("user_pick", "timetable_auto") else "unknown",
-            "--out", str(self.out_dir), "--quiet-dbfs", str(quiet)])
+        self.engine.spawn(self._engine_args(mode, device_name) + common)
+        self.pc_engine = None
+        if with_pc:  # a second engine for the PC sound; a failure there never touches the mic recording
+            time.sleep(0.3)  # distinct session folder names (one per second)
+            self.pc_engine = EngineLink(self._on_pc_event)
+            self.pc_engine.spawn(self._engine_args("loopback", None) + common)
         return {"ok": True}
 
     def set_selection(self, course: str, mode: str, device_name: str | None,
-                      course_source: str = "unknown") -> dict:
+                      course_source: str = "unknown", with_pc: bool = False) -> dict:
         """The main window's choices; the mini window starts recordings with them."""
         self.selection = {"course": course or "", "mode": mode if mode in ("mic", "loopback") else "mic",
-                          "device_name": device_name, "course_source": course_source}
+                          "device_name": device_name, "course_source": course_source, "with_pc": bool(with_pc)}
         return {"ok": True}
 
     def start_selected(self) -> dict:
         return self.start(self.selection["course"], self.selection["mode"], self.selection["device_name"],
-                          self.selection.get("course_source", "unknown"))
+                          self.selection.get("course_source", "unknown"), self.selection.get("with_pc", False))
 
     def _attach(self, session_dir: Path) -> None:
         meta = _read_json(session_dir / "session.json") or {}
@@ -485,6 +541,16 @@ class Backend:
             "mode": meta.get("mode"), "session_dir": str(session_dir)},
             bookmarks=_read_bookmarks(session_dir))
         self.engine.attach(session_dir)
+        pair = _read_json(session_dir / "pair.json") or {}
+        other = pair.get("pc") if pair.get("mic") == str(session_dir) else None
+        if other and Path(other).is_dir() and not (Path(other) / "stop.json").exists():
+            self._pair = {"mic": str(session_dir), "pc": other, "pc_failed": False}
+            self.pc_engine = EngineLink(self._on_pc_event)
+            self._state["pc"] = {"state": "recording", "session_dir": other, "status": None}
+            self.pc_engine.attach(Path(other))
+
+    def _each_engine(self):
+        return [e for e in (self.engine, self.pc_engine) if e is not None]
 
     def bookmark(self) -> dict:
         if self._state["phase"] != "recording" or not self.engine:
@@ -497,14 +563,16 @@ class Backend:
         """Pause/resume the running recording (the engine polls control.pause)."""
         if self._state["phase"] != "recording" or not self.engine:
             return {"ok": False}
-        self.engine.request_pause(bool(paused))
+        for engine in self._each_engine():  # the PC-sound file pauses with the mic
+            engine.request_pause(bool(paused))
         return {"ok": True, "paused": bool(paused)}
 
     def stop(self) -> dict:
         if self._state["phase"] != "recording" or not self.engine:
             return {"ok": False}
         self._set(phase="stopping")
-        self.engine.request_stop()
+        for engine in self._each_engine():
+            engine.request_stop()
         return {"ok": True}
 
     @property
@@ -622,15 +690,26 @@ class Backend:
         return bool(course.strip()) and ConsentStore(self.root / "_lecturehub" / "consent.json").granted(
             "gemini_transcribe", course)
 
-    def _after_recording(self, session_dir: Path) -> None:
+    def _after_recording(self, session_dir: Path, role: str = "main") -> None:
         lead = str(self.config.lead_minutes if self.config else 15)
         try:
             link = self._cli("lecture", "ingest-app", str(session_dir), "--lead-min", lead)
         except Exception as exc:  # noqa: BLE001 - linking may fail; the recording is already safe
             link = {"state": "error", "reason": str(exc)}
-        self._set(link=link)
+        pair = self._pair
+        with self._lock:
+            if role == "pc":
+                (self._state.get("pc") or {})["link"] = link
+            else:
+                self._state["link"] = link
         self._bump_library()
-        self._maybe_auto_transcribe(link)
+        # One transcription per class: the PC sound (digital, clean) when it exists, else the mic.
+        if pair is None or role == "pc":
+            self._maybe_auto_transcribe(link)
+        else:
+            pair["mic_link"] = link
+            if pair.get("pc_failed") or not pair.get("pc"):
+                self._maybe_auto_transcribe(link)
 
     def _maybe_auto_transcribe(self, link: dict) -> None:
         if (link.get("state") == "linked" and link.get("master")

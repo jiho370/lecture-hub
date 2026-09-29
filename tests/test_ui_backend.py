@@ -333,3 +333,61 @@ def test_class_seems_over_after_long_silence(semester):
         app._on_event({"type": "status", "elapsed_ms": 1, "course": "수리학", "quiet": True, "paused": minutes == 6})
         if minutes == 5:
             assert "소리" in app.state()["class_over"]["reason"]
+
+
+def test_mic_and_pc_sound_are_recorded_as_two_files_with_one_transcription(semester, monkeypatch, tmp_path):
+    """User request 9/29: [PC 소리] adds a loopback file next to the mic; pause/stop reach both; one transcription."""
+    spawned = []
+
+    def fake_spawn(self, args, cwd=None):
+        spawned.append(args)
+
+    monkeypatch.setattr(backend_module.EngineLink, "spawn", fake_spawn)
+    monkeypatch.setattr(backend_module.time, "sleep", lambda s: None)
+    app = Backend(clock=tuesday, fake_engine=True)
+    assert app.start("수리학", "mic", "Fake", "user_pick", with_pc=True)["ok"]
+    assert [a[a.index("--mode") + 1] for a in spawned] == ["mic", "loopback"]
+    assert "--device-name" not in spawned[1] and spawned[1][spawned[1].index("--course") + 1] == "수리학"
+    mic_dir, pc_dir = tmp_path / "mic", tmp_path / "pc"
+    mic_dir.mkdir(), pc_dir.mkdir()
+    app.engine.session_dir, app.pc_engine.session_dir = mic_dir, pc_dir
+    app._on_event({"type": "started", "device": "Fake", "course": "수리학", "mode": "mic", "session_dir": str(mic_dir)})
+    app._on_pc_event({"type": "started", "session_dir": str(pc_dir)})
+    assert json.loads((mic_dir / "pair.json").read_text(encoding="utf-8")) == {"mic": str(mic_dir), "pc": str(pc_dir)}
+    assert app.pause(True)["ok"] and (mic_dir / "control.pause").exists() and (pc_dir / "control.pause").exists()
+    assert app.stop()["ok"] and (mic_dir / "control.stop").exists() and (pc_dir / "control.stop").exists()
+
+    transcribed = []
+    monkeypatch.setattr(app, "_maybe_auto_transcribe", lambda link: transcribed.append(link["master"]))
+    monkeypatch.setattr(app, "_cli", lambda *a, **k: {"state": "linked", "master": a[2], "course": "수리학"})
+    app._after_recording(mic_dir, "main")
+    assert transcribed == []  # waits: the PC sound is the one that gets transcribed
+    app._after_recording(pc_dir, "pc")
+    assert transcribed == [str(pc_dir)]
+
+
+def test_pc_sound_failure_falls_back_to_transcribing_the_mic(semester, monkeypatch, tmp_path):
+    monkeypatch.setattr(backend_module.EngineLink, "spawn", lambda self, args, cwd=None: None)
+    monkeypatch.setattr(backend_module.time, "sleep", lambda s: None)
+    app = Backend(clock=tuesday, fake_engine=True)
+    app.start("수리학", "mic", "Fake", "user_pick", with_pc=True)
+    app._on_event({"type": "started", "device": "Fake", "course": "수리학", "mode": "mic", "session_dir": "m"})
+    app._on_pc_event({"type": "started", "session_dir": "p"})
+    transcribed = []
+    monkeypatch.setattr(app, "_maybe_auto_transcribe", lambda link: transcribed.append(link["master"]))
+    monkeypatch.setattr(app, "_cli", lambda *a, **k: {"state": "linked", "master": a[2], "course": "수리학"})
+    app._after_recording(Path("m"), "main")
+    app._on_pc_event({"type": "finalize_error", "message": "합성 실패"})
+    deadline = time.monotonic() + 2
+    while not transcribed and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert transcribed == ["m"]
+
+
+def test_pc_sound_copy_is_named_apart():
+    from datetime import date as _date
+
+    from lecturehub.index.archive_copy import archive_name
+
+    assert archive_name(_date(2026, 10, 2), "회계원리", 1, ".mp3", " (PC 소리)") == "26.10.2 회계원리 (PC 소리).mp3"
+    assert archive_name(_date(2026, 10, 2), "회계원리", 2, ".mp3") == "26.10.2 회계원리 2.mp3"

@@ -160,13 +160,14 @@
       if (s.paused) return `<span class="warn"><i class="dot wait"></i>일시정지 중 — 지금 소리는 저장하지 않습니다</span><span class="num faint">${esc(shortDevice(s.device))}</span>`;
       if (s.quiet) return `<span class="warn"><i class="dot warn"></i>소리 매우 작음 (30초 이상)</span><span class="num faint">${db(s.rms)} · ${esc(shortDevice(s.device))}</span>`;
       if (s.dropped_samples || s.capture_status_count) return `<span class="warn"><i class="dot warn"></i>캡처 누락 ${s.dropped_samples || 0} · 경고 ${s.capture_status_count || 0}</span><span class="num faint">${db(s.rms)}</span>`;
-      return `<span><i class="dot ok"></i>소리 정상</span><span class="num faint">${db(s.rms)} · ${esc(shortDevice(s.device))}</span>`;
+      const pc = st.pc && st.pc.status ? ` · PC 소리 ${db(st.pc.status.rms)}` : st.pc && st.pc.state === "error" ? " · PC 소리 녹음 안 됨" : "";
+      return `<span><i class="dot ok"></i>소리 정상</span><span class="num faint">${db(s.rms)} · ${esc(shortDevice(s.device))}${pc}</span>`;
     }
     if (st.phase === "stopping") return `<span><i class="dot wait"></i>녹음 끝내는 중…</span>`;
     if (st.phase === "finalizing") return `<span><i class="dot wait"></i>저장 중(병합)… ${fmt(sum && sum.total_ms)}</span>`;
     if (st.phase === "done" && sum) {
       const warn = sum.partial || sum.finalize_error;
-      let html = `<span class="${warn ? "warn" : ""}"><i class="dot ${warn ? "warn" : "ok"}"></i>저장됨 · <span class="num">${fmt(sum.total_ms)}</span> · 누락 ${sum.dropped_samples || 0}${sum.paused_ms ? " · 일시정지 " + fmt(sum.paused_ms) + " 제외" : ""}${sum.bookmarks ? " · ★ " + sum.bookmarks : ""}</span>`;
+      let html = `<span class="${warn ? "warn" : ""}"><i class="dot ${warn ? "warn" : "ok"}"></i>저장됨 · <span class="num">${fmt(sum.total_ms)}</span> · 누락 ${sum.dropped_samples || 0}${sum.paused_ms ? " · 일시정지 " + fmt(sum.paused_ms) + " 제외" : ""}${sum.bookmarks ? " · ★ " + sum.bookmarks : ""}${st.pc ? (st.pc.state === "error" ? " · PC 소리 저장 실패" : st.pc.state === "done" ? " · PC 소리 따로 저장" : " · PC 소리 저장 중…") : ""}</span>`;
       html += `<span class="link" data-act="folder" title="${esc(sum.session_dir)}">저장 위치</span>`;
       const link = st.link || {};
       if (link.state === "linking") html += `<span class="faint">회차 연결 중…</span>`;
@@ -182,7 +183,7 @@
     const p = st.probe;
     if (!p) return `<span><i class="dot wait"></i>소리 점검 준비 중…</span>`;
     if (p.running) return `<span><i class="dot wait"></i>소리 점검 중… ${Math.ceil((p.remaining_ms || 0) / 1000)}초</span><span class="num faint">${p.peak === undefined || p.peak === null ? "" : db(p.peak)}</span>`;
-    const where = ui.pc ? "PC 소리" : "마이크";
+    const where = "마이크";  // the probe checks the mic; PC sound (when on) is recorded alongside
     const text = { ok: `${where} 점검 정상`, quiet: "소리가 작아요 — 말해서 확인해 보세요", silent: "입력이 거의 없음 — 조용한 곳이면 정상", no_data: "소리가 들어오지 않음 — 장치 확인", error: `${where}를 열 수 없음` }[p.verdict] || "점검 완료";
     const tone = p.verdict === "ok" ? "ok" : p.verdict === "error" || p.verdict === "no_data" ? "rec" : "wait";
     return `<span class="${tone === "rec" ? "err" : ""}"><i class="dot ${tone}"></i>${text}</span><span class="num faint">${p.verdict === "error" ? esc(p.message || "") : db(p.peak)}</span><span class="link" data-act="probe">다시 점검</span>`;
@@ -205,7 +206,7 @@
     $("pauseBtn").title = paused ? "다시 녹음 — 이어서 저장합니다" : "녹음 일시정지 — 쉬는 시간 등. 멈춘 동안의 소리는 저장하지 않습니다";
     const locked = ["starting", "recording", "stopping", "finalizing"].includes(phase);
     $("courseBtn").classList.toggle("off", locked);
-    $("micBtn").classList.toggle("off", locked || ui.pc);
+    $("micBtn").classList.toggle("off", locked);
     $("pcBtn").classList.toggle("off", locked);
     const over = live && st.class_over;  // never stops by itself (D-050); the user decides
     $("overCard").hidden = !over;
@@ -810,8 +811,9 @@
       }
     } catch (err) { /* keep the current choice */ }
   }
-  async function syncSelection() { await api.set_selection(ui.course, ui.pc ? "loopback" : "mic", ui.device, ui.courseSource); }
-  function probe() { api.probe(ui.pc ? "loopback" : "mic", ui.pc ? null : ui.device); }
+  // [PC 소리] adds a second file with the computer's sound; the mic is always recorded (user request 9/29).
+  async function syncSelection() { await api.set_selection(ui.course, "mic", ui.device, ui.courseSource, ui.pc); }
+  function probe() { api.probe("mic", ui.device); }
 
   async function onRec() {
     const st = ui.state || {};
@@ -824,7 +826,7 @@
     await refreshCourse();
     ui.levels = []; ui.view = "live"; renderTop(); renderSide(); loadMaterial();
     await syncSelection();
-    const r = await api.start(ui.course, ui.pc ? "loopback" : "mic", ui.pc ? null : ui.device, ui.courseSource);
+    const r = await api.start(ui.course, "mic", ui.device, ui.courseSource, ui.pc);
     if (!r.ok) toast(r.reason || "시작하지 못했습니다");
   }
 
@@ -984,7 +986,7 @@
     document.addEventListener("keydown", (e) => { if (e.ctrlKey && (e.key === "b" || e.key === "B") && (ui.state || {}).phase === "recording") $("starBtn").click(); });
   }
 
-  function renderMic() { $("micName").textContent = "마이크"; $("micBtn").title = ui.pc ? "PC 소리를 녹음합니다" : (ui.device || "마이크"); }
+  function renderMic() { $("micName").textContent = "마이크"; $("micBtn").title = (ui.device || "마이크") + (ui.pc ? " + PC 소리(따로 저장)" : ""); }
   function renderAll() { renderTop(); renderSide(); renderMic(); $("courseName").textContent = ui.course || "과목 없음"; renderDock(); renderTranscript(); }
 
   async function poll() {

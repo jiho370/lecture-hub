@@ -72,8 +72,9 @@ def _sha256(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def archive_name(day: date, course: str, n: int = 1, suffix: str = ".m4a") -> str:
-    return f"{day.year % 100}.{day.month}.{day.day} {course}{f' {n}' if n > 1 else ''}{suffix}"
+def archive_name(day: date, course: str, n: int = 1, suffix: str = ".m4a", label: str = "") -> str:
+    """"26.9.29 수리학.mp3"; a PC-sound recording gets " (PC 소리)" so the two files of one class stay apart."""
+    return f"{day.year % 100}.{day.month}.{day.day} {course}{label}{f' {n}' if n > 1 else ''}{suffix}"
 
 
 def copied_path(connection: sqlite3.Connection, media_id: str) -> str | None:
@@ -123,7 +124,8 @@ def copy_media(connection: sqlite3.Connection, root: Path, media_id: str) -> dic
     folder = Path(root) / ARCHIVE / course
     folder.mkdir(parents=True, exist_ok=True)
     for n in range(1, 100):
-        dest = folder / archive_name(day, course, n, source.suffix.lower() or ".m4a")
+        label = " (PC 소리)" if origin == "app_loopback" else ""
+        dest = folder / archive_name(day, course, n, source.suffix.lower() or ".m4a", label)
         if dest.exists():
             if dest.is_file() and dest.stat().st_size == source.stat().st_size and _sha256(dest) == digest:
                 _register(connection, media_id, dest, digest)  # the same recording is already there
