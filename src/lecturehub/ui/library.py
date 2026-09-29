@@ -40,7 +40,10 @@ class Library:
 
         with self._open() as connection:
             items = lectures.lecture_list(connection)
-            courses = [{"id": r[0], "folder": r[1], "count": r[2]} for r in connection.execute(
+            from lecturehub.index.extra import extra_course_ids
+
+            extra = extra_course_ids(connection)
+            courses = [{"id": r[0], "folder": r[1], "count": r[2], "extra": r[0] in extra} for r in connection.execute(
                 "SELECT c.id, c.folder_name, count(l.id) FROM Course c LEFT JOIN Lecture l ON l.course_id = c.id "
                 "GROUP BY c.id ORDER BY c.rowid")]
             from lecturehub.index import holds
@@ -236,6 +239,17 @@ class Library:
         return span is None or span[0] <= hit.start_ms < span[1]
 
     # ---------- D-057: recording range fix (the original is kept; a derived clip is used)
+    # ---------- '수업 외' and moving a recording to another lecture
+    @_safe
+    def relink(self, media_id: str, course: str, day: str) -> dict:
+        from lecturehub.index import archive_copy, relink
+
+        with self._open() as connection, connection:
+            moved = relink.move(connection, self.root, media_id, course, day)
+            if moved["moved"]:
+                moved["copy"] = archive_copy.copy_media(connection, self.root, media_id)  # into the right folder
+        return moved
+
     # ---------- D-058: throw away a recording (Recycle Bin, never a hard delete)
     @_safe
     def discard_plan(self, media_id: str) -> dict:

@@ -243,6 +243,7 @@ class Backend:
         guess = self.suggest_course()
         return {
             "courses": [{"folder": c.folder, "name": c.name, "recordings": c.recordings} for c in self.courses],
+            "extras": self.extras(),
             "today": today_slots(self.courses, now),
             "course": guess,
             "date": f"{now.month}/{now.day}({WEEKDAYS[now.weekday()]})",
@@ -253,6 +254,20 @@ class Backend:
             "config_error": self.config_error,
             "engines": self.engine_status(),
         }
+
+    def extras(self) -> list[str]:
+        """'수업 외' topics (e.g. an online AI lecture) from _lecturehub/extra_courses.json — no DB (D-050)."""
+        from lecturehub.core import extra_courses
+
+        return extra_courses.names(self.root)
+
+    def add_extra(self, name: str) -> dict:
+        from lecturehub.core import extra_courses
+
+        try:
+            return {"ok": True, "extras": extra_courses.add(self.root, name, [c.folder for c in self.courses])}
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
 
     def devices(self) -> dict:
         if self.fake_engine:

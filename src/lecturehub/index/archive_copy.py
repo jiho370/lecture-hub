@@ -121,7 +121,9 @@ def copy_media(connection: sqlite3.Connection, root: Path, media_id: str) -> dic
         source, digest = Path(derived[0]), derived[1]
     if not source.is_file():
         return {"state": "failed", "reason": f"원본 녹음이 없습니다: {source}"}
-    folder = Path(root) / ARCHIVE / course
+    from lecturehub.core.extra_courses import ARCHIVE_GROUP, is_extra
+
+    folder = Path(root) / ARCHIVE / (Path(ARCHIVE_GROUP) / course if is_extra(root, course) else Path(course))
     folder.mkdir(parents=True, exist_ok=True)
     for n in range(1, 100):
         label = " (PC 소리)" if origin == "app_loopback" else ""

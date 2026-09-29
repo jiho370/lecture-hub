@@ -102,6 +102,14 @@ class Api:
     def transcription_start(self, consent=False, master=None, course=None):
         return self._backend.transcription_start(bool(consent), master, course)
 
+    def relink(self, media_id, course, day):
+        if self._busy():
+            return {"ok": False, "error": "녹음 중에는 옮기지 않습니다. 녹음이 끝난 뒤 다시 누르세요."}
+        return self._library.relink(media_id, course, day)
+
+    def add_extra(self, name):
+        return self._backend.add_extra(name)
+
     def quota(self):
         return self._backend.quota_status()
 
