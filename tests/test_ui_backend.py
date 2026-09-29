@@ -440,5 +440,9 @@ def test_live_transcription_starts_only_for_consented_courses_at_low_priority(se
                                                  "live": {"session_dir": str(session)}}), encoding="utf-8")
     master = str(session / "master.mp3")
     assert [s["job_id"] for s in app._jobs_for(master)] == ["L"]  # the live job counts: no second job
-    app._live["process"].poll = lambda: 0  # the live process died without finishing
-    assert app._jobs_for(master) == []  # then the normal job after recording takes over
+    monkeypatch.setattr(app, "transcription_check", lambda m, c: {"master": master, "course": "수리학"})
+    assert app.transcription_start(True, master, "수리학")["ok"] is False  # alive: nothing new is started
+    app._live["process"].poll = lambda: 0  # the live process died (e.g. the app was killed)
+    result = app.transcription_start(True, master, "수리학")
+    assert result == {"ok": True, "resumed": "L"}  # review L2: the live job is resumed, never replaced
+    assert spawned[-1][0][3:6] == ["transcribe", "resume", "L"]

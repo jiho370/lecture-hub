@@ -116,3 +116,22 @@ def test_recorder_pressure_reads_queue_and_new_drops(tmp_path):
                                         encoding="utf-8")
     assert "누락" in live.recorder_pressure(tmp_path, baseline)
     assert live.recorder_pressure(tmp_path, baseline) is None  # the same drops are not new
+
+
+def test_slow_finalize_keeps_sent_parts_and_resume_attaches_the_master(session):
+    """Review L1: a long class may finalize after the wait; nothing already sent is thrown away."""
+    root, folder = session
+    for n in range(1, 4):
+        segment(folder, n, seconds=1)
+    (folder / "stop.json").write_text("{}", encoding="utf-8")
+    job = live.create(root, folder, "수리학", load_preset("gemini"), now_ms=0)
+    client = Client()
+    deps = Deps(client_factory=lambda: client, confirm=lambda text: True, sleep=lambda s: None)
+    state = live.run_live(job, deps, encoder=stub_encoder, pressure=lambda s, b: None, master_wait_s=0)
+    assert state["state"] == "waiting_master" and client.calls == ["chunk_01.mp3"]
+    master = folder / "master.mp3"
+    master.write_bytes(b"ID3 late master")
+    (folder / "finalize_late.json").write_text(json.dumps({"master": str(master)}), encoding="utf-8")
+    state = live.run_live(Job(job.dir, root), deps, encoder=stub_encoder, pressure=lambda s, b: None)
+    assert state["state"] in ("done", "qa_warning") and state["audio"] == str(master)
+    assert client.calls == ["chunk_01.mp3"]  # the part was not sent again

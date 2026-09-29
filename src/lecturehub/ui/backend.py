@@ -658,10 +658,7 @@ class Backend:
                 live_dir and Path(live_dir) == Path(audio).parent)
             if not same or state.get("dry_run_1min"):
                 continue
-            if live_dir and state.get("state") == "running" and not state.get("audio") \
-                    and not self._live_alive(live_dir):
-                continue  # a live job whose process died: the normal job after recording takes over
-            found.append(state)
+            found.append(state)  # a live job counts too; if its process died it is resumed, never replaced
         return sorted(found, key=lambda s: s.get("created_at") or 0, reverse=True)
 
     def transcription_start(self, consent: bool, master: str | None = None, course: str | None = None) -> dict:
@@ -670,8 +667,14 @@ class Backend:
         info = self.transcription_check(master, course)
         if not info["master"]:
             return {"ok": False, "reason": "병합된 녹음 파일이 없습니다."}
+        live_jobs = [s for s in self._jobs_for(info["master"]) if s.get("live") and not s.get("audio")
+                     and s.get("state") not in ("cancelled", "done", "qa_warning")]
+        if live_jobs and not self._live_alive(live_jobs[0]["live"]["session_dir"]):
+            self._resume_job(live_jobs[0]["job_id"])  # review L2: continue the live job, never a second full one
+            return {"ok": True, "resumed": live_jobs[0]["job_id"]}
         existing = [s for s in self._jobs_for(info["master"])
-                    if s.get("state") in ("running", "queued", "waiting_for_quota", "done", "qa_warning")]
+                    if s.get("state") in ("running", "queued", "waiting_for_quota", "waiting_master", "done",
+                                          "qa_warning")]
         if existing:  # never send the same recording twice (9/29: two jobs spent the quota twice)
             return {"ok": False, "reason": f"이 녹음은 이미 전사 작업이 있습니다({existing[0]['state']})",
                     "job": existing[0].get("job_id")}
@@ -823,14 +826,17 @@ class Backend:
             if any(s.get("state") in ("done", "qa_warning") for s in others):
                 continue  # the same recording was already transcribed by another job: do not send it again
             waiting = state.get("state") == "waiting_for_quota" and (state.get("next_eligible_at") or 0) <= now_ms
-            stale = (state.get("state") in ("running", "queued")
+            stale = (state.get("state") in ("running", "queued", "waiting_master")
                      and time.time() - (folder / "state.json").stat().st_mtime > 600)
             if (waiting or stale) and not state.get("dry_run_1min"):
-                process = spawn([self.python, "-m", "lecturehub", "transcribe", "resume", state["job_id"],
-                                 "--root", str(self.root)], stdout=subprocess.DEVNULL)
-                threading.Thread(target=self._wait_then_register, args=(process,), daemon=True).start()
+                self._resume_job(state["job_id"], below_normal=bool(state.get("live")))
                 resumed.append(state["job_id"])
         return resumed
+
+    def _resume_job(self, job_id: str, below_normal: bool = True) -> None:
+        process = spawn([self.python, "-m", "lecturehub", "transcribe", "resume", job_id, "--root", str(self.root)],
+                        stdout=subprocess.DEVNULL, below_normal=below_normal)
+        threading.Thread(target=self._wait_then_register, args=(process,), daemon=True).start()
 
     def _wait_then_register(self, process: subprocess.Popen) -> None:
         process.wait()

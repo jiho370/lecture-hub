@@ -147,7 +147,13 @@ def resume(job_id: str, root: RootOption = DEFAULT_ROOT):
         raise typer.Exit(1)
     job.state["metrics"]["manual_interventions"] += 1
     try:
-        state = run_job(job, _deps())
+        if job.state.get("live") and not job.state.get("audio") and job.state["state"] != "cancelled":
+            # a live job (review L1/L2): continue from the parts already sent, then attach the master
+            from .live import run_live
+
+            state = run_live(job, _deps())
+        else:
+            state = run_job(job, _deps())
     except (OSError, ValueError, RuntimeError, GeminiError) as exc:
         typer.echo(f"전사 오류: {exc}", err=True)
         raise typer.Exit(1) from exc

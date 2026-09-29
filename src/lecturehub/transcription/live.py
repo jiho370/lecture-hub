@@ -133,10 +133,20 @@ def run_live(job: Job, deps, *, poll_s: float = 20, master_wait_s: float = 900,
                          int(quota.get("requests_per_day", 25)), quota.get("personal_requests_per_day"), deps.clock)
     client = None
     baseline: dict = {}
-    waiting_quota = False
+    waiting_quota = state.get("state") == "waiting_for_quota" and bool(state.get("next_eligible_at")) \
+        and state["next_eligible_at"] > int(deps.clock().timestamp() * 1000)
+    state["state"] = "running"
     while True:
         stopped = (session / "stop.json").exists()
+        live["heartbeat_at"] = int(deps.clock().timestamp() * 1000)  # a restarted app sees this job is alive
+        if not stopped and (reason := pressure(session, baseline)):  # also before encoding (review L3)
+            live["pressure_waits"] += 1
+            job.event("live_pressure_wait", live["heartbeat_at"], reason=reason, before="encode")
+            job.save()
+            deps.sleep(PRESSURE_WAIT_S)
+            continue
         add_ready_parts(job, final=stopped, encoder=encoder)
+        job.save()
         for entry in state["chunks"]:
             if entry["state"] in ("done", "qa_warning") or waiting_quota:
                 continue
@@ -159,9 +169,9 @@ def run_live(job: Job, deps, *, poll_s: float = 20, master_wait_s: float = 900,
         deps.sleep(poll_s)
     live["closed"] = True
     master = _wait_master(session, master_wait_s, deps)
-    if master is None:  # finalize failed: keep the job; a later resume can attach nothing, so say so
-        state["state"] = "failed"
-        job.event("live_no_master", int(deps.clock().timestamp() * 1000))
+    if master is None:  # finalize is slow or failed: keep every sent part; `transcribe resume` attaches it later
+        state["state"] = "waiting_master"
+        job.event("live_waiting_master", int(deps.clock().timestamp() * 1000))
         job.save()
         return state
     state.update(audio=str(master), audio_sha256=_sha256(master))
