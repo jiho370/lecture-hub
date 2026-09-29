@@ -116,6 +116,9 @@ class Api:
     def next_class_answer(self, action):
         return self._backend.next_class_answer(str(action))
 
+    def short_answer(self, action):
+        return self._backend.short_answer(str(action))
+
     def bookmark(self):
         return self._backend.bookmark()
 
