@@ -387,3 +387,7 @@ body.html-full .html-float{display:flex;align-items:center;gap:8px;padding:6px 1
 body.html-full .html-float #htmlFloatName{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 body.html-full .html-float > button{font-size:14px;padding:2px 8px;border-radius:8px;color:var(--sub)}
 body.html-full .html-float > button:hover{background:var(--chip);color:var(--ink)}
+/* assignment helper buttons in the calendar's upcoming list (user request 2026-09-29) */
+.cal-side .hw-acts{display:flex;gap:6px;margin-top:5px}
+.cal-side .mini{font-size:11.5px;padding:2px 9px;border-radius:999px;background:var(--chip);color:var(--ink);white-space:nowrap}
+.cal-side .mini:hover{background:var(--line-2)}

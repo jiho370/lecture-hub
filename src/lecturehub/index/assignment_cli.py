@@ -1,0 +1,109 @@
+"""CLI for the assignment helper: list, pack (gather for Claude), consent, export (user request 2026-09-29)."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+from datetime import datetime
+from pathlib import Path
+
+import typer
+
+from .cli import RootOption, _fail, _library
+
+
+def _consent(root: Path):
+    from lecturehub.transcription.consent import ConsentStore
+
+    return ConsentStore(Path(root).resolve() / "_lecturehub" / "consent.json")
+
+
+def register(app: typer.Typer) -> None:
+    assignment_app = typer.Typer(no_args_is_help=True, help="과제 도우미: 과제 묶음 만들기·동의·제출본 내보내기")
+
+    @assignment_app.command("list")
+    def list_(root: RootOption = Path("."), all_: bool = typer.Option(False, "--all", help="마감 지난 과제도")) -> None:
+        """달력의 과제(eTL·직접 입력)와 묶음 상태."""
+        from . import assignment_pack
+
+        try:
+            with _library(root) as connection:
+                items = assignment_pack.assignments(connection, datetime.now().astimezone().date())
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            _fail(exc)
+        store = _consent(root)
+        for item in items:
+            if item["d_day"] < 0 and not all_:
+                continue
+            pack = assignment_pack.pack_dir(root, item["source_ref"] or item["event_id"])
+            dday = "D-day" if item["d_day"] == 0 else f"D-{item['d_day']}" if item["d_day"] > 0 else f"D+{-item['d_day']}"
+            state = "묶음 있음" if (pack / "pack.json").is_file() else "묶음 없음"
+            agreed = "" if item["course"] and store.granted(assignment_pack.PROVIDER, item["course"]) else " · 동의 전"
+            typer.echo(f"{dday:>6}  {item['due']}  {item['course'] or '(과목 없음)'} · {item['title']}  "
+                       f"[{item['source_ref'] or item['event_id']}] {state}{agreed}")
+
+    @assignment_app.command("pack")
+    def pack(key: str, root: RootOption = Path(".")) -> None:
+        """과제 묶음을 만든다(다시 만들면 sources만 새로, drafts·submit은 그대로). 결과 폴더와 README 경로를 출력."""
+        from . import assignment_pack
+
+        try:
+            with _library(root) as connection:
+                manifest = assignment_pack.build(connection, root, key, consent=_consent(root))
+        except assignment_pack.ConsentNeeded as exc:
+            typer.echo(f"동의 필요: {exc}", err=True)
+            typer.echo(f"동의 문구: {assignment_pack.CONSENT_NOTICE}", err=True)
+            raise typer.Exit(code=3) from exc
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            _fail(exc)
+        files = manifest["files"]
+        typer.echo(f"묶음: {manifest['pack']}")
+        typer.echo(f"README: {Path(manifest['pack']) / 'README.md'}")
+        typer.echo(f"과제 파일 {len(files['assignment'])} · 작성요령 {len(files['guide'])} · 강의계획서 {len(files['syllabus'])} · "
+                   f"수업 {len(manifest['lectures'])}회 · AI 규정: {manifest['ai_policy']['summary']}")
+
+    @assignment_app.command("consent")
+    def consent(course: str = typer.Option(..., "--course", help="과목 폴더 이름"),
+                by: str = typer.Option(..., "--by", help="누가 동의했는지(예: user-chat, user-app)"),
+                root: RootOption = Path(".")) -> None:
+        """사용자가 동의한 과목만 기록한다. 에이전트는 사용자에게 묻고 '예'를 받은 뒤에만 실행한다."""
+        from . import assignment_pack
+
+        try:
+            _consent(root).grant(assignment_pack.PROVIDER, course, int(time.time() * 1000),
+                                 assignment_pack.CONSENT_NOTICE, by=by)
+        except (OSError, ValueError) as exc:
+            _fail(exc)
+        typer.echo(f"동의 기록: {course} ({by})")
+
+    @assignment_app.command("export")
+    def export(key: str, draft: Path, root: RootOption = Path("."),
+               name: str = typer.Option("", "--name", help="제출 파일 이름(확장자 없이). 기본: 초안 이름"),
+               font: str = typer.Option("맑은 고딕", "--font"), size: float = typer.Option(11, "--size"),
+               line: int = typer.Option(160, "--line", help="줄간격 %"),
+               margins: str = typer.Option("22,22,22.5,22.5", "--margins", help="위,아래,왼쪽,오른쪽 mm"),
+               title_lines: int = typer.Option(3, "--title-lines", help="가운데 정렬할 첫 줄 수(제목·과목·이름)")) -> None:
+        """초안(마크다운)을 submit/에 .docx(한글·워드에서 열림)와 .html(한글에 붙여넣기)로 내보낸다."""
+        from lecturehub.materials import docx_export
+
+        from . import assignment_pack
+
+        try:
+            with _library(root) as connection:
+                item = assignment_pack.find(connection, key)
+            pack = assignment_pack.pack_dir(root, item["source_ref"] or item["event_id"])
+            source = draft.resolve()
+            if not source.is_relative_to(pack):
+                raise ValueError("초안은 이 과제 묶음 폴더 안에 있어야 합니다.")
+            top, bottom, left, right = (float(x) for x in margins.split(","))
+            style = docx_export.Style(font=font, size_pt=size, line_pct=line,
+                                      margins_mm={"top": top, "bottom": bottom, "left": left, "right": right})
+            text = source.read_text(encoding="utf-8")
+            stem = name or source.stem
+            docx = docx_export.to_docx(text, pack / "submit" / f"{stem}.docx", style, title_lines)
+            page = docx_export.to_html(text, pack / "submit" / f"{stem}.html", style, title_lines)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            _fail(exc)
+        typer.echo(json.dumps({"docx": str(docx), "html": str(page)}, ensure_ascii=False))
+
+    app.add_typer(assignment_app, name="assignment")

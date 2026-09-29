@@ -467,6 +467,76 @@ class Library:
         etl_sync.save_token(None)
         return {}
 
+    # ---------- assignment helper (user request 2026-09-29): gather for Claude, then a Claude Code session
+    def _consent_store(self):
+        from lecturehub.transcription.consent import ConsentStore
+
+        return ConsentStore(self.root / "_lecturehub" / "consent.json")
+
+    @_safe
+    def assignment_prepare(self, event_id: str) -> dict:
+        """Build the pack. Returns {"need_consent": course, "notice": ...} when the course is not agreed yet."""
+        from lecturehub.index import assignment_pack
+
+        try:
+            with self._open() as connection:
+                manifest = assignment_pack.build(connection, self.root, event_id, consent=self._consent_store())
+        except assignment_pack.ConsentNeeded as exc:
+            return {"need_consent": exc.course, "notice": assignment_pack.CONSENT_NOTICE}
+        files = manifest["files"]
+        top = [x["date"] for x in manifest["lectures"][:3]]
+        return {"pack": manifest["pack"], "ref": manifest["assignment"]["source_ref"] or manifest["assignment"]["event_id"],
+                "counts": {k: len(v) for k, v in files.items()}, "lectures": len(manifest["lectures"]),
+                "top_lectures": top, "ai_policy": manifest["ai_policy"]["summary"],
+                "etl": bool(manifest.get("etl") and not manifest["etl"].get("error"))}
+
+    @_safe
+    def assignment_consent(self, course: str) -> dict:
+        import time
+
+        from lecturehub.index import assignment_pack
+
+        self._consent_store().grant(assignment_pack.PROVIDER, course, int(time.time() * 1000),
+                                    assignment_pack.CONSENT_NOTICE, by="user-app")
+        return {}
+
+    def _pack_of(self, event_id: str) -> tuple[Path, str]:
+        from lecturehub.index import assignment_pack
+
+        with self._open() as connection:
+            item = assignment_pack.find(connection, event_id)
+        ref = item["source_ref"] or item["event_id"]
+        pack = assignment_pack.pack_dir(self.root, ref)
+        if not (pack / "pack.json").is_file():
+            raise ValueError("과제 묶음이 아직 없습니다. [과제 준비]를 먼저 누르세요.")
+        return pack, ref
+
+    @_safe
+    def assignment_open(self, event_id: str, opener=None) -> dict:
+        import os
+
+        pack, _ref = self._pack_of(event_id)
+        (opener or os.startfile)(str(pack))
+        return {"pack": str(pack)}
+
+    @_safe
+    def assignment_claude(self, event_id: str, launcher=None) -> dict:
+        """Open a console with Claude Code in this app's repository, running /assignment for this pack."""
+        import shutil
+        import subprocess
+
+        _pack, ref = self._pack_of(event_id)
+        repo = Path(__file__).resolve().parents[3]  # src/lecturehub/ui/library.py → repository
+        claude = shutil.which("claude") or str(Path.home() / ".local" / "bin" / "claude.exe")
+        command = ["cmd", "/c", "start", "Lecture Hub 과제", "cmd", "/k", claude, f"/assignment {ref}"]
+        if launcher:
+            launcher(command, repo)
+        else:
+            if not Path(claude).is_file():
+                raise ValueError("Claude Code(claude)를 찾지 못했습니다. 터미널에서 claude를 설치했는지 확인하세요.")
+            subprocess.Popen(command, cwd=str(repo), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return {"ref": ref, "repo": str(repo)}
+
     @_safe
     def calendar_status(self, event_id: str, status: str) -> dict:
         from lecturehub.index import calendar_events

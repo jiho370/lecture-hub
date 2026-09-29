@@ -317,6 +317,20 @@ class Api:
     def etl_disconnect(self):
         return self._library.etl_disconnect()
 
+    def assignment_prepare(self, event_id):
+        if self._busy():  # reading PDFs/HWP is kept away from a running recording (AGENTS §2.7)
+            return {"ok": False, "error": "녹음 중에는 과제 자료를 모으지 않습니다. 녹음이 끝난 뒤 눌러 주세요."}
+        return self._library.assignment_prepare(event_id)
+
+    def assignment_consent(self, course):
+        return self._library.assignment_consent(course)
+
+    def assignment_open(self, event_id):
+        return self._library.assignment_open(event_id)
+
+    def assignment_claude(self, event_id):
+        return self._library.assignment_claude(event_id)
+
     def _attach_media(self, media):
         if media and media.get("exists") and self._media is not None:
             media["url"] = self._media.url_for(media["path"])

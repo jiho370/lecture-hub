@@ -774,6 +774,29 @@
     $("examChip").hidden = !x;
     if (x) { $("examChip").textContent = `${x.course ? x.course + " " : ""}${x.kind_label} ${dday(x.d_day)}`; $("examChip").title = `${x.title} · ${x.date}${x.note ? "\n" + x.note : ""}`; }
   }
+  /* assignment helper (user request 2026-09-29): gather files + notes, then a Claude Code session does the writing */
+  async function prepareAssignment(id) {
+    toast("과제 자료를 모으는 중…");
+    let r = await api.assignment_prepare(id);
+    if (r.ok && r.need_consent) {
+      const yes = await dialog({ title: `${r.need_consent} · 과제 도우미 동의`, body: `${r.notice}\n동의하면 이 과목은 다음부터 묻지 않습니다.`, ok: "동의하고 준비", cancel: "취소" });
+      if (!yes) return;
+      const c = await api.assignment_consent(r.need_consent);
+      if (!c.ok) { toast(c.error); return; }
+      r = await api.assignment_prepare(id);
+    }
+    if (!r.ok) { toast(r.error); return; }
+    const n = r.counts;
+    const body = `과제 파일 ${n.assignment} · 작성요령 ${n.guide} · 강의계획서 ${n.syllabus} · 수업 ${r.lectures}회` +
+      (r.top_lectures.length ? `\n관련 높은 수업: ${r.top_lectures.map(mdText).join(", ")}` : "") + `\n${r.ai_policy}` +
+      (r.etl ? "" : "\neTL 과제 설명은 가져오지 못했습니다(eTL 연결 전이면 Claude가 내용을 물어봅니다).") +
+      "\n\nClaude Code 창에서 과제 내용을 정리해 보여 주고, 모르는 것만 묻고 초안을 씁니다.";
+    const go = await dialog({ title: "과제 묶음을 만들었습니다", body, ok: "Claude Code로 시작", cancel: "닫기" });
+    if (!go) return;
+    const x = await api.assignment_claude(id);
+    toast(x.ok ? "Claude Code 창을 열었습니다" : x.error);
+  }
+
   function openCalendar(year, month) {
     const now = new Date();
     const state = { year: year || now.getFullYear(), month: month || now.getMonth() + 1, data: null, editing: null };
@@ -828,7 +851,8 @@
       }
       scrim.querySelector("#calGrid").innerHTML = html;
       const masked = document.body.classList.contains("masked");
-      const up = r.upcoming.map((e) => `<div class="up" data-edit="${e.id}"><span class="dd">${dday(e.d_day)}</span><span>${e.course ? esc(e.course) + " · " : ""}${esc(e.title)}<small>${mdText(e.date)}${e.start_ms !== null ? " " + hhmm(e.start_ms) : ""}${e.source === "etl" ? " · eTL" : ""}${e.note && e.source !== "etl" ? " · " + esc(e.note) : ""}</small></span></div>`).join("") || `<div class="hint">60일 안에 잡힌 일정이 없습니다.</div>`;
+      const hw = (e) => (e.kind === "assignment" && e.d_day >= 0 ? `<span class="hw-acts"><button class="mini" data-hw="${e.id}" title="과제 파일·작성요령·관련 수업 노트를 모아 Claude Code로 과제를 시작합니다">과제 준비</button><button class="mini" data-hwopen="${e.id}" title="모아 둔 과제 폴더 열기">폴더</button></span>` : "");
+      const up = r.upcoming.map((e) => `<div class="up" data-edit="${e.id}"><span class="dd">${dday(e.d_day)}</span><span>${e.course ? esc(e.course) + " · " : ""}${esc(e.title)}<small>${mdText(e.date)}${e.start_ms !== null ? " " + hhmm(e.start_ms) : ""}${e.source === "etl" ? " · eTL" : ""}${e.note && e.source !== "etl" ? " · " + esc(e.note) : ""}</small>${hw(e)}</span></div>`).join("") || `<div class="hint">60일 안에 잡힌 일정이 없습니다.</div>`;
       const cand = r.candidates.map((c) => {
         const ev = c.evidence || {};
         return `<div class="cand"><div><b>${c.course ? esc(c.course) + " · " : ""}${esc(c.kind_label)} ${esc(c.date_text || mdText(c.date))}</b> <small>${esc(c.title)}${ev.engines_agree > 1 ? ` · 엔진 ${ev.engines_agree}개 일치` : " · 한 엔진만"}</small></div>` +
@@ -855,9 +879,11 @@
     const findEvent = (id) => { const r = state.data; return [...r.events, ...r.upcoming, ...r.candidates].find((x) => x.id === id); };
     scrim.addEventListener("click", async (e) => {
       if (e.target === scrim) { close(); return; }
-      const t = e.target.closest("[data-c],[data-edit],[data-confirm],[data-dismiss],[data-go],[data-day]"); if (!t) return;
+      const t = e.target.closest("[data-c],[data-hw],[data-hwopen],[data-edit],[data-confirm],[data-dismiss],[data-go],[data-day]"); if (!t) return;
       const c = t.dataset.c;
       if (c === "close") return close();
+      if (t.dataset.hw) return prepareAssignment(t.dataset.hw);
+      if (t.dataset.hwopen) { const x = await api.assignment_open(t.dataset.hwopen); if (!x.ok) toast(x.error); return; }
       if (c === "etl-sync") return etlSync();
       if (c === "etl-connect") {
         const token = await askText({ title: "eTL 연결", ok: "연결", secret: true, body: "eTL(myetl.snu.ac.kr) → 계정 → 설정 → '새 액세스 토큰'에서 용도에 Lecture Hub를 적고 만든 토큰을 붙여 넣으세요. 과제 목록을 읽기만 하고, 토큰은 이 PC의 Windows 자격 증명 관리자에만 저장됩니다." });
