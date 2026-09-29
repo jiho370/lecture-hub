@@ -157,6 +157,38 @@ def resume(job_id: str, root: RootOption = DEFAULT_ROOT):
 
 
 @transcribe_app.command()
+def live(
+    session_dir: Annotated[Path, typer.Argument(exists=True, file_okay=False, help="녹음 중인 세션 폴더")],
+    course: Annotated[str, typer.Option(help="과목(동의한 과목만)")] = "",
+    root: RootOption = DEFAULT_ROOT,
+):
+    """녹음 중 전사(D-059): 20분 조각이 찰 때마다 보내고, 녹음이 끝나면 마저 보내 작업을 마친다."""
+    from .consent import ConsentStore
+    from .gemini import GeminiError
+    from .live import create, run_live
+    from .presets import load_preset
+    from .store import app_dir
+
+    if not course.strip() or not ConsentStore(app_dir(root) / "consent.json").granted("gemini_transcribe", course):
+        typer.echo("녹음 중 전사는 사용자가 동의한 과목만 합니다.", err=True)
+        raise typer.Exit(1)
+    try:
+        preset = load_preset("gemini")
+        mock = bool(os.environ.get("LECTUREHUB_FAKE_GEMINI"))
+        if mock and not is_synthetic_root(root):
+            raise ValueError("모의 전사는 합성 표지가 있는 폴더에서만 쓸 수 있습니다.")
+        deps = _deps()
+        job = create(root, session_dir.resolve(), course, preset, now_ms=int(deps.clock().timestamp() * 1000),
+                     mock=mock)
+        typer.echo(f"녹음 중 전사 {job.id} 시작: {session_dir.name}")
+        state = run_live(job, deps)
+    except (OSError, ValueError, RuntimeError, GeminiError) as exc:
+        typer.echo(f"녹음 중 전사 오류: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    _report(state)
+
+
+@transcribe_app.command()
 def cancel(job_id: str, reason: Annotated[str, typer.Option("--reason", help="취소 이유")] = "사용자 취소",
            root: RootOption = DEFAULT_ROOT):
     """작업을 취소한다. 끝난 조각과 원시 응답은 그대로 두고, 다시 보내지 않는다(이어하기·자동 재시작 제외)."""

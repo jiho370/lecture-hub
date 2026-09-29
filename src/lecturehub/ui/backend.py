@@ -28,6 +28,7 @@ CLASS_OVER_SNOOZE_MIN = 10
 AUDIO_SUFFIXES = {".m4a", ".mp3", ".wav"}
 CREATE_NO_WINDOW = 0x08000000
 CREATE_BREAKAWAY_FROM_JOB = 0x01000000
+BELOW_NORMAL_PRIORITY = 0x00004000  # live transcription never competes with the recorder
 DEFAULT_ROOT = Path(os.environ.get("LECTUREHUB_ROOT", r"C:\Users\JH\Documents\대학\26-2"))
 
 
@@ -38,13 +39,14 @@ def console_python() -> str:
     return str(candidate if candidate.exists() else exe)
 
 
-def spawn(args: list[str], *, stdout=subprocess.PIPE, cwd: str | None = None) -> subprocess.Popen:
+def spawn(args: list[str], *, stdout=subprocess.PIPE, cwd: str | None = None,
+          below_normal: bool = False) -> subprocess.Popen:
     """Start a console child without a window that outlives this process.
 
     Breakaway lets it survive a job object that kills its members with the
     app (some launchers use one); fall back when the job forbids breakaway.
     """
-    flags = CREATE_NO_WINDOW if os.name == "nt" else 0
+    flags = (CREATE_NO_WINDOW | (BELOW_NORMAL_PRIORITY if below_normal else 0)) if os.name == "nt" else 0
     common = {"stdin": subprocess.DEVNULL, "stdout": stdout, "stderr": subprocess.STDOUT, "cwd": cwd,
               "env": {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}}
     if os.name == "nt":
@@ -396,6 +398,8 @@ class Backend:
                 if self._pair is not None:
                     self._pair["mic"] = event["session_dir"]
                     self._write_pair()
+                else:  # a PC-sound partner, when there is one, is the session transcribed live instead
+                    self._start_live(event["session_dir"], event.get("course") or "")
             elif kind == "status":
                 if self._state["phase"] in ("starting", "recording"):
                     self._state["phase"] = "recording"
@@ -444,6 +448,7 @@ class Backend:
                 if self._pair is not None:
                     self._pair["pc"] = event["session_dir"]
                     self._write_pair()
+                self._start_live(event["session_dir"], (self._state.get("status") or {}).get("course") or "")
             elif kind == "status":
                 pc["status"] = {k: event.get(k) for k in ("elapsed_ms", "rms", "peak", "quiet", "paused",
                                                           "dropped_samples")}
@@ -467,6 +472,31 @@ class Backend:
                 if self._pair is not None:
                     self._pair["pc_failed"] = True
             self._state["pc"] = pc
+
+    # ---------- live transcription (D-059): consented courses only, below-normal priority, recording first
+    def _start_live(self, session_dir: str, course: str) -> None:
+        if not (self.config and getattr(self.config, "live_transcription", True)):
+            return
+        if not self.auto_transcription_allowed(course):
+            return
+        try:
+            process = spawn([self.python, "-m", "lecturehub", "transcribe", "live", session_dir, "--course", course,
+                             "--root", str(self.root)], stdout=subprocess.DEVNULL, below_normal=True)
+        except OSError:
+            return  # live transcription is a convenience; the normal job runs after the recording
+        self._live = {"session_dir": session_dir, "process": process}
+        self._state["live"] = {"session_dir": session_dir, "state": "running"}
+        threading.Thread(target=self._wait_live, args=(process,), daemon=True).start()
+
+    def _wait_live(self, process: subprocess.Popen) -> None:
+        process.wait()
+        with self._lock:
+            (self._state.get("live") or {})["state"] = "finished"
+        self._register_finished_jobs()  # the live job becomes the lecture's transcript like any other job
+
+    def _live_alive(self, session_dir: str) -> bool:
+        live = getattr(self, "_live", None)
+        return bool(live and live["session_dir"] == session_dir and live["process"].poll() is None)
 
     def _write_pair(self) -> None:
         """pair.json in both session folders: which mic and PC-sound sessions belong together."""
@@ -623,8 +653,15 @@ class Backend:
         found = []
         for folder in jobs.iterdir() if jobs.is_dir() else []:
             state = _read_json(folder / "state.json") or {}
-            if state.get("audio") and Path(state["audio"]) == Path(audio) and not state.get("dry_run_1min"):
-                found.append(state)
+            live_dir = (state.get("live") or {}).get("session_dir")
+            same = (state.get("audio") and Path(state["audio"]) == Path(audio)) or (
+                live_dir and Path(live_dir) == Path(audio).parent)
+            if not same or state.get("dry_run_1min"):
+                continue
+            if live_dir and state.get("state") == "running" and not state.get("audio") \
+                    and not self._live_alive(live_dir):
+                continue  # a live job whose process died: the normal job after recording takes over
+            found.append(state)
         return sorted(found, key=lambda s: s.get("created_at") or 0, reverse=True)
 
     def transcription_start(self, consent: bool, master: str | None = None, course: str | None = None) -> dict:
@@ -728,6 +765,8 @@ class Backend:
             else:
                 self._state["link"] = link
         self._bump_library()
+        if getattr(self, "_live", None):  # a live job may have finished before the link existed
+            self._register_finished_jobs()
         # One transcription per class: the PC sound (digital, clean) when it exists, else the mic.
         if pair is None or role == "pc":
             self._maybe_auto_transcribe(link)

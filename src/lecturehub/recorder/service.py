@@ -233,6 +233,7 @@ def _status(session, bookmarks: int, args) -> dict:
     return {
         "elapsed_ms": samples * 1000 // session.source.sample_rate, "peak": _finite(peak), "rms": _finite(rms),
         "quiet": bool(quiet), "paused": session.paused, "pauses": len(session.pauses),
+        "queue": session.queue.qsize(), "queue_high_water": session.queue_high_water,
         "dropped_samples": session.dropped_samples,
         "capture_status_count": session.status_count, "bookmarks": bookmarks,
         "device": session.source.device_name, "course": args.course, "mode": args.mode,

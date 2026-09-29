@@ -164,7 +164,8 @@
       if (s.quiet) return `<span class="warn"><i class="dot warn"></i>소리 매우 작음 (30초 이상)</span><span class="num faint">${db(s.rms)} · ${esc(shortDevice(s.device))}</span>`;
       if (s.dropped_samples || s.capture_status_count) return `<span class="warn"><i class="dot warn"></i>캡처 누락 ${s.dropped_samples || 0} · 경고 ${s.capture_status_count || 0}</span><span class="num faint">${db(s.rms)}</span>`;
       const pc = st.pc && st.pc.status ? ` · PC 소리 ${db(st.pc.status.rms)}` : st.pc && st.pc.state === "error" ? " · PC 소리 녹음 안 됨" : "";
-      return `<span><i class="dot ok"></i>소리 정상</span><span class="num faint">${db(s.rms)} · ${esc(shortDevice(s.device))}${pc}</span>`;
+      const lv = st.live && st.live.state === "running" ? " · 녹음 중 전사" : "";
+      return `<span><i class="dot ok"></i>소리 정상</span><span class="num faint">${db(s.rms)} · ${esc(shortDevice(s.device))}${pc}${lv}</span>`;
     }
     if (st.phase === "stopping") return `<span><i class="dot wait"></i>녹음 끝내는 중…</span>`;
     if (st.phase === "finalizing") return `<span><i class="dot wait"></i>저장 중(병합)… ${fmt(sum && sum.total_ms)}</span>`;

@@ -32,6 +32,7 @@ class ClassConfig:
     quiet_dbfs: float = -50.0
     timetable: Path | None = None
     lead_minutes: int = 15
+    live_transcription: bool = True  # D-059: transcribe consented classes while recording (off: false)
 
 
 def default_config_path() -> Path:
@@ -68,6 +69,7 @@ def load_config(path: Path | None = None) -> ClassConfig:
     return ClassConfig(
         path=path, out_dir=Path(out_dir), device_name=device_name, mode=mode, quiet_dbfs=quiet,
         timetable=Path(timetable) if timetable else None, lead_minutes=lead,
+        live_transcription=bool(section.get("live_transcription", True)),
     )
 
 

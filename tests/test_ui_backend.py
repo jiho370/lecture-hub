@@ -406,3 +406,39 @@ def test_recordings_under_a_minute_are_never_auto_sent(semester, monkeypatch, tm
     app._maybe_auto_transcribe({"state": "linked", "master": str(short / "m.mp3"), "course": "수리학"})
     app._maybe_auto_transcribe({"state": "linked", "master": str(long_ / "m.mp3"), "course": "수리학"})
     assert started == [str(long_ / "m.mp3")]
+
+
+def test_live_transcription_starts_only_for_consented_courses_at_low_priority(semester, monkeypatch, tmp_path):
+    """D-059: remote transcription during recording, consented courses only; the app never doubles it later."""
+    spawned = []
+
+    class Proc:
+        def poll(self):
+            return None
+
+        def wait(self):
+            return 0
+
+    def fake_spawn(args, **kw):
+        spawned.append((args, kw))
+        return Proc()
+
+    monkeypatch.setattr(backend_module, "spawn", fake_spawn)
+    app = Backend(clock=tuesday, fake_engine=True)
+    monkeypatch.setattr(app, "_register_finished_jobs", lambda: None)
+    monkeypatch.setattr(app, "auto_transcription_allowed", lambda course: course == "수리학")
+    app._start_live(str(tmp_path / "s1"), "저수지")
+    assert spawned == []  # no consent
+    session = tmp_path / "s2"
+    session.mkdir()
+    app._start_live(str(session), "수리학")
+    args, kw = spawned[0]
+    assert args[3:6] == ["transcribe", "live", str(session)] and kw.get("below_normal") is True
+    jobs = semester / "_lecturehub" / "jobs" / "L"
+    jobs.mkdir(parents=True)
+    (jobs / "state.json").write_text(json.dumps({"job_id": "L", "state": "running", "audio": None,
+                                                 "live": {"session_dir": str(session)}}), encoding="utf-8")
+    master = str(session / "master.mp3")
+    assert [s["job_id"] for s in app._jobs_for(master)] == ["L"]  # the live job counts: no second job
+    app._live["process"].poll = lambda: 0  # the live process died without finishing
+    assert app._jobs_for(master) == []  # then the normal job after recording takes over

@@ -1,0 +1,118 @@
+"""D-059 live transcription: parts are sent as 20-minute pieces fill; the recorder always wins."""
+import json
+import wave
+from pathlib import Path
+
+import pytest
+
+from lecturehub.transcription import live
+from lecturehub.transcription.gemini import parse_result
+from lecturehub.transcription.job import Deps, Job
+from lecturehub.transcription.presets import load_preset
+
+RATE = 8000
+
+
+def segment(folder: Path, n: int, seconds: float = 60) -> None:
+    with wave.open(str(folder / f"segment_{n:06d}.wav"), "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(RATE)
+        out.writeframes(b"\0\0" * int(RATE * seconds))
+
+
+class Client:
+    def __init__(self):
+        self.calls = []
+
+    def transcribe(self, path):
+        self.calls.append(Path(path).name)
+        raw = {"steps": [{"type": "model_output", "content": [{"type": "text", "text": "합성 문단입니다. 충분히 긴 합성 문장입니다.",
+                                                               "annotations": [{"type": "word_info", "text": "합성",
+                                                                                "start_offset": "1.000s",
+                                                                                "start_index": 0}]}]}]}
+        return parse_result(raw)
+
+
+def stub_encoder(segments, out, provider):
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(b"ID3" + str(len(segments)).encode())
+    return out
+
+
+@pytest.fixture
+def session(tmp_path):
+    root = tmp_path / "학기(합성)"
+    folder = root / "_lecturehub" / "recordings" / "20260929_100000_mic"
+    folder.mkdir(parents=True)
+    (folder / "session.json").write_text(json.dumps({"sample_rate": RATE}), encoding="utf-8")
+    return root, folder
+
+
+def test_parts_are_built_as_twenty_segments_complete_and_the_rest_at_stop(session):
+    root, folder = session
+    for n in range(1, 46):  # 45 one-minute segments; the newest one is still being written
+        segment(folder, n)
+    job = live.create(root, folder, "수리학", load_preset("gemini"), now_ms=0)
+    assert live.add_ready_parts(job, final=False, encoder=stub_encoder) == 2
+    assert [(c["start_ms"], c["end_ms"]) for c in job.state["chunks"]] == [(0, 1_200_000), (1_200_000, 2_400_000)]
+    assert live.add_ready_parts(job, final=False, encoder=stub_encoder) == 0  # nothing new yet
+    assert live.add_ready_parts(job, final=True, encoder=stub_encoder) == 1  # the last 5 minutes at stop
+    assert job.state["chunks"][-1]["end_ms"] == 2_700_000 and job.state["live"]["segments_used"] == 45
+
+
+def test_live_job_waits_for_recorder_pressure_then_completes_with_the_master(session):
+    root, folder = session
+    for n in range(1, 22):
+        segment(folder, n, seconds=1)
+    (folder / "stop.json").write_text("{}", encoding="utf-8")
+    master = folder / "master_x.mp3"
+    master.write_bytes(b"ID3 synthetic master")
+    (folder / "finalize_x.json").write_text(json.dumps({"master": str(master)}), encoding="utf-8")
+    job = live.create(root, folder, "수리학", dict(load_preset("gemini"), chunk_max_duration_s=1200), now_ms=0)
+    client, sleeps = Client(), []
+    deps = Deps(client_factory=lambda: client, confirm=lambda text: True, sleep=sleeps.append)
+    state = live.run_live(job, deps, encoder=stub_encoder, pressure=lambda s, b: None)
+    assert state["state"] in ("done", "qa_warning") and state["audio"] == str(master) and state["audio_sha256"]
+    assert client.calls == ["chunk_01.mp3", "chunk_02.mp3"]  # 20 segments, then the last one
+    reloaded = Job(job.dir, root)
+    assert reloaded.state["output"] and reloaded.state["live"]["closed"]
+
+
+def test_pressure_holds_sending_while_recording(session):
+    root, folder = session
+    for n in range(1, 22):
+        segment(folder, n, seconds=1)
+    job = live.create(root, folder, "수리학", load_preset("gemini"), now_ms=0)
+    client, sleeps = Client(), []
+    calls = {"n": 0}
+
+    def pressure(session_dir, baseline):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return "녹음 대기열 300"
+        (folder / "stop.json").write_text("{}", encoding="utf-8")  # the class ends
+        master = folder / "master.mp3"
+        master.write_bytes(b"ID3")
+        (folder / "finalize_1.json").write_text(json.dumps({"master": str(master)}), encoding="utf-8")
+        return None
+
+    deps = Deps(client_factory=lambda: client, confirm=lambda text: True, sleep=sleeps.append)
+    state = live.run_live(job, deps, encoder=stub_encoder, pressure=pressure)
+    assert live.PRESSURE_WAIT_S in sleeps and state["live"]["pressure_waits"] == 1
+    assert any(e["type"] == "live_pressure_wait" for e in state["events"])
+    assert state["state"] in ("done", "qa_warning")
+
+
+def test_recorder_pressure_reads_queue_and_new_drops(tmp_path):
+    baseline = {}
+    (tmp_path / "live.json").write_text(json.dumps({"state": "recording", "queue": 3, "dropped_samples": 0}),
+                                        encoding="utf-8")
+    assert live.recorder_pressure(tmp_path, baseline) is None
+    (tmp_path / "live.json").write_text(json.dumps({"state": "recording", "queue": 400, "dropped_samples": 0}),
+                                        encoding="utf-8")
+    assert "대기열" in live.recorder_pressure(tmp_path, baseline)
+    (tmp_path / "live.json").write_text(json.dumps({"state": "recording", "queue": 1, "dropped_samples": 96}),
+                                        encoding="utf-8")
+    assert "누락" in live.recorder_pressure(tmp_path, baseline)
+    assert live.recorder_pressure(tmp_path, baseline) is None  # the same drops are not new
