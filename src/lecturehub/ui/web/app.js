@@ -348,7 +348,7 @@
     const noteHtml = renderNote(L) + (fileNotes ? `<div class="nfiles"><div class="nlabel">노트 파일</div>${fileNotes}</div>` : "");
     $("noteList").innerHTML = noteHtml; $("noteList").style.display = noteHtml ? "" : "none"; $("noteEmpty").style.display = noteHtml ? "none" : "";
     const fileHtml = L.materials.map((m) => `<div class="item" data-open="${esc(m.path)}"><svg><use href="#i-file"/></svg>${esc(m.title)}<span class="meta num">${m.page_from ? `${m.page_from}–${m.page_to}쪽` : ""}${m.decided_by === "user" ? "" : " · 추정"}</span></div>`).join("")
-      + L.recordings.map((r) => `<div class="item" data-open="${esc(r.path)}"><svg><use href="#i-wave"/></svg>${esc(r.path.split("\\").pop())}<span class="meta num">${r.duration_ms ? clock(r.duration_ms) : ""}${r.exists ? "" : " · 파일 없음"}</span><span class="link drop" data-move="${r.id}" title="다른 회차나 수업 외 항목으로 옮깁니다">옮기기</span><span class="link drop" data-discard="${r.id}" title="휴지통으로 보내고 앱에서 숨깁니다">버리기</span></div>`).join("");
+      + L.recordings.map((r) => `<div class="item" data-open="${esc(r.path)}"><svg><use href="#i-wave"/></svg>${esc(r.path.split("\\").pop())}<span class="meta num">${r.duration_ms ? clock(r.duration_ms) : ""}${r.exists ? "" : " · 파일 없음"}</span><span class="link drop" data-join="${r.id}" title="같은 날 같은 과목의 다른 녹음과 하나로 이어 붙입니다(원본은 그대로)">이어 붙이기</span><span class="link drop" data-move="${r.id}" title="다른 회차나 수업 외 항목으로 옮깁니다">옮기기</span><span class="link drop" data-discard="${r.id}" title="휴지통으로 보내고 앱에서 숨깁니다">버리기</span></div>`).join("");
     $("filesList").innerHTML = fileHtml; $("filesList").style.display = fileHtml ? "" : "none"; $("filesEmpty").style.display = fileHtml ? "none" : "";
   }
 
@@ -426,6 +426,24 @@
     const r = await api.correct(L.in_use.transcript_id, g.seq, from, to, after, g.text);
     if (!r.ok) { toast(r.error); return; }
     toast("고쳤습니다 · 이 구간을 인용한 노트 블록에 '갱신 필요'가 붙습니다"); openLecture(L.id);
+  }
+
+  /* ---------- join recordings of one class (user request 2026-09-29: "다음 녹음과 연결해줘") ---------- */
+  async function joinRecording(anchor) {
+    const id = anchor.dataset.join, c = await api.join_candidates(id);
+    if (!c.ok) { toast(c.error); return; }
+    if (!c.items.length) { toast("같은 날 같은 과목의 다른 녹음이 없습니다(마이크와 PC 소리는 따로 이어 붙입니다)"); return; }
+    const hm = (ms) => new Date(ms).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
+    menu(anchor, [{ label: "어느 녹음과 이어 붙일까요? (시간 순서대로 붙습니다)", items: c.items.map((x) => ({ value: x.id, text: `${hm(x.recorded_start)} 시작`, note: clock(x.duration_ms) }))
+      .concat(c.items.length > 1 ? [{ value: "\u0000all", text: "모두 이어 붙이기", note: `${c.items.length + 1}개` }] : []) }], async (v) => {
+      const ids = v === "\u0000all" ? [id, ...c.items.map((x) => x.id)] : [id, v];
+      if (!(await dialog({ title: "녹음을 하나로 이어 붙일까요?", body: `${ids.length}개 녹음을 시간 순서대로 붙여 새 파일을 만듭니다. 원본 파일은 그대로 두고 목록에서만 숨깁니다.\n전사가 있으면 시간을 맞춰 함께 이어 붙입니다(다시 보내지 않음).`, ok: "이어 붙이기" }))) return;
+      toast("이어 붙이는 중…");
+      const r = await api.join(ids);
+      if (!r.ok) { toast(r.error); return; }
+      toast(`이어 붙였습니다 · ${clock(r.duration_ms)}${r.transcripts.length ? ` · 전사 ${r.transcripts.length}개도 이어 붙임` : ""}${r.engines_partial.length ? " · 일부 조각에만 있는 전사는 빠짐" : ""}`);
+      loadSidebar(); openLecture(r.lecture_id);
+    });
   }
 
   /* ---------- '수업 외' / move a recording to another lecture ---------- */
@@ -1334,6 +1352,7 @@
       if (cm) { if (!cm.dataset.citeM) { toast("자료 파일을 찾지 못했습니다"); return; }
         const o = await api.open_material(cm.dataset.citeM, +cm.dataset.page || 1); if (!o.ok) toast(o.error); else if (o.note) toast(o.note); return; }
       const na = e.target.closest("[data-note]"); if (na && !na.disabled) { noteAction(na); return; }
+      const jn = e.target.closest("[data-join]"); if (jn) { e.stopPropagation(); joinRecording(jn); return; }
       const mv = e.target.closest("[data-move]"); if (mv) { e.stopPropagation(); moveRecording(mv); return; }
       const dc = e.target.closest("[data-discard]"); if (dc) { e.stopPropagation(); if (await discardRecording(dc.dataset.discard)) openLecture(ui.lecture.id); return; }
       const it = e.target.closest("[data-open]"); if (!it) return;

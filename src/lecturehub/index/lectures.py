@@ -42,9 +42,9 @@ def _transcripts(connection: sqlite3.Connection, lecture_id: str) -> list[dict]:
             qa.setdefault(subject_id, []).extend(json.loads(detail).get("checks", []))
         except ValueError:
             pass
-    from .discard import discarded_ids
+    from .discard import hidden_ids
 
-    gone = discarded_ids(connection)  # D-058: a thrown-away recording's transcripts are hidden
+    gone = hidden_ids(connection)  # D-058: a thrown-away (or joined, index/join.py) recording's transcripts are hidden
     return [{"id": r[0], "engine": r[1], "label": engine_label(r[1]), "status": r[2], "media_id": r[3],
              "source_file": r[4], "role": r[5], "segments": r[6], "last_ms": r[7], "qa": sorted(set(qa.get(r[0], [])))}
             for r in rows if r[3] not in gone]
@@ -119,9 +119,9 @@ def history(connection: sqlite3.Connection, lecture_id: str) -> list[dict]:
 
 # ------------------------------------------------------------------ lecture reads
 def _gone(connection: sqlite3.Connection) -> set[str]:
-    from .discard import discarded_ids
+    from .discard import hidden_ids
 
-    return discarded_ids(connection)
+    return hidden_ids(connection)
 
 
 def lecture_list(connection: sqlite3.Connection) -> list[dict]:

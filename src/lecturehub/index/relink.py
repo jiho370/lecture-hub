@@ -45,12 +45,14 @@ def move(connection: sqlite3.Connection, root: Path, media_id: str, course: str,
     A recording with transcripts is left untouched and ``{"moved": False, "confirm": {...}}`` comes back
     unless ``with_transcripts`` (the user's yes to moving them too)."""
     from .archive_copy import copied_path
-    from .discard import _sha256, _transcribing, discarded_ids
+    from .discard import _sha256, _transcribing
     from .lectures import refresh_policy
     from .wav_cleanup import to_recycle_bin
 
     row = connection.execute("SELECT lecture_id FROM MediaAsset WHERE id = ? AND is_master = 1", (media_id,)).fetchone()
-    if row is None or media_id in discarded_ids(connection):
+    from .discard import hidden_ids
+
+    if row is None or media_id in hidden_ids(connection):
         raise ValueError("옮길 녹음을 찾지 못했습니다")
     date.fromisoformat(day)
     transcripts = [r[0] for r in connection.execute(

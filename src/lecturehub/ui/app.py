@@ -168,6 +168,15 @@ class Api:
     def search(self, query):
         return self._library.search(query)
 
+    # join recordings of one class (user request 2026-09-29)
+    def join_candidates(self, media_id):
+        return self._library.join_candidates(media_id)
+
+    def join(self, media_ids):
+        if self._busy():  # ffmpeg re-encodes: not while a class is being recorded (AGENTS §2.7)
+            return {"ok": False, "error": "녹음 중에는 이어 붙이지 않습니다. 녹음이 끝난 뒤 다시 누르세요."}
+        return self._library.join(media_ids)
+
     # D-058: throw away a recording (Recycle Bin)
     def discard_plan(self, media_id):
         return self._library.discard_plan(media_id)
