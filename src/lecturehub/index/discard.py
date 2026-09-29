@@ -69,14 +69,20 @@ def _recording_now(folder: Path) -> bool:
         return True
 
 
-def _transcribing(root: Path, audio_paths: set[str]) -> bool:
+def _transcribing(root: Path, audio_paths: set[str], session: Path | None = None) -> bool:
+    """A job still working on this audio — including a live job (D-059), which knows only its session
+    folder until the recording's master exists."""
     jobs = Path(root) / "_lecturehub" / "jobs"
     for state_path in jobs.glob("*/state.json") if jobs.is_dir() else []:
         try:
             state = json.loads(state_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if state.get("audio") in audio_paths and state.get("state") in ("queued", "running", "retrying", "waiting_for_quota"):
+        if state.get("state") not in ("queued", "running", "retrying", "waiting_for_quota"):
+            continue
+        live_session = (state.get("live") or {}).get("session_dir")
+        if state.get("audio") in audio_paths or (session is not None and live_session
+                                                  and Path(live_session).name == session.name):
             return True
     return False
 
@@ -103,7 +109,7 @@ def plan(connection: sqlite3.Connection, root: Path, media_id: str) -> dict:
     derived = [Path(r[0]) for r in connection.execute("SELECT path FROM MediaAsset WHERE derived_from = ?", (media_id,))]
     trash += [p for p in derived if _inside(p, app_dir) and p.exists()]
     audio = {str(master.resolve())} | {str(p.resolve()) for p in derived}
-    if _transcribing(root, audio | {str(master)}):
+    if _transcribing(root, audio | {str(master)}, session):
         raise ValueError("이 녹음의 전사가 진행 중입니다. 전사를 취소하거나 끝난 뒤 다시 누르세요")
     archive, archive_note = copied_path(connection, media_id), None
     archive_digest = None
