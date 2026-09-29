@@ -68,8 +68,17 @@
   const courseName = (folder) => { const c = (ui.info.courses || []).find((x) => x.folder === folder); return c && c.name !== folder ? c.name : ""; };
   const mdText = (iso) => { const [, m, d] = iso.split("-"); return `${+m}/${+d}`; };
   function renderTop() {
-    const info = ui.info, L = ui.view === "lecture" ? ui.lecture : null;
-    if (L) {
+    const info = ui.info, L = ui.view === "lecture" ? ui.lecture : null, home = ui.view === "home";
+    document.body.classList.toggle("home-view", home);
+    $("body").classList.toggle("noside", home ? !ui.sideInHome : !!ui.sideHidden);
+    $("homeBtn").classList.toggle("on", home);
+    $("sideBtn").classList.toggle("on", !$("body").classList.contains("noside"));
+    $("rTitle").textContent = home ? "오늘 할 일" : "전사";
+    if (home) {
+      $("title").firstChild.nodeValue = "오늘 ";
+      $("subtitle").textContent = info.date;
+      $("lstate").hidden = true; $("lnext").hidden = true;
+    } else if (L) {
       $("title").firstChild.nodeValue = `${L.course} ${L.n}강 `;
       $("subtitle").textContent = `${mdText(L.date)}(${L.weekday})` + (courseName(L.course) ? " · " + courseName(L.course) : "");
       const st = L.state, tone = st.key === "reviewable" ? "ok" : st.key === "needs_transcript" ? "wait" : "";
@@ -86,11 +95,12 @@
       $("subtitle").textContent = info.date + (slot ? " " + slot.start : "") + (c && c.name !== c.folder ? " · " + c.name : "");
       $("lstate").hidden = true; $("lnext").hidden = true;
     }
-    const e = info.engines, dot = (k) => (k === "ok" ? "ok" : "wait"), q = ui.quota;
-    const left = e.google === "ok" && q && q.ok ? ` <b class="num">${q.remaining}/${q.limit}</b>` : "";
+    // one dot + Google's remaining requests; MAI and Whisper details live in the tooltip (a problem still shows as the dot colour)
+    const e = info.engines, q = ui.quota;
+    const left = e.google === "ok" && q && q.ok ? ` <b class="num">${q.remaining}/${q.limit}</b>` : e.google === "ok" ? "" : " · 키 없음";
     const gdot = e.google !== "ok" ? "wait" : q && q.ok && q.remaining === 0 ? "wait" : "ok";
-    $("engines").innerHTML = `<span title="${esc(quotaTitle())}"><i class="dot ${gdot}"></i>Google${e.google === "ok" ? left : " 키 없음"}</span>` +
-      `<span><i class="dot wait"></i>MAI 수동</span><span><i class="dot"></i>Whisper 준비 전</span>`;
+    const tip = [e.google === "ok" ? quotaTitle() : "Google 전사: API 키 없음", "", "MAI: 수동 보강", "Whisper: 준비 전"].join("\n");
+    $("engines").innerHTML = `<span title="${esc(tip)}"><i class="dot ${gdot}"></i>전사${left}</span>`;
   }
 
   const hm = (ms) => { const d = new Date(ms); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
@@ -109,7 +119,7 @@
   }
   async function loadQuota() { try { ui.quota = await api.quota(); renderTop(); } catch (err) { /* keep the last value */ } }
 
-  /* ---------- sidebar: course folders + lectures (오늘 / 어제 / weeks) from the library ---------- */
+  /* ---------- sidebar: course tree — every course collapsed until clicked (user 2026-09-29) ---------- */
   function renderSide() {
     const st = ui.state || {}, live = ["starting", "recording", "stopping"].includes(st.phase);
     const recCourse = live ? (st.status && st.status.course) || ui.course : null;
@@ -118,40 +128,75 @@
     const folders = ui.info.courses.map((c) => c.folder);
     (side ? side.courses : []).forEach((c) => { if (!folders.includes(c.folder)) folders.push(c.folder); });
     const extraSet = new Set((side ? side.courses : []).filter((c) => c.extra).map((c) => c.folder));
-    const courseItem = (f) => `<div class="item${ui.filter === f ? " sel" : ""}" data-course="${esc(f)}"><svg><use href="#i-folder"/></svg>${esc(f)}${counts[f] ? `<span class="count num">${counts[f]}</span>` : ""}</div>`;
-    $("courseList").innerHTML = folders.filter((f) => !extraSet.has(f)).map(courseItem).join("") +
-      (extraSet.size ? `<div class="slabel">수업 외</div>` + [...extraSet].map(courseItem).join("") : "");
     const todayIso = ui.info.today_iso, selected = ui.view === "lecture" && ui.lecture ? ui.lecture.id : null;
-    const byKey = {}; (side ? side.groups : []).forEach((g) => g.items.forEach((it) => { byKey[it.course + "|" + it.date] = it; }));
-    let html = "";
-    html += `<div class="slabel">확인</div>` + (side && side.holds ? `<div class="item inbox" data-inbox="1"><svg><use href="#i-file"/></svg>확인함<span class="count num">${side.holds}</span></div>` : "") +
-      `<div class="item" data-sessions="1"><svg><use href="#i-wave"/></svg>녹음 정리</div>`;
-    const today = ui.info.today.filter((s) => !ui.filter || s.folder === ui.filter);
-    const slotted = new Set(ui.info.today.map((s) => s.folder));
-    const offTimetable = [];  // lectures dated today that no timetable slot shows (e.g. 수업 외 items)
-    (side ? side.groups : []).forEach((g) => g.items.forEach((it) => {
-      if (it.date === todayIso && !slotted.has(it.course) && (!ui.filter || it.course === ui.filter)) offTimetable.push(it);
-    }));
-    if (today.length || offTimetable.length) {
-      html += `<div class="slabel">오늘</div>` + offTimetable.map((it) =>
-        `<div class="item${it.id === selected ? " sel" : ""}" data-lecture="${it.id}"><svg><use href="#i-file"/></svg>${esc(it.course)} ${it.n}강<span class="meta num">${it.reviewable ? "✓" : ""}</span></div>`).join("") + today.map((s) => {
-        const L = byKey[s.folder + "|" + todayIso], isLive = recCourse === s.folder;
-        const name = L ? `${s.folder} ${L.n}강` : s.folder;
-        return `<div class="item${L && L.id === selected ? " sel" : ""}" ${L ? `data-lecture="${L.id}"` : `data-course="${esc(s.folder)}"`}><svg><use href="#i-file"/></svg>${esc(name)}` +
-          (isLive ? `<span class="live"><i class="dot rec"></i>녹음 중</span>` : `<span class="meta num">${esc(s.start)}</span>`) + `</div>`;
-      }).join("");
+    const byCourse = {};
+    (side ? side.groups : []).forEach((g) => g.items.forEach((it) => { (byCourse[it.course] = byCourse[it.course] || []).push(it); }));
+    Object.values(byCourse).forEach((list) => list.sort((a, b) => b.date.localeCompare(a.date) || b.n - a.n));
+    const open = ui.open || (ui.open = new Set());
+    const row = (f) => {
+      const items = byCourse[f] || [], slot = ui.info.today.find((s) => s.folder === f), todayL = items.find((it) => it.date === todayIso);
+      const tail = recCourse === f ? `<span class="live"><i class="dot rec"></i>녹음 중</span>`
+        : slot && !todayL ? `<span class="meta num">오늘 ${esc(slot.start)}</span>` : counts[f] ? `<span class="count num">${counts[f]}</span>` : "";
+      const html = `<div class="item crs${open.has(f) ? " open" : ""}" data-toggle="${esc(f)}"><svg class="chev"><use href="#i-right"/></svg>${esc(f)}${tail}</div>`;
+      if (!open.has(f)) return html;
+      let sub = slot && !todayL ? `<div class="item sub" data-course="${esc(f)}"><span class="d num">오늘</span>${esc(slot.start)} 수업 · 녹음 전</div>` : "";
+      sub += items.map((it) => `<div class="item sub${it.id === selected ? " sel" : ""}" data-lecture="${it.id}"><span class="d num">${it.date === todayIso ? "오늘" : mdText(it.date)}</span>${it.n}강<span class="meta">${it.reviewable ? "✓" : ""}</span></div>`).join("");
+      return html + `<div class="subs">${sub || `<div class="item sub dim">회차 없음</div>`}</div>`;
+    };
+    let html = folders.filter((f) => !extraSet.has(f)).map(row).join("") +
+      (extraSet.size ? `<div class="slabel">수업 외</div>` + [...extraSet].map(row).join("") : "");
+    if (!side && ui.side) html += `<div class="item dim" title="${esc(ui.side.error)}">라이브러리를 열 수 없음 — 녹음은 계속 됩니다</div>`;
+    if ($("courseList").dataset.h !== html) { $("courseList").innerHTML = html; $("courseList").dataset.h = html; }
+    const holds = side ? side.holds : 0;
+    $("inboxBadge").hidden = !holds; $("inboxBadge").textContent = holds || "";
+  }
+
+  /* ---------- start screen: this month's calendar + today's to-do (user 2026-09-29: "C안처럼") ---------- */
+  async function renderHome() {
+    const now = new Date(), H = ui.home || (ui.home = { year: now.getFullYear(), month: now.getMonth() + 1 });
+    const r = await api.calendar(H.year, H.month);
+    if (ui.view !== "home") return;
+    ui.homeData = r;
+    $("homeTitle").textContent = `${H.year}년 ${H.month}월`;
+    if (!r.ok) { $("homeGrid").innerHTML = `<div class="hint">달력을 열 수 없습니다: ${esc(r.error)}</div>`; renderTodo(null); return; }
+    const first = new Date(H.year, H.month - 1, 1), days = new Date(H.year, H.month, 0).getDate(), lead = (first.getDay() + 6) % 7;
+    const byDay = {}; r.events.forEach((e) => { (byDay[e.date] = byDay[e.date] || []).push(e); });
+    const exc = {}; r.exceptions.forEach((e) => { (exc[e.date] = exc[e.date] || []).push(e); });
+    let html = "월화수목금토일".split("").map((d) => `<div class="dow">${d}</div>`).join("") + "<div></div>".repeat(lead);
+    for (let d = 1; d <= days; d++) {
+      const iso = `${H.year}-${String(H.month).padStart(2, "0")}-${String(d).padStart(2, "0")}`, list = byDay[iso] || [];
+      const items = list.slice(0, 3).map((e) => `<div class="ev k-${e.kind}${e.source === "etl" ? " etl" : ""}" data-ev="${e.id}" title="${esc(e.title + (e.note ? " — " + e.note : ""))}">${e.course ? esc(e.course) + " " : ""}${esc(e.kind_label)}</div>`).join("");
+      const ex = (exc[iso] || []).map((e) => `<div class="ex" title="${esc(e.note)}">${esc(e.course)} ${esc(e.kind)}${e.confirmation === "confirmed_by_user" ? "" : "(추정)"}</div>`).join("");
+      html += `<div class="day${iso === r.today ? " today" : ""}" data-day="${iso}"><span class="n">${d}</span>${ex}${items}${list.length > 3 ? `<div class="more">+${list.length - 3}</div>` : ""}</div>`;
     }
-    if (side) {
-      side.groups.forEach((g) => {
-        const items = g.items.filter((it) => (it.date !== todayIso) && (!ui.filter || it.course === ui.filter));
-        if (!items.length) return;
-        html += `<div class="slabel">${esc(g.label)}</div>` + items.map((it) =>
-          `<div class="item${it.id === selected ? " sel" : ""}" data-lecture="${it.id}"><svg><use href="#i-file"/></svg>${esc(it.course)} ${it.n}강<span class="meta num">${it.reviewable ? "✓" : mdText(it.date)}</span></div>`).join("");
-      });
-    } else if (ui.side) {
-      html += `<div class="slabel">회차</div><div class="item dim" title="${esc(ui.side.error)}">라이브러리를 열 수 없음 — 녹음은 계속 됩니다</div>`;
-    }
-    if ($("lectureGroups").dataset.h !== html) { $("lectureGroups").innerHTML = html; $("lectureGroups").dataset.h = html; }
+    $("homeGrid").innerHTML = html;
+    renderTodo(r);
+  }
+
+  function renderTodo(r) {
+    const now = new Date(), mins = now.getHours() * 60 + now.getMinutes(), todayIso = ui.info.today_iso;
+    const side = ui.side && ui.side.ok ? ui.side : null, lectures = {};
+    (side ? side.groups : []).forEach((g) => g.items.forEach((it) => { if (it.date === todayIso) lectures[it.course] = it; }));
+    const classes = ui.info.today.map((s) => {
+      const L = lectures[s.folder], [h, m] = s.start.split(":").map(Number), started = mins >= h * 60 + m;
+      const st = L ? (L.reviewable ? "복습 가능" : "녹음됨") : started ? "지금·지난 수업" : "예정";
+      return `<div class="td" ${L ? `data-lecture="${L.id}"` : `data-course="${esc(s.folder)}"`}><span class="when num">${esc(s.start)}</span><span class="what">${esc(s.folder)}</span><span class="st">${st}</span></div>`;
+    }).join("");
+    const soon = r ? r.upcoming.filter((e) => e.d_day >= 0 && e.d_day <= 21) : [];
+    const due = soon.map((e) => `<div class="td" data-ev="${e.id}" data-date="${e.date}"><span class="dd${e.d_day <= 2 ? " urgent" : ""}">${dday(e.d_day)}</span>` +
+      `<span class="what">${e.course ? esc(e.course) + " · " : ""}${esc(e.title)}<small>${mdText(e.date)}${e.start_ms !== null ? " " + hhmm(e.start_ms) : ""} · ${esc(e.kind_label)}</small></span>` +
+      (e.kind === "assignment" ? `<span class="hw-acts"><button class="mini" data-hw="${e.id}" title="과제 파일·작성요령·관련 수업 노트를 모아 Claude Code로 과제를 시작합니다">과제 준비</button><button class="mini" data-hwopen="${e.id}" title="모아 둔 과제 폴더 열기">폴더</button></span>` : "") + `</div>`).join("");
+    const holds = side ? side.holds : 0, cands = r ? r.candidates.length : 0;
+    const checks = (holds ? `<div class="td" data-inbox="1"><span class="dd">${holds}건</span><span class="what">확인함 — 앱이 확신하지 못한 것</span></div>` : "") +
+      (cands ? `<div class="td" data-cands="1"><span class="dd">${cands}건</span><span class="what">달력 후보 — 수업 중 언급된 날짜</span></div>` : "");
+    $("todo").innerHTML = `<div class="sl">오늘 수업</div>${classes || `<div class="none">오늘은 수업이 없습니다</div>`}` +
+      `<div class="sl">마감·시험 (3주 안)</div>${due || `<div class="none">3주 안에 잡힌 일정이 없습니다</div>`}` +
+      (checks ? `<div class="sl">확인할 것</div>${checks}` : "");
+  }
+
+  function goHome() {
+    ui.view = "home"; setHtmlSize("pane");
+    renderAll(); renderHome();
   }
 
   /* ---------- dock ---------- */
@@ -256,12 +301,13 @@
     return (h ? h + ":" + String(m).padStart(2, "0") : String(m).padStart(2, "0")) + ":" + String(x).padStart(2, "0"); };
   function selectTab(group, id) { const b = document.querySelector(`.seg[data-group="${group}"] button[data-t="${id}"]`); if (b) b.click(); }
 
-  async function loadSidebar() { ui.side = await api.sidebar(); renderSide(); }
+  async function loadSidebar() { ui.side = await api.sidebar(); renderSide(); if (ui.view === "home" && ui.homeData) renderTodo(ui.homeData); }
 
   async function openLecture(id, atMs, highlight) {
     const r = await api.lecture(id);
     if (!r.ok) { toast(r.error || "회차를 열 수 없습니다"); return; }
     ui.lecture = r.lecture; ui.view = "lecture"; ui.highlight = highlight || null; ui.materialFor = null;
+    (ui.open || (ui.open = new Set())).add(r.lecture.course);
     // jumping to a quote wants the transcript; a running recording must stay visible (user 2026-09-29)
     ui.noFullHtml = (atMs !== undefined && atMs !== null) || ["starting", "recording", "stopping", "finalizing"].includes((ui.state || {}).phase);
     selectTab("r", "r-tr");
@@ -818,7 +864,7 @@
     toast(x.ok ? "Claude Code 창을 열었습니다" : x.error);
   }
 
-  function openCalendar(year, month) {
+  function openCalendar(year, month, pick) {
     const now = new Date();
     const state = { year: year || now.getFullYear(), month: month || now.getMonth() + 1, data: null, editing: null };
     document.querySelectorAll(".cal-scrim").forEach((s) => s.remove());
@@ -826,12 +872,18 @@
     scrim.className = "scrim cal-scrim";
     scrim.innerHTML = `<div class="cal-panel"><div class="cal-head"><button class="ibtn" data-c="prev"><svg><use href="#i-left"/></svg></button><b id="calTitle"></b><button class="ibtn" data-c="next"><svg><use href="#i-right"/></svg></button><span class="grow"></span><button class="ghost" data-c="add">+ 일정 추가</button><button class="ibtn" data-c="close" title="닫기">✕</button></div><div class="cal-body"><div class="cal-grid" id="calGrid"></div><div class="cal-side" id="calSide"></div></div></div>`;
     document.body.appendChild(scrim);
-    const close = () => { scrim.remove(); document.removeEventListener("keydown", key); loadExamChip(); };
+    const close = () => { scrim.remove(); document.removeEventListener("keydown", key); loadExamChip(); if (ui.view === "home") renderHome(); };
     const key = (e) => { if (e.key === "Escape") close(); };
     document.addEventListener("keydown", key);
     const load = async () => {
       const [r, etl] = await Promise.all([api.calendar(state.year, state.month), api.etl_status()]);
-      state.data = r; state.etl = etl.ok ? etl : null; draw();
+      state.data = r; state.etl = etl.ok ? etl : null;
+      if (pick && r.ok) {  // opened from the start screen: that day's form or that event
+        const ev = pick.id && [...r.events, ...r.upcoming, ...r.candidates].find((x) => x.id === pick.id);
+        state.editing = ev ? { ...ev } : pick.day ? { kind: "exam", date: pick.day } : null;
+        pick = null;
+      }
+      draw();
     };
     const ago = (s) => { const m = Math.round((Date.now() / 1000 - s) / 60); return m < 1 ? "방금" : m < 60 ? `${m}분 전` : m < 1440 ? `${Math.round(m / 60)}시간 전` : `${Math.round(m / 1440)}일 전`; };
     const etlLine = () => {
@@ -1222,9 +1274,30 @@
       const dark = d ? d === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
       r.setAttribute("data-theme", dark ? "light" : "dark");
     };
-    $("sideBtn").onclick = () => $("body").classList.toggle("noside");
+    $("sideBtn").onclick = () => { if (ui.view === "home") ui.sideInHome = !ui.sideInHome; else ui.sideHidden = !ui.sideHidden; renderTop(); };
+    $("homeBtn").onclick = goHome;
+    $("searchBtn").onclick = openSearch;
+    $("inboxBtn").onclick = openInbox;
+    $("sessionsBtn").onclick = openSessions;
+    $("homePrev").onclick = () => { const d = new Date(ui.home.year, ui.home.month - 2, 1); ui.home = { year: d.getFullYear(), month: d.getMonth() + 1 }; renderHome(); };
+    $("homeNext").onclick = () => { const d = new Date(ui.home.year, ui.home.month, 1); ui.home = { year: d.getFullYear(), month: d.getMonth() + 1 }; renderHome(); };
+    $("homeAdd").onclick = () => openCalendar(ui.home.year, ui.home.month, { day: ui.info.today_iso });
+    $("homeGrid").addEventListener("click", (e) => {
+      const ev = e.target.closest("[data-ev]"), day = e.target.closest("[data-day]");
+      if (ev) openCalendar(ui.home.year, ui.home.month, { id: ev.dataset.ev });
+      else if (day) openCalendar(ui.home.year, ui.home.month, { day: day.dataset.day });
+    });
+    $("todo").addEventListener("click", async (e) => {
+      const t = e.target.closest("[data-hw],[data-hwopen],[data-lecture],[data-course],[data-ev],[data-inbox],[data-cands]"); if (!t) return;
+      if (t.dataset.hw) return prepareAssignment(t.dataset.hw);
+      if (t.dataset.hwopen) { const x = await api.assignment_open(t.dataset.hwopen); if (!x.ok) toast(x.error); return; }
+      if (t.dataset.lecture) return openLecture(t.dataset.lecture);
+      if (t.dataset.course) return openToday(t.dataset.course);
+      if (t.dataset.inbox) return openInbox();
+      if (t.dataset.cands) return openCalendar();
+      if (t.dataset.ev) { const [y, m] = t.dataset.date.split("-").map(Number); openCalendar(y, m, { id: t.dataset.ev }); }
+    });
     $("miniBtn").onclick = async () => { await syncSelection(); api.show_mini(); };
-    document.querySelectorAll("[data-later]").forEach((b) => b.addEventListener("click", () => toast(`${b.dataset.later} — 다음 단계에서 연결됩니다`)));
     $("recBtn").onclick = onRec;
     $("htmlSel").onchange = () => showHtml(ui.htmlPages[+$("htmlSel").value]);
     document.querySelectorAll("[data-size]").forEach((b) => b.addEventListener("click", () => setHtmlSize(b.dataset.size)));
@@ -1235,7 +1308,6 @@
     $("htmlOpen").onclick = async () => { const n = ui.htmlPages && ui.htmlPages[+$("htmlSel").value || 0]; if (n) { const r = await api.open_path(n.path); if (!r.ok) toast(r.error); } };
     $("calBtn").onclick = () => openCalendar();
     $("roomBtn").onclick = () => openRoom();
-    $("rulesBtn").onclick = () => openRoom("rules");
     $("examChip").onclick = () => openCalendar();
     $("pickPrev").onclick = () => turnPage(-1); $("pickNext").onclick = () => turnPage(1);
     $("pickOpen").onclick = openMaterial;
@@ -1298,13 +1370,13 @@
       if (a.dataset.act === "confirm-pending") { e.stopPropagation(); confirmPendingMenu(a); }
     });
     document.querySelector(".side").addEventListener("click", (e) => {
-      if (e.target.closest("[data-inbox]")) { openInbox(); return; }
-      if (e.target.closest("[data-sessions]")) { openSessions(); return; }
+      const tg = e.target.closest("[data-toggle]");
+      if (tg) { const f = tg.dataset.toggle, open = ui.open || (ui.open = new Set()); if (open.has(f)) open.delete(f); else open.add(f); renderSide(); return; }
       const lecture = e.target.closest("[data-lecture]");
       if (lecture) { openLecture(lecture.dataset.lecture); return; }
-      const it = e.target.closest("[data-course]"); if (!it) return;
-      const folder = it.dataset.course;
-      if (it.closest("#courseList")) { ui.filter = ui.filter === folder ? null : folder; renderAll(); return; }
+      const it = e.target.closest("[data-course]"); if (it) openToday(it.dataset.course);
+    });
+    function openToday(folder) {
       // A class of today that has not been recorded yet: its slides + the recorder ready (user 2026-09-29).
       // The recording course follows only when nothing is recording (review S2-3: never switch mid-recording).
       const st = ui.state || {};
@@ -1316,8 +1388,7 @@
       ui.view = "live"; setHtmlSize("pane");
       document.querySelector(".center").classList.remove("has-html"); $("htmlTab").hidden = true; $("htmlTools").hidden = true;
       selectTab("c", "c-slide"); renderAll(); loadMaterial();
-    });
-    $("searchBox").onclick = openSearch;
+    }
     document.addEventListener("keydown", (e) => { if (e.ctrlKey && (e.key === "k" || e.key === "K")) { e.preventDefault(); openSearch(); } });
     $("lnext").onclick = () => {
       const st = ui.lecture && ui.lecture.state; if (!st) return;
@@ -1424,12 +1495,14 @@
     const pick = mics.find((d) => want && d.name.toLowerCase().includes(want.toLowerCase())) || mics.find((d) => d.default) || mics[0];
     ui.device = pick ? pick.name : null;
     if (ui.info.mask) document.body.classList.add("masked");  // content hidden until "전사 보기" (this app run)
+    ui.view = "home";
     bind(); renderAll();
     loadSidebar(); loadMaterial(); loadQuota(); loadExamChip();
     setInterval(loadQuota, 30000);  // requests used by running jobs, and the Pacific-midnight refill
     setInterval(() => { refreshCourse(); if (ui.view !== "lecture") loadMaterial(); }, 60000);  // the class moves on
     await syncSelection();
     ui.state = await api.state();
+    if (["starting", "recording", "stopping", "finalizing"].includes(ui.state.phase)) { ui.view = "live"; renderAll(); } else renderHome();
     if (!["recording", "starting"].includes(ui.state.phase)) probe();
     poll();
     if (ui.info.config_error) toast(ui.info.config_error);
