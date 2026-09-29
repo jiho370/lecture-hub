@@ -14,6 +14,7 @@
 | C 전사 | `src/lecturehub/transcription/`, `presets/` | D3부터 Claude 소유(재검토 관문 후) |
 | D 학습 | `src/lecturehub/study/` | |
 | E 통합 | `src/lecturehub/{materials,canonical}/` | |
+| F 그스룸 예약 | `src/lecturehub/booking/` | Claude 소유(P-019). DB 안 씀, `_lecturehub\gsr\`만. 화면 연결(`ui/`의 `room*`·`openRoom`)은 사용자 지시로 같이 작업 |
 
 - 다른 트랙 모듈이 필요하면 **import만** 하고, 수정이 필요하면 보고서에 요청으로 적는다.
 - 의존성은 `pyproject.toml`의 **자기 트랙 optional 그룹**에만 추가한다.

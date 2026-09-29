@@ -391,3 +391,37 @@ body.html-full .html-float > button:hover{background:var(--chip);color:var(--ink
 .cal-side .hw-acts{display:flex;gap:6px;margin-top:5px}
 .cal-side .mini{font-size:11.5px;padding:2px 9px;border-radius:999px;background:var(--chip);color:var(--ink);white-space:nowrap}
 .cal-side .mini:hover{background:var(--line-2)}
+
+/* 그스룸 예약 (P-019) — 달력 창 틀(.cal-panel/.cal-head/.cal-body/.cal-side)을 그대로 쓰고 안쪽만 추가 */
+.room-sub{color:var(--faint);font-size:12px;margin-left:4px}
+.room-job{padding:8px 16px;font-size:13px;border-bottom:1px solid var(--line-2);display:flex;gap:8px;align-items:center}
+.room-job.run{background:var(--warn-soft);color:var(--warn)}
+.room-job.ok{background:var(--accent-soft);color:var(--accent)}
+.room-job.bad{background:var(--rec-soft);color:var(--rec)}
+.room-main{overflow:auto;padding:12px 16px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.room-main .sl{font-size:12px;color:var(--faint);margin-top:8px}
+.room-main .sl small{margin-left:6px}
+.room-main .hint{color:var(--faint);font-size:12.5px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chipbtn{border:1px solid var(--line);border-radius:999px;padding:5px 12px;background:var(--panel);font-size:13px;font-variant-numeric:tabular-nums}
+.chipbtn:hover:not(.on):not(:disabled){background:var(--panel-2)}
+.chipbtn.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.chipbtn.sug{border-style:dashed}
+.chipbtn:disabled{opacity:.5;cursor:default}
+.room-form{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.room-form label{display:flex;gap:6px;align-items:center;font-size:13px;color:var(--sub)}
+.room-form select,.room-rule select{font:inherit;font-size:13px;border:1px solid var(--line);border-radius:8px;padding:5px 8px;background:var(--panel);color:var(--ink)}
+.room-end{font-size:13px;color:var(--sub);font-variant-numeric:tabular-nums}
+.room-main .primary{background:var(--accent);border:1px solid var(--accent);color:#fff;border-radius:999px;padding:7px 16px;font-size:13px;font-weight:600}
+.room-scrim .primary:disabled,.room-scrim .ghost:disabled{opacity:.45;cursor:default}
+.room-bk{display:flex;gap:10px;align-items:center;padding:8px 10px;border:1px solid var(--line-2);border-radius:10px;font-size:13px}
+.room-bk .grow{flex:1;min-width:0}
+.room-bk small{display:block;color:var(--faint);font-size:11.5px}
+.room-bk.past{opacity:.65}
+.room-rule{display:flex;gap:4px;align-items:center}
+.room-rule select{padding:4px 6px;flex:1;min-width:0}
+.room-auto{font-size:12.5px;color:var(--sub);display:flex;gap:6px;align-items:center;margin-top:4px}
+.room-log{font-size:12px;color:var(--sub);padding:2px 4px;line-height:1.45}
+.room-log .t{color:var(--faint);margin-right:6px;font-variant-numeric:tabular-nums}
+.room-log small{color:var(--faint);margin-left:6px}
+.room-log.bad{color:var(--rec)}
