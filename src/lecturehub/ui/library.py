@@ -241,11 +241,11 @@ class Library:
     # ---------- D-057: recording range fix (the original is kept; a derived clip is used)
     # ---------- '수업 외' and moving a recording to another lecture
     @_safe
-    def relink(self, media_id: str, course: str, day: str) -> dict:
+    def relink(self, media_id: str, course: str, day: str, with_transcripts: bool = False) -> dict:
         from lecturehub.index import archive_copy, relink
 
         with self._open() as connection, connection:
-            moved = relink.move(connection, self.root, media_id, course, day)
+            moved = relink.move(connection, self.root, media_id, course, day, with_transcripts=bool(with_transcripts))
             if moved["moved"]:
                 moved["copy"] = archive_copy.copy_media(connection, self.root, media_id)  # into the right folder
         return moved
