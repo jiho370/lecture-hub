@@ -746,3 +746,78 @@ def test_reattached_recording_gets_the_notice_and_the_auto_stop(semester, monkey
         app._on_event({"type": "status", "elapsed_ms": m, "course": "수리학", "quiet": True})
     time.sleep(0.3)
     assert (session / "control.stop").exists()
+
+def _job(root, folder, provider, audio, state, **extra):
+    path = root / "_lecturehub" / folder / extra.pop("job_id", state) / "state.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"job_id": path.parent.name, "provider": provider, "audio": audio, "state": state,
+                                "created_at": 1, **extra}, ensure_ascii=False), encoding="utf-8")
+
+
+def test_engines_overview_counts_whisper_audio_and_mai_chunks(semester, monkeypatch):
+    """The engine chip gets all three engines: Google quota, Groq audio seconds sent, MAI chunks today."""
+    from lecturehub.transcription import groq, usage
+
+    app = Backend(clock=tuesday, fake_engine=True)
+    now = usage.now_ms()
+    _job(semester, "jobs_whisper", "whisper_groq", "a.m4a", "done",
+         chunks=[{"start_ms": 0, "end_ms": 1_800_000, "sent_at": [now - 600_000]},
+                 {"start_ms": 1_800_000, "end_ms": 2_400_000, "sent_at": [now - 7_200_000]}])
+    _job(semester, "jobs_mai", "mai_playground", "a.m4a", "done",
+         chunks=[{"results": {"1": {"imported_at": now}}}], events=[{"type": "provider_rejection", "at": now}])
+    monkeypatch.setattr(groq, "load_api_key", lambda: "gsk_SYNTHETIC")
+    view = app.engines_overview()
+    assert view["whisper"]["state"] == "ok"
+    assert view["whisper"]["usage"]["hour_used_s"] == 1800 and view["whisper"]["usage"]["day_used_s"] == 2400
+    assert view["whisper"]["usage"]["day_left_s"] == 28_800 - 2400
+    assert view["mai"]["usage"]["today_chunks"] == 1 and view["mai"]["usage"]["today_rejections"] == 1
+    assert "quota" in view["google"]
+
+
+def test_recording_engines_say_why_a_button_is_off(semester, monkeypatch):
+    from lecturehub.transcription import groq
+    from lecturehub.ui import backend as backend_module
+
+    app = Backend(clock=tuesday, fake_engine=True)
+    master = semester / "녹음본" / "수리학" / "26.9.8 수리학.m4a"
+    _job(semester, "jobs_whisper", "whisper_groq", str(master), "waiting_for_quota", next_eligible_at=123,
+         chunks=[{"state": "done"}, {"state": "queued"}])
+    monkeypatch.setattr(groq, "load_api_key", lambda: "gsk_SYNTHETIC")
+    monkeypatch.setattr(backend_module, "_claude_exe", lambda: None)
+    view = app.recording_engines(str(master))
+    assert view["course"] == "수리학"  # inferred from the 녹음본 folder
+    w, m = view["engines"]["whisper"], view["engines"]["mai"]
+    assert not w["can_start"] and "한도 대기" in w["why"] and w["job"]["next_eligible_at"] == 123
+    assert w["job"]["chunks_done"] == 1 and w["job"]["chunks_total"] == 2
+    assert not m["can_start"] and "Claude Code" in m["why"]
+    assert app.engine_start("whisper", str(master))["ok"] is False
+
+
+def test_engine_start_whisper_blank_course_needs_the_users_yes(semester, monkeypatch):
+    from lecturehub.transcription import groq
+    from lecturehub.ui import backend as backend_module
+
+    app = Backend(clock=tuesday, fake_engine=True)
+    master = semester / "_lecturehub" / "recordings" / "s" / "master.m4a"
+    master.parent.mkdir(parents=True)
+    master.write_bytes(b"x")
+    monkeypatch.setattr(groq, "load_api_key", lambda: "gsk_SYNTHETIC")
+    spawned = []
+    monkeypatch.setattr(backend_module, "spawn", lambda args, **kw: spawned.append(args) or _Done())
+    first = app.engine_start("whisper", str(master), "")
+    assert first["needs_consent"] and "Groq" in first["notice"] and spawned == []
+    assert app.engine_start("whisper", str(master), "", consent=True)["ok"]
+    assert "--consent-once" in spawned[0] and "whisper" in spawned[0]
+
+
+def test_mai_button_never_consents_for_a_blank_course(semester, monkeypatch):
+    app = Backend(clock=tuesday, fake_engine=True)
+    master = semester / "_lecturehub" / "recordings" / "s" / "master.m4a"
+    master.parent.mkdir(parents=True)
+    master.write_bytes(b"x")
+    monkeypatch.setattr(app, "_mai_start", lambda *a, **k: pytest.fail("must not prepare without consent"))
+    app.mai_prepare(str(master))
+    end = time.monotonic() + 5
+    while (app.state().get("mai") or {}).get("state") == "running" and time.monotonic() < end:
+        time.sleep(0.05)
+    assert app.state()["mai"]["state"] == "failed" and "동의" in app.state()["mai"]["error"]

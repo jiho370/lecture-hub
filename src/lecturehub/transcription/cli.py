@@ -423,6 +423,8 @@ def mai_prepare(
     runs: Annotated[int | None, typer.Option(min=1, max=5, help="조각당 실행 횟수(기본: 프리셋, MAI-N-001)")] = None,
     root: RootOption = DEFAULT_ROOT,
     again: Annotated[bool, typer.Option("--again", help="같은 녹음의 MAI 작업이 있어도 새로 만듦")] = False,
+    consent_once: Annotated[bool, typer.Option("--consent-once", hidden=True,
+                                               help="앱이 이 녹음(과목 미지정)에 한해 사용자 동의를 받았음(저장 안 함)")] = False,
 ):
     """동의 확인 → 30분 조각 → manifest.json. 업로드는 mai-transcribe 스킬(Claude in Chrome)이 한다."""
     from .job import Deps
@@ -443,7 +445,8 @@ def mai_prepare(
     try:
         job = create(source, root, preset, course=_course_for(source, course),
                      runs=runs or int(preset.get("runs_per_chunk", {}).get("default", 2)),
-                     deps=Deps(client_factory=lambda: None, confirm=_confirm), confirm=_confirm)
+                     deps=Deps(client_factory=lambda: None, confirm=_confirm),
+                     confirm=(lambda text: True) if consent_once else _confirm)
     except PermissionError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(1) from exc
@@ -494,3 +497,16 @@ def mai_status(job_id: str, root: RootOption = DEFAULT_ROOT):
 
     for line in status_lines(_open_job(root, job_id)):
         typer.echo(line)
+
+
+@mai_app.command("reject")
+def mai_reject(job_id: str, chunk: Annotated[int, typer.Option(help="조각 번호(1부터)")],
+               message: Annotated[str, typer.Option(help="화면에 뜬 거절 문구")] = "service refused this request",
+               root: RootOption = DEFAULT_ROOT):
+    """스킬이 MAI 거절을 기록한다(§8.6a provider_rejection — 실제 한도를 계속 잰다)."""
+    import time
+
+    job = _open_job(root, job_id)
+    job.event("provider_rejection", int(time.time() * 1000), chunk=chunk - 1, message=message[:200])
+    job.save()
+    typer.echo(f"기록함: 조각 {chunk} 거절")
