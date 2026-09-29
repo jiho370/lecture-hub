@@ -103,7 +103,7 @@ class Library:
                 "n": ordinal.get(r.lecture_id), "start_ms": r.start_ms,
                 "engine": lectures.engine_label(r.engine) if r.engine else None,
                 "text": r.text, "before": r.context_before, "after": r.context_after, "page": r.page_no,
-                "no_media": r.no_media,
+                "no_media": r.no_media, "path": r.path if r.source_kind == "material" else None,
             } for r in search(connection, query, limit=40)]
             like = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
             for row in connection.execute(

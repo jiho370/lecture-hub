@@ -435,6 +435,12 @@
     };
     const pick = async (r) => {
       if (!r) return; close();
+      if (r.kind === "material" && r.path) {  // S4-0: page text hit → that page in the user's PDF program (D-056)
+        if (r.lecture_id) await openLecture(r.lecture_id, null, null);
+        const o = await api.open_material(r.path, r.page || 1);
+        if (!o.ok) toast(o.error); else if (o.note) toast(o.note);
+        return;
+      }
       if (r.lecture_id) {
         await openLecture(r.lecture_id, r.kind === "transcript" ? r.start_ms : null, r.kind === "transcript" ? input.value.trim() : null);
         if (r.kind !== "transcript") selectTab("c", "c-files");
