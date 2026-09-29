@@ -592,8 +592,8 @@ def readme(m: dict) -> str:
     if kind:
         how = "사용자가 정함" if kind.get("source") == "user" else f"추정 · 확신도 {kind.get('confidence')}"
         lines += ["", "## 유형과 절차", "",
-                  f"- 유형: **{kind['type']}** ({kind['label']}) — {how}. 절차: 플레이북 §{kind['section']} "
-                  f"(`docs/runbooks/assignment_playbook.md`). 틀리면 `assignment pack <과제> --type <유형>`",
+                  (f"- 유형: **{kind['type']}** ({kind['label']}) — {how}. 절차: 플레이북 §{kind['section']} "
+                   f"(`docs/runbooks/assignment_playbook.md`). 틀리면 `assignment pack <과제> --type <유형>`"),
                   *(f"  - {r}" for r in kind.get("reasons", []) if kind.get("source") != "user"),
                   f"- 다듬기(humanize-korean 정밀 모드): {'서술 부분에 적용' if kind['type'] in WRITING else '하지 않음'}"]
     lines += ["", "## 과목 지침 (이번 학기)", ""]

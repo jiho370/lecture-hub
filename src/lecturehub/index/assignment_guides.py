@@ -10,6 +10,7 @@ The general steps per assignment type live in the repository: ``docs/runbooks/as
 from __future__ import annotations
 
 import html
+import itertools
 import re
 import shlex
 from pathlib import Path
@@ -91,7 +92,7 @@ def export_options(value: str) -> dict:
         return out
     names = {"--font": ("font", str), "--size": ("size", float), "--line": ("line", int),
              "--margins": ("margins", str), "--title-lines": ("title_lines", int)}
-    for flag, raw in zip(words, words[1:]):
+    for flag, raw in itertools.pairwise(words):
         if flag in names:
             key, cast = names[flag]
             try:
@@ -197,7 +198,7 @@ def to_html(root: Path, destination: Path | None = None) -> Path:
             "padding:4px 14px;margin:8px 0}.path{color:var(--muted);font-size:.8em;word-break:break-all}.li{margin:2px 0 2px 1.2em}"
             ".tw{overflow-x:auto}table{border-collapse:collapse;font-size:.9em}td,th{border:1px solid var(--line);padding:3px 6px;vertical-align:top}"
             "code{font-size:.9em}</style></head><body><h2>과목별 과제 지침</h2>"
-            f"<p style='color:var(--muted)'>원본은 각 .md 파일이다(직접 고쳐도 된다). 다시 보려면 <code>lecturehub assignment guides --html</code>.</p>"
+            "<p style='color:var(--muted)'>원본은 각 .md 파일이다(직접 고쳐도 된다). 다시 보려면 <code>lecturehub assignment guides --html</code>.</p>"
             + "".join(sections) + "</body></html>")
     destination = Path(destination or guides_dir(root) / "index.html")
     destination.parent.mkdir(parents=True, exist_ok=True)
