@@ -433,9 +433,13 @@
         ui.info.extras = a.extras; course = name.trim().split(/\s+/).join(" ");
       }
       if (!(await dialog({ title: `${course}(으)로 옮길까요?`, body: `${mdText(L.date)} 녹음을 옮깁니다. 녹음본 폴더에 잘못 복사된 파일이 있으면 휴지통으로 보내고 새 폴더로 다시 복사합니다.`, ok: "옮기기" }))) return;
-      const r = await api.relink(id, course, L.date);
+      let r = await api.relink(id, course, L.date, false);
+      if (r.ok && r.confirm) {  // the recording has transcripts: they move only with the user's yes
+        if (!(await dialog({ title: `전사 ${r.confirm.transcripts}개도 함께 옮길까요?`, body: `이 녹음의 전사가 ${course}(으)로 같이 옮겨지고, ${L.course} 회차의 검색·노트에서는 빠집니다. 전사 내용은 바뀌지 않고, 옮긴 기록이 남습니다.`, ok: "전사도 옮기기" }))) return;
+        r = await api.relink(id, course, L.date, true);
+      }
       if (!r.ok) { toast(r.error); return; }
-      toast(r.recycled_copy ? "옮겼습니다 · 잘못된 녹음본 복사본은 휴지통으로" : "옮겼습니다");
+      toast((r.transcripts ? `옮겼습니다 · 전사 ${r.transcripts}개 포함` : "옮겼습니다") + (r.recycled_copy ? " · 잘못된 녹음본 복사본은 휴지통으로" : ""));
       loadSidebar(); openLecture(r.lecture_id);
     });
   }

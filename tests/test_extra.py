@@ -92,13 +92,66 @@ def test_move_a_wrongly_linked_recording_to_an_outside_topic(library):
     assert "user_relink" in kinds
 
 
-def test_move_refuses_a_recording_that_already_has_transcripts(library):
-    root, c = library
-    linked = app_ingest.link_recording(c, session(root, "20260929_140120_mic", "저수지", mode="mic",
-                                                  started="2026-09-29T14:01:20+09:00"))
+def transcribed(root, c):
+    linked = app_ingest.link_recording(c, session(root, "20260929_155427_loopback", "", source="unknown",
+                                                  started="2026-09-29T15:54:27+09:00"))
     c.execute("INSERT INTO Transcript (id,lecture_id,media_id,engine,role,role_decided_by,status,source_file,sha256) "
               "VALUES ('t',?,?,'gemini_transcribe','timeline','policy','done','t','t')",
               (linked["lecture_id"], linked["media_id"]))
+    c.execute("INSERT INTO TranscriptSegment (transcript_id,seq,start_ms,end_ms,text,chunk_index) "
+              "VALUES ('t',0,0,1000,'합성 문장',0)")
+    from lecturehub.index.lectures import refresh_policy
+
+    refresh_policy(c, linked["lecture_id"])
     extra_courses.add(root, "AI 외부 강의")
-    with pytest.raises(ValueError, match="전사가 이미"):
-        relink.move(c, root, linked["media_id"], "AI 외부 강의", "2026-09-29", trash=lambda p: None)
+    return linked
+
+
+def test_a_transcribed_recording_asks_first_and_changes_nothing(library):
+    root, c = library
+    linked = transcribed(root, c)
+    out = relink.move(c, root, linked["media_id"], "AI 외부 강의", "2026-09-29", trash=lambda p: None)
+    assert out == {"lecture_id": linked["lecture_id"], "moved": False, "confirm": {"transcripts": 1}}
+    assert c.execute("SELECT lecture_id FROM MediaAsset WHERE id=?", (linked["media_id"],)).fetchone()[0] == linked["lecture_id"]
+    assert c.execute("SELECT count(*) FROM Lecture").fetchone()[0] == 1  # no topic lecture made yet
+
+
+def test_with_the_users_yes_the_transcript_follows_its_recording(library):
+    from lecturehub.index.lectures import in_use
+
+    root, c = library
+    linked = transcribed(root, c)
+    moved = relink.move(c, root, linked["media_id"], "AI 외부 강의", "2026-09-29", with_transcripts=True,
+                        trash=lambda p: None)
+    c.commit()
+    assert moved["moved"] and moved["transcripts"] == 1
+    assert c.execute("SELECT lecture_id FROM Transcript WHERE id='t'").fetchone()[0] == moved["lecture_id"]
+    assert in_use(c, moved["lecture_id"])["transcript_id"] == "t"
+    assert in_use(c, linked["lecture_id"]) is None  # the old lecture no longer shows it
+    evidence = c.execute("SELECT detail, source FROM Evidence WHERE subject_type='Transcript' AND subject_id='t' "
+                         "AND kind='user_relink'").fetchone()
+    assert json.loads(evidence[0])["from"] == linked["lecture_id"] and evidence[1] == "user"
+
+
+def test_a_transcripts_lecture_cannot_change_without_the_users_record(library):
+    import sqlite3
+
+    root, c = library
+    linked = transcribed(root, c)
+    c.execute("INSERT INTO Lecture (id, course_id, date, session_index) VALUES ('other','rw','2026-09-30',9)")
+    with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+        c.execute("UPDATE Transcript SET lecture_id='other' WHERE id='t'")
+    with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+        c.execute("UPDATE Transcript SET sha256='x' WHERE id='t'")
+    assert c.execute("SELECT lecture_id FROM Transcript WHERE id='t'").fetchone()[0] == linked["lecture_id"]
+
+
+def test_move_refuses_when_something_was_built_on_the_transcript(library):
+    root, c = library
+    linked = transcribed(root, c)
+    c.execute("INSERT INTO Correction (id,lecture_id,anchor,before,after,kind,status,decided_by,created_at) "
+              "VALUES ('k',?,?,'합성','합성2','term','active','user',0)",
+              (linked["lecture_id"], json.dumps({"transcript_id": "t", "seg_seq": 0})))
+    with pytest.raises(ValueError, match="교정 1건"):
+        relink.move(c, root, linked["media_id"], "AI 외부 강의", "2026-09-29", with_transcripts=True,
+                    trash=lambda p: None)
