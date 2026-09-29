@@ -43,9 +43,32 @@ class RecordingSession:
         self._lock = None
         self._stopped = False
         self._last_pcm_at = time.monotonic()
+        # Pause (user request 2026-09-29): the device stays open, incoming audio is simply not written.
+        # Each pause is logged with wall-clock times and the audio position where it happened.
+        self._paused = False
+        self.pauses: list[dict] = []
+
+    @property
+    def paused(self) -> bool:
+        return self._paused
+
+    def set_paused(self, paused: bool) -> bool:
+        """Pause or resume writing; returns True when the state changed. pauses.json keeps the log."""
+        if paused == self._paused or self._stopped or self.writer is None:
+            return False
+        if paused:
+            audio_ms = self.writer.total_samples * 1000 // self.source.sample_rate
+            self.pauses.append({"paused_at": now_ms(), "resumed_at": None, "audio_ms": audio_ms})
+        else:
+            self.pauses[-1]["resumed_at"] = now_ms()
+        self._paused = paused
+        write_json(self.session_dir / "pauses.json", {"pauses": self.pauses})
+        return True
 
     def level_snapshot(self) -> tuple[float, float, bool]:
         """Do not leave a healthy-looking meter on screen when PCM stops arriving."""
+        if self._paused:  # nothing is being written on purpose: no level, no "no sound" warning
+            return float("-inf"), float("-inf"), False
         idle_seconds = time.monotonic() - self._last_pcm_at
         if idle_seconds >= 1:
             return float("-inf"), float("-inf"), self.quiet_warning or idle_seconds >= 30
@@ -53,7 +76,7 @@ class RecordingSession:
 
     def _callback(self, data: bytes, frames: int, status: int) -> None:
         # No disk IO, numpy, printing, waiting or blocking put in the audio callback.
-        if not self._accepting:
+        if not self._accepting or self._paused:
             return
         if status:
             self.status_count += 1
@@ -138,6 +161,10 @@ class RecordingSession:
     def stop(self, cause: str = "user_stop", certainty: str = "confirmed", trigger: str | None = None) -> dict:
         if self._stopped:
             return self.stop_report
+        if self._paused and self.pauses:  # stopped while paused: the pause ends with the recording
+            self.pauses[-1]["resumed_at"] = now_ms()
+            self.pauses[-1]["ended_by_stop"] = True
+            self._paused = False
         stop_error = None
         try:
             self.source.stop()
@@ -166,6 +193,8 @@ class RecordingSession:
             "total_samples": total_samples, "dropped_samples": self.dropped_samples,
             "capture_status_count": self.status_count, "queue_high_water": self.queue_high_water,
             "stereo_mix_loss_db": self.mix.loss_db,
+            "pauses": self.pauses,
+            "paused_ms": sum((p["resumed_at"] or p["paused_at"]) - p["paused_at"] for p in self.pauses),
             "partial": bool(error or no_pcm or cause == "unknown" or self.dropped_samples or self.status_count),
             "error": str(error) if error else ("캡처된 PCM 샘플이 없습니다." if no_pcm else None),
         }

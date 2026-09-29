@@ -8,6 +8,7 @@ user confirmation until the user confirms it (in the app or with --by-user).
 """
 from __future__ import annotations
 
+import json
 import sqlite3
 import time
 
@@ -45,29 +46,54 @@ def state_of(connection: sqlite3.Connection, subject_type: str, subject_id: str)
     return row[0] if row else INFERRED
 
 
-# A confirmed closure may still be replaced by a remote or video lecture; the user has not decided.
-REPLACEMENT_FIELD, MAYBE_ONLINE = "replacement", "possible_online_undecided"
+# How a closed classroom session is replaced. MAYBE_ONLINE: a remote/video lecture may replace it, undecided
+# (user's word). ONLINE: a notice says it is an online (video) lecture — no classroom recording that day.
+REPLACEMENT_FIELD, MAYBE_ONLINE, ONLINE = "replacement", "possible_online_undecided", "online_lecture"
 
 
-def record_maybe_online(connection: sqlite3.Connection, exception_id: str, reason: str) -> str:
-    """Mark a closure as "may be replaced by a remote/video lecture — undecided" (user's word). Caller commits."""
+def record_replacement(connection: sqlite3.Connection, exception_id: str, kind: str, reason: str,
+                       source: str = "user") -> str:
+    """Append how the session is replaced; the caller commits."""
+    if kind not in (MAYBE_ONLINE, ONLINE):
+        raise ValueError(f"kind must be {MAYBE_ONLINE} or {ONLINE}")
     if not reason.strip():
         raise ValueError("a reason is required")
     evidence_id = new_ulid()
     connection.execute(
         "INSERT INTO Evidence(id,subject_type,subject_id,field,kind,detail,source,created_at) "
         "VALUES (?,?,?,?,?,?,?,?)",
-        (evidence_id, "ScheduleException", exception_id, REPLACEMENT_FIELD, MAYBE_ONLINE, reason.strip(), "user",
+        (evidence_id, "ScheduleException", exception_id, REPLACEMENT_FIELD, kind, reason.strip(), source,
          time.time_ns() // 1_000_000),
     )
     return evidence_id
 
 
-def maybe_online(connection: sqlite3.Connection, exception_id: str) -> bool:
+def record_maybe_online(connection: sqlite3.Connection, exception_id: str, reason: str) -> str:
+    """Mark a closure as "may be replaced by a remote/video lecture — undecided" (user's word). Caller commits."""
+    return record_replacement(connection, exception_id, MAYBE_ONLINE, reason)
+
+
+def replacement_of(connection: sqlite3.Connection, exception_id: str) -> str | None:
     row = connection.execute(
         "SELECT kind FROM Evidence WHERE subject_type='ScheduleException' AND subject_id=? AND field=? "
         "ORDER BY created_at DESC, id DESC LIMIT 1", (exception_id, REPLACEMENT_FIELD)).fetchone()
-    return bool(row and row[0] == MAYBE_ONLINE)
+    return row[0] if row else None
+
+
+def maybe_online(connection: sqlite3.Connection, exception_id: str) -> bool:
+    return replacement_of(connection, exception_id) == MAYBE_ONLINE
+
+
+def record_statement(connection: sqlite3.Connection, subject_type: str, subject_id: str, claim: str,
+                     refs: list[dict], certainty: str) -> str:
+    """Transcript evidence for a schedule claim: transcript ids and segment numbers only, never the words
+    (lecture speech, student names). ``claim`` is our own one-line summary. Caller commits."""
+    evidence_id = new_ulid()
+    detail = json.dumps({"claim": claim, "refs": refs, "certainty": certainty}, ensure_ascii=False, sort_keys=True)
+    connection.execute(
+        "INSERT INTO Evidence(id,subject_type,subject_id,kind,detail,source,created_at) VALUES (?,?,?,?,?,?,?)",
+        (evidence_id, subject_type, subject_id, "transcript_statement", detail, "engine", time.time_ns() // 1_000_000))
+    return evidence_id
 
 
 def schedule_exceptions(connection: sqlite3.Connection, day: str | None = None) -> list[dict]:
@@ -77,5 +103,5 @@ def schedule_exceptions(connection: sqlite3.Connection, day: str | None = None) 
                               (day,) if day else ()).fetchall()
     return [{"id": r[0], "date": r[1], "kind": r[2], "note": r[3], "course_id": r[4],
              "course": r[5] or "전체 과목", "confirmation": state_of(connection, "ScheduleException", r[0]),
-             "maybe_online": maybe_online(connection, r[0])}
+             "maybe_online": maybe_online(connection, r[0]), "replacement": replacement_of(connection, r[0])}
             for r in rows]

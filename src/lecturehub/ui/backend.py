@@ -19,7 +19,7 @@ from datetime import datetime
 from pathlib import Path
 
 from lecturehub.core.textio import read_text_any
-from lecturehub.recorder.service import BOOKMARK_FILE, LIVE, STOP_FILE
+from lecturehub.recorder.service import BOOKMARK_FILE, LIVE, PAUSE_FILE, STOP_FILE
 
 WEEKDAYS = "월화수목금토일"
 AUDIO_SUFFIXES = {".m4a", ".mp3", ".wav"}
@@ -149,6 +149,14 @@ class EngineLink:
         if self.session_dir:
             (self.session_dir / STOP_FILE).write_text(str(int(time.time() * 1000)), encoding="utf-8")
 
+    def request_pause(self, paused: bool) -> None:
+        if self.session_dir:
+            flag = self.session_dir / PAUSE_FILE
+            if paused:
+                flag.write_text(str(int(time.time() * 1000)), encoding="utf-8")
+            else:
+                flag.unlink(missing_ok=True)  # our own control file
+
     def request_bookmark(self) -> None:
         if self.session_dir:
             with (self.session_dir / BOOKMARK_FILE).open("a", encoding="utf-8") as stream:
@@ -214,16 +222,20 @@ class Backend:
             self._attach(running)
 
     # ---------- info for the first render
-    def init_info(self) -> dict:
+    def suggest_course(self) -> str:
+        """The timetable's class for right now (lead window included), or ""."""
         from lecturehub.recorder.classconfig import current_course
 
+        if not (self.config and self.config.timetable):
+            return ""
+        try:
+            return current_course(self.config.timetable, self.clock(), self.config.lead_minutes) or ""
+        except (OSError, ValueError):
+            return ""
+
+    def init_info(self) -> dict:
         now = self.clock()
-        guess = ""
-        if self.config and self.config.timetable:
-            try:
-                guess = current_course(self.config.timetable, now, self.config.lead_minutes)
-            except (OSError, ValueError):
-                guess = ""
+        guess = self.suggest_course()
         return {
             "courses": [{"folder": c.folder, "name": c.name, "recordings": c.recordings} for c in self.courses],
             "today": today_slots(self.courses, now),
@@ -366,7 +378,14 @@ class Backend:
         return {"ok": True}
 
     def start(self, course: str, mode: str = "mic", device_name: str | None = None,
-              course_source: str = "user_pick") -> dict:
+              course_source: str = "unknown") -> dict:
+        if course_source != "user_pick":
+            # Not the user's pick: take the timetable's class at the moment recording starts (the window may
+            # have been open since before the class window began).
+            course = self.suggest_course() or ""
+            course_source = "timetable_auto" if course else "unknown"
+        elif not course:
+            course_source = "unknown"  # "no course" is not a course choice (D-052)
         with self._lock:
             if self._state["phase"] in ("starting", "recording", "stopping", "finalizing"):
                 return {"ok": False, "reason": "이미 녹음 중입니다."}
@@ -379,12 +398,12 @@ class Backend:
         self.engine = EngineLink(self._on_event)
         self.engine.spawn(self._engine_args(mode, device_name) + [
             "--course", course or "", "--course-source",
-            course_source if course_source in ("user_pick", "timetable_auto") else "user_pick",
+            course_source if course_source in ("user_pick", "timetable_auto") else "unknown",
             "--out", str(self.out_dir), "--quiet-dbfs", str(quiet)])
         return {"ok": True}
 
     def set_selection(self, course: str, mode: str, device_name: str | None,
-                      course_source: str = "user_pick") -> dict:
+                      course_source: str = "unknown") -> dict:
         """The main window's choices; the mini window starts recordings with them."""
         self.selection = {"course": course or "", "mode": mode if mode in ("mic", "loopback") else "mic",
                           "device_name": device_name, "course_source": course_source}
@@ -392,7 +411,7 @@ class Backend:
 
     def start_selected(self) -> dict:
         return self.start(self.selection["course"], self.selection["mode"], self.selection["device_name"],
-                          self.selection.get("course_source", "user_pick"))
+                          self.selection.get("course_source", "unknown"))
 
     def _attach(self, session_dir: Path) -> None:
         meta = _read_json(session_dir / "session.json") or {}
@@ -409,6 +428,13 @@ class Backend:
         self.engine.request_bookmark()
         status = self._state.get("status") or {}
         return {"ok": True, "at_ms": status.get("elapsed_ms", 0)}
+
+    def pause(self, paused: bool) -> dict:
+        """Pause/resume the running recording (the engine polls control.pause)."""
+        if self._state["phase"] != "recording" or not self.engine:
+            return {"ok": False}
+        self.engine.request_pause(bool(paused))
+        return {"ok": True, "paused": bool(paused)}
 
     def stop(self) -> dict:
         if self._state["phase"] != "recording" or not self.engine:
@@ -559,6 +585,12 @@ class Backend:
     def resume_jobs(self) -> list[str]:
         """At app start: register finished jobs, resume jobs whose quota wait is over or that stopped midway."""
         self._register_finished_jobs()
+        try:
+            self._cli("lecture", "archive-copy")  # D-055: retry copies to 녹음본 that failed earlier
+            if not self.recording:  # WAV → Recycle Bin only when the lecture's transcript is finished
+                self._cli("lecture", "wav-cleanup")
+        except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
+            pass  # retried at the next start; the recording is unaffected
         resumed = []
         jobs = self.root / "_lecturehub" / "jobs"
         now_ms = int(time.time() * 1000)

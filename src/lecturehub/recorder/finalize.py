@@ -26,7 +26,18 @@ def _run(arguments: list[str]) -> subprocess.CompletedProcess:
     return result
 
 
-def _encoded_duration_ms(ffmpeg: str, path: Path, sample_rate: int) -> int:
+# User decision (2026-09-29): masters are MP3 above the 64 kbps upload profile; mono speech at 96 kbps.
+# AAC/M4A stays available (explicit aac_bitrate or master_format="aac") and is the fallback if MP3 fails.
+FORMATS = {
+    "mp3": {"codec": "libmp3lame", "codec_name": "mp3", "suffix": ".mp3", "report": "mp3", "default_bitrate": "96k",
+            "extra": []},
+    "aac": {"codec": "aac", "codec_name": "aac", "suffix": ".m4a", "report": "aac_m4a", "default_bitrate": None,
+            "extra": ["-movflags", "+faststart"]},
+}
+DEFAULT_FORMAT = "mp3"
+
+
+def _encoded_duration_ms(ffmpeg: str, path: Path, sample_rate: int, codec_name: str = "aac") -> int:
     ffprobe = shutil.which("ffprobe")
     if ffprobe:
         result = _run([
@@ -34,19 +45,19 @@ def _encoded_duration_ms(ffmpeg: str, path: Path, sample_rate: int) -> int:
             "stream=duration,sample_rate,channels,codec_name", "-of", "json", str(path),
         ])
         streams = json.loads(result.stdout).get("streams", [])
-        if (len(streams) != 1 or streams[0].get("codec_name") != "aac"
+        if (len(streams) != 1 or streams[0].get("codec_name") != codec_name
                 or int(streams[0].get("sample_rate", 0)) != sample_rate
                 or int(streams[0].get("channels", 0)) != 1):
-            raise RuntimeError("마스터의 AAC/샘플레이트/채널 검증에 실패했습니다.")
+            raise RuntimeError(f"마스터의 코덱({codec_name})/샘플레이트/채널 검증에 실패했습니다.")
         raw_duration = streams[0].get("duration")
         if raw_duration is None or raw_duration == "N/A":
-            raise RuntimeError("AAC 스트림의 재생 길이를 읽지 못했습니다.")
+            raise RuntimeError("인코딩된 스트림의 재생 길이를 읽지 못했습니다.")
         duration_ms = int(Decimal(raw_duration) * 1000)
         # Metadata alone is insufficient: ask the decoder to read the whole file.
         _run([ffmpeg, "-nostdin", "-v", "error", "-xerror", "-i", str(path), "-f", "null", "-"])
         return duration_ms
     # A standalone ffmpeg is usable too. Count decoded PCM without loading the
-    # recording into RAM. AAC tail padding is allowed only within the 100 ms check.
+    # recording into RAM. Encoder padding (AAC/MP3) is allowed only within the 100 ms check.
     process = subprocess.Popen(
         [ffmpeg, "-nostdin", "-v", "error", "-xerror", "-i", str(path),
          "-map", "0:a:0", "-f", "s16le", "-acodec", "pcm_s16le", "-"],
@@ -60,21 +71,46 @@ def _encoded_duration_ms(ffmpeg: str, path: Path, sample_rate: int) -> int:
         process.stdout.close()
         returncode = process.wait()
     if returncode:
-        raise RuntimeError("마스터 AAC 전체 디코딩 검증에 실패했습니다.")
+        raise RuntimeError("마스터 전체 디코딩 검증에 실패했습니다.")
     return count // 2 * 1000 // sample_rate
 
 
-def finalize_session(session_dir: Path, *, aac_bitrate: str | None = None) -> dict:
+def _encode(ffmpeg: str, wav_path: Path, session_dir: Path, token: str, fmt: str, bitrate: str | None,
+            rate: int, expected_ms: int) -> tuple[Path, int, str | None]:
+    spec = FORMATS[fmt]
+    bitrate = bitrate or spec["default_bitrate"]
+    candidate = ensure_writable(session_dir / f"master_{token}{spec['suffix']}")
+    command = [ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-n", "-i", str(wav_path),
+               "-map", "0:a:0", "-c:a", spec["codec"]]
+    if bitrate is not None:
+        command += ["-b:a", bitrate]
+    command += [*spec["extra"], str(candidate)]
+    _run(command)
+    duration_ms = _encoded_duration_ms(ffmpeg, candidate, rate, spec["codec_name"])
+    if abs(duration_ms - expected_ms) > 100:
+        raise RuntimeError(
+            f"{fmt.upper()} 길이 검증 실패: {duration_ms} ms, 예상 {expected_ms} ms (허용 ±100 ms). "
+            f"세그먼트와 WAV를 보존했습니다: {wav_path}"
+        )
+    return candidate, duration_ms, bitrate
+
+
+def finalize_session(session_dir: Path, *, aac_bitrate: str | None = None, master_format: str = DEFAULT_FORMAT,
+                     bitrate: str | None = None) -> dict:
     """Keep all segments and never reuse an existing master filename.
 
-    D-008 is undecided: bitrate is optional, and the report records whether the
-    user requested a bitrate or the encoder's provisional default was used.
+    Masters are MP3 (96 kbps mono) by default; ``aac_bitrate`` or ``master_format="aac"`` makes an AAC M4A.
+    If MP3 encoding fails, AAC is tried once before giving up. The report records format and bitrate policy.
     """
+    if aac_bitrate is not None:
+        master_format, bitrate = "aac", aac_bitrate
+    if master_format not in FORMATS:
+        raise ValueError(f"master_format must be one of {sorted(FORMATS)}")
     session_dir = ensure_writable(Path(session_dir))
     if not session_dir.is_dir():
         raise ValueError(f"세션 폴더가 없습니다: {session_dir}")
-    if aac_bitrate is not None and not aac_bitrate.strip():
-        raise ValueError("AAC bitrate must not be empty")
+    if bitrate is not None and not bitrate.strip():
+        raise ValueError("bitrate must not be empty")
     with SessionLock(session_dir):
         rate = session_sample_rate(session_dir)
         paths = segment_paths(session_dir)
@@ -124,24 +160,23 @@ def finalize_session(session_dir: Path, *, aac_bitrate: str | None = None) -> di
         ffmpeg = shutil.which("ffmpeg")
         master = wav_path
         duration_ms = expected_ms
+        used_format, used_bitrate, fallback = None, None, None
         if ffmpeg:
-            candidate = ensure_writable(session_dir / f"master_{token}.m4a")
-            command = [ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-n", "-i", str(wav_path),
-                       "-map", "0:a:0", "-c:a", "aac"]
-            if aac_bitrate is not None:
-                command += ["-b:a", aac_bitrate]
-            command += ["-movflags", "+faststart", str(candidate)]
-            _run(command)
-            duration_ms = _encoded_duration_ms(ffmpeg, candidate, rate)
-            if abs(duration_ms - expected_ms) > 100:
-                raise RuntimeError(
-                    f"AAC 길이 검증 실패: {duration_ms} ms, 예상 {expected_ms} ms (허용 ±100 ms). "
-                    f"세그먼트와 WAV를 보존했습니다: {wav_path}"
-                )
-            master = candidate
+            try:
+                master, duration_ms, used_bitrate = _encode(ffmpeg, wav_path, session_dir, token, master_format,
+                                                            bitrate, rate, expected_ms)
+                used_format = master_format
+            except RuntimeError as exc:
+                if master_format != "mp3":
+                    raise
+                fallback = f"MP3 실패 → AAC: {str(exc)[-300:]}"
+                master, duration_ms, used_bitrate = _encode(ffmpeg, wav_path, session_dir, token, "aac", None,
+                                                            rate, expected_ms)
+                used_format = "aac"
         report = {
             "session_dir": str(session_dir), "master": str(master), "wav_master": str(wav_path),
-            "format": "aac_m4a" if ffmpeg else "wav", "segments": [info.as_dict() for info in infos],
+            "format": FORMATS[used_format]["report"] if used_format else "wav",
+            "segments": [info.as_dict() for info in infos],
             "segments_preserved": True, "total_samples": total_samples, "total_ms": expected_ms,
             "master_total_ms": duration_ms, "duration_difference_ms": duration_ms - expected_ms,
             "sample_rate": rate, "verified": True,
@@ -152,8 +187,11 @@ def finalize_session(session_dir: Path, *, aac_bitrate: str | None = None) -> di
                                   or source_report.get("capture_status_count")),
             "input_cause": source_report.get("cause", "unknown"),
             "input_certainty": source_report.get("certainty", "unknown"),
-            "aac_bitrate": aac_bitrate if ffmpeg else None,
-            "bitrate_policy": "requested" if aac_bitrate else "encoder_default_provisional",
+            "bitrate": used_bitrate,
+            "aac_bitrate": used_bitrate if used_format == "aac" else None,
+            "bitrate_policy": ("requested" if bitrate else
+                               "user_default_mp3_96k" if used_format == "mp3" else "encoder_default_provisional"),
+            "fallback": fallback,
         }
         write_json(ensure_writable(session_dir / f"finalize_{token}.json"), report)
         return report

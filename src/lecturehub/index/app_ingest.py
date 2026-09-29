@@ -5,7 +5,8 @@ touches the recording. Linking uses the exact app start time and the course
 the user picked, checked against the timetable with registered exceptions
 (inferred ones included, D-052). Anything uncertain becomes a pending
 IngestItem ("미확정 회차") that the user confirms with one click.
-Nothing is moved or copied; the master stays under _lecturehub\\recordings.
+Nothing is moved; the master stays under _lecturehub\\recordings. The D-055
+copy to 녹음본 runs after linking, in its own transaction (archive_copy).
 """
 from __future__ import annotations
 

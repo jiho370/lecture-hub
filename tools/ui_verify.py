@@ -287,7 +287,7 @@ def lecture(scratch: Path) -> None:
     """
     lecture_id = os.environ.get("LH_VERIFY_LECTURE", "01M3M6C2B9X4A1SANYW1G46QMY")  # 9/22 수리학
     app = launch_app({"LECTUREHUB_UI_FAKE_ENGINE": "1", "LECTUREHUB_RECORDER_CONFIG": str(fake_config(scratch)),
-                      "LECTUREHUB_UI_SIZE": "1280x760"})
+                      "LECTUREHUB_UI_SIZE": "1280x760", "LECTUREHUB_UI_MASK": "1"})  # real transcript hidden
     try:
         page = app_page()
         page.viewport(W, H)
@@ -471,9 +471,9 @@ def s3(scratch: Path) -> None:
     synthetic library for the override, and opens one synthetic PDF in the default PDF program once.
     """
     now = os.environ.get("LH_VERIFY_NOW", "2026-09-29T09:40:00")
-    (DOCS / "local").mkdir(exist_ok=True)
     app = launch_app({"LECTUREHUB_UI_FAKE_ENGINE": "1", "LECTUREHUB_RECORDER_CONFIG": str(fake_config(scratch)),
-                      "LECTUREHUB_UI_SIZE": "1280x760", "LECTUREHUB_UI_NOW": now})
+                      "LECTUREHUB_UI_SIZE": "1280x760", "LECTUREHUB_UI_NOW": now,
+                      "LECTUREHUB_UI_MASK": "1"})  # real slides/transcript hidden in screenshots
     try:
         page = app_page()
         page.viewport(W, H)
@@ -481,11 +481,11 @@ def s3(scratch: Path) -> None:
         page.wait_for("!document.getElementById('pickViewer').hidden && !document.getElementById('pickImg').hidden", 60)
         time.sleep(0.5)
         log("[real] auto:", material_state(page))
-        shoot_both(page, "local/s3_auto")  # real course slides: kept out of git (local/ is ignored)
+        shoot_both(page, "s3_auto")
         click(page, "#pickMore")
         page.wait_for("!!document.getElementById('menu')", 5)
         time.sleep(0.3)
-        page.screenshot(DOCS / "local" / "s3_menu_light.png")
+        page.screenshot(DOCS / "s3_menu_light.png")
         log("[real] menu:", page.eval("document.getElementById('menu').innerText.replace(/\\n/g, ' / ')"))
         page.eval("document.body.click(); 1")
         lecture_id = os.environ.get("LH_VERIFY_LECTURE", "01M3M6C2B9X4A1SANYW1G46QMY")  # 9/22 수리학
@@ -495,7 +495,7 @@ def s3(scratch: Path) -> None:
                       "!document.getElementById('pickImg').hidden", 60)
         time.sleep(0.5)
         log("[real] lecture 9/22:", material_state(page))
-        shoot_both(page, "local/s3_lecture")
+        shoot_both(page, "s3_lecture")
         page.close()
     finally:
         app.terminate()

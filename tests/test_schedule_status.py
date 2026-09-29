@@ -256,3 +256,26 @@ def test_confirmed_closure_that_may_become_online_keeps_a_warning(connection):
     assert [w for w in result.warnings if "미정" in w] and not [w for w in result.warnings if "추정" in w]
     listed = confirmation.schedule_exceptions(connection, "2026-10-05")[0]
     assert listed["confirmation"] == confirmation.CONFIRMED and listed["maybe_online"]
+
+
+def test_online_replacement_by_notice_and_transcript_statement_evidence(connection):
+    """eTL notice: an online (video) lecture replaces the classroom session; transcript evidence keeps ids only."""
+    import json as _json
+
+    from lecturehub.index import confirmation
+
+    row = new_ulid()
+    course = connection.execute("SELECT id FROM Course LIMIT 1").fetchone()[0]
+    insert(connection, "ScheduleException", id=row, course_id=course, date="2026-10-02", kind="대체",
+           note="온라인 영상강의(합성 공지)")
+    confirmation.record_replacement(connection, row, confirmation.ONLINE, "eTL 공지(합성)", source="metadata")
+    listed = confirmation.schedule_exceptions(connection, "2026-10-02")[0]
+    assert listed["replacement"] == confirmation.ONLINE and not listed["maybe_online"]
+    result = today(connection, datetime(2026, 10, 2, 8, 0, tzinfo=KST), horizon_days=0)
+    assert any("온라인(영상) 강의로 대체" in w for w in result.warnings)
+    assert all(c.course_id != course for c in result.classes)
+    confirmation.record_statement(connection, "ScheduleException", row, "합성 요약", [{"transcript_id": "t", "seq": 3}],
+                                  "medium")
+    detail = _json.loads(connection.execute(
+        "SELECT detail FROM Evidence WHERE kind='transcript_statement'").fetchone()[0])
+    assert detail == {"claim": "합성 요약", "refs": [{"transcript_id": "t", "seq": 3}], "certainty": "medium"}

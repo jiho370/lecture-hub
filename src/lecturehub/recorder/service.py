@@ -8,7 +8,8 @@ never stops a recording. Protocol:
   ``probe``, ``probe_done``). Write failures (the app went away) are ignored.
 - commands: files in the session folder, so a restarted app can still reach a
   running engine. ``control.stop`` requests a stop; each line appended to
-  ``control.bookmarks`` is one ★ bookmark.
+  ``control.bookmarks`` is one ★ bookmark; while ``control.pause`` exists the
+  recording is paused (audio not written; ``paused``/``resumed`` events, pauses.json).
 - ``live.json`` in the session folder mirrors the latest status every second.
 
 stop.json is written on every exit path that Windows allows (see console.py).
@@ -29,6 +30,7 @@ from .heartbeat import now_ms, write_json
 
 STOP_FILE = "control.stop"
 BOOKMARK_FILE = "control.bookmarks"
+PAUSE_FILE = "control.pause"
 BOOKMARKS = "bookmarks.jsonl"
 LIVE = "live.json"
 PROBE_OK_DBFS = -45.0      # peak at or above: clearly hearing sound
@@ -179,6 +181,9 @@ def record(args, emit: Emitter) -> int:
                 if args.duration is not None and now - begin >= args.duration:
                     cause, certainty, trigger = "scheduled_stop", "confirmed", "duration"
                     break
+                want_pause = (folder / PAUSE_FILE).exists()
+                if want_pause != session.paused and session.set_paused(want_pause):
+                    emit("paused" if want_pause else "resumed", **session.pauses[-1])
                 wanted = _bookmark_requests(folder)
                 while bookmarks < wanted:
                     bookmarks += 1
@@ -226,7 +231,8 @@ def _status(session, bookmarks: int, args) -> dict:
     samples = session.writer.total_samples if session.writer else 0
     return {
         "elapsed_ms": samples * 1000 // session.source.sample_rate, "peak": _finite(peak), "rms": _finite(rms),
-        "quiet": bool(quiet), "dropped_samples": session.dropped_samples,
+        "quiet": bool(quiet), "paused": session.paused, "pauses": len(session.pauses),
+        "dropped_samples": session.dropped_samples,
         "capture_status_count": session.status_count, "bookmarks": bookmarks,
         "device": session.source.device_name, "course": args.course, "mode": args.mode,
         "session_dir": str(session.session_dir),

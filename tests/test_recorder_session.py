@@ -291,3 +291,35 @@ def test_no_pcm_is_partial_and_stale_meter_warns(tmp_path):
     report = session.stop("scheduled_stop", "confirmed")
     assert report["total_samples"] == 0
     assert report["partial"] and "PCM" in report["error"]
+
+
+def test_pause_skips_audio_and_logs_each_pause(tmp_path):
+    """User request 2026-09-29: pause keeps the device open, writes nothing, and logs where it happened."""
+    source = FakeSource(sample_rate=8000, duration_seconds=1.0, realtime=True)
+    session = RecordingSession(source, tmp_path / "일시정지(합성)")
+    folder = session.start()
+    time.sleep(0.2)
+    assert session.set_paused(True) and not session.set_paused(True)  # idempotent
+    assert session.level_snapshot() == (float("-inf"), float("-inf"), False)  # no "no sound" warning while paused
+    time.sleep(0.4)
+    assert session.set_paused(False)
+    wait_source(source)
+    result = session.stop()
+    assert len(result["pauses"]) == 1 and result["pauses"][0]["resumed_at"] >= result["pauses"][0]["paused_at"]
+    assert 300 <= result["paused_ms"] <= 700
+    assert 3000 <= result["total_samples"] <= 5600  # about 0.6 s of the 1.0 s kept
+    assert not result["partial"] and result["dropped_samples"] == 0  # a pause is not a capture loss
+    log = json.loads((folder / "pauses.json").read_text(encoding="utf-8"))["pauses"]
+    assert log[0]["audio_ms"] == result["pauses"][0]["audio_ms"]
+
+
+def test_stop_while_paused_closes_the_pause(tmp_path):
+    source = FakeSource(sample_rate=8000, duration_seconds=None, realtime=True)
+    session = RecordingSession(source, tmp_path / "일시정지 중 종료(합성)")
+    session.start()
+    time.sleep(0.1)
+    session.set_paused(True)
+    time.sleep(0.1)
+    result = session.stop()
+    assert result["pauses"][0]["ended_by_stop"] and result["pauses"][0]["resumed_at"] is not None
+    assert not session.set_paused(False)  # nothing to resume after stop

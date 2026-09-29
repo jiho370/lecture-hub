@@ -237,3 +237,54 @@ textarea,input{user-select:text}
 .sync[hidden],.pick-more[hidden]{display:none}
 .pick-more{font-size:12px;color:var(--sub);border-radius:999px;padding:3px 10px;margin-left:4px}
 .pick-more:hover{background:var(--chip);color:var(--ink)}
+
+/* masked mode (default; LECTUREHUB_UI_MASK=0 turns it off): transcript text and slide images hidden until "전사 보기" */
+.mask-bar{display:none}
+.masked .mask-bar{display:flex;align-items:center;gap:10px;justify-content:space-between;margin:4px 0 10px;padding:8px 12px;border-radius:10px;background:var(--panel-2);color:var(--sub);font-size:12.5px}
+.masked .seg-row .x,.masked #qr .r .x{color:transparent;background:var(--chip);border-radius:5px;user-select:none}
+.masked .seg-row .x *,.masked #qr .r .x *{color:transparent;background:transparent}
+.masked #pickImg{filter:blur(22px)}
+
+/* calendar (sidebar 달력 button, top-bar exam D-day chip) */
+.exam-chip{font-size:12px;border-radius:999px;padding:4px 10px;background:var(--accent-soft);color:var(--accent);margin-right:8px;font-weight:600}
+.exam-chip[hidden]{display:none}
+.cal-panel{width:min(1080px,calc(100vw - 32px));height:min(720px,calc(100vh - 48px));display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);overflow:hidden}
+.cal-head{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line-2)}
+.cal-head b{font-size:16px;min-width:120px;text-align:center}
+.cal-head .grow,.cal-form .grow{flex:1}
+.cal-body{flex:1;display:grid;grid-template-columns:1fr 340px;min-height:0}
+.cal-grid{display:grid;grid-template-columns:repeat(7,1fr);grid-auto-rows:minmax(0,1fr);gap:4px;padding:10px;overflow:auto}
+.cal-grid .dow{font-size:12px;color:var(--faint);text-align:center;padding:2px 0}
+.cal-grid .day{border:1px solid var(--line-2);border-radius:10px;padding:4px 6px;min-height:78px;display:flex;flex-direction:column;gap:2px;cursor:pointer;overflow:hidden}
+.cal-grid .day:hover{background:var(--panel-2)}
+.cal-grid .day.today{border-color:var(--accent)}
+.cal-grid .day .n{font-size:12px;color:var(--sub)}
+.cal-grid .ev,.cal-grid .ex{font-size:11.5px;border-radius:5px;padding:1px 5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cal-grid .ev{background:var(--chip);color:var(--ink)}
+.cal-grid .ev.k-exam,.cal-grid .ev.k-quiz{background:#f3d9d3;color:#8a2f1d}
+.cal-grid .ev.k-assignment{background:var(--accent-soft);color:var(--accent)}
+.cal-grid .ev.etl{box-shadow:inset 2px 0 0 var(--accent)}
+.cal-grid .ex{color:var(--faint);background:transparent;border:1px dashed var(--line)}
+.cal-grid .more{font-size:11px;color:var(--faint)}
+:root[data-theme="dark"] .cal-grid .ev.k-exam,:root[data-theme="dark"] .cal-grid .ev.k-quiz{background:#4a2a24;color:#f0c2b6}
+.cal-side{border-left:1px solid var(--line-2);overflow:auto;padding:10px 12px;display:flex;flex-direction:column;gap:6px}
+.cal-side .sl{font-size:12px;color:var(--faint);margin-top:6px}
+.cal-side .up{display:flex;gap:10px;align-items:flex-start;padding:6px 8px;border-radius:10px;cursor:pointer;font-size:13px}
+.cal-side .up:hover{background:var(--panel-2)}
+.cal-side .up .dd{min-width:48px;font-weight:700;color:var(--accent);font-variant-numeric:tabular-nums}
+.cal-side .up small,.cal-side .cand small{display:block;color:var(--faint);font-size:11.5px}
+.cal-side .cand{border:1px solid var(--line-2);border-radius:10px;padding:8px;font-size:13px;display:flex;flex-direction:column;gap:6px}
+.cal-side .cand .q{color:var(--sub);font-size:12.5px;line-height:1.5}
+.cal-side .acts,.cal-form .acts,.cal-form .row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.cal-side .hint{color:var(--faint);font-size:12.5px;padding:4px 8px}
+.cal-side .src{font-size:11px;color:var(--faint);margin-top:auto;padding-top:8px}
+.cal-form{border:1px solid var(--line);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:6px}
+.cal-form input,.cal-form select,.cal-form textarea{font:inherit;font-size:13px;border:1px solid var(--line);border-radius:8px;padding:6px 8px;background:var(--panel);color:var(--ink)}
+.cal-form textarea{min-height:56px;resize:vertical}
+.cal-form .row>*{flex:1;min-width:0}
+.danger-t{color:#b3261e}
+
+/* recording pause (user request 2026-09-29) */
+.tb#pauseBtn.on{color:var(--accent);background:var(--accent-soft)}
+.recbtn.paused{opacity:.75}
+.recbtn.paused .timer{color:var(--sub)}

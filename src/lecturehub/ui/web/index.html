@@ -16,6 +16,7 @@
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
   <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></symbol>
   <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/></symbol>
   <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></symbol>
   <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></symbol>
@@ -40,6 +41,7 @@
     <div class="title" id="title">새 녹음 <small class="num" id="subtitle"></small></div>
     <span class="lstate" id="lstate" hidden></span><button class="lnext" id="lnext" hidden></button>
     <div class="right">
+      <button class="exam-chip" id="examChip" hidden></button>
       <div class="status-chip" title="전사 엔진 상태" id="engines">
         <span><i class="dot"></i>Google</span><span><i class="dot"></i>MAI</span><span><i class="dot"></i>Whisper</span>
       </div>
@@ -59,7 +61,7 @@
       <div class="side-foot">
         <button data-later="새 녹음"><svg><use href="#i-plus"/></svg>새 녹음</button>
         <button data-later="가져오기"><svg><use href="#i-import"/></svg>가져오기</button>
-        <button title="시간표" data-later="시간표"><svg><use href="#i-cal"/></svg></button>
+        <button title="달력 — 시험·과제·일정" id="calBtn"><svg><use href="#i-cal"/></svg></button>
       </div>
     </aside>
 
@@ -168,6 +170,7 @@
           <button class="tb" id="courseBtn"><span class="v" id="courseName">과목</span> <svg><use href="#i-down"/></svg></button><span class="sep"></span>
           <button class="tb" id="micBtn"><svg><use href="#i-mic"/></svg><span class="v" id="micName">마이크</span> <svg><use href="#i-down"/></svg></button><span class="sep"></span>
           <button class="tb" id="pcBtn" title="PC 소리(스피커 출력)를 녹음합니다 — 온라인 강의용"><svg><use href="#i-speaker"/></svg>PC 소리 <span class="toggle" id="pcToggle"></span></button><span class="sep"></span>
+          <button class="tb dis" id="pauseBtn" title="녹음 일시정지 — 쉬는 시간 등. 멈춘 동안의 소리는 저장하지 않습니다"><svg><use href="#i-pause"/></svg><span id="pauseLabel">일시정지</span></button><span class="sep"></span>
           <button class="tb dis" id="starBtn"><svg><use href="#i-star"/></svg>중요</button>
           <button class="tb" title="녹음 설정" data-later="녹음 설정"><svg><use href="#i-sliders"/></svg></button>
         </div>

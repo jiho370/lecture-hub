@@ -3,6 +3,7 @@ import codecs
 import json
 import shutil
 from contextlib import closing
+from pathlib import Path
 
 import pytest
 
@@ -137,7 +138,7 @@ def test_S2_fake_gemini_transcribes_offline_in_the_real_response_shape(tmp_path)
     from lecturehub.transcription.gemini import paragraphs
 
     folder = make_session(tmp_path, "수리학", "2026-09-29T10:05:00+09:00")
-    master = next(folder.glob("master_*.m4a"))
+    master = next(p for p in folder.glob("master_*") if p.suffix in (".mp3", ".m4a"))
     result = FakeGeminiClient().transcribe(master)
     assert result.raw["mock"] is True and paragraphs(result)[0][0] == 0
 
@@ -185,3 +186,59 @@ def test_review_S2_2b_only_a_user_pick_links_high(library, tmp_path):
         folder = make_session(tmp_path / source, "수리학", "2026-09-29T10:05:00+09:00", course_source=source,
                               seconds=float(seconds))  # different audio → different recording
         assert app_ingest.link_recording(library, folder)["confidence"] == expected
+
+
+def test_D055_linked_recording_is_copied_to_the_archive_add_only(library, tmp_path):
+    from lecturehub.index import archive_copy
+
+    root = tmp_path / "학기(합성)"
+    folder = make_session(tmp_path, "수리학", "2026-09-29T10:05:00+09:00")
+    linked = app_ingest.link_recording(library, folder)
+    suffix = Path(linked["master"]).suffix  # the master's own format (MP3 by default)
+    other = root / "녹음본" / "수리학" / f"26.9.29 수리학{suffix}"
+    other.parent.mkdir(parents=True)
+    other.write_bytes(b"someone else's recording")  # the name is taken by a different file
+    library.commit()
+    assert archive_copy.pending(library) == [linked["media_id"]]
+    result = archive_copy.copy_media(library, root, linked["media_id"])
+    library.commit()
+    assert result["state"] == "copied" and result["path"].endswith(f"26.9.29 수리학 2{suffix}")
+    assert other.read_bytes() == b"someone else's recording"  # never overwritten
+    assert Path(result["path"]).read_bytes() == Path(linked["master"]).read_bytes()
+    assert Path(linked["master"]).is_file()  # the original stays under the session folder
+    assert archive_copy.pending(library) == []
+    assert archive_copy.copy_media(library, root, linked["media_id"])["state"] == "already"
+    assert len(list((root / "녹음본" / "수리학").iterdir())) == 2
+
+
+def test_D055_pending_recording_is_not_copied(library, tmp_path):
+    from lecturehub.index import archive_copy
+
+    folder = make_session(tmp_path, "", "2026-09-29T12:30:00+09:00")
+    assert app_ingest.link_recording(library, folder)["state"] == "pending"
+    assert archive_copy.pending(library) == []
+    assert not (tmp_path / "녹음본").exists()
+
+
+def test_wav_goes_to_recycle_bin_only_after_the_finished_transcript(library, tmp_path):
+    """User decision 2026-09-29: WAV → Recycle Bin when master verified + 녹음본 copy matches + C3 transcript."""
+    from lecturehub.index import archive_copy, wav_cleanup
+
+    root = tmp_path / "학기(합성)"
+    folder = make_session(tmp_path, "수리학", "2026-09-29T10:05:00+09:00")
+    linked = app_ingest.link_recording(library, folder)
+    trashed = []
+    fake_trash = lambda paths: trashed.extend(paths)
+    assert wav_cleanup.clean(library, fake_trash) == [] and trashed == []
+    assert wav_cleanup.candidates(library)[0]["reason"].startswith("녹음본 복사본")
+    archive_copy.copy_media(library, root, linked["media_id"])
+    assert "완성 전사본" in wav_cleanup.candidates(library)[0]["reason"]
+    library.execute("INSERT INTO CanonicalTranscript (id,lecture_id,version,created_at,created_by,inputs,material_ids,"
+                    "stage_reached,status) VALUES ('c1',?,1,0,'pipeline','[]','[]','C2','done')", (linked["lecture_id"],))
+    assert wav_cleanup.clean(library, fake_trash) == []  # C2 is not the finished transcript
+    library.execute("INSERT INTO CanonicalTranscript (id,lecture_id,version,created_at,created_by,inputs,material_ids,"
+                    "stage_reached,status) VALUES ('c2',?,2,0,'user','[]','[]','C3','final')", (linked["lecture_id"],))
+    done = wav_cleanup.clean(library, fake_trash)
+    assert len(done) == 1 and {p.name.split("_")[0] for p in trashed} == {"segment", "master"}
+    assert all(p.suffix == ".wav" for p in trashed)  # the compressed master and metadata stay
+    assert Path(linked["master"]).suffix in (".mp3", ".m4a")

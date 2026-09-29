@@ -56,6 +56,7 @@ def register(app: typer.Typer) -> None:
                 result = app_ingest.link_recording(connection, session_dir, lead_min=lead_min)
         except (OSError, ValueError, sqlite3.Error) as exc:
             _fail(exc)
+        result["archive"] = _archive(root, result)
         typer.echo(json.dumps(result, ensure_ascii=False))
 
     @lecture_app.command("confirm-pending")
@@ -71,7 +72,53 @@ def register(app: typer.Typer) -> None:
                 result = app_ingest.confirm_pending(connection, ingest_id, course, day)
         except (OSError, ValueError, sqlite3.Error) as exc:
             _fail(exc)
+        result["archive"] = _archive(root, result)
         typer.echo(json.dumps(result, ensure_ascii=False))
+
+    def _archive(root: Path, result: dict) -> dict | None:
+        """D-055 copy after linking, in its own transaction; a failure is reported, never raised."""
+        from . import archive_copy
+
+        if result.get("state") != "linked" or not result.get("media_id"):
+            return None
+        try:
+            with _library(root) as connection, connection:
+                return archive_copy.copy_media(connection, Path(root), result["media_id"])
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            return {"state": "failed", "reason": str(exc)}
+
+    @lecture_app.command("wav-cleanup")
+    def wav_cleanup_cmd(root: RootOption = Path("."),
+                        dry_run: bool = typer.Option(False, "--dry-run", help="옮기지 않고 상태만 보기")) -> None:
+        """완성 전사본까지 끝난 회차의 WAV(1분 조각·병합본)를 휴지통으로 옮긴다. JSON 한 줄."""
+        import json
+
+        from . import wav_cleanup
+
+        try:
+            with _library(root) as connection, connection:
+                result = wav_cleanup.candidates(connection) if dry_run else wav_cleanup.clean(connection)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            _fail(exc)
+        typer.echo(json.dumps(result, ensure_ascii=False))
+
+    @lecture_app.command("archive-copy")
+    def archive_copy_cmd(root: RootOption = Path(".")) -> None:
+        """연결된 앱 녹음 중 녹음본\\<과목>\\에 아직 복사하지 않은 것을 복사한다(D-055, 추가만). JSON 한 줄."""
+        import json
+
+        from . import archive_copy
+
+        results = []
+        try:
+            with _library(root) as connection:
+                todo = archive_copy.pending(connection)
+            for media_id in todo:
+                with _library(root) as connection, connection:
+                    results.append({"media_id": media_id, **archive_copy.copy_media(connection, Path(root), media_id)})
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            _fail(exc)
+        typer.echo(json.dumps(results, ensure_ascii=False))
 
     @lecture_app.command("pending")
     def pending(root: RootOption = Path(".")) -> None:

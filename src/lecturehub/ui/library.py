@@ -208,3 +208,59 @@ class Library:
         if not result.pop("ok", True):
             raise ValueError(result.get("error") or "열지 못했습니다.")
         return result
+
+    # ---------- calendar (user request 2026-09-29): exams, quizzes, assignments, closures, personal
+    @_safe
+    def calendar(self, year: int, month: int, today: date) -> dict:
+        from lecturehub.index import calendar_events
+
+        with self._open() as connection:
+            if not connection.execute("SELECT 1 FROM sqlite_schema WHERE name='CalendarEvent'").fetchone():
+                raise ValueError("달력은 라이브러리 DB 업데이트(0006) 뒤에 쓸 수 있습니다. 녹음·전사는 그대로 됩니다.")
+            view = calendar_events.month_view(connection, int(year), int(month), today)
+            view["courses"] = [{"id": r[0], "folder": r[1]} for r in
+                               connection.execute("SELECT id, folder_name FROM Course ORDER BY rowid")]
+        return view
+
+    @_safe
+    def calendar_add(self, values: dict) -> dict:
+        from lecturehub.index import calendar_events
+
+        with self._open() as connection, connection:
+            event_id = calendar_events.add(
+                connection, kind=values.get("kind", "other"), title=values.get("title", ""), day=values.get("date", ""),
+                course_id=values.get("course_id") or None, start=values.get("start") or None,
+                end=values.get("end") or None, note=values.get("note") or "")
+        return {"id": event_id}
+
+    @_safe
+    def calendar_update(self, event_id: str, changes: dict) -> dict:
+        from lecturehub.index import calendar_events
+
+        allowed = {"kind", "title", "day", "course_id", "start", "end", "note"}
+        with self._open() as connection, connection:
+            calendar_events.update(connection, event_id, **{k: (v or None) if k in ("course_id", "start", "end") else v
+                                                            for k, v in changes.items() if k in allowed})
+        return {}
+
+    @_safe
+    def calendar_status(self, event_id: str, status: str) -> dict:
+        from lecturehub.index import calendar_events
+
+        with self._open() as connection, connection:
+            calendar_events.set_status(connection, event_id, status, "앱에서 사용자가 선택")
+        return {}
+
+    def calendar_refresh(self) -> dict:
+        """App start (not while recording): import eTL deadlines and find new spoken dates. Errors are returned."""
+        from lecturehub.index import calendar_events
+
+        if not self.path.is_file():
+            return {"ok": False, "error": "no library"}
+        try:
+            with self._open() as connection, connection:
+                etl = calendar_events.import_etl(connection, self.root / "_lecturehub" / "etl" / "assignments.json")
+                spoken = calendar_events.scan_transcripts(connection)
+            return {"ok": True, "etl": etl, **spoken}
+        except Exception as exc:  # noqa: BLE001 - e.g. the calendar table does not exist yet
+            return {"ok": False, "error": str(exc)}

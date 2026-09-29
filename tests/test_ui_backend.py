@@ -244,3 +244,25 @@ def test_S1_2_window_opens_even_if_the_library_layer_cannot_load(semester, monke
     wait_phase(api._backend, "recording")
     assert api.stop()["ok"]
     wait_phase(api._backend, "done", timeout=60)
+
+
+def test_review_A2_course_is_taken_when_recording_starts_not_when_the_app_opened(semester, monkeypatch):
+    """App opened before the class window: the pre-fill must follow the timetable at the start of recording."""
+    spawned = []
+    monkeypatch.setattr(backend_module.EngineLink, "spawn", lambda self, args, cwd=None: spawned.append(args))
+    now = {"at": datetime(2026, 9, 29, 8, 0).astimezone()}
+    app = Backend(clock=lambda: now["at"], fake_engine=True)
+    assert app.init_info()["course"] == ""  # 08:00: no class yet
+    now["at"] = tuesday()  # 10:05, window left open
+    assert app.suggest_course() == "수리학"
+
+    def started(course, source):
+        app._state["phase"] = "idle"
+        assert app.start(course, "mic", None, source)["ok"]
+        args = spawned[-1]
+        return args[args.index("--course") + 1], args[args.index("--course-source") + 1]
+
+    assert started("", "unknown") == ("수리학", "timetable_auto")
+    assert started("", "timetable_auto") == ("수리학", "timetable_auto")
+    assert started("저수지", "user_pick") == ("저수지", "user_pick")  # the user's pick is kept
+    assert started("", "user_pick") == ("", "unknown")  # "no course" is not a course choice

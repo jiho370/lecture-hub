@@ -3,7 +3,8 @@
 Run without a console: ``pythonw -m lecturehub.ui.app``.
 Environment (verification only): LECTUREHUB_UI_CDP_PORT enables the WebView2
 DevTools port for screenshots; LECTUREHUB_UI_FAKE_ENGINE uses a synthetic source;
-LECTUREHUB_UI_NOW (ISO time) fixes "now" for the sidebar and material pick.
+LECTUREHUB_UI_NOW (ISO time) fixes "now" for the sidebar and material pick;
+LECTUREHUB_UI_MASK=0 turns off hiding transcript text and slide images until "전사 보기" is pressed.
 """
 from __future__ import annotations
 
@@ -55,7 +56,10 @@ class Api:
 
     # data
     def init(self):
-        return self._backend.init_info()
+        info = self._backend.init_info()
+        # User (2026-09-29): transcript text and slide images stay hidden until "전사 보기" (off: LECTUREHUB_UI_MASK=0)
+        info["mask"] = os.environ.get("LECTUREHUB_UI_MASK", "1") != "0"
+        return info
 
     def state(self):
         return self._backend.state()
@@ -64,10 +68,13 @@ class Api:
     def probe(self, mode="mic", device_name=None):
         return self._backend.probe(mode, device_name)
 
-    def start(self, course, mode="mic", device_name=None, course_source="user_pick"):
+    def suggest_course(self):
+        return {"course": self._backend.suggest_course()}
+
+    def start(self, course, mode="mic", device_name=None, course_source="unknown"):
         return self._backend.start(course, mode, device_name, course_source)
 
-    def set_selection(self, course, mode="mic", device_name=None, course_source="user_pick"):
+    def set_selection(self, course, mode="mic", device_name=None, course_source="unknown"):
         return self._backend.set_selection(course, mode, device_name, course_source)
 
     def start_selected(self):
@@ -75,6 +82,9 @@ class Api:
 
     def selection(self):
         return self._backend.selection
+
+    def pause(self, paused=True):
+        return self._backend.pause(bool(paused))
 
     def bookmark(self):
         return self._backend.bookmark()
@@ -150,10 +160,25 @@ class Api:
     def _prewarm(self):
         """At start-up (not recording): convert today's remaining slides so class time needs no PowerPoint."""
         try:
+            if not self._busy() and hasattr(self._library, "calendar_refresh"):
+                self._library.calendar_refresh()  # eTL deadlines + dates spoken in class (candidates only)
             if not self._busy() and hasattr(self._library, "prewarm"):
                 self._library.prewarm(_now(), self._busy)
         except Exception:  # noqa: BLE001, S110 - a failed warm-up only means the preview is made later
             pass
+
+    # calendar
+    def calendar(self, year, month):
+        return self._library.calendar(int(year), int(month), _now().date())
+
+    def calendar_add(self, values):
+        return self._library.calendar_add(values or {})
+
+    def calendar_update(self, event_id, changes):
+        return self._library.calendar_update(event_id, changes or {})
+
+    def calendar_status(self, event_id, status):
+        return self._library.calendar_status(event_id, status)
 
     def _attach_media(self, media):
         if media and media.get("exists") and self._media is not None:

@@ -97,6 +97,8 @@ def register(app: typer.Typer) -> None:
             mark = "확인됨" if item["confirmation"] == confirmation.CONFIRMED else "추정(확인 필요)"
             if item["maybe_online"]:
                 mark += " · 원격·동영상 대체 가능(미정)"
+            elif item["replacement"] == confirmation.ONLINE:
+                mark += " · 온라인(영상) 강의로 대체"
             typer.echo(f"{item['date']} {item['course']} {item['kind']} · {mark} · {item['id']}")
 
     @exception_app.command("confirm")

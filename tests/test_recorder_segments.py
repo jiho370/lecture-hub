@@ -266,12 +266,24 @@ def test_finalize_real_aac_and_duration_verification(session):
         writer.write(b"\x01\x00" * 117777)
     _stopped(session)
     originals = _hashes(session)
-    result = finalize_session(session)
+    result = finalize_session(session, master_format="aac")
     assert result["format"] == "aac_m4a"
     assert Path(result["master"]).is_file()
     assert Path(result["wav_master"]).is_file()
     assert abs(result["duration_difference_ms"]) <= 100
     assert _hashes(session) == originals
+
+
+def test_finalize_default_is_mp3_96k_mono_and_verified(session):
+    """User decision 2026-09-29: MP3 masters above the 64 kbps upload profile."""
+    (session / "session.json").write_text('{"sample_rate":48000}', encoding="utf-8")
+    with SegmentWriter(session, 48000, segment_seconds=1) as writer:
+        writer.write(b"\x01\x00" * 117777)
+    _stopped(session)
+    result = finalize_session(session)
+    assert result["format"] == "mp3" and result["master"].endswith(".mp3") and result["bitrate"] == "96k"
+    assert result["bitrate_policy"] == "user_default_mp3_96k" and result["fallback"] is None
+    assert abs(result["duration_difference_ms"]) <= 100 and Path(result["wav_master"]).is_file()
 
 
 def test_failed_aac_keeps_wav_and_segments(session, monkeypatch):

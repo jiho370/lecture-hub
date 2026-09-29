@@ -139,6 +139,7 @@
     const s = st.status || {}, sum = st.summary;
     if (st.phase === "starting") return `<span><i class="dot wait"></i>녹음 엔진 시작 중…</span>`;
     if (st.phase === "recording") {
+      if (s.paused) return `<span class="warn"><i class="dot wait"></i>일시정지 중 — 지금 소리는 저장하지 않습니다</span><span class="num faint">${esc(shortDevice(s.device))}</span>`;
       if (s.quiet) return `<span class="warn"><i class="dot warn"></i>소리 매우 작음 (30초 이상)</span><span class="num faint">${db(s.rms)} · ${esc(shortDevice(s.device))}</span>`;
       if (s.dropped_samples || s.capture_status_count) return `<span class="warn"><i class="dot warn"></i>캡처 누락 ${s.dropped_samples || 0} · 경고 ${s.capture_status_count || 0}</span><span class="num faint">${db(s.rms)}</span>`;
       return `<span><i class="dot ok"></i>소리 정상</span><span class="num faint">${db(s.rms)} · ${esc(shortDevice(s.device))}</span>`;
@@ -175,9 +176,14 @@
     btn.classList.toggle("on", live || phase === "stopping");
     btn.classList.toggle("busy", ["starting", "stopping", "finalizing"].includes(phase));
     btn.querySelector(".label").textContent = phase === "starting" ? "시작 중…" : phase === "finalizing" ? "저장 중…" : "녹음 시작";
-    $("timer").textContent = fmt(st.status && st.status.elapsed_ms);
-    if (live) renderWave(st.status && st.status.rms);
-    $("starBtn").classList.toggle("dis", !live);
+    const paused = live && !!(st.status && st.status.paused);
+    $("timer").textContent = (paused ? "일시정지 " : "") + fmt(st.status && st.status.elapsed_ms);
+    btn.classList.toggle("paused", paused);
+    if (live) renderWave(paused ? null : st.status && st.status.rms);
+    $("starBtn").classList.toggle("dis", !live || paused);
+    $("pauseBtn").classList.toggle("dis", !live);
+    $("pauseBtn").classList.toggle("on", paused);
+    $("pauseLabel").textContent = paused ? "다시 녹음" : "일시정지";
     const locked = ["starting", "recording", "stopping", "finalizing"].includes(phase);
     $("courseBtn").classList.toggle("off", locked);
     $("micBtn").classList.toggle("off", locked || ui.pc);
@@ -253,6 +259,9 @@
       if (ui.highlight) text = text.split(esc(ui.highlight)).join(`<mark>${esc(ui.highlight)}</mark>`);
       return `<div class="seg-row" data-i="${i}" data-ms="${g.start_ms}"><div class="t num" data-seek="${g.start_ms}">${clock(g.start_ms)}</div><div><div class="x">${g.speaker ? `<span class="who">${esc(g.speaker)}</span>` : ""}${text}</div></div></div>`;
     });
+    if (rows.length && document.body.classList.contains("masked")) {
+      rows.unshift(`<div class="mask-bar">전사 내용을 가려 두었습니다 <button class="ghost" data-act="unmask">전사 보기</button></div>`);
+    }
     if (!inUse) {
       const st = L.state;
       rows.push(`<div class="empty"><svg style="width:34px;height:34px;color:var(--faint)"><use href="#i-wave"/></svg><div class="big">${st.key === "needs_transcript" ? "이 회차는 아직 전사가 없습니다" : "이 회차에는 녹음·전사가 없습니다"}</div>` +
@@ -416,6 +425,107 @@
     const a = Math.max(0, i - width), b = Math.min(t.length, i + q.length + width);
     return (a ? "…" : "") + esc(t.slice(a, i)) + `<mark>${esc(q)}</mark>` + esc(t.slice(i + q.length, b)) + (b < t.length ? "…" : "");
   }
+  /* ---------- calendar: exams · quizzes · assignments · closures · personal (sources: user / eTL / class speech) ---------- */
+  const KIND_OPTIONS = [["exam", "시험"], ["quiz", "퀴즈"], ["assignment", "과제"], ["closure", "휴강"], ["personal", "개인"], ["other", "기타"]];
+  const dday = (n) => (n === 0 ? "D-day" : n > 0 ? `D-${n}` : `D+${-n}`);
+  const hhmm = (ms) => (ms === null || ms === undefined ? "" : `${String(Math.floor(ms / 3600000)).padStart(2, "0")}:${String(Math.floor(ms % 3600000 / 60000)).padStart(2, "0")}`);
+  async function loadExamChip() {
+    const now = new Date(), r = await api.calendar(now.getFullYear(), now.getMonth() + 1);
+    const x = r.ok && r.next_exam;
+    $("examChip").hidden = !x;
+    if (x) { $("examChip").textContent = `${x.course ? x.course + " " : ""}${x.kind_label} ${dday(x.d_day)}`; $("examChip").title = `${x.title} · ${x.date}${x.note ? "\n" + x.note : ""}`; }
+  }
+  function openCalendar(year, month) {
+    const now = new Date();
+    const state = { year: year || now.getFullYear(), month: month || now.getMonth() + 1, data: null, editing: null };
+    document.querySelectorAll(".cal-scrim").forEach((s) => s.remove());
+    const scrim = document.createElement("div");
+    scrim.className = "scrim cal-scrim";
+    scrim.innerHTML = `<div class="cal-panel"><div class="cal-head"><button class="ibtn" data-c="prev"><svg><use href="#i-left"/></svg></button><b id="calTitle"></b><button class="ibtn" data-c="next"><svg><use href="#i-right"/></svg></button><span class="grow"></span><button class="ghost" data-c="add">+ 일정 추가</button><button class="ibtn" data-c="close" title="닫기">✕</button></div><div class="cal-body"><div class="cal-grid" id="calGrid"></div><div class="cal-side" id="calSide"></div></div></div>`;
+    document.body.appendChild(scrim);
+    const close = () => { scrim.remove(); document.removeEventListener("keydown", key); loadExamChip(); };
+    const key = (e) => { if (e.key === "Escape") close(); };
+    document.addEventListener("keydown", key);
+    const load = async () => {
+      const r = await api.calendar(state.year, state.month);
+      state.data = r; draw();
+    };
+    const draw = () => {
+      const r = state.data;
+      scrim.querySelector("#calTitle").textContent = `${state.year}년 ${state.month}월`;
+      if (!r.ok) {
+        scrim.querySelector("#calGrid").innerHTML = `<div class="hint">달력을 열 수 없습니다: ${esc(r.error)}</div>`;
+        scrim.querySelector("#calSide").innerHTML = "";
+        return;
+      }
+      const first = new Date(state.year, state.month - 1, 1), days = new Date(state.year, state.month, 0).getDate();
+      const lead = (first.getDay() + 6) % 7;  // Monday first
+      const byDay = {};
+      r.events.forEach((e) => { (byDay[e.date] = byDay[e.date] || []).push(e); });
+      const exc = {};
+      r.exceptions.forEach((e) => { (exc[e.date] = exc[e.date] || []).push(e); });
+      let html = "월화수목금토일".split("").map((d) => `<div class="dow">${d}</div>`).join("") + "<div></div>".repeat(lead);
+      for (let d = 1; d <= days; d++) {
+        const iso = `${state.year}-${String(state.month).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+        const items = (byDay[iso] || []).slice(0, 3).map((e) => `<div class="ev k-${e.kind}${e.source === "etl" ? " etl" : ""}" data-edit="${e.id}" title="${esc(e.title + (e.note ? " — " + e.note : ""))}">${e.start_ms !== null ? hhmm(e.start_ms) + " " : ""}${e.course ? esc(e.course) + " " : ""}${esc(e.kind_label)}${e.date_precision === "approx" ? "(쯤)" : ""}</div>`).join("");
+        const more = (byDay[iso] || []).length > 3 ? `<div class="more">+${byDay[iso].length - 3}</div>` : "";
+        const ex = (exc[iso] || []).map((e) => `<div class="ex" title="${esc(e.note)}">${esc(e.course)} ${esc(e.kind)}${e.confirmation === "confirmed_by_user" ? "" : "(추정)"}</div>`).join("");
+        html += `<div class="day${iso === r.today ? " today" : ""}" data-day="${iso}"><span class="n">${d}</span>${ex}${items}${more}</div>`;
+      }
+      scrim.querySelector("#calGrid").innerHTML = html;
+      const masked = document.body.classList.contains("masked");
+      const up = r.upcoming.map((e) => `<div class="up" data-edit="${e.id}"><span class="dd">${dday(e.d_day)}</span><span>${e.course ? esc(e.course) + " · " : ""}${esc(e.title)}<small>${mdText(e.date)}${e.start_ms !== null ? " " + hhmm(e.start_ms) : ""}${e.source === "etl" ? " · eTL" : ""}${e.note && e.source !== "etl" ? " · " + esc(e.note) : ""}</small></span></div>`).join("") || `<div class="hint">60일 안에 잡힌 일정이 없습니다.</div>`;
+      const cand = r.candidates.map((c) => {
+        const ev = c.evidence || {};
+        return `<div class="cand"><div><b>${c.course ? esc(c.course) + " · " : ""}${esc(c.kind_label)} ${esc(c.date_text || mdText(c.date))}</b> <small>${esc(c.title)}${ev.engines_agree > 1 ? ` · 엔진 ${ev.engines_agree}개 일치` : " · 한 엔진만"}</small></div>` +
+          `<div class="q">${masked ? "(전사 가림 — 전사 탭의 [전사 보기]를 누르면 인용이 보입니다)" : "“" + esc(ev.quote || "") + "”"}</div>` +
+          `<div class="acts">${ev.lecture_id ? `<button class="ghost" data-go="${ev.lecture_id}" data-ms="${ev.at_ms || 0}">전사로 가기</button>` : ""}<button class="ghost" data-edit="${c.id}">날짜 고쳐서 확정</button><button class="primary" data-confirm="${c.id}">확정</button><button class="ghost" data-dismiss="${c.id}">무시</button></div></div>`;
+      }).join("");
+      scrim.querySelector("#calSide").innerHTML = (state.editing ? form() : "") +
+        `<div class="sl">다가오는 일정</div>${up}` + (cand ? `<div class="sl">확인 필요 — 수업 중 언급 ${r.candidates.length}건</div>${cand}` : "") +
+        `<div class="src">출처: 직접 입력 · eTL 과제 마감(가져오기만) · 수업 중 발언(확정 전까지 후보)</div>`;
+    };
+    const form = () => {
+      const e = state.editing, r = state.data;
+      const opts = KIND_OPTIONS.map(([v, t]) => `<option value="${v}"${e.kind === v ? " selected" : ""}>${t}</option>`).join("");
+      const courses = `<option value="">과목 없음</option>` + r.courses.map((c) => `<option value="${c.id}"${e.course_id === c.id ? " selected" : ""}>${esc(c.folder)}</option>`).join("");
+      return `<div class="cal-form"><div class="sl">${e.id ? (e.status === "candidate" ? "후보 고쳐서 확정" : "일정 고치기") : "일정 추가"}</div>
+        <div class="row"><select id="fKind">${opts}</select><select id="fCourse">${courses}</select></div>
+        <input id="fTitle" placeholder="제목 (예: 중간고사)" value="${esc(e.title || "")}">
+        <div class="row"><input id="fDate" type="date" value="${esc(e.date || "")}"><input id="fStart" type="time" value="${esc(hhmm(e.start_ms))}"><input id="fEnd" type="time" value="${esc(hhmm(e.end_ms))}"></div>
+        <textarea id="fNote" placeholder="메모 — 시험 범위, 장소 등">${esc(e.note || "")}</textarea>
+        <div class="acts">${e.id && e.status !== "candidate" ? `<button class="ghost danger-t" data-c="cancel-ev">일정 취소</button>` : ""}<span class="grow"></span><button class="ghost" data-c="form-close">닫기</button><button class="primary" data-c="save">저장</button></div></div>`;
+    };
+    const values = () => ({ kind: scrim.querySelector("#fKind").value, course_id: scrim.querySelector("#fCourse").value, title: scrim.querySelector("#fTitle").value,
+      date: scrim.querySelector("#fDate").value, start: scrim.querySelector("#fStart").value, end: scrim.querySelector("#fEnd").value, note: scrim.querySelector("#fNote").value });
+    const findEvent = (id) => { const r = state.data; return [...r.events, ...r.upcoming, ...r.candidates].find((x) => x.id === id); };
+    scrim.addEventListener("click", async (e) => {
+      if (e.target === scrim) { close(); return; }
+      const t = e.target.closest("[data-c],[data-edit],[data-confirm],[data-dismiss],[data-go],[data-day]"); if (!t) return;
+      const c = t.dataset.c;
+      if (c === "close") return close();
+      if (c === "prev" || c === "next") { const d = new Date(state.year, state.month - 1 + (c === "next" ? 1 : -1), 1); state.year = d.getFullYear(); state.month = d.getMonth() + 1; return load(); }
+      if (c === "add") { state.editing = { kind: "exam", date: "" }; return draw(); }
+      if (c === "form-close") { state.editing = null; return draw(); }
+      if (c === "save") {
+        const v = values(), ed = state.editing;
+        if (!v.title.trim() || !v.date) { toast("제목과 날짜를 넣어 주세요"); return; }
+        let r;
+        if (ed.id) { r = await api.calendar_update(ed.id, { ...v, day: v.date }); if (r.ok && ed.status === "candidate") r = await api.calendar_status(ed.id, "confirmed"); }
+        else r = await api.calendar_add(v);
+        if (!r.ok) { toast(r.error || "저장하지 못했습니다"); return; }
+        state.editing = null; toast("저장했습니다"); return load();
+      }
+      if (c === "cancel-ev") { const r = await api.calendar_status(state.editing.id, "cancelled"); if (r.ok) { state.editing = null; toast("일정을 취소했습니다(기록은 남음)"); load(); } return; }
+      if (t.dataset.edit) { const ev = findEvent(t.dataset.edit); if (ev) { state.editing = { ...ev }; draw(); } return; }
+      if (t.dataset.confirm) { const r = await api.calendar_status(t.dataset.confirm, "confirmed"); if (r.ok) { toast("확정했습니다"); load(); } else toast(r.error); return; }
+      if (t.dataset.dismiss) { const r = await api.calendar_status(t.dataset.dismiss, "cancelled"); if (r.ok) load(); return; }
+      if (t.dataset.go) { close(); openLecture(t.dataset.go, +t.dataset.ms); return; }
+      if (t.dataset.day && !state.editing) { state.editing = { kind: "exam", date: t.dataset.day }; draw(); }
+    });
+    load();
+  }
+
   function openSearch() {
     if (document.querySelector(".search-panel")) return;
     const scrim = document.createElement("div");
@@ -464,6 +574,19 @@
   }
 
   /* ---------- actions ---------- */
+  /* The app may be opened long before class: keep the timetable's suggestion current until the user picks. */
+  async function refreshCourse() {
+    if (ui.courseSource === "user_pick") return;
+    const st = ui.state || {};
+    if (["starting", "recording", "stopping", "finalizing"].includes(st.phase)) return;
+    try {
+      const r = await api.suggest_course();
+      if (r.course !== ui.course) {
+        ui.course = r.course; ui.courseSource = r.course ? "timetable_auto" : "unknown";
+        renderAll(); await syncSelection();
+      }
+    } catch (err) { /* keep the current choice */ }
+  }
   async function syncSelection() { await api.set_selection(ui.course, ui.pc ? "loopback" : "mic", ui.device, ui.courseSource); }
   function probe() { api.probe(ui.pc ? "loopback" : "mic", ui.pc ? null : ui.device); }
 
@@ -475,6 +598,7 @@
       return;
     }
     if (["starting", "stopping", "finalizing"].includes(st.phase)) return;
+    await refreshCourse();
     ui.levels = []; ui.view = "live"; renderTop(); renderSide(); loadMaterial();
     await syncSelection();
     const r = await api.start(ui.course, ui.pc ? "loopback" : "mic", ui.pc ? null : ui.device, ui.courseSource);
@@ -525,9 +649,18 @@
     $("miniBtn").onclick = async () => { await syncSelection(); api.show_mini(); };
     document.querySelectorAll("[data-later]").forEach((b) => b.addEventListener("click", () => toast(`${b.dataset.later} — 다음 단계에서 연결됩니다`)));
     $("recBtn").onclick = onRec;
+    $("calBtn").onclick = () => openCalendar();
+    $("examChip").onclick = () => openCalendar();
     $("pickPrev").onclick = () => turnPage(-1); $("pickNext").onclick = () => turnPage(1);
     $("pickOpen").onclick = openMaterial;
     $("pickMore").onclick = (e) => { e.stopPropagation(); materialMenu($("pickMore")); };
+    $("pauseBtn").onclick = async () => {
+      const st = ui.state || {};
+      if (st.phase !== "recording") return;
+      const paused = !(st.status && st.status.paused);
+      const r = await api.pause(paused);
+      if (r.ok) toast(paused ? "일시정지 — 다시 누르면 이어서 녹음합니다(멈춘 동안은 저장 안 함)" : "다시 녹음합니다");
+    };
     $("starBtn").onclick = async () => { const r = await api.bookmark(); if (r.ok) toast("★ 중요 표시 · " + fmt(r.at_ms)); };
     $("pcBtn").onclick = () => { ui.pc = !ui.pc; $("pcToggle").classList.toggle("on", ui.pc); syncSelection(); probe(); };
     $("courseBtn").onclick = (e) => {
@@ -536,7 +669,7 @@
       menu($("courseBtn"), [
         { label: "과목", items: ui.info.courses.map((c) => ({ value: c.folder, text: c.folder, note: today.has(c.folder) ? "오늘 " + ui.info.today.find((s) => s.folder === c.folder).start : c.name !== c.folder ? c.name : "", sel: c.folder === ui.course })) },
         { items: [{ value: "", text: "과목 없음", sel: !ui.course }] },
-      ], (v) => { ui.course = v; ui.courseSource = "user_pick"; renderAll(); syncSelection(); });
+      ], (v) => { ui.course = v; ui.courseSource = v ? "user_pick" : "unknown"; renderAll(); syncSelection(); });
     };
     $("micBtn").onclick = (e) => {
       e.stopPropagation();
@@ -578,6 +711,7 @@
     $("lvList").addEventListener("click", (e) => {
       const t = e.target.closest("[data-seek]"); if (t) { jumpTo(+t.dataset.seek, true); return; }
       if (e.target.closest("[data-act='transcribe-lecture']")) transcribeLecture();
+      if (e.target.closest("[data-act='unmask']")) { document.body.classList.remove("masked"); renderLecture(); }
     });
     document.querySelector(".center").addEventListener("click", async (e) => {
       const it = e.target.closest("[data-open]"); if (!it) return;
@@ -633,14 +767,15 @@
     api = window.pywebview.api;
     ui.info = await api.init();
     ui.course = ui.info.course || "";
-    ui.courseSource = ui.course ? "timetable_auto" : "user_pick";  // D-052: a timetable pre-fill is not a user pick
+    ui.courseSource = ui.course ? "timetable_auto" : "unknown";  // D-052: a timetable pre-fill is not a user pick
     const mics = ui.info.devices.mic || [], want = ui.info.device_name;
     const pick = mics.find((d) => want && d.name.toLowerCase().includes(want.toLowerCase())) || mics.find((d) => d.default) || mics[0];
     ui.device = pick ? pick.name : null;
+    if (ui.info.mask) document.body.classList.add("masked");  // content hidden until "전사 보기" (this app run)
     bind(); renderAll();
-    loadSidebar(); loadMaterial(); loadQuota();
+    loadSidebar(); loadMaterial(); loadQuota(); loadExamChip();
     setInterval(loadQuota, 30000);  // requests used by running jobs, and the Pacific-midnight refill
-    setInterval(() => { if (ui.view !== "lecture") loadMaterial(); }, 60000);  // the current/next class moves on
+    setInterval(() => { refreshCourse(); if (ui.view !== "lecture") loadMaterial(); }, 60000);  // the class moves on
     await syncSelection();
     ui.state = await api.state();
     if (!["recording", "starting"].includes(ui.state.phase)) probe();

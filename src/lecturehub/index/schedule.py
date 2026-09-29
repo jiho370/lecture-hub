@@ -186,6 +186,8 @@ def _day(connection: sqlite3.Connection, day: date) -> tuple[list[ScheduledClass
                 for e in listed if e["confirmation"] == INFERRED]
     warnings += [f"{day.isoformat()} {e['course']} {e['kind']}: 원격·동영상 강의로 대체될 수 있음(미정) — "
                  "열리면 과목을 골라 PC 소리로 녹음" for e in listed if e["maybe_online"]]
+    warnings += [f"{day.isoformat()} {e['course']}: 온라인(영상) 강의로 대체 — 강의실 녹음 없음, "
+                 "들을 때 PC 소리로 녹음할 수 있음" for e in listed if e["replacement"] == "online_lecture"]
     # An explicitly registered all-course closure takes precedence over every
     # regular or make-up class on that day, regardless of insertion order.
     if any(course_id is None and kind == "휴강" for course_id, _course, kind, _note in exceptions):
