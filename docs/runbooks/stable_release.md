@@ -51,3 +51,4 @@ git checkout -B stable <커밋ID>
 | 2026-09-29 17:12 | e9184c0 (main) | 543 passed | 7 / 7 | 실제 DB 6→7(0007 전사 옮기기) 마이그레이션, 백업 `backup\lecturehub_before_0007_20260929_171157.sqlite`, integrity ok. 정리본 HTML 전체화면(Esc 축소)·넓게·보통, 가림 기본 끔, 수업 전 회차=슬라이드+녹음. 새 앱 재시작 필요 |
 | 2026-09-29 17:48 | bc2700a (main) | 543 passed | 7 / 7 | 새 앱 아이콘(소리→글)·작업 표시줄 AppUserModelID. 아이콘 캐시 새로 고침(ie4uinit -show). 새 앱 재시작 필요(녹음 끝난 뒤) |
 | 2026-09-29 18:0x | 89467df (main) | 546 passed | 7 / 7 | 녹음 중 버리기(휴지통), 아이콘 도구 Python화. 새 앱 재시작 필요 |
+| 2026-09-29 18:59 | f4ef13a (main) | 550 passed | 7 / 7 | eTL 과제 자동 가져오기(Canvas 개인 토큰은 Windows 자격 증명 관리자, 읽기 전용, 3시간마다). 새 앱 재시작 필요 |
