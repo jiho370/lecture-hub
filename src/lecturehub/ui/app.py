@@ -308,6 +308,15 @@ class Api:
     def calendar_status(self, event_id, status):
         return self._library.calendar_status(event_id, status)
 
+    def etl_status(self):
+        return self._library.etl_status()
+
+    def etl_sync(self, force=False, token=None):
+        return self._library.etl_sync(force, token)
+
+    def etl_disconnect(self):
+        return self._library.etl_disconnect()
+
     def _attach_media(self, media):
         if media and media.get("exists") and self._media is not None:
             media["url"] = self._media.url_for(media["path"])

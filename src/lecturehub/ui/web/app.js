@@ -30,11 +30,11 @@
     });
   }
 
-  function askText({ title, body = "", value = "", ok = "저장", multiline = false }) {
+  function askText({ title, body = "", value = "", ok = "저장", multiline = false, secret = false }) {
     return new Promise((resolve) => {
       const scrim = document.createElement("div");
       scrim.className = "scrim";
-      const field = multiline ? `<textarea class="ask" rows="5">${esc(value)}</textarea>` : `<input class="ask" value="${esc(value)}">`;
+      const field = multiline ? `<textarea class="ask" rows="5">${esc(value)}</textarea>` : `<input class="ask" value="${esc(value)}"${secret ? ' type="password" autocomplete="off"' : ""}>`;
       scrim.innerHTML = `<div class="dialog" role="dialog"><h4>${esc(title)}</h4>${body ? `<p>${esc(body)}</p>` : ""}${field}
         <div class="acts"><button data-r="0">취소</button><button class="primary" data-r="1">${esc(ok)}</button></div></div>`;
       const input = scrim.querySelector(".ask");
@@ -786,8 +786,23 @@
     const key = (e) => { if (e.key === "Escape") close(); };
     document.addEventListener("keydown", key);
     const load = async () => {
-      const r = await api.calendar(state.year, state.month);
-      state.data = r; draw();
+      const [r, etl] = await Promise.all([api.calendar(state.year, state.month), api.etl_status()]);
+      state.data = r; state.etl = etl.ok ? etl : null; draw();
+    };
+    const ago = (s) => { const m = Math.round((Date.now() / 1000 - s) / 60); return m < 1 ? "방금" : m < 60 ? `${m}분 전` : m < 1440 ? `${Math.round(m / 60)}시간 전` : `${Math.round(m / 1440)}일 전`; };
+    const etlLine = () => {
+      const e = state.etl;
+      if (!e) return "";
+      if (!e.connected) return `<div class="etl">eTL 과제 마감을 자동으로 가져오려면 <span class="link" data-c="etl-connect">eTL 연결</span></div>`;
+      const when = e.ok_at ? `${ago(e.ok_at)} 가져옴 · ${e.count}건` : "아직 가져오지 않음";
+      return `<div class="etl">eTL 과제: ${when}${e.error && (!e.ok_at || e.error_at > e.ok_at) ? ` · <span class="warn">${esc(e.error)}</span>` : ""} · <span class="link" data-c="etl-sync">지금 가져오기</span> · <span class="link" data-c="etl-connect">토큰 바꾸기</span></div>`;
+    };
+    const etlSync = async (token) => {
+      toast("eTL에서 과제를 가져오는 중…");
+      const r = await api.etl_sync(true, token || null);
+      if (!r.ok) { toast(r.error); load(); return; }
+      toast(`eTL 과제 ${r.count}건 확인 · 새로 ${r.added}건, 날짜 바뀜 ${r.updated}건` + (r.unmatched && r.unmatched.length ? ` · 시간표에 없는 과목: ${r.unmatched.join(", ")}` : ""));
+      load();
     };
     const draw = () => {
       const r = state.data;
@@ -822,7 +837,7 @@
       }).join("");
       scrim.querySelector("#calSide").innerHTML = (state.editing ? form() : "") +
         `<div class="sl">다가오는 일정</div>${up}` + (cand ? `<div class="sl">확인 필요 — 수업 중 언급 ${r.candidates.length}건</div>${cand}` : "") +
-        `<div class="src">출처: 직접 입력 · eTL 과제 마감(가져오기만) · 수업 중 발언(확정 전까지 후보)</div>`;
+        etlLine() + `<div class="src">출처: 직접 입력 · eTL 과제 마감(가져오기만) · 수업 중 발언(확정 전까지 후보)</div>`;
     };
     const form = () => {
       const e = state.editing, r = state.data;
@@ -843,6 +858,12 @@
       const t = e.target.closest("[data-c],[data-edit],[data-confirm],[data-dismiss],[data-go],[data-day]"); if (!t) return;
       const c = t.dataset.c;
       if (c === "close") return close();
+      if (c === "etl-sync") return etlSync();
+      if (c === "etl-connect") {
+        const token = await askText({ title: "eTL 연결", ok: "연결", secret: true, body: "eTL(myetl.snu.ac.kr) → 계정 → 설정 → '새 액세스 토큰'에서 용도에 Lecture Hub를 적고 만든 토큰을 붙여 넣으세요. 과제 목록을 읽기만 하고, 토큰은 이 PC의 Windows 자격 증명 관리자에만 저장됩니다." });
+        if (token && token.trim()) return etlSync(token.trim());
+        return;
+      }
       if (c === "prev" || c === "next") { const d = new Date(state.year, state.month - 1 + (c === "next" ? 1 : -1), 1); state.year = d.getFullYear(); state.month = d.getMonth() + 1; return load(); }
       if (c === "add") { state.editing = { kind: "exam", date: "" }; return draw(); }
       if (c === "form-close") { state.editing = null; return draw(); }
