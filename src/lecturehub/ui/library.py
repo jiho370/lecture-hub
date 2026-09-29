@@ -60,7 +60,7 @@ class Library:
 
     @_safe
     def lecture(self, lecture_id: str) -> dict:
-        from lecturehub.index import lectures
+        from lecturehub.index import lectures, media_range
         from lecturehub.study import corrections, notes
 
         with self._open() as connection:
@@ -68,13 +68,19 @@ class Library:
             pointer = detail["in_use"]
             if pointer:
                 view = corrections.corrected_segments(connection, pointer["transcript_id"])  # S4: raw stays as is
-                detail["segments"], detail["orphaned_corrections"] = view["segments"], view["orphaned"]
+                detail["orphaned_corrections"] = view["orphaned"]
+                span = media_range.in_range(connection, pointer["transcript_id"])  # D-057: outside the lecture part
+                detail["segments"] = [s for s in view["segments"] if span is None or span[0] <= s["start_ms"] < span[1]]
+                detail["hidden_segments"] = len(view["segments"]) - len(detail["segments"])
                 detail["media"] = lectures.media_for_transcript(connection, pointer["transcript_id"])
             elif detail["recordings"]:  # no transcript yet: the lecture's own recording can still be played
                 first = detail["recordings"][0]
                 detail["media"] = {"id": first["id"], "path": first["path"], "duration_ms": first["duration_ms"],
                                    "exists": first["exists"]}
             detail["note"] = self._note(connection, lecture_id, notes)
+            master = detail["recordings"][0]["id"] if detail["recordings"] else None
+            detail["range"] = ({"media_id": master, "suggest": media_range.suggest(connection, master),
+                                "decided": media_range.decided_range(connection, master)} if master else None)
         return {"lecture": detail}
 
     @staticmethod
@@ -192,13 +198,14 @@ class Library:
             return {"results": []}
         with self._open() as connection:
             ordinal = {item["id"]: item["n"] for item in lectures.lecture_list(connection)}
+            spans: dict = {}
             results = [{
                 "kind": r.source_kind, "lecture_id": r.lecture_id, "course": r.course, "date": r.date,
                 "n": ordinal.get(r.lecture_id), "start_ms": r.start_ms,
                 "engine": lectures.engine_label(r.engine) if r.engine else None,
                 "text": r.text, "before": r.context_before, "after": r.context_after, "page": r.page_no,
                 "no_media": r.no_media, "path": r.path if r.source_kind == "material" else None,
-            } for r in search(connection, query, limit=40)]
+            } for r in search(connection, query, limit=40) if self._in_lecture_part(connection, r, spans)]
             like = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
             for row in connection.execute(
                     "SELECT m.title, m.path, c.folder_name, mm.lecture_id, l.date, mm.page_from FROM Material m "
@@ -208,6 +215,42 @@ class Library:
                                 "n": ordinal.get(row[3]), "start_ms": None, "engine": None, "text": row[0],
                                 "before": "", "after": "", "page": row[5], "path": row[1], "no_media": True})
         return {"results": results}
+
+    @staticmethod
+    def _in_lecture_part(connection, hit, spans: dict) -> bool:
+        """D-057: a transcript hit after the lecture ended (recording ran on) is not shown."""
+        from lecturehub.index import media_range
+
+        if hit.source_kind != "transcript" or hit.start_ms is None:
+            return True
+        if hit.source_id not in spans:
+            spans[hit.source_id] = media_range.in_range(connection, hit.source_id)
+        span = spans[hit.source_id]
+        return span is None or span[0] <= hit.start_ms < span[1]
+
+    # ---------- D-057: recording range fix (the original is kept; a derived clip is used)
+    @_safe
+    def range_cut(self, media_id: str, start_ms: int, end_ms: int) -> dict:
+        from lecturehub.index import media_range
+
+        with self._open() as connection, connection:
+            return media_range.cut(connection, self.root, media_id, int(start_ms), int(end_ms))
+
+    @_safe
+    def range_keep(self, media_id: str) -> dict:
+        from lecturehub.index import media_range
+
+        with self._open() as connection, connection:
+            media_range.keep_whole(connection, media_id)
+        return {}
+
+    @_safe
+    def range_revert(self, media_id: str) -> dict:
+        from lecturehub.index import media_range
+
+        with self._open() as connection, connection:
+            media_range.revert(connection, media_id)
+        return {}
 
     @_safe
     def material(self, now, course_id: str | None = None, day: str | None = None,

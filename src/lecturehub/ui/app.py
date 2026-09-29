@@ -128,6 +128,18 @@ class Api:
     def search(self, query):
         return self._library.search(query)
 
+    # D-057: recording range fix
+    def range_cut(self, media_id, start_ms, end_ms):
+        if self._busy():
+            return {"ok": False, "error": "녹음 중에는 자르지 않습니다. 녹음이 끝난 뒤 다시 누르세요."}
+        return self._library.range_cut(media_id, start_ms, end_ms)
+
+    def range_keep(self, media_id):
+        return self._library.range_keep(media_id)
+
+    def range_revert(self, media_id):
+        return self._library.range_revert(media_id)
+
     # S5: hold inbox
     def holds(self):
         result = self._library.holds()
