@@ -39,12 +39,18 @@ def range_hold(connection: sqlite3.Connection, media_id: str) -> tuple[str | Non
     if row is None:
         return None, media_id
     try:
-        from .media_range import decided_range  # trim track (D-057); absent until it is merged
+        from .media_range import decided_range, suggest  # trim track (D-057)
     except ImportError:
-        decided_range = None
+        decided_range = suggest = None
     decided = decided_range(connection, media_id) if decided_range else None
     if decided:
         return None, decided.get("media_id_to_use") or media_id
+    if suggest:
+        # Also catches a class that ended early: 15+ min of recording after the last lecture speech.
+        proposal = suggest(connection, media_id)
+        if proposal.get("ask"):
+            return (f"녹음 끝 부분에 수업이 아닌 구간이 길어 보임({proposal.get('reason', '')}) — 끝 지점을 정하면"
+                    "(자르기 또는 '끝까지 맞음') 그 녹음을 복사합니다"), media_id
     from .schedule import daily_schedule
 
     started, duration, day, course_id = row
