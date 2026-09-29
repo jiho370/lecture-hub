@@ -584,9 +584,27 @@ class Backend:
         self.probe_engine.spawn(self._engine_args(mode, device_name) + ["--probe", str(seconds)])
         return {"ok": True}
 
+    def _synthetic_out_refused(self) -> str | None:
+        """A synthetic source never writes into a real library (2026-09-29: a UI check with the fake engine put two
+        sine sessions into the real _lecturehub\recordings). Allowed: a folder outside any library, or a
+        library that declares itself synthetic."""
+        if not self.fake_engine:
+            return None
+        from lecturehub.transcription.cli import is_synthetic_root
+
+        out = Path(self.out_dir).resolve()
+        library = next((folder.parent for folder in (out, *out.parents) if folder.name == "_lecturehub"), None)
+        if library is None or is_synthetic_root(library):
+            return None
+        return (f"합성 소리(검증용)는 실제 라이브러리에 저장하지 않습니다({out}). 녹음 설정의 out_dir을 임시 폴더나 "
+                "synthetic_root 표지가 있는 라이브러리로 바꾸세요.")
+
     def start(self, course: str, mode: str = "mic", device_name: str | None = None,
               course_source: str = "unknown", with_pc: bool = False) -> dict:
         asked = {"course_in": course, "source_in": course_source}
+        refused = self._synthetic_out_refused()
+        if refused:
+            return {"ok": False, "reason": refused}
         if course_source != "user_pick":
             # Not the user's pick: take the timetable's class at the moment recording starts (the window may
             # have been open since before the class window began).
@@ -629,6 +647,9 @@ class Backend:
     def start_companion(self) -> dict:
         """While one source records, start the other one on its own: its own file, its own stop, its own
         transcription (user 2026-09-29: "하나 누르면 하나 작게 더 생겨서 … 개별적으로")."""
+        refused = self._synthetic_out_refused()
+        if refused:
+            return {"ok": False, "reason": refused}
         with self._lock:
             if self._state["phase"] != "recording" or not self.engine:
                 return {"ok": False, "reason": "먼저 녹음을 시작하세요."}
