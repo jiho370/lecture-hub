@@ -574,3 +574,15 @@ def test_fake_engine_never_touches_a_real_library(tmp_path, monkeypatch):
     app._after_recording(tmp_path / "rec" / "s")
     app._start_live(str(tmp_path / "rec" / "s"), "수리학")
     assert called == [] and app.state()["link"]["state"] == "skipped"
+
+
+def test_a_synthetic_source_never_records_into_a_real_library(semester, tmp_path, monkeypatch):
+    (semester / "_lecturehub" / "synthetic_root").unlink()  # now it looks like the user's real library
+    app = Backend(clock=tuesday, fake_engine=True)
+    out = app.start("수리학", course_source="user_pick")
+    assert not out["ok"] and "실제 라이브러리" in out["reason"]
+    assert app.state()["phase"] == "idle" and not (semester / "_lecturehub" / "recordings").exists()
+    app.out_dir = tmp_path / "scratch_rec"  # outside any library: allowed
+    assert app._synthetic_out_refused() is None
+    app.out_dir, app.fake_engine = semester / "_lecturehub" / "recordings", False  # the real source: allowed
+    assert app._synthetic_out_refused() is None
