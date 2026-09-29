@@ -425,3 +425,14 @@ body.html-full .html-float > button:hover{background:var(--chip);color:var(--ink
 .room-log .t{color:var(--faint);margin-right:6px;font-variant-numeric:tabular-nums}
 .room-log small{color:var(--faint);margin-left:6px}
 .room-log.bad{color:var(--rec)}
+/* 그스룸 정기 예약 창 (사이드바 반복 아이콘) */
+.room-panel.room-rules{width:min(640px,calc(100vw - 32px));height:auto;max-height:min(720px,calc(100vh - 48px))}
+.room-rules-body{padding:14px 18px 18px}
+.room-rules-body .acts{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.room-rules-body .acts .hint{font-size:12px}
+.room-rules-body .room-rule{gap:6px}
+.room-rules-body .room-rule select{flex:0 1 auto;min-width:72px}
+.room-rules-body .room-rule .ibtn{margin-left:auto}
+.room-next{display:flex;flex-direction:column;padding:8px 10px;border:1px solid var(--line-2);border-radius:10px;font-size:13px}
+.room-next small{color:var(--faint);font-size:11.5px}
+.room-next.off{opacity:.55}
