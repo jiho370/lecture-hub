@@ -15,6 +15,16 @@ from pathlib import Path
 
 WEB = Path(__file__).resolve().parent / "web"
 ICON = Path(__file__).resolve().parent / "assets" / "app.ico"
+# Windows groups taskbar buttons by this id; without it the button shows pythonw's icon.
+# The "수업 녹음 (새 앱)" shortcuts carry the same id (tools/shortcut_app_id.ps1) so pinning works.
+APP_ID = "LectureHub.App"
+
+
+def _set_app_id() -> None:
+    if sys.platform == "win32":
+        import ctypes
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
 
 
 def _now():
@@ -348,6 +358,8 @@ class Api:
 
 def main() -> int:
     import webview
+
+    _set_app_id()  # before any window exists
 
     from .backend import Backend
     from .media_server import MediaServer
