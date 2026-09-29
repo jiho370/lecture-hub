@@ -1,0 +1,220 @@
+"""D-058: throw away a recording made by mistake — to the Windows Recycle Bin, never a hard delete.
+
+What goes to the Recycle Bin (only after the user confirms in the app):
+- the recording's session folder under ``_lecturehub\\recordings`` (segments, master, status files),
+  or the master file itself when it lives elsewhere inside ``_lecturehub``;
+- derived clips of it (D-057 cuts) under ``_lecturehub``;
+- the copy the app made in ``녹음본\\<과목>\\`` (D-055) — only when its bytes still match what was
+  copied (user-approved exception to "course folders are add-only").
+Nothing outside those is touched. DB rows stay (raw records are immutable): an Evidence ``discarded``
+(source user) hides the recording and its transcripts from lectures, search, notes, copies and
+automatic transcription. Undo ("되살리기") works once the files are back from the Recycle Bin.
+
+Recording sessions that were never linked (test runs, pending ones) can be thrown away as folders.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+from lecturehub.core.events import append
+from lecturehub.core.ids import new_ulid
+
+
+def _evidence(connection, subject_id: str, kind: str, detail: dict) -> None:
+    connection.execute(
+        "INSERT INTO Evidence (id, subject_type, subject_id, field, kind, detail, weight, source, created_at) "
+        "VALUES (?, 'MediaAsset', ?, NULL, ?, ?, NULL, 'user', ?)",
+        (new_ulid(), subject_id, kind, json.dumps(detail, ensure_ascii=False), time.time_ns() // 1_000_000))
+
+
+def discarded_ids(connection: sqlite3.Connection) -> set[str]:
+    """Recordings whose latest decision is 'discarded' (not brought back)."""
+    latest: dict[str, str] = {}
+    for subject_id, kind in connection.execute(
+            "SELECT subject_id, kind FROM Evidence WHERE subject_type = 'MediaAsset' AND source = 'user' "
+            "AND kind IN ('discarded', 'discard_revoked') ORDER BY created_at, rowid"):
+        latest[subject_id] = kind
+    return {media_id for media_id, kind in latest.items() if kind == "discarded"}
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _inside(path: Path, folder: Path) -> bool:
+    try:
+        return path.resolve().is_relative_to(folder.resolve())
+    except OSError:
+        return False
+
+
+def _recording_now(folder: Path) -> bool:
+    if not ((folder / ".recording.lock").exists() and not (folder / "stop.json").exists()):
+        return False
+    from lecturehub.recorder.heartbeat import SessionLock
+
+    try:
+        with SessionLock(folder):
+            return False
+    except RuntimeError:
+        return True
+
+
+def _transcribing(root: Path, audio_paths: set[str]) -> bool:
+    jobs = Path(root) / "_lecturehub" / "jobs"
+    for state_path in jobs.glob("*/state.json") if jobs.is_dir() else []:
+        try:
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if state.get("audio") in audio_paths and state.get("state") in ("queued", "running", "retrying", "waiting_for_quota"):
+            return True
+    return False
+
+
+def plan(connection: sqlite3.Connection, root: Path, media_id: str) -> dict:
+    """What [버리기] would do, for the confirmation dialog. Raises ValueError when it must not."""
+    from .archive_copy import copied_path
+
+    row = connection.execute("SELECT path, lecture_id, sha256 FROM MediaAsset WHERE id = ? AND is_master = 1",
+                             (media_id,)).fetchone()
+    if row is None:
+        raise ValueError("원본 녹음을 찾지 못했습니다")
+    app_dir = Path(root) / "_lecturehub"
+    master = Path(row[0])
+    recordings = app_dir / "recordings"
+    session = master.parent if _inside(master, recordings) and master.parent != recordings else None
+    if session is not None and _recording_now(session):
+        raise ValueError("녹음 중인 세션은 버릴 수 없습니다. 녹음을 멈춘 뒤 다시 누르세요")
+    trash: list[Path] = []
+    if session is not None:
+        trash.append(session)
+    elif _inside(master, app_dir):
+        trash.append(master)
+    derived = [Path(r[0]) for r in connection.execute("SELECT path FROM MediaAsset WHERE derived_from = ?", (media_id,))]
+    trash += [p for p in derived if _inside(p, app_dir) and p.exists()]
+    audio = {str(master.resolve())} | {str(p.resolve()) for p in derived}
+    if _transcribing(root, audio | {str(master)}):
+        raise ValueError("이 녹음의 전사가 진행 중입니다. 전사를 취소하거나 끝난 뒤 다시 누르세요")
+    archive, archive_note = copied_path(connection, media_id), None
+    archive_digest = None
+    if archive:
+        for (detail,) in connection.execute(
+                "SELECT detail FROM Evidence WHERE subject_type='MediaAsset' AND subject_id=? AND kind='source_alias'",
+                (media_id,)):
+            data = json.loads(detail)
+            if data.get("path") == archive:
+                archive_digest = data.get("sha256")
+        copy = Path(archive)
+        if not copy.is_file():
+            archive, archive_note = None, "녹음본 폴더의 복사본은 이미 없습니다"
+        elif archive_digest and _sha256(copy) != archive_digest:
+            archive, archive_note = None, "녹음본 폴더의 파일이 복사 뒤 바뀌어서 그대로 둡니다"
+        else:
+            trash.append(copy)
+    size = sum(p.stat().st_size for q in trash for p in ([q] if q.is_file() else q.rglob("*")) if p.is_file())
+    transcripts = connection.execute("SELECT count(*) FROM Transcript WHERE media_id = ?", (media_id,)).fetchone()[0]
+    return {"media_id": media_id, "lecture_id": row[1], "trash": [str(p) for p in trash], "archive": archive,
+            "archive_note": archive_note, "bytes": size, "transcripts": transcripts,
+            "pair": _pair(connection, session) if session is not None else None}
+
+
+def _pair(connection: sqlite3.Connection, session: Path) -> dict | None:
+    """The other session recorded together with this one (mic + PC sound, pair.json)."""
+    try:
+        data = json.loads((session / "pair.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    other = next((Path(v) for v in (data.get("mic"), data.get("pc")) if v and Path(v).name != session.name), None)
+    if other is None or not other.is_dir():
+        return None
+    row = connection.execute("SELECT id FROM MediaAsset WHERE is_master = 1 AND path LIKE ?",
+                             (f"%{other.name}%",)).fetchone()
+    return {"session": other.name, "media_id": row[0] if row else None,
+            "kind": "PC 소리" if data.get("pc") and Path(data["pc"]).name == other.name else "마이크"}
+
+
+def discard(connection: sqlite3.Connection, root: Path, media_id: str, *, with_pair: bool = False,
+            trash: Callable[[list[Path]], None] | None = None) -> dict:
+    """Move the files to the Recycle Bin and hide the recording. Caller commits."""
+    from .lectures import refresh_policy
+    from .wav_cleanup import to_recycle_bin
+
+    if media_id in discarded_ids(connection):
+        raise ValueError("이미 버린 녹음입니다")
+    what = plan(connection, root, media_id)
+    paths = [Path(p) for p in what["trash"] if Path(p).exists()]
+    if paths:
+        (trash or to_recycle_bin)(paths)
+    _evidence(connection, media_id, "discarded", {"recycle_bin": what["trash"], "archive": what["archive"],
+                                                  "archive_note": what["archive_note"], "decided_by": "user"})
+    append(connection, "MEDIA_DISCARDED", "MediaAsset", media_id, {"recycle_bin": what["trash"]})
+    if what["lecture_id"]:
+        refresh_policy(connection, what["lecture_id"])  # another transcript of the lecture may take over
+    pair = what.get("pair")
+    if with_pair and pair:  # the mic / PC-sound partner recorded at the same time
+        if pair["media_id"] and pair["media_id"] not in discarded_ids(connection):
+            discard(connection, root, pair["media_id"], trash=trash)
+        elif not pair["media_id"]:
+            discard_session(connection, root, pair["session"], trash=trash)
+    return what
+
+
+def restore(connection: sqlite3.Connection, media_id: str) -> None:
+    """Bring a thrown-away recording back once its files are restored from the Recycle Bin."""
+    if media_id not in discarded_ids(connection):
+        raise ValueError("버린 녹음이 아닙니다")
+    master = connection.execute("SELECT path FROM MediaAsset WHERE id = ?", (media_id,)).fetchone()[0]
+    if not Path(master).is_file():
+        raise ValueError(f"먼저 휴지통에서 '{Path(master).parent.name}'을(를) 복원하세요. 그다음 다시 누르면 되살아납니다")
+    _evidence(connection, media_id, "discard_revoked", {"decided_by": "user"})
+    append(connection, "MEDIA_DISCARD_REVOKED", "MediaAsset", media_id, {})
+
+
+def sessions(connection: sqlite3.Connection, root: Path) -> list[dict]:
+    """Recording session folders with what they are: linked, pending, not linked, recording, thrown away."""
+    folder = Path(root) / "_lecturehub" / "recordings"
+    gone = discarded_ids(connection)
+    linked = {}
+    for media_id, path, lecture_id in connection.execute(
+            "SELECT id, path, lecture_id FROM MediaAsset WHERE is_master = 1 AND path LIKE ?", (f"%{folder.name}%",)):
+        linked[Path(path).parent.name] = (media_id, lecture_id)
+    pending = {Path(r[0]).parent.name for r in connection.execute(
+        "SELECT source_path FROM IngestItem WHERE state = 'pending'")}
+    out = []
+    for session in sorted((p for p in folder.iterdir() if p.is_dir()), reverse=True) if folder.is_dir() else []:
+        media_id, lecture_id = linked.get(session.name, (None, None))
+        state = ("recording" if _recording_now(session) else "discarded" if media_id in gone
+                 else "linked" if lecture_id else "pending" if session.name in pending else "unlinked")
+        size = sum(p.stat().st_size for p in session.rglob("*") if p.is_file())
+        out.append({"name": session.name, "path": str(session), "state": state, "media_id": media_id,
+                    "lecture_id": lecture_id, "bytes": size})
+    return out
+
+
+def discard_session(connection: sqlite3.Connection, root: Path, name: str, *,
+                    trash: Callable[[list[Path]], None] | None = None) -> None:
+    """A session folder that never became a lecture recording (test run, abandoned pending one)."""
+    from .wav_cleanup import to_recycle_bin
+
+    info = next((s for s in sessions(connection, root) if s["name"] == name), None)
+    if info is None:
+        raise ValueError("그 녹음 세션을 찾지 못했습니다")
+    if info["state"] == "recording":
+        raise ValueError("녹음 중인 세션은 버릴 수 없습니다")
+    if info["media_id"]:
+        raise ValueError("회차에 등록된 녹음입니다. 회차 화면이나 녹음 목록의 [버리기]를 쓰세요")
+    (trash or to_recycle_bin)([Path(info["path"])])
+    for (item_id,) in connection.execute("SELECT id FROM IngestItem WHERE state = 'pending' AND source_path LIKE ?",
+                                         (f"%{name}%",)).fetchall():
+        connection.execute("UPDATE IngestItem SET state = 'rejected' WHERE id = ?", (item_id,))
+    append(connection, "RECORDING_SESSION_DISCARDED", "RecordingSession", name, {"recycle_bin": [info["path"]]})

@@ -128,6 +128,26 @@ class Api:
     def search(self, query):
         return self._library.search(query)
 
+    # D-058: throw away a recording (Recycle Bin)
+    def discard_plan(self, media_id):
+        return self._library.discard_plan(media_id)
+
+    def discard(self, media_id, with_pair=False):
+        if self._busy():
+            return {"ok": False, "error": "녹음 중에는 버리지 않습니다. 녹음이 끝난 뒤 다시 누르세요."}
+        return self._library.discard(media_id, with_pair)
+
+    def discard_restore(self, media_id):
+        return self._library.discard_restore(media_id)
+
+    def sessions(self):
+        return self._library.sessions()
+
+    def discard_session(self, name):
+        if self._busy():
+            return {"ok": False, "error": "녹음 중에는 정리하지 않습니다."}
+        return self._library.discard_session(name)
+
     # D-057: recording range fix
     def range_cut(self, media_id, start_ms, end_ms):
         if self._busy():

@@ -1,0 +1,182 @@
+"""D-058: throwing away a recording goes to the Recycle Bin (faked here) and hides it everywhere. Synthetic only."""
+import hashlib
+import json
+import shutil
+from contextlib import closing
+
+import pytest
+
+from lecturehub.core import db
+from lecturehub.index import archive_copy, discard, lectures
+
+MIN = 60_000
+
+
+def _sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+class FakeBin:
+    """Stands in for the Windows Recycle Bin: moves paths aside so they can be put back."""
+
+    def __init__(self, folder):
+        self.folder, self.moved = folder, {}
+        folder.mkdir()
+
+    def __call__(self, paths):
+        for p in paths:
+            target = self.folder / f"{len(self.moved)}_{p.name}"
+            shutil.move(str(p), target)
+            self.moved[str(p)] = target
+
+    def restore(self, original):
+        shutil.move(str(self.moved.pop(str(original))), original)
+
+
+@pytest.fixture
+def library(tmp_path):
+    root = tmp_path / "학기 (합성)"
+    rec = root / "_lecturehub" / "recordings"
+    mic, pc = rec / "20260929_140120_mic", rec / "20260929_140121_loopback"
+    for s in (mic, pc):
+        s.mkdir(parents=True)
+        (s / "segment_000001.wav").write_bytes(b"synthetic segment")
+        (s / "stop.json").write_text("{}", encoding="utf-8")
+    master = mic / "master_합성.mp3"
+    master.write_bytes(b"synthetic master")
+    pair = {"mic": str(mic), "pc": str(pc)}
+    for s in (mic, pc):
+        (s / "pair.json").write_text(json.dumps(pair), encoding="utf-8")
+    derived = root / "_lecturehub" / "derived" / "master_합성_0s-600s.mp3"
+    derived.parent.mkdir()
+    derived.write_bytes(b"synthetic cut")
+    archive = root / "녹음본" / "저수지" / "26.9.29 저수지.mp3"
+    archive.parent.mkdir(parents=True)
+    archive.write_bytes(derived.read_bytes())
+    (rec / "20260928_233037_mic").mkdir()
+    (rec / "20260928_233037_mic" / "stop.json").write_text("{}", encoding="utf-8")
+    path = root / "_lecturehub" / "lecturehub.sqlite"
+    db.init_db(path)
+    with closing(db.connect(path)) as c:
+        c.execute("INSERT INTO Course VALUES ('rw','RW','저수지','rw','26-2')")
+        c.execute("INSERT INTO Lecture VALUES ('l','rw','2026-09-29',1,NULL,NULL)")
+        c.execute("INSERT INTO Lecture VALUES ('k','rw','2026-09-22',1,NULL,NULL)")
+        c.execute("INSERT INTO MediaAsset VALUES ('m','l',?, 'mh', ?, 'mp3', 48000, 1, 9, 'app_mic', 'laptop', 1, NULL, "
+                  "NULL, 0, 0, '{}', 'metadata', 'medium')", (str(master), 60 * MIN))
+        c.execute("INSERT INTO MediaAsset VALUES ('d','l',?, 'dh', ?, 'mp3', 48000, 1, 9, 'app_mic', 'laptop', 0, 'm', "
+                  "NULL, 0, 0, '{}', 'user', 'exact')", (str(derived), 10 * MIN))
+        c.execute("INSERT INTO Evidence VALUES ('e1','MediaAsset','m',NULL,'source_alias',?,NULL,'metadata',1)",
+                  (json.dumps({"path": str(archive), "role": archive_copy.ROLE, "sha256": _sha(archive)}),))
+        for tid, media, engine in (("g", "m", "gemini_transcribe"), ("x", None, "daglo")):
+            c.execute("INSERT INTO Transcript (id,lecture_id,media_id,engine,role,role_decided_by,status,source_file,"
+                      "sha256) VALUES (?,'l',?,?,'timeline','policy','done',?,?)", (tid, media, engine, tid, tid))
+            c.execute("INSERT INTO TranscriptSegment (transcript_id,seq,start_ms,text,chunk_index) VALUES (?,0,0,?,0)",
+                      (tid, f"합성 {engine} 저수지 문장"))
+        c.commit()
+        yield root, c, FakeBin(root.parent / "bin"), {"mic": mic, "pc": pc, "archive": archive, "derived": derived}
+
+
+def test_D058_plan_names_what_goes_to_the_recycle_bin(library):
+    root, c, _bin, f = library
+    p = discard.plan(c, root, "m")
+    assert set(p["trash"]) == {str(f["mic"]), str(f["derived"]), str(f["archive"])}
+    assert p["transcripts"] == 1 and p["archive_note"] is None and p["bytes"] > 0
+    assert p["pair"] == {"session": f["pc"].name, "media_id": None, "kind": "PC 소리"}
+
+
+def test_D058_discard_hides_the_recording_everywhere_and_moves_files_to_the_bin(library):
+    root, c, fake, f = library
+    assert lectures.in_use(c, "l")["transcript_id"] == "g"
+    discard.discard(c, root, "m", trash=fake)
+    c.commit()
+    assert not f["mic"].exists() and not f["archive"].exists() and not f["derived"].exists()
+    detail = lectures.lecture_detail(c, "l")
+    assert detail["recordings"] == [] and [t["id"] for t in detail["transcripts"]] == ["x"]
+    assert lectures.in_use(c, "l")["transcript_id"] == "x"  # the remaining transcript takes over
+    assert archive_copy.pending(c) == []
+    assert c.execute("SELECT count(*) FROM MediaAsset").fetchone()[0] == 2  # raw rows stay
+    from lecturehub.index.app_ingest import register_job_transcript
+
+    out = root / "_lecturehub" / "out" / "합성 전사.txt"
+    out.parent.mkdir()
+    out.write_text("00:01 \n합성 문장\n", encoding="utf-8")
+    result = register_job_transcript(c, {"state": "done", "output": str(out), "audio": str(f["mic"] / "master_합성.mp3"),
+                                         "job_id": "j"})
+    assert result["state"] == "discarded"
+    with pytest.raises(ValueError, match="이미"):
+        discard.discard(c, root, "m", trash=fake)
+
+
+def test_D058_search_leaves_out_a_thrown_away_recordings_transcript(library):
+    from lecturehub.ui.library import Library
+
+    root, c, fake, _f = library
+    discard.discard(c, root, "m", trash=fake)
+    c.commit()
+    hits = Library(root).search("저수지 문장")["results"]
+    assert len([r for r in hits if r["kind"] == "transcript"]) == 1  # only the daglo transcript (no media) is left
+    assert all("gemini" not in r["text"] for r in hits)
+
+
+def test_D058_changed_archive_file_is_left_alone(library):
+    root, c, fake, f = library
+    f["archive"].write_bytes(b"the user edited this file")
+    p = discard.plan(c, root, "m")
+    assert str(f["archive"]) not in p["trash"] and "바뀌어서" in p["archive_note"]
+    discard.discard(c, root, "m", trash=fake)
+    assert f["archive"].exists()
+
+
+def test_D058_with_pair_also_bins_the_unlinked_pc_sound_session(library):
+    root, c, fake, f = library
+    discard.discard(c, root, "m", with_pair=True, trash=fake)
+    c.commit()
+    assert not f["pc"].exists()
+    assert c.execute("SELECT count(*) FROM Event WHERE type='RECORDING_SESSION_DISCARDED'").fetchone()[0] == 1
+
+
+def test_D058_restore_needs_the_files_back_first(library):
+    root, c, fake, f = library
+    discard.discard(c, root, "m", trash=fake)
+    c.commit()
+    with pytest.raises(ValueError, match="휴지통"):
+        discard.restore(c, "m")
+    fake.restore(f["mic"])
+    discard.restore(c, "m")
+    c.commit()
+    assert discard.discarded_ids(c) == set() and lectures.lecture_detail(c, "l")["recordings"]
+
+
+def test_D058_sessions_list_and_unlinked_session_discard(library):
+    root, c, fake, _f = library
+    states = {s["name"]: s["state"] for s in discard.sessions(c, root)}
+    assert states == {"20260929_140121_loopback": "unlinked", "20260929_140120_mic": "linked",
+                      "20260928_233037_mic": "unlinked"}
+    with pytest.raises(ValueError, match="회차에 등록"):
+        discard.discard_session(c, root, "20260929_140120_mic", trash=fake)
+    discard.discard_session(c, root, "20260928_233037_mic", trash=fake)
+    assert "20260928_233037_mic" not in {s["name"] for s in discard.sessions(c, root)}
+
+
+def test_D058_lecture_that_only_had_the_thrown_away_recording_leaves_the_list(library):
+    root, c, fake, _f = library
+    c.execute("INSERT INTO Lecture VALUES ('only','rw','2026-09-30',1,NULL,NULL)")
+    other = root / "_lecturehub" / "recordings" / "20260930_140000_mic"
+    other.mkdir()
+    (other / "stop.json").write_text("{}", encoding="utf-8")
+    (other / "master.mp3").write_bytes(b"synthetic other")
+    c.execute("INSERT INTO MediaAsset VALUES ('o','only',?, 'oh', 60000, 'mp3', 48000, 1, 9, 'app_mic', 'laptop', 1, "
+              "NULL, NULL, 0, 0, '{}', 'metadata', 'medium')", (str(other / "master.mp3"),))
+    c.commit()
+    assert "only" in {x["id"] for x in lectures.lecture_list(c)}
+    discard.discard(c, root, "o", trash=fake)
+    c.commit()
+    ids = {x["id"] for x in lectures.lecture_list(c)}
+    assert "only" not in ids and {"l", "k"} <= ids
+
+
+def test_D058_refuses_while_recording(library, monkeypatch):
+    root, c, _fake, _f = library
+    monkeypatch.setattr(discard, "_recording_now", lambda folder: True)
+    with pytest.raises(ValueError, match="녹음 중"):
+        discard.plan(c, root, "m")

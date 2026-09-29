@@ -223,12 +223,57 @@ class Library:
 
         if hit.source_kind != "transcript" or hit.start_ms is None:
             return True
+        if "gone" not in spans:  # D-058: transcripts of a thrown-away recording are not searched
+            from lecturehub.index.discard import discarded_ids
+
+            gone = discarded_ids(connection)
+            spans["gone"] = {r[0] for r in connection.execute("SELECT id, media_id FROM Transcript") if r[1] in gone}
+        if hit.source_id in spans["gone"]:
+            return False
         if hit.source_id not in spans:
             spans[hit.source_id] = media_range.in_range(connection, hit.source_id)
         span = spans[hit.source_id]
         return span is None or span[0] <= hit.start_ms < span[1]
 
     # ---------- D-057: recording range fix (the original is kept; a derived clip is used)
+    # ---------- D-058: throw away a recording (Recycle Bin, never a hard delete)
+    @_safe
+    def discard_plan(self, media_id: str) -> dict:
+        from lecturehub.index import discard
+
+        with self._open() as connection:
+            return discard.plan(connection, self.root, media_id)
+
+    @_safe
+    def discard(self, media_id: str, with_pair: bool = False) -> dict:
+        from lecturehub.index import discard
+
+        with self._open() as connection, connection:
+            return discard.discard(connection, self.root, media_id, with_pair=bool(with_pair))
+
+    @_safe
+    def discard_restore(self, media_id: str) -> dict:
+        from lecturehub.index import discard
+
+        with self._open() as connection, connection:
+            discard.restore(connection, media_id)
+        return {}
+
+    @_safe
+    def sessions(self) -> dict:
+        from lecturehub.index import discard
+
+        with self._open() as connection:
+            return {"sessions": discard.sessions(connection, self.root)}
+
+    @_safe
+    def discard_session(self, name: str) -> dict:
+        from lecturehub.index import discard
+
+        with self._open() as connection, connection:
+            discard.discard_session(connection, self.root, name)
+        return {}
+
     @_safe
     def range_cut(self, media_id: str, start_ms: int, end_ms: int) -> dict:
         from lecturehub.index import media_range

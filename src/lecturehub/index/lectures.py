@@ -42,9 +42,12 @@ def _transcripts(connection: sqlite3.Connection, lecture_id: str) -> list[dict]:
             qa.setdefault(subject_id, []).extend(json.loads(detail).get("checks", []))
         except ValueError:
             pass
+    from .discard import discarded_ids
+
+    gone = discarded_ids(connection)  # D-058: a thrown-away recording's transcripts are hidden
     return [{"id": r[0], "engine": r[1], "label": engine_label(r[1]), "status": r[2], "media_id": r[3],
              "source_file": r[4], "role": r[5], "segments": r[6], "last_ms": r[7], "qa": sorted(set(qa.get(r[0], [])))}
-            for r in rows]
+            for r in rows if r[3] not in gone]
 
 
 def policy_pick(transcripts: list[dict]) -> dict | None:
@@ -65,7 +68,7 @@ def in_use(connection: sqlite3.Connection, lecture_id: str, transcripts: list[di
     """The transcript in use: the latest recorded decision, else what the policy would pick."""
     transcripts = transcripts if transcripts is not None else _transcripts(connection, lecture_id)
     row = _latest_row(connection, lecture_id)
-    if row:
+    if row and any(t["id"] == row[0] for t in transcripts):  # a pointer to a thrown-away recording is ignored
         return {"transcript_id": row[0], "decided_by": row[1], "reason": row[2], "recorded": True}
     pick = policy_pick(transcripts)
     if pick is None:
@@ -98,9 +101,10 @@ def choose_in_use(connection: sqlite3.Connection, lecture_id: str, transcript_id
 def refresh_policy(connection: sqlite3.Connection, lecture_id: str) -> str | None:
     """Record the policy pick when it changes. A user choice is never overridden."""
     row = _latest_row(connection, lecture_id)
-    if row and row[1] == "user":
+    transcripts = _transcripts(connection, lecture_id)
+    if row and row[1] == "user" and any(t["id"] == row[0] for t in transcripts):
         return None
-    pick = policy_pick(_transcripts(connection, lecture_id))
+    pick = policy_pick(transcripts)
     if pick is None or (row and row[0] == pick["id"]):
         return None
     return choose_in_use(connection, lecture_id, pick["id"], decided_by="policy", reason=_policy_reason(pick))
@@ -114,16 +118,37 @@ def history(connection: sqlite3.Connection, lecture_id: str) -> list[dict]:
 
 
 # ------------------------------------------------------------------ lecture reads
+def _gone(connection: sqlite3.Connection) -> set[str]:
+    from .discard import discarded_ids
+
+    return discarded_ids(connection)
+
+
 def lecture_list(connection: sqlite3.Connection) -> list[dict]:
-    """All lectures, newest first, with the n-th lecture of its course and quick status."""
+    """All lectures, newest first, with the n-th lecture of its course and quick status.
+
+    A lecture whose only content was a recording the user threw away (D-058) is left out."""
     rows = connection.execute(
         "SELECT l.id, l.date, l.session_index, l.title, c.id, c.folder_name, "
         "(SELECT count(*) FROM MediaAsset m WHERE m.lecture_id = l.id AND m.is_master = 1), "
         "(SELECT count(*) FROM Transcript t WHERE t.lecture_id = l.id) "
         "FROM Lecture l JOIN Course c ON c.id = l.course_id ORDER BY l.date, l.session_index, l.id").fetchall()
+    gone = _gone(connection)
+    only_gone = set()
+    if gone:
+        marks = ",".join("?" * len(gone))
+        with_gone = {r[0] for r in connection.execute(
+            f"SELECT DISTINCT lecture_id FROM MediaAsset WHERE id IN ({marks})", tuple(gone))}
+        kept = {r[0] for r in connection.execute(
+            f"SELECT DISTINCT lecture_id FROM MediaAsset WHERE is_master = 1 AND id NOT IN ({marks}) "
+            f"UNION SELECT DISTINCT lecture_id FROM Transcript WHERE media_id IS NULL OR media_id NOT IN ({marks}) "
+            "UNION SELECT DISTINCT mm.lecture_id FROM MaterialMatch mm", tuple(gone) * 2)}
+        only_gone = with_gone - kept
     ordinal: dict[str, int] = {}
     lectures = []
     for r in rows:
+        if r[0] in only_gone:
+            continue
         ordinal[r[4]] = ordinal.get(r[4], 0) + 1
         lectures.append({"id": r[0], "date": r[1], "session_index": r[2], "title": r[3], "course_id": r[4],
                          "course": r[5], "n": ordinal[r[4]], "recordings": r[6], "transcripts": r[7]})
@@ -157,7 +182,7 @@ def lecture_detail(connection: sqlite3.Connection, lecture_id: str) -> dict:
         {"id": r[0], "path": r[1], "duration_ms": r[2], "origin": r[3], "exists": Path(r[1]).is_file()}
         for r in connection.execute(
             "SELECT id, path, duration_ms, origin FROM MediaAsset WHERE lecture_id = ? AND is_master = 1 "
-            "ORDER BY recorded_start, id", (lecture_id,))]
+            "ORDER BY recorded_start, id", (lecture_id,)) if r[0] not in _gone(connection)]
     transcripts = _transcripts(connection, lecture_id)
     pointer = in_use(connection, lecture_id, transcripts)
     for t in transcripts:
