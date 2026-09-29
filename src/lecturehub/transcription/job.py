@@ -197,6 +197,7 @@ def _run_chunk(job: Job, entry: dict, client: Client, ledger: QuotaLedger, deps:
             deps.sleep(wait)
             continue
         ledger.record()
+        entry.setdefault("sent_at", []).append(_now_ms(deps))  # for per-engine usage (hour/day audio limits)
         entry["requests"] += 1
         job.state["metrics"]["requests"] += 1
         job.state["metrics"]["chunk_seconds"].append(round(time.monotonic() - began, 1))

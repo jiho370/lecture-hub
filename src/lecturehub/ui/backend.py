@@ -179,6 +179,24 @@ class EngineLink:
 AUTO_MIN_MS = 60_000  # a recording shorter than a minute (a mis-press) is never sent automatically
 
 
+def _claude_exe() -> str | None:
+    import shutil
+
+    found = os.environ.get("LECTUREHUB_CLAUDE_EXE") or shutil.which("claude")
+    local = Path.home() / ".local" / "bin" / "claude.exe"
+    return found or (str(local) if local.is_file() else None)
+
+
+def _course_of(master: str) -> str:
+    """Course of a recording as the transcription CLI would infer it (녹음본 folder or session.json)."""
+    from lecturehub.transcription.cli import _course_for
+
+    try:
+        return _course_for(Path(master), None)
+    except (OSError, ValueError):
+        return ""
+
+
 def _too_short(master: str) -> bool:
     """True when the session's stop report says the recording is under a minute."""
     report = _read_json(Path(master).parent / "stop.json") or {}
@@ -335,7 +353,122 @@ class Backend:
             whisper = "ok"  # D-061: Whisper via Groq, per-course consent still applies
         except Exception:  # noqa: BLE001 - only presence matters here
             whisper = "off"
-        return {"google": google, "mai": "manual", "whisper": whisper}
+        return {"google": google, "mai": "agent" if _claude_exe() else "manual", "whisper": whisper}
+
+    # ---------- engines: what is left, per recording, start one (user request 2026-09-30)
+    def engines_overview(self) -> dict:
+        """Everything the engine chip needs, refreshed by the UI (poll): key/consent state, use and what is left."""
+        from lecturehub.transcription import usage
+
+        now = usage.now_ms()
+        status = self.engine_status()
+        return {"ok": True, "at": now, "recording": bool(self.recording),
+                "google": {"state": status["google"], "quota": self.quota_status(),
+                           "note": "하루 요청 수 한도(요청 1회 = 20분 조각 1개)"},
+                "whisper": {"state": status["whisper"], "usage": usage.whisper_usage(self.root, now),
+                            "note": "Groq 무료 티어: 오디오 시간 한도(시간당 2시간, 하루 8시간)"},
+                "mai": {"state": status["mai"], "usage": usage.mai_usage(self.root, now),
+                        "note": "Claude가 사용자 Chrome으로 올림(창을 최소화하지 말 것)"}}
+
+    def recording_engines(self, master: str, course: str = "") -> dict:
+        """Per engine for one recording: the latest job and whether [실행] can be pressed now (and why not)."""
+        from lecturehub.transcription import usage
+
+        jobs = usage.jobs_for_recording(self.root, master)
+        status = self.engine_status()
+        course = course or _course_of(master)
+        exists = Path(master).is_file()
+        blank = not (course or "").strip()
+        busy = {"queued", "running", "retrying", "waiting_for_quota", "waiting_agent", "waiting_master"}
+
+        def can(engine: str, key_state: str) -> tuple[bool, str]:
+            job = jobs.get(engine)
+            if not exists:
+                return False, "녹음 파일을 찾지 못함"
+            if key_state == "off" or (engine == "mai" and key_state != "agent"):
+                return False, {"gemini_transcribe": "Google API 키 없음", "whisper": "Groq API 키 없음(GROQ_API_KEY)",
+                               "mai": "Claude Code(claude)를 찾지 못함"}[engine]
+            if job and job["state"] in busy:
+                return False, f"이미 진행 중 · {job['label']}"
+            if engine == "mai" and self.recording:
+                return False, "녹음 중에는 MAI 조각을 만들지 않음(녹음이 끝나면 가능)"
+            if engine == "gemini_transcribe" and self.recording:
+                return False, "녹음 중에는 Google 전사를 새로 시작하지 않음(녹음 중 전사는 자동)"
+            return True, "과목 미지정: 이 녹음에 한해 동의를 묻습니다" if blank else ""
+
+        engines = {}
+        for engine, key_state in (("gemini_transcribe", status["google"]), ("whisper", status["whisper"]),
+                                  ("mai", status["mai"])):
+            ok, why = can(engine, key_state)
+            job = jobs.get(engine)
+            engines[engine] = {"job": job, "can_start": ok, "why": why,
+                               "again": bool(job and job["state"] in ("done", "qa_warning", "failed", "cancelled"))}
+        finished = {j["job_id"] for j in jobs.values() if j and j["state"] in ("done", "qa_warning")}
+        seen = self.__dict__.setdefault("_registered_seen", set())
+        if finished - seen:  # a Whisper/MAI job finished since we last looked: register it once
+            seen |= finished
+            threading.Thread(target=self._register_finished_jobs, daemon=True).start()
+        return {"ok": True, "master": master, "course": course, "engines": engines}
+
+    def engine_start(self, engine: str, master: str, course: str = "", consent: bool = False) -> dict:
+        """[실행] for one engine. Google keeps its own path (consent dialog, duplicate guard). Whisper and MAI
+        run their CLI; a blank course needs the user's yes for this recording only (never stored, D-052)."""
+        engine = {"google": "gemini_transcribe", "gemini": "gemini_transcribe"}.get(engine, engine)
+        course = course or _course_of(master)
+        info = self.recording_engines(master, course)["engines"].get(engine)
+        if info is None:
+            return {"ok": False, "reason": f"알 수 없는 엔진: {engine}"}
+        again = info["again"]
+        if not info["can_start"]:
+            return {"ok": False, "reason": info["why"]}
+        if engine == "gemini_transcribe":
+            if again:
+                return {"ok": False, "reason": "Google 전사는 이미 있습니다(한도를 아끼려고 다시 보내지 않음)"}
+            return self.transcription_start(consent, master, course)
+        blank = not (course or "").strip()
+        if blank and not consent:
+            from lecturehub.transcription.consent import NOTICES
+
+            key = "whisper_groq" if engine == "whisper" else "mai_playground"
+            return {"ok": False, "needs_consent": True, "notice": NOTICES[key], "once_only": True}
+        once = ["--consent-once"] if blank else []
+        if engine == "whisper":
+            args = [self.python, "-m", "lecturehub", "transcribe", "run", master, "--provider", "whisper",
+                    "--course", course or "", "--root", str(self.root), *once, *(["--again"] if again else [])]
+            process = spawn(args, stdout=subprocess.DEVNULL, below_normal=True)
+            threading.Thread(target=self._wait_then_register, args=(process,), daemon=True).start()
+            return {"ok": True, "engine": "whisper"}
+        return self._mai_start(master, course, once + (["--again"] if again else []))
+
+    def _mai_start(self, master: str, course: str, extra: list[str]) -> dict:
+        """mai prepare (chunks + manifest), then a console with Claude Code running /mai-transcribe for it."""
+        try:
+            result = subprocess.run(
+                [self.python, "-m", "lecturehub", "mai", "prepare", master, "--course", course or "",
+                 "--root", str(self.root), *extra], capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=900, stdin=subprocess.DEVNULL, check=False,
+                creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0,
+                env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"})
+        except subprocess.TimeoutExpired:
+            return {"ok": False, "reason": "MAI 조각 준비가 15분 안에 끝나지 않았습니다"}
+        job_id = next((line.split()[2].rstrip(":") for line in result.stdout.splitlines()
+                       if line.startswith("MAI 작업 ")), None)
+        if result.returncode or not job_id:
+            message = (result.stderr or result.stdout).strip()
+            return {"ok": False, "reason": message.splitlines()[-1] if message else "MAI 조각 준비 실패"}
+        opened = self._open_claude(f"/mai-transcribe {job_id}", "Lecture Hub MAI")
+        return {"ok": True, "engine": "mai", "job_id": job_id, "claude": opened,
+                "hint": "Claude 창이 MAI playground에 올립니다. Chrome의 Claude 창을 최소화하지 마세요."}
+
+    def _open_claude(self, prompt: str, title: str) -> bool:
+        """A console with Claude Code in this app's repository (same way as the assignment helper)."""
+        claude = _claude_exe()
+        if not claude:
+            return False
+        repo = Path(__file__).resolve().parents[3]
+        subprocess.Popen(["cmd", "/c", "start", title, "cmd", "/k", claude, prompt], cwd=str(repo),
+                         creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0)
+        return True
 
     # ---------- state
     def state(self) -> dict:
@@ -1024,24 +1157,24 @@ class Backend:
         self._register_finished_jobs()
 
     def mai_prepare(self, master: str) -> dict:
-        """MAI reinforcement, manual for now: make 30-min 40k/16k/mono chunks and say where they are."""
+        """[MAI 보강]: chunks + manifest (mai prepare), then Claude Code runs /mai-transcribe (§8.6, D-064)."""
         self._set(mai={"state": "running", "master": master})
 
         def work():
-            try:
-                result = subprocess.run(
-                    [self.python, "-m", "lecturehub", "transcribe", "plan", master, "--provider", "mai",
-                     "--root", str(self.root)], capture_output=True, text=True, encoding="utf-8", errors="replace",
-                    timeout=900, stdin=subprocess.DEVNULL, check=False, creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0,
-                    env={**os.environ, "PYTHONIOENCODING": "utf-8"})
-                folder = next((line.split("→", 1)[1].strip() for line in result.stdout.splitlines()
-                               if "→" in line), None)
-                if result.returncode or not folder:
-                    raise RuntimeError((result.stderr or result.stdout).strip()[-300:])
-                chunks = [line.strip() for line in result.stdout.splitlines() if line.strip().endswith(" B")]
-                self._set(mai={"state": "ready", "master": master, "folder": folder, "chunks": chunks})
-            except Exception as exc:  # noqa: BLE001 - shown to the user
-                self._set(mai={"state": "failed", "master": master, "error": str(exc)})
+            course = _course_of(master)
+            if not course.strip():  # never consent for the user: a blank course goes through engine_start's dialog
+                self._set(mai={"state": "failed", "master": master,
+                               "error": "과목 미지정 녹음입니다. 회차 화면의 MAI [실행]에서 동의를 받은 뒤 진행하세요"})
+                return
+            result = self._mai_start(master, course, [])
+            if not result.get("ok"):
+                self._set(mai={"state": "failed", "master": master, "error": result.get("reason", "")})
+                return
+            job_dir = self.root / "_lecturehub" / "jobs_mai" / result["job_id"]
+            chunks = (_read_json(job_dir / "manifest.json") or {}).get("chunks", [])
+            self._set(mai={"state": "ready", "master": master, "folder": str(job_dir), "job_id": result["job_id"],
+                           "chunks": [Path(c["path"]).name for c in chunks], "claude": result.get("claude"),
+                           "hint": result.get("hint")})
 
         threading.Thread(target=work, daemon=True).start()
         return {"ok": True}

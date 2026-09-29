@@ -143,6 +143,16 @@ class Api:
     def quota(self):
         return self._backend.quota_status()
 
+    # engines (track C): chip data for all three engines, per-recording jobs, [실행] for one engine
+    def engines(self):
+        return self._backend.engines_overview()
+
+    def recording_engines(self, master, course=""):
+        return self._backend.recording_engines(str(master), str(course or ""))
+
+    def engine_start(self, engine, master, course="", consent=False):
+        return self._backend.engine_start(str(engine), str(master), str(course or ""), bool(consent))
+
     # library (DB) — failures come back as {"ok": False, "error": ...}; recording is unaffected
     def sidebar(self):
         return self._library.sidebar(_now().date())

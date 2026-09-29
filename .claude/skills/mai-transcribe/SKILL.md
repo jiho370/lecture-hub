@@ -54,7 +54,7 @@ ROOT = C:\Users\JH\Documents\대학\26-2
    파일이 없으면 그 자리 버튼은 `Start recording`(마이크)이다. `ok:false`면 전송하지 않고 1로 돌아간다(최대 2번).
 4. `await window.__mai.wait(38000)` → `{blocks, s}`이면 `window.__mai.save('<expected_results[r-1]>')`.
    - `{err:'refused'}`: "The transcription service refused this request … configuration problem on our side". **60초 쉬고 새 대화에서 1번만** 다시.
-     두 번 연속이면 멈추고 기록(`provider_rejection`). 2026-09-29에는 8번 중 2번 거절, 60초 뒤 재시도는 모두 성공.
+     거절마다 `mai reject <job> --chunk <N>`으로 기록한다(앱의 MAI 사용량 표시에 나온다). 두 번 연속이면 멈춘다. 2026-09-29에는 8번 중 2번 거절, 60초 뒤 재시도는 모두 성공.
    - `{timeout}`: 스크린샷 1장으로 상태를 본다(결과가 아직이면 `wait`를 한 번 더).
 5. 다음 조각 전 **20초 간격**을 둔다(연속 전송이 거절을 부르는 것으로 보임, 추정).
 6. **첫 실행 때만**: Chrome이 "이 사이트에서 여러 파일을 다운로드하려고 합니다"를 묻는다 → 사용자에게 **허용**을 부탁한다.
