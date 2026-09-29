@@ -156,6 +156,7 @@
     const now = new Date(), H = ui.home || (ui.home = { year: now.getFullYear(), month: now.getMonth() + 1 });
     const r = await api.calendar(H.year, H.month);
     if (ui.view !== "home") return;
+    ui.homeData = r;
     $("homeTitle").textContent = `${H.year}년 ${H.month}월`;
     if (!r.ok) { $("homeGrid").innerHTML = `<div class="hint">달력을 열 수 없습니다: ${esc(r.error)}</div>`; renderTodo(null); return; }
     const first = new Date(H.year, H.month - 1, 1), days = new Date(H.year, H.month, 0).getDate(), lead = (first.getDay() + 6) % 7;
@@ -300,7 +301,7 @@
     return (h ? h + ":" + String(m).padStart(2, "0") : String(m).padStart(2, "0")) + ":" + String(x).padStart(2, "0"); };
   function selectTab(group, id) { const b = document.querySelector(`.seg[data-group="${group}"] button[data-t="${id}"]`); if (b) b.click(); }
 
-  async function loadSidebar() { ui.side = await api.sidebar(); renderSide(); }
+  async function loadSidebar() { ui.side = await api.sidebar(); renderSide(); if (ui.view === "home" && ui.homeData) renderTodo(ui.homeData); }
 
   async function openLecture(id, atMs, highlight) {
     const r = await api.lecture(id);

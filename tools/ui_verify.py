@@ -72,6 +72,16 @@ def pick_course(page: Page, folder: str) -> None:
     page.eval(f"document.querySelector('#menu .mi[data-v={json.dumps(folder)}]').click()")
 
 
+def expand_courses(page: Page) -> None:
+    """The sidebar is a course tree collapsed by default: open every course so lecture rows exist."""
+    page.wait_for("document.querySelectorAll('#courseList [data-toggle]').length > 0", 30)
+    for _ in range(40):
+        if not page.eval("(() => { const c = document.querySelector('#courseList .item.crs:not(.open)'); "
+                         "if (c) c.click(); return !!c; })()"):
+            break
+        time.sleep(0.1)
+
+
 def state(page: Page) -> dict:
     return page.eval("window.pywebview.api.state()")
 
@@ -294,10 +304,10 @@ def lecture(scratch: Path) -> None:
     try:
         page = app_page()
         page.viewport(W, H)
-        page.wait_for("document.querySelectorAll('#lectureGroups [data-lecture]').length > 0", 30)
+        expand_courses(page)
         wait_probe(page)
         shoot_both(page, "s1_library")
-        click(page, f"#lectureGroups [data-lecture='{lecture_id}']")
+        click(page, f"#courseList [data-lecture='{lecture_id}']")
         page.wait_for("document.querySelectorAll('#lvList .seg-row').length > 0", 30)
         time.sleep(0.5)
         log("title:", page.eval("document.getElementById('title').innerText + ' | ' + document.getElementById('lstate').innerText"))
@@ -314,7 +324,7 @@ def lecture(scratch: Path) -> None:
         log(f"clicked {target} ms → audio", played)
         page.screenshot(DOCS / "s1_lecture_playing_light.png")
         page.eval("document.getElementById('audio').pause(); 1")
-        click(page, "#searchBox")
+        click(page, "#searchBtn")
         page.wait_for("!!document.getElementById('q')", 5)
         page.eval("(() => { const q = document.getElementById('q'); q.value = '베르누이'; "
                   "q.dispatchEvent(new Event('input')); return 1; })()")
@@ -493,8 +503,8 @@ def s3(scratch: Path) -> None:
         log("[real] menu:", page.eval("document.getElementById('menu').innerText.replace(/\\n/g, ' / ')"))
         page.eval("document.body.click(); 1")
         lecture_id = os.environ.get("LH_VERIFY_LECTURE", "01M3M6C2B9X4A1SANYW1G46QMY")  # 9/22 수리학
-        page.wait_for("document.querySelectorAll('#lectureGroups [data-lecture]').length > 0", 30)
-        click(page, f"#lectureGroups [data-lecture='{lecture_id}']")
+        expand_courses(page)
+        click(page, f"#courseList [data-lecture='{lecture_id}']")
         page.wait_for("document.getElementById('pickChip').innerText.includes('회차') && "
                       "!document.getElementById('pickImg').hidden", 60)
         time.sleep(0.5)
@@ -596,7 +606,8 @@ def extras(scratch: Path) -> None:
         page.wait_for("window.pywebview.api.state().then(s => s.phase === 'done')", 60)
         summary = state(page)["summary"]
         log("summary:", {k: summary.get(k) for k in ("total_ms", "paused_ms", "partial")})
-        click(page, "#lectureGroups [data-lecture]")
+        expand_courses(page)
+        click(page, "#courseList [data-lecture]")
         page.wait_for("!!document.querySelector('#lvList .mask-bar')", 20)
         time.sleep(0.4)
         shoot_both(page, "masked_lecture")
