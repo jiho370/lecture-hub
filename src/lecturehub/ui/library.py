@@ -291,8 +291,7 @@ class Library:
         from lecturehub.index import discard
 
         with self._open() as connection, connection:
-            discard.restore(connection, media_id)
-        return {}
+            return discard.restore(connection, media_id)
 
     @_safe
     def sessions(self) -> dict:

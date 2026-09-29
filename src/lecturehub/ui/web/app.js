@@ -15,6 +15,8 @@
   function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove("show"), 1800); }
 
   /* ---------- dialog (replaces window.confirm, same visual language as the mockup) ---------- */
+  // tone "danger": the safe button (cancel) has the focus and Enter never confirms (user 2026-09-29: a pair discard
+  // taken by an extra Enter lost the lecture's transcript)
   function dialog({ title, body, ok = "확인", cancel = "취소", tone = "primary" }) {
     return new Promise((resolve) => {
       const scrim = document.createElement("div");
@@ -22,11 +24,14 @@
       scrim.innerHTML = `<div class="dialog" role="dialog"><h4>${esc(title)}</h4><p>${esc(body)}</p>
         <div class="acts"><button data-r="0">${esc(cancel)}</button><button class="${tone}" data-r="1">${esc(ok)}</button></div></div>`;
       const done = (r) => { scrim.remove(); document.removeEventListener("keydown", key); resolve(r); };
-      const key = (e) => { if (e.key === "Escape") done(false); if (e.key === "Enter") done(true); };
+      const key = (e) => {
+        if (e.key === "Escape") done(false);
+        if (e.key === "Enter") { e.preventDefault(); done(tone === "danger" ? document.activeElement === scrim.querySelector(".acts ." + tone) : true); }
+      };
       scrim.addEventListener("click", (e) => { const b = e.target.closest("button[data-r]"); if (b) done(b.dataset.r === "1"); else if (e.target === scrim) done(false); });
       document.addEventListener("keydown", key);
       document.body.appendChild(scrim);
-      scrim.querySelector(".acts ." + tone).focus();
+      scrim.querySelector(tone === "danger" ? '.acts [data-r="0"]' : ".acts ." + tone).focus();
     });
   }
 
@@ -522,11 +527,13 @@
     const p = await api.discard_plan(mediaId);
     if (!p.ok) { toast(p.error); return false; }
     const files = p.trash.map((x) => "· " + x.split("\\").slice(-2).join("\\")).join("\n");
-    const body = `휴지통으로 보냅니다(${mb(p.bytes)}). 휴지통을 비우기 전에는 되살릴 수 있습니다.\n${files}` +
-      (p.transcripts ? `\n이 녹음의 전사 ${p.transcripts}개는 앱에서 숨깁니다(기록은 남음).` : "") + (p.archive_note ? `\n${p.archive_note}` : "");
-    if (!(await dialog({ title: "이 녹음을 버릴까요?", body, ok: "휴지통으로", tone: "primary" }))) return false;
+    const body = `${p.lecture ? p.lecture + " · " : ""}휴지통으로 보냅니다(${mb(p.bytes)}). [녹음 정리]에서 되살릴 수 있습니다.\n${files}` +
+      (p.transcripts ? `\n⚠ 이 녹음의 전사 ${p.transcripts}개가 앱에서 사라집니다.` : "\n이 녹음에는 전사가 없습니다.") + (p.archive_note ? `\n${p.archive_note}` : "");
+    if (!(await dialog({ title: p.transcripts ? "전사가 있는 녹음입니다 — 버릴까요?" : "이 녹음을 버릴까요?", body, ok: "휴지통으로", tone: "danger" }))) return false;
     let withPair = false;
-    if (p.pair) withPair = await dialog({ title: `같이 녹음한 ${p.pair.kind} 녹음도 버릴까요?`, body: `${p.pair.session}`, ok: "같이 버리기", cancel: "이것만" });
+    if (p.pair) withPair = await dialog({ title: `같이 녹음한 ${p.pair.kind} 녹음도 버릴까요?`,
+      body: p.pair.transcripts ? `⚠ ${p.pair.kind} 녹음에 전사 ${p.pair.transcripts}개가 있습니다. 같이 버리면 그 전사도 사라집니다.\n보통은 [이것만]을 고르세요.` : `${p.pair.session} (전사 없음)`,
+      ok: "같이 버리기", cancel: "이것만", tone: "danger" });
     const r = await api.discard(mediaId, withPair);
     if (!r.ok) { toast(r.error); return false; }
     toast("휴지통으로 보냈습니다 · 녹음 정리에서 되살릴 수 있습니다"); loadSidebar(); return true;
@@ -545,7 +552,7 @@
     const load = async () => {
       const r = await api.sessions(), box = scrim.querySelector("#slist");
       if (!r.ok) { box.innerHTML = `<div class="hint">${esc(r.error)}</div>`; return; }
-      box.innerHTML = r.sessions.length ? r.sessions.map((s) => `<div class="srow ${s.state}"><span class="num">${esc(when(s.name))}</span><span>${esc(s.name.split("_").pop() === "loopback" ? "PC 소리" : "마이크")}</span><span class="nsub">${label[s.state] || s.state} · ${mb(s.bytes)}</span>` +
+      box.innerHTML = r.sessions.length ? r.sessions.map((s) => `<div class="srow ${s.state}"><span class="num">${esc(when(s.name))}</span><span>${esc(s.name.split("_").pop() === "loopback" ? "PC 소리" : "마이크")}</span><span class="nsub">${s.lecture ? esc(s.lecture) + " · " : ""}${label[s.state] || s.state}${s.segments ? ` · 전사 ${s.segments}문단` : ""} · ${mb(s.bytes)}</span>` +
         (s.state === "discarded" ? `<span class="link" data-restore="${s.media_id}">되살리기</span>`
           : s.state === "recording" ? "" : s.media_id ? `<span class="link" data-media="${s.media_id}">버리기</span>` : `<span class="link" data-session="${esc(s.name)}">버리기</span>`) + `</div>`).join("")
         : `<div class="hint">녹음이 없습니다.</div>`;
