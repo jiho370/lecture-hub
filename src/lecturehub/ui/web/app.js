@@ -127,8 +127,14 @@
     html += `<div class="slabel">확인</div>` + (side && side.holds ? `<div class="item inbox" data-inbox="1"><svg><use href="#i-file"/></svg>확인함<span class="count num">${side.holds}</span></div>` : "") +
       `<div class="item" data-sessions="1"><svg><use href="#i-wave"/></svg>녹음 정리</div>`;
     const today = ui.info.today.filter((s) => !ui.filter || s.folder === ui.filter);
-    if (today.length) {
-      html += `<div class="slabel">오늘</div>` + today.map((s) => {
+    const slotted = new Set(ui.info.today.map((s) => s.folder));
+    const offTimetable = [];  // lectures dated today that no timetable slot shows (e.g. 수업 외 items)
+    (side ? side.groups : []).forEach((g) => g.items.forEach((it) => {
+      if (it.date === todayIso && !slotted.has(it.course) && (!ui.filter || it.course === ui.filter)) offTimetable.push(it);
+    }));
+    if (today.length || offTimetable.length) {
+      html += `<div class="slabel">오늘</div>` + offTimetable.map((it) =>
+        `<div class="item${it.id === selected ? " sel" : ""}" data-lecture="${it.id}"><svg><use href="#i-file"/></svg>${esc(it.course)} ${it.n}강<span class="meta num">${it.reviewable ? "✓" : ""}</span></div>`).join("") + today.map((s) => {
         const L = byKey[s.folder + "|" + todayIso], isLive = recCourse === s.folder;
         const name = L ? `${s.folder} ${L.n}강` : s.folder;
         return `<div class="item${L && L.id === selected ? " sel" : ""}" ${L ? `data-lecture="${L.id}"` : `data-course="${esc(s.folder)}"`}><svg><use href="#i-file"/></svg>${esc(name)}` +
@@ -137,7 +143,7 @@
     }
     if (side) {
       side.groups.forEach((g) => {
-        const items = g.items.filter((it) => it.date !== todayIso && (!ui.filter || it.course === ui.filter));
+        const items = g.items.filter((it) => (it.date !== todayIso) && (!ui.filter || it.course === ui.filter));
         if (!items.length) return;
         html += `<div class="slabel">${esc(g.label)}</div>` + items.map((it) =>
           `<div class="item${it.id === selected ? " sel" : ""}" data-lecture="${it.id}"><svg><use href="#i-file"/></svg>${esc(it.course)} ${it.n}강<span class="meta num">${it.reviewable ? "✓" : mdText(it.date)}</span></div>`).join("");
@@ -250,7 +256,7 @@
   async function openLecture(id, atMs, highlight) {
     const r = await api.lecture(id);
     if (!r.ok) { toast(r.error || "회차를 열 수 없습니다"); return; }
-    ui.lecture = r.lecture; ui.view = "lecture"; ui.highlight = highlight || null;
+    ui.lecture = r.lecture; ui.view = "lecture"; ui.highlight = highlight || null; ui.materialFor = null;
     selectTab("r", "r-tr");
     renderLecture(); renderTop(); renderSide(); renderTranscript();
     if (atMs !== undefined && atMs !== null) jumpTo(atMs);
@@ -315,6 +321,21 @@
 
   function renderLectureCenter() {
     const L = ui.lecture;
+    // A finished lecture opens its organized HTML note large (user 2026-09-29); upcoming ones keep slides + recorder.
+    const pages = L.notes.filter((n) => n.url);
+    $("htmlTab").hidden = !pages.length; $("htmlTools").hidden = !pages.length;
+    document.querySelector(".center").classList.toggle("has-html", pages.length > 0);
+    if (pages.length) {
+      $("htmlSel").innerHTML = pages.map((n, i) => `<option value="${i}">${esc(n.path.split("\\").pop())}</option>`).join("");
+      $("htmlSel").hidden = pages.length < 2;
+      if ($("htmlFrame").dataset.src !== pages[0].url) { $("htmlFrame").src = pages[0].url; $("htmlFrame").dataset.src = pages[0].url; }
+      ui.htmlPages = pages;
+      selectTab("c", "c-html");
+    } else {
+      $("htmlFrame").removeAttribute("src"); $("htmlFrame").dataset.src = "";
+      document.body.classList.remove("wide");
+      if (document.querySelector('.seg[data-group="c"] button.on')?.dataset.t === "c-html") selectTab("c", "c-slide");
+    }
     const fileNotes = L.notes.map((n) => `<div class="item" data-open="${esc(n.path)}"><svg><use href="#i-file"/></svg>${esc(n.path.split("\\").pop())}<span class="meta">${n.exists ? esc(n.kind) : "파일 없음"}</span></div>`).join("");
     const noteHtml = renderNote(L) + (fileNotes ? `<div class="nfiles"><div class="nlabel">노트 파일</div>${fileNotes}</div>` : "");
     $("noteList").innerHTML = noteHtml; $("noteList").style.display = noteHtml ? "" : "none"; $("noteEmpty").style.display = noteHtml ? "none" : "";
@@ -575,7 +596,9 @@
   /* ---------- S3: this class's material (preview here, read in the user's own PDF program — D-056) ---------- */
   async function loadMaterial() {
     const L = ui.view === "lecture" ? ui.lecture : null;
-    const r = L ? await api.material(L.course_id, L.date, L.id) : await api.material(null, null, null);
+    const F = !L && ui.materialFor;
+    const r = L ? await api.material(L.course_id, L.date, L.id) : F ? await api.material(F.course_id, F.date, null)
+      : await api.material(null, null, null);
     const before = ui.mat && ui.mat.pick;
     ui.mat = r.ok ? r : { error: r.error, alternatives: [] };
     const P = ui.mat.pick;
@@ -897,6 +920,8 @@
     if (["starting", "stopping", "finalizing"].includes(st.phase)) return;
     await refreshCourse();
     ui.levels = []; ui.view = "live"; renderTop(); renderSide(); loadMaterial();
+    document.body.classList.remove("wide"); document.querySelector(".center").classList.remove("has-html");
+    $("htmlTab").hidden = true; $("htmlTools").hidden = true; selectTab("c", "c-slide");
     await syncSelection();
     const r = await api.start(ui.course, "mic", ui.device, ui.courseSource, ui.pc);
     if (!r.ok) toast(r.reason || "시작하지 못했습니다");
@@ -946,6 +971,9 @@
     $("miniBtn").onclick = async () => { await syncSelection(); api.show_mini(); };
     document.querySelectorAll("[data-later]").forEach((b) => b.addEventListener("click", () => toast(`${b.dataset.later} — 다음 단계에서 연결됩니다`)));
     $("recBtn").onclick = onRec;
+    $("htmlSel").onchange = () => { const n = ui.htmlPages[+$("htmlSel").value]; $("htmlFrame").src = n.url; $("htmlFrame").dataset.src = n.url; };
+    $("htmlBig").onclick = () => { const on = document.body.classList.toggle("wide"); $("htmlBig").textContent = on ? "원래대로" : "크게"; };
+    $("htmlOpen").onclick = async () => { const n = ui.htmlPages && ui.htmlPages[+$("htmlSel").value || 0]; if (n) { const r = await api.open_path(n.path); if (!r.ok) toast(r.error); } };
     $("calBtn").onclick = () => openCalendar();
     $("examChip").onclick = () => openCalendar();
     $("pickPrev").onclick = () => turnPage(-1); $("pickNext").onclick = () => turnPage(1);
@@ -1008,9 +1036,18 @@
       if (lecture) { openLecture(lecture.dataset.lecture); return; }
       const it = e.target.closest("[data-course]"); if (!it) return;
       const folder = it.dataset.course;
-      // Sidebar = browsing only. The recording course changes only in the dock's course menu (review S2-3).
-      if (it.closest("#courseList")) ui.filter = ui.filter === folder ? null : folder;
-      renderAll();
+      if (it.closest("#courseList")) { ui.filter = ui.filter === folder ? null : folder; renderAll(); return; }
+      // A class of today that has not been recorded yet: its slides + the recorder ready (user 2026-09-29).
+      // The recording course follows only when nothing is recording (review S2-3: never switch mid-recording).
+      const st = ui.state || {};
+      if (!["starting", "recording", "stopping", "finalizing"].includes(st.phase)) {
+        ui.course = folder; ui.courseSource = "user_pick"; syncSelection();
+      }
+      const course = ((ui.side && ui.side.courses) || []).find((c) => c.folder === folder);
+      ui.materialFor = course ? { course_id: course.id, date: ui.info.today_iso } : null;
+      ui.view = "live"; document.body.classList.remove("wide");
+      document.querySelector(".center").classList.remove("has-html"); $("htmlTab").hidden = true; $("htmlTools").hidden = true;
+      selectTab("c", "c-slide"); renderAll(); loadMaterial();
     });
     $("searchBox").onclick = openSearch;
     document.addEventListener("keydown", (e) => { if (e.ctrlKey && (e.key === "k" || e.key === "K")) { e.preventDefault(); openSearch(); } });

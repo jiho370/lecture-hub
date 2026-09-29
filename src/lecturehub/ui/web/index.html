@@ -70,8 +70,9 @@
       <div class="pane">
         <div class="phead">
           <div class="seg" data-group="c">
-            <button class="on" data-t="c-slide">슬라이드</button><button data-t="c-note">강의 노트</button><button data-t="c-files">자료</button>
+            <button class="on" data-t="c-slide">슬라이드</button><button data-t="c-html" id="htmlTab" hidden>정리본</button><button data-t="c-note">강의 노트</button><button data-t="c-files">자료</button>
           </div>
+          <div class="tools html-tools" id="htmlTools" hidden><select id="htmlSel"></select><button class="pick-more" id="htmlBig" title="사이드바와 전사를 접고 크게 봅니다">크게</button><button class="pick-more" id="htmlOpen" title="평소 쓰는 브라우저로 엽니다">새 창</button></div>
           <div class="tools"><span class="sync pick" id="pickChip" hidden></span><button class="pick-more" id="pickMore" hidden>다른 자료 ▾</button></div>
         </div>
         <div class="tab on" id="c-slide">
@@ -88,6 +89,7 @@
             </div>
           </div>
         </div>
+        <div class="tab" id="c-html"><iframe id="htmlFrame" title="정리본"></iframe></div>
         <div class="tab" id="c-note">
           <div class="notes" id="noteList" style="display:none"></div>
           <div class="empty" id="noteEmpty">

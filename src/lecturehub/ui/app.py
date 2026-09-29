@@ -4,7 +4,7 @@ Run without a console: ``pythonw -m lecturehub.ui.app``.
 Environment (verification only): LECTUREHUB_UI_CDP_PORT enables the WebView2
 DevTools port for screenshots; LECTUREHUB_UI_FAKE_ENGINE uses a synthetic source;
 LECTUREHUB_UI_NOW (ISO time) fixes "now" for the sidebar and material pick;
-LECTUREHUB_UI_MASK=0 turns off hiding transcript text and slide images until "전사 보기" is pressed.
+LECTUREHUB_UI_MASK=1 hides transcript text and slide images (verification screenshots only).
 """
 from __future__ import annotations
 
@@ -57,8 +57,8 @@ class Api:
     # data
     def init(self):
         info = self._backend.init_info()
-        # User (2026-09-29): transcript text and slide images stay hidden until "전사 보기" (off: LECTUREHUB_UI_MASK=0)
-        info["mask"] = os.environ.get("LECTUREHUB_UI_MASK", "1") != "0"
+        # Masking was tried as a default and dropped (user, 2026-09-29); only verification screenshots turn it on.
+        info["mask"] = os.environ.get("LECTUREHUB_UI_MASK") == "1"
         return info
 
     def state(self):
@@ -119,7 +119,12 @@ class Api:
 
     def lecture(self, lecture_id):
         result = self._library.lecture(lecture_id)
-        self._attach_media(result.get("lecture", {}).get("media"))
+        lecture = result.get("lecture", {})
+        self._attach_media(lecture.get("media"))
+        for note in lecture.get("notes", []):  # organized HTML notes open large in the lecture view
+            if note.get("exists") and str(note.get("path", "")).lower().endswith((".html", ".htm")) \
+                    and self._media is not None:
+                note["url"] = self._media.url_for(note["path"])
         return result
 
     def transcript(self, transcript_id):
