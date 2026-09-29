@@ -229,6 +229,20 @@ class Api:
     def note_status(self):
         return getattr(self, "_note_job", None) or {"state": "idle"}
 
+    def note_html(self, path):
+        """An organized HTML note's text for the in-app viewer (read-only; only files inside the semester folder)."""
+        from lecturehub.core.textio import read_text_any
+
+        target = Path(path)
+        root = self._library.root.resolve()
+        if not target.is_file() or not target.resolve().is_relative_to(root) \
+                or target.suffix.lower() not in (".html", ".htm"):
+            return {"ok": False, "error": "학기 폴더 안의 HTML 노트만 열 수 있습니다."}
+        try:
+            return {"ok": True, "html": read_text_any(target)}
+        except (OSError, ValueError) as exc:
+            return {"ok": False, "error": str(exc)}
+
     def open_path(self, path):
         """Open a material/note/recording with its default program (read-only use of 26-2 files)."""
         target = Path(path)

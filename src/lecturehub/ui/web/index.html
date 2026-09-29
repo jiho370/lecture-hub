@@ -72,7 +72,7 @@
           <div class="seg" data-group="c">
             <button class="on" data-t="c-slide">슬라이드</button><button data-t="c-html" id="htmlTab" hidden>정리본</button><button data-t="c-note">강의 노트</button><button data-t="c-files">자료</button>
           </div>
-          <div class="tools html-tools" id="htmlTools" hidden><select id="htmlSel"></select><button class="pick-more" id="htmlBig" title="사이드바와 전사를 접고 크게 봅니다">크게</button><button class="pick-more" id="htmlOpen" title="평소 쓰는 브라우저로 엽니다">새 창</button></div>
+          <div class="tools html-tools" id="htmlTools" hidden><select id="htmlSel"></select><span class="size-seg" id="htmlSize"><button data-size="full" title="창 전체(Esc로 축소)">전체화면</button><button data-size="wide" title="사이드바와 전사를 접고 넓게">넓게</button><button data-size="pane" title="가운데 칸에서 보기">보통</button></span><button class="pick-more" id="htmlOpen" title="평소 쓰는 브라우저로 엽니다">새 창</button></div>
           <div class="tools"><span class="sync pick" id="pickChip" hidden></span><button class="pick-more" id="pickMore" hidden>다른 자료 ▾</button></div>
         </div>
         <div class="tab on" id="c-slide">
@@ -89,7 +89,7 @@
             </div>
           </div>
         </div>
-        <div class="tab" id="c-html"><iframe id="htmlFrame" title="정리본"></iframe></div>
+        <div class="tab" id="c-html"><div class="html-float" id="htmlFloat"><span id="htmlFloatName"></span><span class="size-seg"><button data-size="wide">넓게</button><button data-size="pane">보통</button></span><button data-size="pane" title="축소 (Esc)">✕</button></div><iframe id="htmlFrame" title="정리본"></iframe></div>
         <div class="tab" id="c-note">
           <div class="notes" id="noteList" style="display:none"></div>
           <div class="empty" id="noteEmpty">

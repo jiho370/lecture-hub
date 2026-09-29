@@ -371,3 +371,15 @@ textarea,input{user-select:text}
 .html-tools .pick-more{white-space:nowrap}
 body.wide .pane.side,body.wide .pane.right{display:none}
 body.wide .body{grid-template-columns:1fr}
+
+/* HTML note sizes: full window (default, Esc → 보통), 넓게 (no sidebar/transcript), 보통 (center pane) */
+.size-seg{display:inline-flex;background:var(--chip);border-radius:999px;padding:2px;gap:2px}
+.size-seg button{font-size:12px;padding:3px 9px;border-radius:999px;color:var(--sub);white-space:nowrap}
+.size-seg button.on{background:var(--panel);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.html-float{display:none}
+body.html-full #c-html{position:fixed;inset:0;z-index:40;background:var(--bg);display:flex;flex-direction:column}
+body.html-full #c-html iframe{border-radius:0}
+body.html-full .html-float{display:flex;align-items:center;gap:8px;padding:6px 12px;background:var(--panel);border-bottom:1px solid var(--line-2);font-size:12.5px;color:var(--sub)}
+body.html-full .html-float #htmlFloatName{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body.html-full .html-float > button{font-size:14px;padding:2px 8px;border-radius:8px;color:var(--sub)}
+body.html-full .html-float > button:hover{background:var(--chip);color:var(--ink)}

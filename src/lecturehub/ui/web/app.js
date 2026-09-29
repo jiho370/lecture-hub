@@ -328,12 +328,12 @@
     if (pages.length) {
       $("htmlSel").innerHTML = pages.map((n, i) => `<option value="${i}">${esc(n.path.split("\\").pop())}</option>`).join("");
       $("htmlSel").hidden = pages.length < 2;
-      if ($("htmlFrame").dataset.src !== pages[0].url) { $("htmlFrame").src = pages[0].url; $("htmlFrame").dataset.src = pages[0].url; }
       ui.htmlPages = pages;
       selectTab("c", "c-html");
+      if ($("htmlFrame").dataset.path !== pages[0].path) { showHtml(pages[0]); setHtmlSize("full"); }  // default: full window
     } else {
-      $("htmlFrame").removeAttribute("src"); $("htmlFrame").dataset.src = "";
-      document.body.classList.remove("wide");
+      $("htmlFrame").removeAttribute("srcdoc"); $("htmlFrame").dataset.path = "";
+      setHtmlSize("pane");
       if (document.querySelector('.seg[data-group="c"] button.on')?.dataset.t === "c-html") selectTab("c", "c-slide");
     }
     const fileNotes = L.notes.map((n) => `<div class="item" data-open="${esc(n.path)}"><svg><use href="#i-file"/></svg>${esc(n.path.split("\\").pop())}<span class="meta">${n.exists ? esc(n.kind) : "파일 없음"}</span></div>`).join("");
@@ -686,6 +686,23 @@
     });
   }
 
+  /* organized HTML note: full window by default, Esc shrinks (user 2026-09-29) */
+  async function showHtml(note) {
+    $("htmlFrame").dataset.path = note.path; $("htmlFloatName").textContent = note.path.split("\\").pop();
+    const r = await api.note_html(note.path);
+    if ($("htmlFrame").dataset.path !== note.path) return;
+    $("htmlFrame").srcdoc = r.ok ? r.html : `<p style="font:14px sans-serif;padding:24px">${esc(r.error || "열지 못했습니다")}</p>`;
+  }
+  function setHtmlSize(size) {
+    ui.htmlSize = size;
+    document.body.classList.toggle("html-full", size === "full");
+    document.body.classList.toggle("wide", size === "wide");
+    document.querySelectorAll(".size-seg button[data-size]").forEach((b) => b.classList.toggle("on", b.dataset.size === size));
+  }
+  function htmlKeys(e) {
+    if (e.key === "Escape" && ui.htmlSize && ui.htmlSize !== "pane") { e.preventDefault(); setHtmlSize(ui.htmlSize === "full" ? "pane" : "pane"); }
+  }
+
   function rowAt(ms) {
     const segs = ui.lecture.segments || []; let lo = 0, hi = segs.length - 1, found = -1;
     while (lo <= hi) { const mid = (lo + hi) >> 1; if (segs[mid].start_ms <= ms) { found = mid; lo = mid + 1; } else hi = mid - 1; }
@@ -920,7 +937,7 @@
     if (["starting", "stopping", "finalizing"].includes(st.phase)) return;
     await refreshCourse();
     ui.levels = []; ui.view = "live"; renderTop(); renderSide(); loadMaterial();
-    document.body.classList.remove("wide"); document.querySelector(".center").classList.remove("has-html");
+    setHtmlSize("pane"); document.querySelector(".center").classList.remove("has-html");
     $("htmlTab").hidden = true; $("htmlTools").hidden = true; selectTab("c", "c-slide");
     await syncSelection();
     const r = await api.start(ui.course, "mic", ui.device, ui.courseSource, ui.pc);
@@ -971,8 +988,12 @@
     $("miniBtn").onclick = async () => { await syncSelection(); api.show_mini(); };
     document.querySelectorAll("[data-later]").forEach((b) => b.addEventListener("click", () => toast(`${b.dataset.later} — 다음 단계에서 연결됩니다`)));
     $("recBtn").onclick = onRec;
-    $("htmlSel").onchange = () => { const n = ui.htmlPages[+$("htmlSel").value]; $("htmlFrame").src = n.url; $("htmlFrame").dataset.src = n.url; };
-    $("htmlBig").onclick = () => { const on = document.body.classList.toggle("wide"); $("htmlBig").textContent = on ? "원래대로" : "크게"; };
+    $("htmlSel").onchange = () => showHtml(ui.htmlPages[+$("htmlSel").value]);
+    document.querySelectorAll("[data-size]").forEach((b) => b.addEventListener("click", () => setHtmlSize(b.dataset.size)));
+    document.addEventListener("keydown", htmlKeys);
+    $("htmlFrame").addEventListener("load", () => {  // srcdoc is same-origin: Esc works after clicking into the note
+      try { $("htmlFrame").contentDocument.addEventListener("keydown", htmlKeys); } catch (err) { /* ignore */ }
+    });
     $("htmlOpen").onclick = async () => { const n = ui.htmlPages && ui.htmlPages[+$("htmlSel").value || 0]; if (n) { const r = await api.open_path(n.path); if (!r.ok) toast(r.error); } };
     $("calBtn").onclick = () => openCalendar();
     $("examChip").onclick = () => openCalendar();
@@ -1045,7 +1066,7 @@
       }
       const course = ((ui.side && ui.side.courses) || []).find((c) => c.folder === folder);
       ui.materialFor = course ? { course_id: course.id, date: ui.info.today_iso } : null;
-      ui.view = "live"; document.body.classList.remove("wide");
+      ui.view = "live"; setHtmlSize("pane");
       document.querySelector(".center").classList.remove("has-html"); $("htmlTab").hidden = true; $("htmlTools").hidden = true;
       selectTab("c", "c-slide"); renderAll(); loadMaterial();
     });
