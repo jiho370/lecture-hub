@@ -125,7 +125,7 @@ def test_HOLD_003_later_keeps_held_and_not_study_material_rejects_without_touchi
 
 
 def test_HOLD_004_answers_are_the_users_and_inferred_links_are_not(semester):
-    root, connection = semester
+    _root, connection = semester
     holds.answer(connection, [i["id"] for i in _card(connection, "device")["items"]], {"device_type": "laptop"})
     connection.commit()
     sources = {r[0] for r in connection.execute(
