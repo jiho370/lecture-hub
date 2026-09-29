@@ -53,13 +53,24 @@ def open_library(root):
         return _NoLibrary(root, str(exc))
 
 
+def open_room(backend):
+    """그스룸 서비스(P-018). 실패해도 녹음은 그대로 쓴다."""
+    try:
+        from lecturehub.booking.service import RoomService
+
+        return RoomService(backend.root, lambda: backend.courses, backend.clock)
+    except Exception:  # noqa: BLE001 - booking is optional next to the recorder
+        return None
+
+
 class Api:
     """Methods exposed to JavaScript as window.pywebview.api.* (private fields are not exposed)."""
 
-    def __init__(self, backend, library=None, media=None):
+    def __init__(self, backend, library=None, media=None, room=None):
         self._backend = backend
         self._library = library
         self._media = media
+        self._room = room
         self._main = None
         self._mini = None
         self._quitting = False
@@ -308,6 +319,22 @@ class Api:
     def calendar_status(self, event_id, status):
         return self._library.calendar_status(event_id, status)
 
+    # 그스룸 (P-018): Claude in Chrome 외부 어댑터(D-003)로 예약·반납. 네트워크 작업이라 녹음 중에도 허용
+    def room(self):
+        return self._room.state() if self._room else {"ok": False, "error": "그스룸 기능을 불러오지 못했습니다"}
+
+    def room_refresh(self):
+        return self._room.refresh() if self._room else self.room()
+
+    def room_book(self, day, start, use="과제", room=None):
+        return self._room.book(str(day), str(start), str(use), room) if self._room else self.room()
+
+    def room_return(self, booking_id):
+        return self._room.return_now(str(booking_id)) if self._room else self.room()
+
+    def room_rules(self, rules, auto_return=True):
+        return self._room.save_rules(rules or [], bool(auto_return)) if self._room else self.room()
+
     def _attach_media(self, media):
         if media and media.get("exists") and self._media is not None:
             media["url"] = self._media.url_for(media["path"])
@@ -368,12 +395,15 @@ def main() -> int:
     from .media_server import MediaServer
 
     backend = Backend(fake_engine=bool(os.environ.get("LECTUREHUB_UI_FAKE_ENGINE")))
-    api = Api(backend, open_library(backend.root), MediaServer())
+    room = open_room(backend)
+    api = Api(backend, open_library(backend.root), MediaServer(), room)
     backend.discard_hook = lambda name: api._library.discard_session(name)  # D-058 path, Recycle Bin only
     import threading
 
     threading.Thread(target=backend.resume_jobs, daemon=True).start()  # S2: carry on after a restart
     threading.Thread(target=api._prewarm, daemon=True).start()  # S3: slides converted before class
+    if room is not None:
+        threading.Thread(target=room.auto_loop, daemon=True).start()  # P-018: auto-return while the app is open
     port = os.environ.get("LECTUREHUB_UI_CDP_PORT")
     if port:
         webview.settings["REMOTE_DEBUGGING_PORT"] = int(port)

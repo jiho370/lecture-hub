@@ -1,0 +1,81 @@
+"""그스룸 CLI(P-018) — Claude 데스크톱 예약 작업(자동반납·정기 예약)이 앱과 같은 코드·같은 기록 형식을 쓰게 한다.
+
+    lecturehub gsr run list|book|return ...   Claude in Chrome으로 실행(1분 안팎), status/log 기록, 결과 JSON 한 줄
+    lecturehub gsr due                        반납 작업을 걸어야 할 예약(status.json 기준)
+    lecturehub gsr rules-for [--date]         정기 예약 규칙 중 그날(기본 3일 뒤) 해당하는 것
+"""
+from __future__ import annotations
+
+import json
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Annotated
+
+import typer
+
+DEFAULT_ROOT = Path(r"C:\Users\JH\Documents\대학\26-2")
+Root = Annotated[Path, typer.Option("--root", help="학기 폴더")]
+
+
+def _service(root: Path):
+    from .service import RoomService
+
+    return RoomService(root, start_thread=lambda fn: fn())  # 동기 실행: 명령이 끝나면 결과가 있다
+
+
+def _echo(data) -> None:
+    typer.echo(json.dumps(data, ensure_ascii=False))
+
+
+def register(app: typer.Typer) -> None:
+    gsr = typer.Typer(no_args_is_help=True, help="그스룸(관정관 4층 6인실) 예약 — Claude in Chrome")
+
+    @gsr.command("run")
+    def run_command(
+        action: Annotated[str, typer.Argument(help="list | book | return")],
+        root: Root = DEFAULT_ROOT,
+        day: Annotated[str, typer.Option("--date", help="book: YYYY-MM-DD")] = "",
+        start: Annotated[str, typer.Option("--start", help="book: HH:MM (3시간)")] = "",
+        use: Annotated[str, typer.Option("--use", help="book: 용도")] = "과제",
+        room: Annotated[str, typer.Option("--room", help="book: 방 지정(예: G415)")] = "",
+        booking_id: Annotated[str, typer.Option("--id", help="return: 예약 번호")] = "",
+        by: Annotated[str, typer.Option("--by", help="기록에 남길 실행 주체(task = Claude 예약 작업)")] = "cli",
+        skip_if_done: Annotated[bool, typer.Option("--skip-if-done",
+                                                   help="return: 이미 반납을 시도했으면 Claude를 부르지 않는다")] = False,
+    ) -> None:
+        """Claude in Chrome으로 조회·예약·반납을 한 번 하고 결과 JSON을 한 줄로 출력한다."""
+        service = _service(root)
+        if action == "list":
+            started = service.refresh(by)
+        elif action == "book":
+            started = service.book(day, start, use, room or None, by)
+        elif action == "return":
+            started = service.return_now(booking_id, by, skip_if_done)
+            if started.get("skipped"):
+                _echo(started)
+                return
+        else:
+            raise typer.BadParameter("list | book | return 중 하나")
+        if not started.get("ok"):
+            _echo(started)
+            raise typer.Exit(1)
+        result = dict(service.state()["job"].get("result") or {})
+        result.pop("bookings", None)
+        _echo(result)
+        if not result.get("ok") and not result.get("skipped"):
+            raise typer.Exit(1)
+
+    @gsr.command("due")
+    def due_command(root: Root = DEFAULT_ROOT,
+                    lead: Annotated[int, typer.Option("--lead", help="끝나기 몇 분 전에 반납할지")] = 5) -> None:
+        """반납 작업이 필요한 예약(아직 반납 시도 없음, 끝나기 lead+1분 전보다 뒤)을 JSON 목록으로."""
+        _echo(_service(root).due_returns(lead))
+
+    @gsr.command("rules-for")
+    def rules_for_command(root: Root = DEFAULT_ROOT,
+                          day: Annotated[str, typer.Option("--date", help="YYYY-MM-DD, 기본 = 오늘+3일")] = "") -> None:
+        """정기 예약 규칙 중 그날 요일에 켜진 것과 그날 이미 있는 예약."""
+        target = date.fromisoformat(day) if day else (datetime.now().astimezone().date() + timedelta(days=3))
+        _echo(_service(root).rules_for(target))
+
+    app.add_typer(gsr, name="gsr")

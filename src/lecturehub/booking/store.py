@@ -1,0 +1,118 @@
+"""그스룸 예약 파일: ``_lecturehub\\gsr\\`` 안에서만 읽고 쓴다(AGENTS 규칙 1). DB는 쓰지 않는다.
+
+- ``rules.json``  정기 예약 규칙 + 앱 자동반납 켜기/끄기 (앱이 쓰고, Claude 예약 작업이 읽는다)
+- ``status.json`` 마지막으로 받아 온 내 예약 목록 (앱과 Claude 예약 작업이 둘 다 쓴다)
+- ``log.jsonl``   작업 기록 한 줄 = JSON 하나 (추가만 한다)
+"""
+from __future__ import annotations
+
+import json
+import re
+from datetime import datetime
+from pathlib import Path
+
+from lecturehub.core.paths import app_dir
+
+WEEKDAYS = "월화수목금토일"
+USES = ("과제", "강의", "동아리활동", "연구", "취업", "기타")
+FIRST_START, LAST_START = "09:00", "20:00"  # 운영 09:00~23:00, 항상 3시간이라 20:00 시작이 마지막
+_TIME = re.compile(r"^([01]\d|2[0-3]):(00|30)$")
+
+
+def folder(root: Path) -> Path:
+    return app_dir(root) / "gsr"
+
+
+def _write_json(path: Path, data) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(path)
+
+
+def _read_json(path: Path, default):
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return default
+
+
+def valid_start(start: str) -> bool:
+    return bool(_TIME.match(start or "")) and FIRST_START <= start <= LAST_START
+
+
+# ------------------------------------------------------------------ rules
+def load_settings(root: Path) -> dict:
+    data = _read_json(folder(root) / "rules.json", {})
+    rules = [r for r in data.get("rules", []) if isinstance(r, dict)] if isinstance(data, dict) else []
+    auto = data.get("auto_return", True) if isinstance(data, dict) else True
+    return {"rules": rules, "auto_return": bool(auto)}
+
+
+def clean_rule(rule: dict) -> dict:
+    weekday = str(rule.get("weekday", "")).strip()
+    start = str(rule.get("start", "")).strip()
+    use = str(rule.get("use", "과제")).strip() or "과제"
+    if weekday not in WEEKDAYS or len(weekday) != 1:
+        raise ValueError("요일은 월~일 중 하나입니다")
+    if not valid_start(start):
+        raise ValueError(f"시작은 {FIRST_START}~{LAST_START}, 30분 단위입니다 (3시간 예약)")
+    if use not in USES:
+        raise ValueError("용도는 " + "·".join(USES) + " 중 하나입니다")
+    return {"weekday": weekday, "start": start, "use": use, "enabled": bool(rule.get("enabled", True)),
+            "memo": str(rule.get("memo", ""))[:60]}
+
+
+def save_settings(root: Path, rules: list[dict], auto_return: bool) -> dict:
+    cleaned = [clean_rule(r) for r in rules]
+    keys = [(r["weekday"], r["start"]) for r in cleaned]
+    if len(keys) != len(set(keys)):
+        raise ValueError("같은 요일·시작 규칙이 두 번 있습니다")
+    data = {"rules": cleaned, "auto_return": bool(auto_return),
+            "note": "정기 예약: Claude 예약 작업(gsr-weekly-book)이 매일 오늘+3일 요일에 맞는 enabled 규칙을 3시간 예약한다"}
+    _write_json(folder(root) / "rules.json", data)
+    return {"rules": cleaned, "auto_return": bool(auto_return)}
+
+
+# ------------------------------------------------------------------ status
+def load_status(root: Path) -> dict:
+    data = _read_json(folder(root) / "status.json", {})
+    if not isinstance(data, dict):
+        data = {}
+    return {"updated_at": data.get("updated_at"), "by": data.get("by"),
+            "bookings": [b for b in data.get("bookings", []) if isinstance(b, dict)]}
+
+
+def save_status(root: Path, bookings: list[dict], by: str, now: datetime) -> None:
+    _write_json(folder(root) / "status.json",
+                {"updated_at": now.isoformat(timespec="seconds"), "by": by, "bookings": bookings})
+
+
+# ------------------------------------------------------------------ log
+def append_log(root: Path, entry: dict) -> None:
+    path = folder(root) / "log.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+
+def read_log(root: Path, limit: int | None = None) -> list[dict]:
+    try:
+        lines = (folder(root) / "log.jsonl").read_text(encoding="utf-8-sig").splitlines()
+    except OSError:
+        return []
+    out = []
+    for line in lines:
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(item, dict):
+            out.append(item)
+    return out[-limit:] if limit else out
+
+
+def return_attempted(root: Path, booking_id: str) -> bool:
+    """누가(앱·Claude 예약 작업) 이미 이 예약의 반납을 시도했나 — 두 쪽이 같은 반납을 두 번 돌리지 않게."""
+    return any(e.get("kind") == "return" and str(e.get("id")) == str(booking_id)
+               and (e.get("ok") or e.get("skipped")) for e in read_log(root))

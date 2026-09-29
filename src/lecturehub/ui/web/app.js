@@ -865,6 +865,120 @@
     load();
   }
 
+  /* ---------- 그스룸 예약 (P-018): Claude가 사용자 Chrome에서 예약·반납하고, 앱은 결과만 보여 준다 ---------- */
+  function openRoom() {
+    document.querySelectorAll(".room-scrim").forEach((s) => s.remove());
+    const st = { data: null, day: null, start: "15:00", use: "과제", rules: [], auto: true, dirty: false, lastJob: null, alts: null, notice: null };
+    const scrim = document.createElement("div");
+    scrim.className = "scrim cal-scrim room-scrim";
+    scrim.innerHTML = `<div class="cal-panel room-panel"><div class="cal-head"><b>그스룸 예약</b><small class="room-sub">관정관 4층 6인실 · 항상 3시간 · 신청인+동반 3명</small><span class="grow"></span><button class="ghost" data-c="refresh">예약 목록 확인</button><button class="ibtn" data-c="close" title="닫기">✕</button></div><div class="room-job" id="roomJob" hidden></div><div class="cal-body"><div class="room-main" id="roomMain"></div><div class="cal-side" id="roomSide"></div></div></div>`;
+    document.body.appendChild(scrim);
+    const main = scrim.querySelector("#roomMain"), side = scrim.querySelector("#roomSide"), banner = scrim.querySelector("#roomJob");
+    let timer = null;
+    const close = () => { clearTimeout(timer); scrim.remove(); document.removeEventListener("keydown", key); };
+    const key = (e) => { if (e.key === "Escape") close(); };
+    document.addEventListener("keydown", key);
+    const hm = (t) => (t && t.length === 4 ? `${t.slice(0, 2)}:${t.slice(2)}` : t || "");
+    const plus3h = (t) => { const m = +t.slice(0, 2) * 60 + +t.slice(3, 5) + 180; return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; };
+    const dayLabel = (iso) => { const d = (st.data.days || []).find((x) => x.date === iso); return d ? d.label : mdText(iso); };
+    const stamp = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+    const KIND = { book: "예약", return: "반납", list: "확인" };
+    const BY = { app: "앱", "app-auto": "앱 자동반납", task: "Claude 예약 작업" };
+    const load = async () => {
+      clearTimeout(timer);
+      const r = await api.room();
+      st.data = r;
+      if (r.ok) {
+        if (!r.days.some((d) => d.date === st.day)) st.day = (r.days[1] || r.days[0]).date;
+        if (!r.starts.includes(st.start)) st.start = r.starts[0];
+        if (!st.dirty) { st.rules = r.rules.map((x) => ({ ...x })); st.auto = r.auto_return; }
+        const job = r.job || {};
+        if (st.lastJob === "running" && job.state !== "running") finished(job);
+        st.lastJob = job.state;
+        if (job.state === "running") timer = setTimeout(load, 2000);
+      }
+      draw();
+    };
+    const finished = (job) => {
+      const res = job.result || {};
+      let text;
+      if (res.login_required) text = "SNU 로그인이 풀려 있고 자동 로그인도 되지 않았습니다. Chrome에서 로그인한 뒤 다시 누르세요.";
+      else if (job.action === "book") text = res.ok ? `${res.room} 예약했습니다 — ${dayLabel(`${res.date.slice(0, 4)}-${res.date.slice(4, 6)}-${res.date.slice(6)}`)} ${hm(res.start)}~${hm(res.end)}` : `예약하지 못했습니다: ${res.why || res.error || "이유 미상"}`;
+      else if (job.action === "return") text = res.ok ? `${res.room || ""} 반납했습니다` : `반납하지 않았습니다: ${res.why || res.error || "이유 미상"}`;
+      else text = res.ok ? "예약 목록을 새로 받았습니다" : `확인하지 못했습니다: ${res.error || "이유 미상"}`;
+      st.notice = { tone: res.ok ? "ok" : "bad", text };
+      if (job.action === "book") st.alts = res.ok ? null : res.alternatives || null;
+    };
+    const row = (b, dis) => `<div class="room-bk${b.active ? "" : " past"}"><i class="dot ${b.tone === "done" ? "" : b.tone}"></i><div class="grow"><b>${esc(b.seat)}</b> ${esc(b.when)}<small>${esc(b.status_name)}${b.auto_at ? " · " + esc(b.auto_at) : ""}</small></div>` +
+      (b.can_return ? `<button class="ghost" data-ret="${esc(b.id)}" data-seat="${esc(b.seat)}"${dis}>반납</button>` : "") + `</div>`;
+    const draw = () => {
+      const r = st.data;
+      if (!r || !r.ok) { main.innerHTML = `<div class="hint">그스룸을 열 수 없습니다: ${esc(r && r.error)}</div>`; side.innerHTML = ""; return; }
+      const job = r.job || {}, running = job.state === "running", dis = running ? " disabled" : "";
+      if (running) { banner.hidden = false; banner.className = "room-job run"; banner.innerHTML = `<i class="dot rec"></i>Claude가 Chrome에서 ‘${esc(job.label)}’ 하는 중… 1분쯤 걸립니다. 이 창을 닫아도 계속됩니다.`; }
+      else if (st.notice) { banner.hidden = false; banner.className = "room-job " + st.notice.tone; banner.textContent = st.notice.text; }
+      else banner.hidden = true;
+      scrim.querySelectorAll('[data-c="refresh"]').forEach((b) => { b.disabled = running; });
+      const days = r.days.map((d) => `<button class="chipbtn${d.date === st.day ? " on" : ""}" data-day="${d.date}">${esc(d.label)}</button>`).join("");
+      const opt = (list, cur) => list.map((v) => `<option${v === cur ? " selected" : ""}>${esc(v)}</option>`).join("");
+      const sug = r.suggest.length ? r.suggest.map((s) => `<button class="chipbtn sug" data-sday="${s.date}" data-sstart="${s.start}" title="시간표 공강 ${esc(s.gap)}">${esc(dayLabel(s.date))} ${s.start}~${s.end}</button>`).join("")
+        : `<span class="hint">예약 가능한 날에 3시간 공강이 없거나, 그날 이미 예약이 있습니다.</span>`;
+      const alts = st.alts && st.alts.length ? `<div class="sl">3시간 가능한 다른 시각 — 누르면 바로 예약</div><div class="chips">${st.alts.map((a) => `<button class="chipbtn" data-alt-room="${esc(a.room)}" data-alt-start="${hm(a.start)}"${dis}>${esc(a.room)} · ${hm(a.start)}~${hm(a.end)}</button>`).join("")}</div>` : "";
+      const seen = r.updated_at ? `마지막 확인 ${stamp(r.updated_at)}${r.updated_by ? " · " + (BY[r.updated_by] || r.updated_by) : ""}` : "아직 확인 안 함 — 위 [예약 목록 확인]";
+      main.innerHTML = `<div class="sl">날짜 (3일 뒤까지)</div><div class="chips">${days}</div>
+        <div class="room-form"><label>시작<select id="rStart">${opt(r.starts, st.start)}</select></label><span class="room-end">~ ${plus3h(st.start)}</span><label>용도<select id="rUse">${opt(r.uses, st.use)}</select></label><button class="primary" data-c="book"${dis}>3시간 예약</button></div>
+        <div class="hint">복도 가운데(416~417)에 가까운 빈 방부터 잡습니다.</div>
+        <div class="sl">시간표 공강 추천 — 누르면 위에 채워짐</div><div class="chips">${sug}</div>${alts}
+        <div class="sl">내 예약 <small>${esc(seen)}</small></div>${r.active.map((b) => row(b, dis)).join("") || `<div class="hint">다가오는 예약이 없습니다.</div>`}
+        ${r.past.length ? `<div class="sl">지난 예약</div>${r.past.map((b) => row(b, dis)).join("")}` : ""}`;
+      const rules = st.rules.map((x, i) => `<div class="room-rule"><input type="checkbox" title="켜기/끄기" data-ri="${i}" data-rk="enabled"${x.enabled ? " checked" : ""}>` +
+        `<select data-ri="${i}" data-rk="weekday">${opt(r.weekdays, x.weekday)}</select><select data-ri="${i}" data-rk="start">${opt(r.starts, x.start)}</select>` +
+        `<select data-ri="${i}" data-rk="use">${opt(r.uses, x.use)}</select><button class="ibtn" data-rdel="${i}" title="규칙 지우기">✕</button></div>`).join("") || `<div class="hint">규칙이 없습니다.</div>`;
+      const log = r.log.map((e) => `<div class="room-log${e.ok || e.skipped ? "" : " bad"}"><span class="t">${esc(stamp(e.ts))}</span>${esc(KIND[e.kind] || e.kind)}${e.room ? " " + esc(e.room) : ""}${e.ok ? " ✓" : ""}${e.detail ? " — " + esc(e.detail) : ""}<small>${esc(BY[e.by] || e.by || "")}</small></div>`).join("") || `<div class="hint">기록이 없습니다.</div>`;
+      side.innerHTML = `<div class="sl">정기 예약</div><div class="hint">매일 00:05·09:05에 Claude 예약 작업이 3일 뒤 요일에 맞는 규칙을 3시간 예약합니다(Claude 앱이 켜져 있어야 함).</div>${rules}
+        <div class="acts"><button class="ghost" data-c="radd">+ 규칙</button><span class="grow"></span><button class="primary" data-c="rsave"${st.dirty ? "" : " disabled"}>저장</button></div>
+        <label class="room-auto"><input type="checkbox" id="rAuto"${st.auto ? " checked" : ""}>앱이 켜져 있으면 끝나기 ${r.auto_lead_min}분 전에 자동반납 (사용중일 때만)</label>
+        <div class="sl">최근 기록</div>${log}
+        <div class="src">예약·반납은 Claude가 사용자 Chrome(저장된 SNU 로그인)에서 합니다. 앱은 비밀번호를 다루지 않습니다.</div>`;
+    };
+    const start = async (call) => {
+      const r = await call;
+      if (!r.ok) { toast(r.error || "시작하지 못했습니다"); return; }
+      st.notice = null; st.lastJob = "running"; load();
+    };
+    scrim.addEventListener("change", (e) => {
+      const t = e.target;
+      if (t.id === "rStart") { st.start = t.value; draw(); return; }
+      if (t.id === "rUse") { st.use = t.value; return; }
+      if (t.id === "rAuto") { st.auto = t.checked; st.dirty = true; draw(); return; }
+      if (t.dataset.ri !== undefined) { st.rules[+t.dataset.ri][t.dataset.rk] = t.type === "checkbox" ? t.checked : t.value; st.dirty = true; draw(); }
+    });
+    scrim.addEventListener("click", async (e) => {
+      if (e.target === scrim) { close(); return; }
+      const t = e.target.closest("[data-c],[data-day],[data-sday],[data-alt-room],[data-ret],[data-rdel]"); if (!t || t.disabled) return;
+      const c = t.dataset.c;
+      if (c === "close") return close();
+      if (c === "refresh") return start(api.room_refresh());
+      if (c === "book") return start(api.room_book(st.day, st.start, st.use));
+      if (c === "radd") { st.rules.push({ weekday: "월", start: "15:00", use: "과제", enabled: true }); st.dirty = true; return draw(); }
+      if (c === "rsave") {
+        const r = await api.room_rules(st.rules, st.auto);
+        if (!r.ok) { toast(r.error || "저장하지 못했습니다"); return; }
+        st.dirty = false; toast("저장했습니다"); return load();
+      }
+      if (t.dataset.day) { st.day = t.dataset.day; st.alts = null; return draw(); }
+      if (t.dataset.sday) { st.day = t.dataset.sday; st.start = t.dataset.sstart; st.alts = null; return draw(); }
+      if (t.dataset.altRoom) return start(api.room_book(st.day, t.dataset.altStart, st.use, t.dataset.altRoom));
+      if (t.dataset.ret) {
+        const ok = await dialog({ title: `${t.dataset.seat} 반납`, body: "지금 반납하면 이 예약이 끝납니다. 방에서 나왔을 때만 누르세요.", ok: "반납", tone: "danger" });
+        if (ok) start(api.room_return(t.dataset.ret));
+        return;
+      }
+      if (t.dataset.rdel !== undefined) { st.rules.splice(+t.dataset.rdel, 1); st.dirty = true; draw(); }
+    });
+    load();
+  }
+
   function openSearch() {
     if (document.querySelector(".search-panel")) return;
     const scrim = document.createElement("div");
@@ -1005,6 +1119,7 @@
     });
     $("htmlOpen").onclick = async () => { const n = ui.htmlPages && ui.htmlPages[+$("htmlSel").value || 0]; if (n) { const r = await api.open_path(n.path); if (!r.ok) toast(r.error); } };
     $("calBtn").onclick = () => openCalendar();
+    $("roomBtn").onclick = () => openRoom();
     $("examChip").onclick = () => openCalendar();
     $("pickPrev").onclick = () => turnPage(-1); $("pickNext").onclick = () => turnPage(1);
     $("pickOpen").onclick = openMaterial;

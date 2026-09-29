@@ -24,6 +24,7 @@ _TRACK_CLI_MODULES = [
     "lecturehub.materials.cli",     # E
     "lecturehub.canonical.cli",     # E
     "lecturehub.ui.cli",            # B
+    "lecturehub.booking.cli",       # 그스룸 예약(P-018)
 ]
 _REGISTERED_MODULES: set[str] = set()
 
