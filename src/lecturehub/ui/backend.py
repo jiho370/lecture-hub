@@ -326,7 +326,14 @@ class Backend:
             google = "ok"
         except Exception:  # noqa: BLE001 - only presence matters here
             google = "off"
-        return {"google": google, "mai": "manual", "whisper": "off"}
+        try:
+            from lecturehub.transcription.groq import load_api_key as groq_key
+
+            groq_key()
+            whisper = "ok"  # D-061: Whisper via Groq, per-course consent still applies
+        except Exception:  # noqa: BLE001 - only presence matters here
+            whisper = "off"
+        return {"google": google, "mai": "manual", "whisper": whisper}
 
     # ---------- state
     def state(self) -> dict:
@@ -829,6 +836,33 @@ class Backend:
             if result.get("ok"):
                 with self._lock:
                     (self._state.get("transcription") or {})["auto"] = True
+        self._maybe_auto_whisper(link)
+
+    def whisper_allowed(self, course: str) -> bool:
+        """D-061: Whisper runs on Groq, so it needs its own per-course consent and the user's Groq key."""
+        from lecturehub.transcription.consent import ConsentStore
+
+        if not course.strip() or not ConsentStore(self.root / "_lecturehub" / "consent.json").granted(
+                "whisper_groq", course):
+            return False
+        try:
+            from lecturehub.transcription.groq import load_api_key
+
+            load_api_key()
+        except Exception:  # noqa: BLE001 - no key: Whisper is simply off
+            return False
+        return True
+
+    def _maybe_auto_whisper(self, link: dict) -> None:
+        """The reference engine after class (§8.3, R1): quiet, low priority, independent of the Google job.
+        The CLI itself refuses a recording that already has a Whisper job and waits out a running recording."""
+        if not (link.get("state") == "linked" and link.get("master") and not _too_short(link["master"])
+                and self.whisper_allowed(link.get("course", ""))):
+            return
+        process = spawn([self.python, "-m", "lecturehub", "transcribe", "run", link["master"], "--provider", "whisper",
+                         "--course", link["course"], "--root", str(self.root)], stdout=subprocess.DEVNULL,
+                        below_normal=True)
+        threading.Thread(target=self._wait_then_register, args=(process,), daemon=True).start()
 
     def confirm_pending(self, ingest_id: str, course: str) -> dict:
         try:
@@ -874,6 +908,15 @@ class Backend:
                      and time.time() - (folder / "state.json").stat().st_mtime > 600)
             if (waiting or stale) and not state.get("dry_run_1min"):
                 self._resume_job(state["job_id"], below_normal=bool(state.get("live")))
+                resumed.append(state["job_id"])
+        whisper = self.root / "_lecturehub" / "jobs_whisper"  # D-061: Groq hour/day audio limits park a job
+        for folder in sorted(whisper.iterdir()) if whisper.is_dir() else []:
+            state = _read_json(folder / "state.json") or {}
+            waiting = state.get("state") == "waiting_for_quota" and (state.get("next_eligible_at") or 0) <= now_ms
+            stale = (state.get("state") in ("running", "queued")
+                     and time.time() - (folder / "state.json").stat().st_mtime > 600)
+            if (waiting or stale) and not state.get("dry_run_1min") and not self.recording:
+                self._resume_job(state["job_id"])
                 resumed.append(state["job_id"])
         return resumed
 

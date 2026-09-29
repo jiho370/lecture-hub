@@ -182,6 +182,40 @@ def test_S2_auto_transcription_only_for_a_real_course_with_user_consent(semester
     assert started == [("a.m4a", "수리학")]
 
 
+def test_D061_whisper_after_class_only_with_groq_consent_and_key(semester, monkeypatch):
+    """Whisper (Groq) is a separate engine: its own consent, never the Google consent; no key → off."""
+    from lecturehub.transcription import groq
+    from lecturehub.ui import backend as backend_module
+
+    app = Backend(clock=tuesday, fake_engine=True)
+    monkeypatch.setattr(app, "transcription_start", lambda *a, **k: {"ok": True})
+    spawned = []
+    monkeypatch.setattr(backend_module, "spawn", lambda args, **kw: spawned.append(args) or _Done())
+    consent = semester / "_lecturehub" / "consent.json"
+    consent.parent.mkdir(parents=True, exist_ok=True)
+    consent.write_text(json.dumps({
+        "gemini_transcribe": {"저수지": {"granted_by": "user_app_dialog", "authority": "confirmed_by_user"}},
+        "whisper_groq": {"그지계": {"granted_by": "user", "authority": "confirmed_by_user"}}},
+        ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(groq, "load_api_key", lambda: "gsk_SYNTHETIC")
+    app._maybe_auto_transcribe({"state": "linked", "master": "a.m4a", "course": "그지계"})
+    app._maybe_auto_transcribe({"state": "linked", "master": "b.m4a", "course": "저수지"})   # Google consent only
+    app._maybe_auto_transcribe({"state": "pending", "master": "c.m4a", "course": "그지계"})  # not linked
+    assert [(a[a.index("run") + 1], a[a.index("--provider") + 1]) for a in spawned] == [("a.m4a", "whisper")]
+
+    def no_key():
+        raise groq.PermanentError("no key")
+
+    monkeypatch.setattr(groq, "load_api_key", no_key)
+    app._maybe_auto_transcribe({"state": "linked", "master": "d.m4a", "course": "그지계"})
+    assert len(spawned) == 1 and app.engine_status()["whisper"] == "off"
+
+
+class _Done:
+    def wait(self):
+        return 0
+
+
 def test_S2_link_failure_never_touches_the_recording_state(semester, monkeypatch):
     app = Backend(clock=tuesday, fake_engine=True)
     app._state.update(phase="done", summary={"master": "x.m4a", "session_dir": "s"})
