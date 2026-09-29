@@ -120,6 +120,12 @@ def _confirmed_evidence(connection, subject_type, subject_id, references) -> Non
                   {"decided_by": "user", "references": references}, source="user")
 
 
+def _answer_reference(answer: dict) -> dict:
+    """S5: the user's answer in the app, as the source of a confirmation (like a line of the confirmed table)."""
+    return {"source_file": "앱 확인함(S5)", "evidence_id": answer["evidence_id"], "item_id": answer["item_id"],
+            "record": {"question": answer["question"], "answer": answer["answer"]}}
+
+
 def _held(connection, report, source: SourceFile, reason: str, digest: str | None = None, references=()) -> None:
     report.stats[source.kind]["held"] += 1
     report.failures.append(IndexFailure(source.kind, source.path.name, reason))
@@ -567,7 +573,7 @@ def _source_digest(root, source, report):
     return digest
 
 
-def _index_media(root, connection, report, source, name, lecture_id, rows, moves, ffprobe, references=()):
+def _index_media(root, connection, report, source, name, lecture_id, rows, moves, ffprobe, references=(), answer=None):
     digest = _source_digest(root, source, report)
     references = list(references) + [item["_reference"] for item in _move_chain(source, moves)]
     existing = connection.execute("SELECT id,lecture_id FROM MediaAsset WHERE sha256=?", (digest,)).fetchone()
@@ -585,10 +591,15 @@ def _index_media(root, connection, report, source, name, lecture_id, rows, moves
         return
     metadata = probe_media(source.path, ffprobe)
     device, origin, recorded, partial, details = _media_context(source, name, metadata, rows, moves)
+    if device is None and answer and answer["question"] == "device":  # S5: the user said which device
+        device = answer["answer"]["device_type"]
+        details["user_answer"] = {"device_type": device, "evidence_id": answer["evidence_id"]}
+        references = list(references) + [_answer_reference(answer)]
     if device is None or recorded is None:
         _held(connection, report, source, "recording device or start time is unconfirmed", digest, references)
         return
-    if datetime.fromtimestamp(recorded / 1000, _KST).date().isoformat() != name.date:
+    answered_date = answer is not None and answer["question"] in ("date", "identity")
+    if not answered_date and datetime.fromtimestamp(recorded / 1000, _KST).date().isoformat() != name.date:
         report.stats["media"]["matched"] -= 1
         _held(connection, report, source, "filename date conflicts with recording start evidence", digest)
         return
@@ -609,7 +620,7 @@ def _index_media(root, connection, report, source, name, lecture_id, rows, moves
     report.stats["media"]["indexed"] += 1
 
 
-def _index_transcript(root, connection, report, source, lecture_id, references=(), audio_files=()):
+def _index_transcript(root, connection, report, source, lecture_id, references=(), audio_files=(), answer=None):
     digest = _source_digest(root, source, report)
     existing = connection.execute("SELECT id,lecture_id FROM Transcript WHERE sha256=?", (digest,)).fetchone()
     if existing:
@@ -626,10 +637,22 @@ def _index_transcript(root, connection, report, source, lecture_id, references=(
         _held(connection, report, source, "registered transcript bytes changed; original record preserved", digest)
         return
     parsed = parse_file(source.path)
+    if parsed.engine == "unknown" and answer and answer["question"] == "engine":  # S5: the user named the tool
+        from lecturehub.parsers import _PARSERS, ParsedTranscript, TranscriptParseError
+
+        engine = answer["answer"]["engine"]
+        try:
+            segments = tuple(_PARSERS[engine](read_text_any(source.path)))
+        except TranscriptParseError:
+            _held(connection, report, source, f"transcript does not read as the answered format ({engine})", digest,
+                  references)
+            return
+        parsed = ParsedTranscript(engine=engine, segments=segments, source_path=source.path)
+        references = list(references) + [_answer_reference(answer)]
     if parsed.engine == "unknown":
         _held(connection, report, source, "transcript engine is unknown", digest, references)
         return
-    if parsed.engine == "clova":
+    if parsed.engine == "clova" and not (answer and answer["question"] in ("date", "identity")):
         metadata_date = _header_date(source.path)
         expected = connection.execute("SELECT date FROM Lecture WHERE id=?", (lecture_id,)).fetchone()[0]
         if metadata_date and metadata_date != expected:
@@ -771,7 +794,7 @@ def _index_note(root, connection, report, source, lecture_ids, references=()):
     report.stats["note"]["indexed"] += 1
 
 
-def _run_index(root, connection, ffprobe):
+def _run_index(root, connection, ffprobe, only_paths=None):
     report = IndexReport(str(root))
     courses = _load_schedule(root, connection, report)
     matching_path = root / "강의자료_매칭.md"
@@ -841,6 +864,27 @@ def _run_index(root, connection, ffprobe):
             report.stats["transcript"]["matched"] += 1
         except (OSError, ValueError):
             unresolved_reasons[source.path] = "export date could not be verified"
+    # S5: identity/date answers given in the app's hold inbox (latest, not revoked) name the file.
+    from .holds import latest_answers
+
+    answers = latest_answers(connection)
+    for source in sources:
+        answer = answers.get(str(source.path))
+        if source.kind not in {"media", "transcript"} or not answer or answer["question"] not in ("identity", "date"):
+            continue
+        folder, day, session = answer["answer"]["folder"], answer["answer"]["date"], answer["answer"].get("session", "")
+        if folder not in courses:
+            continue
+        stamp = date.fromisoformat(day)
+        title = f"{stamp.year % 100}.{stamp.month}.{stamp.day} {folder}" + (f" {session}" if session else "")
+        name = LectureName(folder, day, title, session)
+        lecture_id = _lecture(connection, name, courses[folder])
+        if source.path not in lecture_ids:
+            report.stats[source.kind]["matched"] += 1
+        names[source.path], lecture_ids[source.path] = name, lecture_id
+        named_lectures[lecture_id] = (name, lecture_id)
+        unresolved_reasons.pop(source.path, None)
+        source_refs[source.path].append(_answer_reference(answer))
     for source in sources:
         name = names.get(source.path)
         if name:
@@ -854,18 +898,20 @@ def _run_index(root, connection, ffprobe):
     materials: dict[Path, str] = {}
     for kind in ("media", "transcript", "material"):
         for source in (item for item in sources if item.kind == kind):
+            if only_paths is not None and source.path not in only_paths:
+                continue  # S5: register just the answered files
             try:
                 if kind in {"media", "transcript"} and source.path not in lecture_ids:
                     _held(connection, report, source, unresolved_reasons.get(source.path, "filename course/date/session is unconfirmed"),
                           _source_digest(root, source, report))
                 elif kind == "media":
                     _index_media(root, connection, report, source, names[source.path], lecture_ids[source.path],
-                                 rows, moves, ffprobe, source_refs[source.path])
+                                 rows, moves, ffprobe, source_refs[source.path], answers.get(str(source.path)))
                 elif kind == "transcript":
                     audio_files = [item.path.name for item in sources if item.kind == "media"
                                    and lecture_ids.get(item.path) == lecture_ids[source.path]]
                     _index_transcript(root, connection, report, source, lecture_ids[source.path],
-                                      source_refs[source.path], audio_files)
+                                      source_refs[source.path], audio_files, answers.get(str(source.path)))
                 else:
                     report.stats[kind]["matched"] += 1
                     material_id = _index_material(root, connection, report, source, courses[source.folder])
@@ -876,6 +922,8 @@ def _run_index(root, connection, ffprobe):
                 reason = str(exc) if isinstance(exc, MediaProbeError) else f"source read/parse failed ({type(exc).__name__})"
                 _held(connection, report, source, reason)
 
+    if only_paths is not None:
+        return report  # notes, material ranges and absences need the whole semester; a full index does them
     note_links: dict[Path, set[str]] = defaultdict(set)
     note_refs: dict[Path, list[dict]] = defaultdict(list)
     previous_notes: dict[str, list[Path]] = {}
@@ -954,7 +1002,8 @@ def _run_index(root, connection, ffprobe):
     return report
 
 
-def index_root(root: str | Path, connection: sqlite3.Connection | None = None, *, ffprobe: str | None = None) -> IndexReport:
+def index_root(root: str | Path, connection: sqlite3.Connection | None = None, *, ffprobe: str | None = None,
+               only_paths: set[Path] | None = None) -> IndexReport:
     """Index an existing semester; only the application database is written.
 
     An explicit connection must be idle and is committed on success. Unknown
@@ -984,7 +1033,7 @@ def index_root(root: str | Path, connection: sqlite3.Connection | None = None, *
     connection.row_factory = sqlite3.Row
     try:
         with connection:
-            return _run_index(root, connection, ffprobe)
+            return _run_index(root, connection, ffprobe, only_paths)
     finally:
         if owned:
             connection.close()
