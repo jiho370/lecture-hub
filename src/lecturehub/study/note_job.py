@@ -134,7 +134,7 @@ def claude_executor(prompt_text: str, schema: dict, timeout: float = 900) -> dic
 
 
 def job_dir(root: Path, lecture_id: str) -> Path:
-    folder = Path(root) / "_lecturehub" / "jobs" / f"note_{lecture_id}_{datetime.now():%Y%m%d_%H%M%S_%f}"
+    folder = Path(root) / "_lecturehub" / "jobs" / f"note_{lecture_id}_{datetime.now().astimezone():%Y%m%d_%H%M%S_%f}"
     folder.mkdir(parents=True, exist_ok=False)
     return folder
 
