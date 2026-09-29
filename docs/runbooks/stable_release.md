@@ -2,7 +2,7 @@
 
 - **stable** = `C:\dev\lecture-hub-stable`. main 저장소(`C:\dev\lecture-hub`)를 원격으로 둔 별도 클론이고, 자기 `.venv`를 가진다.
 - 바탕화면 **"수업 녹음 (새 앱)"** → `C:\dev\lecture-hub-stable\.venv\Scripts\pythonw.exe -m lecturehub.ui.app`(아이콘 `src\lecturehub\ui\assets\app.ico`).
-  이 바로가기(바탕화면·시작 메뉴)에는 AppUserModelID `LectureHub.App`이 붙어 있어야 작업 표시줄에 앱 아이콘이 뜨고 고정된다. 바로가기를 새로 만들면 `powershell -NoProfile -ExecutionPolicy Bypass -File tools\shortcut_app_id.ps1 "<바로가기.lnk>"`로 다시 붙인다(앱 쪽 id는 `ui/app.py`의 `APP_ID`).
+  이 바로가기(바탕화면·시작 메뉴)에는 AppUserModelID `LectureHub.App`이 붙어 있어야 작업 표시줄에 앱 아이콘이 뜨고 고정된다. 바로가기를 새로 만들면 `.venv\Scripts\python.exe tools\shortcut_app_id.py "<바로가기.lnk>"`(`--read`로 확인)로 다시 붙인다(앱 쪽 id는 `ui/app.py`의 `APP_ID`).
 - 콘솔 **"수업 녹음"**(conhost → `C:\dev\lecture-hub\.venv`)은 사용자가 바꾸라고 할 때까지 그대로 둔다. 이 바로가기는 개발 중인 main을 실행하므로, main의 모든 커밋은 `recorder class --help`가 import되는 상태여야 한다.
 - 갱신은 **테스트가 통과한 main 커밋으로만** 한다. 수업 중에는 갱신하지 않는다(녹음 엔진이 stable 코드를 쓴다).
 - **실제 DB 마이그레이션은 stable 갱신 단계에서 stable 코드로만 한다.** 개발·검증은 DB 복사본(임시 폴더)으로 한다. 앱이 아는 것보다 새 DB는 앱이 거부하므로(D-051), 개발 main으로 실제 DB를 먼저 올리면 stable의 DB 명령이 멈춘다(녹음은 영향 없음).

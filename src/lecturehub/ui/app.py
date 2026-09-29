@@ -16,7 +16,7 @@ from pathlib import Path
 WEB = Path(__file__).resolve().parent / "web"
 ICON = Path(__file__).resolve().parent / "assets" / "app.ico"
 # Windows groups taskbar buttons by this id; without it the button shows pythonw's icon.
-# The "수업 녹음 (새 앱)" shortcuts carry the same id (tools/shortcut_app_id.ps1) so pinning works.
+# The "수업 녹음 (새 앱)" shortcuts carry the same id (tools/shortcut_app_id.py) so pinning works.
 APP_ID = "LectureHub.App"
 
 
