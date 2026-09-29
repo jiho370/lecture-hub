@@ -531,16 +531,86 @@ def s3(scratch: Path) -> None:
         app.terminate()
 
 
+def extras(scratch: Path) -> None:
+    """Calendar (month + upcoming + a spoken-date candidate), recording pause, masked transcript — synthetic library."""
+    root, config = s3_root(scratch)
+    sys.path.insert(0, str(REPO / "src"))
+    from contextlib import closing
+
+    from lecturehub.core import db
+    from lecturehub.core.paths import database_path
+    from lecturehub.index import calendar_events as cal
+
+    with closing(db.connect(database_path(root))) as connection, connection:
+        course = connection.execute("SELECT id FROM Course WHERE folder_name='수리학'").fetchone()[0]
+        cal.add(connection, kind="exam", title="중간고사(합성)", day="2026-10-20", course_id=course, start="10:00",
+                note="범위: Week 1~7(합성)")
+        cal.add(connection, kind="assignment", title="관수로 과제(합성)", day="2026-10-06", course_id=course,
+                start="23:59", note="eTL 과제", source="etl", source_ref="synthetic-1")
+        cal.add(connection, kind="personal", title="스터디(합성)", day="2026-10-02", start="19:00")
+        lecture = connection.execute("SELECT id FROM Lecture LIMIT 1").fetchone()[0]
+        connection.execute("INSERT INTO Transcript (id,lecture_id,media_id,engine,role,role_decided_by,status,"
+                           "source_file,sha256) VALUES ('TSYNTH',?,NULL,'mai','timeline','policy','done','t','t')",
+                           (lecture,))
+        for seq, text in enumerate(["오늘은 관수로 마찰 손실을 봅니다(합성).",
+                                    "퀴즈는 10월 13일에 봅니다. 범위는 Week 5까지(합성).",
+                                    "다음 시간에는 관망 해석(합성)."]):
+            connection.execute("INSERT INTO TranscriptSegment (transcript_id,seq,start_ms,text,chunk_index) "
+                               "VALUES ('TSYNTH',?,?,?,0)", (seq, seq * 60000, text))
+        cal.scan_transcripts(connection)
+    app = launch_app({"LECTUREHUB_UI_FAKE_ENGINE": "1", "LECTUREHUB_RECORDER_CONFIG": str(config),
+                      "LECTUREHUB_UI_SIZE": "1280x760", "LECTUREHUB_UI_NOW": "2026-09-29T12:10:00"})
+    try:
+        page = app_page()
+        page.viewport(W, H)
+        wait_probe(page)
+        page.wait_for("!document.getElementById('examChip').hidden", 20)
+        log("exam chip:", page.eval("document.getElementById('examChip').innerText"))
+        click(page, "#calBtn")
+        page.wait_for("document.querySelectorAll('.cal-grid .day').length > 0 && !!document.querySelector('.cal-side .cand')", 20)
+        page.eval("document.querySelector('.cal-head [data-c=\"next\"]').click(); 1")
+        page.wait_for("document.getElementById('calTitle').innerText.includes('10월')", 10)
+        time.sleep(0.4)
+        log("calendar:", page.eval("document.getElementById('calSide').innerText.slice(0, 300)"))
+        shoot_both(page, "cal_month")
+        page.eval("document.querySelector('.cal-head [data-c=\"add\"]').click(); 1")
+        time.sleep(0.3)
+        page.screenshot(DOCS / "cal_add_light.png")
+        page.eval("document.querySelector('.cal-scrim').click(); 1")
+        page.wait_for("!document.querySelector('.cal-scrim')", 5)
+        pick_course(page, "수리학")
+        click(page, "#recBtn")
+        page.wait_for("window.pywebview.api.state().then(s => s.phase === 'recording' && s.status.elapsed_ms > 3000)", 20)
+        click(page, "#pauseBtn")
+        page.wait_for("window.pywebview.api.state().then(s => s.status && s.status.paused)", 10)
+        time.sleep(1.0)
+        log("paused:", page.eval("document.getElementById('timer').innerText + ' | ' + document.getElementById('health').innerText"))
+        shoot_both(page, "rec_paused")
+        click(page, "#pauseBtn")
+        page.wait_for("window.pywebview.api.state().then(s => s.status && !s.status.paused)", 10)
+        stop_via_dialog(page)
+        page.wait_for("window.pywebview.api.state().then(s => s.phase === 'done')", 60)
+        summary = state(page)["summary"]
+        log("summary:", {k: summary.get(k) for k in ("total_ms", "paused_ms", "partial")})
+        click(page, "#lectureGroups [data-lecture]")
+        page.wait_for("!!document.querySelector('#lvList .mask-bar')", 20)
+        time.sleep(0.4)
+        shoot_both(page, "masked_lecture")
+        page.close()
+    finally:
+        app.terminate()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("scenario", choices=["visual", "real", "kill", "compose", "lecture", "s2", "s3"])
+    parser.add_argument("scenario", choices=["visual", "real", "kill", "compose", "lecture", "s2", "s3", "extras"])
     parser.add_argument("--scratch", default=tempfile.mkdtemp(prefix="lh-ui-"))
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
     DOCS.mkdir(parents=True, exist_ok=True)
     {"visual": lambda: visual(Path(args.scratch)), "real": real, "kill": kill, "compose": compose,
      "lecture": lambda: lecture(Path(args.scratch)), "s2": lambda: s2(Path(args.scratch)),
-     "s3": lambda: s3(Path(args.scratch))}[args.scenario]()
+     "s3": lambda: s3(Path(args.scratch)), "extras": lambda: extras(Path(args.scratch))}[args.scenario]()
 
 
 if __name__ == "__main__":

@@ -318,7 +318,7 @@ class Backend:
                     "partial": report.get("partial"), "cause": report.get("cause"),
                     "certainty": report.get("certainty"), "session_dir": event.get("session_dir"),
                     "master": None, "bookmarks": event.get("bookmarks", len(self._state["bookmarks"])),
-                    "error": report.get("error")})
+                    "error": report.get("error"), "paused_ms": report.get("paused_ms") or 0})
             elif kind == "finalized":
                 summary = self._state.get("summary") or {}
                 summary.update(master=event.get("master"))

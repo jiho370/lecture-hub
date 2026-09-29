@@ -166,7 +166,7 @@
     if (st.phase === "finalizing") return `<span><i class="dot wait"></i>저장 중(병합)… ${fmt(sum && sum.total_ms)}</span>`;
     if (st.phase === "done" && sum) {
       const warn = sum.partial || sum.finalize_error;
-      let html = `<span class="${warn ? "warn" : ""}"><i class="dot ${warn ? "warn" : "ok"}"></i>저장됨 · <span class="num">${fmt(sum.total_ms)}</span> · 누락 ${sum.dropped_samples || 0}${sum.bookmarks ? " · ★ " + sum.bookmarks : ""}</span>`;
+      let html = `<span class="${warn ? "warn" : ""}"><i class="dot ${warn ? "warn" : "ok"}"></i>저장됨 · <span class="num">${fmt(sum.total_ms)}</span> · 누락 ${sum.dropped_samples || 0}${sum.paused_ms ? " · 일시정지 " + fmt(sum.paused_ms) + " 제외" : ""}${sum.bookmarks ? " · ★ " + sum.bookmarks : ""}</span>`;
       html += `<span class="link" data-act="folder" title="${esc(sum.session_dir)}">저장 위치</span>`;
       const link = st.link || {};
       if (link.state === "linking") html += `<span class="faint">회차 연결 중…</span>`;
@@ -201,7 +201,8 @@
     $("starBtn").classList.toggle("dis", !live || paused);
     $("pauseBtn").classList.toggle("dis", !live);
     $("pauseBtn").classList.toggle("on", paused);
-    $("pauseLabel").textContent = paused ? "다시 녹음" : "일시정지";
+    $("pauseLabel").textContent = "";  // icon only (toolbar width); the timer and status line say "일시정지"
+    $("pauseBtn").title = paused ? "다시 녹음 — 이어서 저장합니다" : "녹음 일시정지 — 쉬는 시간 등. 멈춘 동안의 소리는 저장하지 않습니다";
     const locked = ["starting", "recording", "stopping", "finalizing"].includes(phase);
     $("courseBtn").classList.toggle("off", locked);
     $("micBtn").classList.toggle("off", locked || ui.pc);
