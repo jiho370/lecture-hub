@@ -391,3 +391,18 @@ def test_pc_sound_copy_is_named_apart():
 
     assert archive_name(_date(2026, 10, 2), "회계원리", 1, ".mp3", " (PC 소리)") == "26.10.2 회계원리 (PC 소리).mp3"
     assert archive_name(_date(2026, 10, 2), "회계원리", 2, ".mp3") == "26.10.2 회계원리 2.mp3"
+
+
+def test_recordings_under_a_minute_are_never_auto_sent(semester, monkeypatch, tmp_path):
+    """9/29 13:59: a 2-second mis-press was sent to Google and copied to 녹음본."""
+    short, long_ = tmp_path / "short", tmp_path / "long"
+    for folder, total in ((short, 2000), (long_, 6_000_000)):
+        folder.mkdir()
+        (folder / "stop.json").write_text(json.dumps({"total_ms": total}), encoding="utf-8")
+    app = Backend(clock=tuesday, fake_engine=True)
+    started = []
+    monkeypatch.setattr(app, "auto_transcription_allowed", lambda course: True)
+    monkeypatch.setattr(app, "transcription_start", lambda consent, master, course: started.append(master) or {"ok": True})
+    app._maybe_auto_transcribe({"state": "linked", "master": str(short / "m.mp3"), "course": "수리학"})
+    app._maybe_auto_transcribe({"state": "linked", "master": str(long_ / "m.mp3"), "course": "수리학"})
+    assert started == [str(long_ / "m.mp3")]

@@ -166,6 +166,16 @@ class EngineLink:
                 stream.write(f"{int(time.time() * 1000)}\n")
 
 
+AUTO_MIN_MS = 60_000  # a recording shorter than a minute (a mis-press) is never sent automatically
+
+
+def _too_short(master: str) -> bool:
+    """True when the session's stop report says the recording is under a minute."""
+    report = _read_json(Path(master).parent / "stop.json") or {}
+    total = report.get("total_ms")
+    return total is not None and total < AUTO_MIN_MS
+
+
 def _read_json(path: Path):
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -712,7 +722,7 @@ class Backend:
                 self._maybe_auto_transcribe(link)
 
     def _maybe_auto_transcribe(self, link: dict) -> None:
-        if (link.get("state") == "linked" and link.get("master")
+        if (link.get("state") == "linked" and link.get("master") and not _too_short(link["master"])
                 and self.auto_transcription_allowed(link.get("course", ""))):
             result = self.transcription_start(False, link["master"], link["course"])
             if result.get("ok"):

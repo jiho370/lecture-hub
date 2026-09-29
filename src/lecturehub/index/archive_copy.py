@@ -28,6 +28,7 @@ APP_ORIGINS = ("app_mic", "app_loopback")
 ALIAS_KIND = "source_alias"
 ROLE = "archive_copy_D055"
 OVERLONG_MS = 15 * 60_000  # D-057: a recording running this far past the class end waits for its range
+MIN_COPY_MS = 60_000  # a recording shorter than this (a mis-press, 9/29 13:59: 2 s) is not copied to 녹음본
 
 
 def range_hold(connection: sqlite3.Connection, media_id: str) -> tuple[str | None, str]:
@@ -100,7 +101,7 @@ def _register(connection, media_id: str, dest: Path, digest: str) -> None:
 def copy_media(connection: sqlite3.Connection, root: Path, media_id: str) -> dict:
     """Copy one linked app recording; the caller commits."""
     row = connection.execute(
-        "SELECT m.path, m.sha256, m.origin, l.date, c.folder_name FROM MediaAsset m "
+        "SELECT m.path, m.sha256, m.origin, l.date, c.folder_name, m.duration_ms FROM MediaAsset m "
         "JOIN Lecture l ON l.id = m.lecture_id JOIN Course c ON c.id = l.course_id WHERE m.id = ?",
         (media_id,)).fetchone()
     if row is None:
@@ -108,6 +109,8 @@ def copy_media(connection: sqlite3.Connection, root: Path, media_id: str) -> dic
     source, digest, origin, day, course = Path(row[0]), row[1], row[2], date.fromisoformat(row[3]), row[4]
     if origin not in APP_ORIGINS:
         return {"state": "skipped", "reason": "앱 녹음만 복사합니다"}
+    if row[5] < MIN_COPY_MS:
+        return {"state": "skipped", "reason": "1분보다 짧은 녹음은 녹음본에 복사하지 않습니다"}
     done = copied_path(connection, media_id)
     if done and Path(done).is_file():
         return {"state": "already", "path": done}
@@ -155,7 +158,7 @@ def pending(connection: sqlite3.Connection) -> list[str]:
     """Linked app recordings without an archive copy yet."""
     rows = connection.execute(
         "SELECT id FROM MediaAsset WHERE lecture_id IS NOT NULL AND is_master = 1 AND origin IN (?, ?) "
-        "ORDER BY recorded_start",
+        f"AND duration_ms >= {MIN_COPY_MS} ORDER BY recorded_start",
         APP_ORIGINS).fetchall()
     from .discard import discarded_ids
 
