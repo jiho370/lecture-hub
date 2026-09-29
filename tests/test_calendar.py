@@ -105,3 +105,14 @@ def test_month_view_and_next_exam_d_day(library):
     assert [e["title"] for e in view["events"]] == ["약속(합성)", "중간고사(합성)"]
     assert view["next_exam"]["d_day"] == 21 and view["next_exam"]["course"] == "그지계"
     assert [e["d_day"] for e in view["upcoming"]] == [3, 21]
+
+
+@pytest.mark.parametrize("text", [
+    "이 회사의 결산일은 12월 31일이야. 12월 31일에 마감은 해야 되잖아.",  # accounting content, not a deadline
+    "사업 보고서는 1월 1일부터 12월 31일까지를 보여줘요.",
+    "3월 말 결산 과제 얘기는 지난 학기에 했죠.",  # a date before the lecture
+    "과제 얘기를 좀 하고 넘어갈게요. 그리고 한참 딴 얘기를 하다가 보면 어느새 시간이 가고 결국 10월 20일이 되겠죠.",
+])
+def test_spoken_dates_ignore_course_content_and_far_or_past_dates(text):
+    """Real-data check 2026-09-29: 22 candidates → 2 after same-sentence/near/horizon rules."""
+    assert cal.spoken_dates(text, date(2026, 9, 22)) == []

@@ -190,7 +190,8 @@ def import_etl(connection: sqlite3.Connection, path: Path) -> dict:
 _KIND_WORDS = [
     ("exam", re.compile(r"중간\s*고사|기말\s*고사|중간고사|기말고사|시험")),
     ("quiz", re.compile(r"퀴즈|쪽지\s*시험")),
-    ("assignment", re.compile(r"과제|레포트|리포트|보고서|제출|마감")),
+    # 과제/레포트 must be named: bare 제출·마감·보고서 are course content in e.g. accounting ("12월 31일 결산 마감")
+    ("assignment", re.compile(r"과제|레포트|리포트")),
     ("closure", re.compile(r"휴강|학회|수업(을|이)?\s*(못|없|안\s*하)|보강")),
 ]
 _ABS = re.compile(r"(\d{1,2})\s*월\s*(\d{1,2})\s*일")
@@ -208,31 +209,48 @@ class Spoken:
     text: str
 
 
+_SENTENCE = re.compile(r"(?<=[.?!。])\s+|\n+")
+NEAR_CHARS = 40          # the date and the exam/assignment/closure word must be this close in one sentence
+HORIZON_DAYS = 150       # a schedule date is on/after the lecture and within the semester
+
+
 def spoken_dates(text: str, lecture_day: date) -> list[Spoken]:
-    """Dates in a sentence that also names an exam/quiz/assignment/closure. Relative days use the lecture date."""
-    kind = next((k for k, pattern in _KIND_WORDS if pattern.search(text)), None)
-    if kind is None:
-        return []
-    found = []
+    """Dates spoken next to an exam/quiz/assignment/closure word, in the same sentence (real-data check 9/29:
+    segment-level matching picked up accounting examples like "12월 31일 결산"). Relative days use the lecture date;
+    dates before the lecture or beyond the semester horizon are dropped."""
     year = lecture_day.year
 
-    def fix_year(month: int) -> int:  # a spoken month before the lecture month means next year (Dec → Jan)
+    def fix_year(month: int) -> int:  # a spoken month well before the lecture month means next year (Dec → Jan)
         return year + 1 if month < lecture_day.month - 6 else year
 
-    for m in _ABS.finditer(text):
-        month, day_no = int(m.group(1)), int(m.group(2))
-        try:
-            found.append(Spoken(kind, date(fix_year(month), month, day_no), "day", m.group(0)))
-        except ValueError:
+    found: list[Spoken] = []
+    for sentence in _SENTENCE.split(text):
+        kinds = [(m.start(), m.end(), k) for k, pattern in _KIND_WORDS for m in pattern.finditer(sentence)]
+        if not kinds:
             continue
-    for m in _PART.finditer(text):
-        month = int(m.group(1))
-        if 1 <= month <= 12:
-            found.append(Spoken(kind, date(fix_year(month), month, _PART_DAY[m.group(2)]), "approx", m.group(0)))
-    for m in _REL.finditer(text):
-        weeks = {"이번": 0, "다음": 1, "다다음": 2}[re.sub(r"\s*주", "", m.group(1))]
-        monday = lecture_day - timedelta(days=lecture_day.weekday()) + timedelta(weeks=weeks)
-        found.append(Spoken(kind, monday + timedelta(days=_WEEKDAYS.index(m.group(2))), "day", m.group(0)))
+        dates: list[tuple[int, int, date, str, str]] = []
+        for m in _ABS.finditer(sentence):
+            month, day_no = int(m.group(1)), int(m.group(2))
+            try:
+                dates.append((m.start(), m.end(), date(fix_year(month), month, day_no), "day", m.group(0)))
+            except ValueError:
+                continue
+        for m in _PART.finditer(sentence):
+            month = int(m.group(1))
+            if 1 <= month <= 12:
+                dates.append((m.start(), m.end(), date(fix_year(month), month, _PART_DAY[m.group(2)]), "approx",
+                              m.group(0)))
+        for m in _REL.finditer(sentence):
+            weeks = {"이번": 0, "다음": 1, "다다음": 2}[re.sub(r"\s*주", "", m.group(1))]
+            monday = lecture_day - timedelta(days=lecture_day.weekday()) + timedelta(weeks=weeks)
+            dates.append((m.start(), m.end(), monday + timedelta(days=_WEEKDAYS.index(m.group(2))), "day", m.group(0)))
+        for start, end, day, precision, wording in dates:
+            if not (lecture_day <= day <= lecture_day + timedelta(days=HORIZON_DAYS)):
+                continue
+            near = [(max(ks - end, start - ke, 0), k) for ks, ke, k in kinds]
+            gap, kind = min(near)
+            if gap <= NEAR_CHARS:
+                found.append(Spoken(kind, day, precision, wording))
     return found
 
 
