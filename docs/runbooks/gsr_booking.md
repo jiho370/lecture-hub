@@ -21,8 +21,8 @@
 | `gsr-weekly-book` | 매일 00:05·09:05 | `gsr rules-for` → 켜진 규칙이 있고 그날 예약이 없으면 `gsr run book --by task` → 성공하면 반납 작업을 만든다 |
 | `gsr-return-<id>` | 끝나기 5분 전 1회 | `gsr run return --id <id> --by task --skip-if-done` (앱이 이미 반납했으면 Claude를 부르지 않음) |
 
-명령은 main 작업 트리의 venv로 부른다: `C:\dev\lecture-hub\.venv\Scripts\python.exe -m lecturehub gsr ...`
-(데스크톱 예약 작업이 stable이 아니라 main을 쓰는 이유: 이 기능은 녹음 경로와 무관하고, main 커밋은 늘 테스트가 통과한 상태다.)
+명령은 **stable**의 venv로 부른다: `C:\dev\lecture-hub-stable\.venv\Scripts\python.exe -m lecturehub gsr ...`
+(main 작업 트리는 다른 세션이 파일을 고치는 중일 수 있어, 새벽 작업이 반쯤 고친 코드를 불러올 수 있다. 코어 JS도 stable 것을 쓴다.)
 
 ## 안전 규칙
 - 반납은 **예약취소와 같은 API**(`/json/setCancelBooking`)다. 코어의 `returnBooking`만 쓰고, 상태가 사용중(3)이고 반납 가능일 때만 보낸다. 직접 호출 금지.
