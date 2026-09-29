@@ -328,7 +328,8 @@
     }
     if (st.phase === "done" && sum) {
       const warn = sum.partial || sum.finalize_error;
-      let html = `<span class="${warn ? "warn" : ""}"><i class="dot ${warn ? "warn" : "ok"}"></i>저장됨 · <span class="num">${fmt(sum.total_ms)}</span> · 누락 ${sum.dropped_samples || 0}${sum.paused_ms ? " · 일시정지 " + fmt(sum.paused_ms) + " 제외" : ""}${sum.bookmarks ? " · ★ " + sum.bookmarks : ""}${st.pc ? (st.pc.state === "error" ? " · PC 소리 저장 실패" : st.pc.state === "done" ? " · PC 소리 따로 저장" : " · PC 소리 저장 중…") : ""}</span>`;
+      let html = sum.auto_stop ? `<span class="warn"><i class="dot warn"></i>${esc(sum.auto_stop.reason)} · 소리 없는 뒷부분은 회차 화면의 [자르기]로 뺄 수 있습니다</span>` : "";
+      html += `<span class="${warn ? "warn" : ""}"><i class="dot ${warn ? "warn" : "ok"}"></i>저장됨 · <span class="num">${fmt(sum.total_ms)}</span> · 누락 ${sum.dropped_samples || 0}${sum.paused_ms ? " · 일시정지 " + fmt(sum.paused_ms) + " 제외" : ""}${sum.bookmarks ? " · ★ " + sum.bookmarks : ""}${st.pc ? (st.pc.state === "error" ? " · PC 소리 저장 실패" : st.pc.state === "done" ? " · PC 소리 따로 저장" : " · PC 소리 저장 중…") : ""}</span>`;
       html += `<span class="link" data-act="folder" title="${esc(sum.session_dir)}">저장 위치</span>`;
       const link = st.link || {};
       if (link.state === "linking") html += `<span class="faint">회차 연결 중…</span>`;
@@ -344,7 +345,7 @@
     const p = st.probe;
     if (!p) return `<span><i class="dot wait"></i>소리 점검 준비 중…</span>`;
     if (p.running) return `<span><i class="dot wait"></i>소리 점검 중… ${Math.ceil((p.remaining_ms || 0) / 1000)}초</span><span class="num faint">${p.peak === undefined || p.peak === null ? "" : db(p.peak)}</span>`;
-    const where = "마이크";  // the probe checks the mic; PC sound (when on) is recorded alongside
+    const where = ui.pc && !ui.mic ? "PC 소리" : "마이크";  // the probe checks the chosen source
     const text = { ok: `${where} 점검 정상`, quiet: "소리가 작아요 — 말해서 확인해 보세요", silent: "입력이 거의 없음 — 조용한 곳이면 정상", no_data: "소리가 들어오지 않음 — 장치 확인", error: `${where}를 열 수 없음` }[p.verdict] || "점검 완료";
     const tone = p.verdict === "ok" ? "ok" : p.verdict === "error" || p.verdict === "no_data" ? "rec" : "wait";
     return `<span class="${tone === "rec" ? "err" : ""}"><i class="dot ${tone}"></i>${text}</span><span class="num faint">${p.verdict === "error" ? esc(p.message || "") : db(p.peak)}</span><span class="link" data-act="probe">다시 점검</span>`;
@@ -383,9 +384,23 @@
     r2.classList.toggle("on", second);
     r2.classList.toggle("busy", second && pc.state !== "recording");
     r2.title = second ? `${otherName} 따로 녹음 중 — 누르면 이것만 멈추고 저장합니다` : `${otherName}도 따로 녹음 시작 — 따로 저장되고 따로 멈춥니다`;
-    const over = live && st.class_over;  // never stops by itself (D-050); the user decides
+    // "forgot to stop" (user 2026-09-30): a notice, and an automatic stop only after 15 minutes with no sound
+    const over = live && st.class_over, pausedNotice = over && over.kind === "paused";
     $("overCard").hidden = !over;
-    if (over) $("overWhy").textContent = ` — ${st.class_over.reason} · 녹음은 계속되고 있습니다`;
+    if (over) {
+      $("overTitle").textContent = pausedNotice ? "아직 일시정지 중이에요" : "수업이 끝난 것 같아요";
+      $("overWhy").textContent = ` — ${over.reason}${pausedNotice ? "" : " · 녹음은 계속되고 있습니다"}`;
+      $("overAuto").textContent = over.auto_stop_at_ms ? ` 소리가 계속 없으면 ${wall(over.auto_stop_at_ms, 0)}에 자동으로 멈추고 저장합니다.` : "";
+      $("overMain").textContent = pausedNotice ? "다시 녹음" : "지금 멈추고 저장";
+      $("overMain").dataset.over = pausedNotice ? "resume" : "stop";
+    }
+    const nxt = live && st.next_class;
+    $("nextCard").hidden = !nxt;
+    if (nxt) $("nextTitle").textContent = `다음 수업 ${nxt.course}(${nxt.start}) 녹음으로 바꿀까요?`;
+    if (st.switched && ui.lastSwitched !== JSON.stringify(st.switched)) {
+      ui.lastSwitched = JSON.stringify(st.switched);
+      toast(st.switched.ok ? `${st.switched.course} 녹음을 시작했습니다` : `다음 수업 녹음을 시작하지 못했습니다: ${st.switched.reason || ""}`);
+    }
     const h = healthHtml(st);
     if ($("health").dataset.h !== h) { $("health").innerHTML = h; $("health").dataset.h = h; }
   }
@@ -401,7 +416,8 @@
     if (!show) return;
     const rows = [];
     const link = st.link || {}, tr = st.transcription;
-    const first = st.phase !== "done" ? "녹음 중… 전사는 수업이 끝난 뒤 시작합니다."
+    const first = st.phase !== "done" ? (st.live && st.live.state === "running" ? "녹음 중… 동의한 과목이라 20분마다 전사도 함께 진행합니다."
+      : "녹음 중… 전사는 녹음을 끝내면 시작합니다.")
       : link.state === "pending" ? "녹음을 저장했습니다. 어느 과목인지 확인하면 회차에 연결합니다."
       : tr && tr.auto ? `녹음을 저장하고 회차에 연결했습니다. 동의한 과목이라 Google 전사를 자동으로 진행합니다(${tr.label || "준비"}).`
       : tr ? `Google 전사: ${tr.label || "진행 중"}`
@@ -511,7 +527,7 @@
     const noteHtml = renderNote(L) + (fileNotes ? `<div class="nfiles"><div class="nlabel">노트 파일</div>${fileNotes}</div>` : "");
     $("noteList").innerHTML = noteHtml; $("noteList").style.display = noteHtml ? "" : "none"; $("noteEmpty").style.display = noteHtml ? "none" : "";
     const fileHtml = L.materials.map((m) => `<div class="item" data-open="${esc(m.path)}"><svg><use href="#i-file"/></svg>${esc(m.title)}<span class="meta num">${m.page_from ? `${m.page_from}–${m.page_to}쪽` : ""}${m.decided_by === "user" ? "" : " · 추정"}</span></div>`).join("")
-      + L.recordings.map((r) => `<div class="item" data-open="${esc(r.path)}"><svg><use href="#i-wave"/></svg>${esc(r.path.split("\\").pop())}<span class="meta num">${r.duration_ms ? clock(r.duration_ms) : ""}${r.exists ? "" : " · 파일 없음"}</span><span class="link drop" data-join="${r.id}" title="같은 날 같은 과목의 다른 녹음과 하나로 이어 붙입니다(원본은 그대로)">이어 붙이기</span><span class="link drop" data-move="${r.id}" title="다른 회차나 수업 외 항목으로 옮깁니다">옮기기</span><span class="link drop" data-discard="${r.id}" title="휴지통으로 보내고 앱에서 숨깁니다">버리기</span></div>`).join("");
+      + L.recordings.map((r) => `<div class="item" data-open="${esc(r.path)}"><svg><use href="#i-wave"/></svg>${esc(r.path.split("\\").pop())}<span class="meta num">${r.duration_ms ? clock(r.duration_ms) : ""}${r.exists ? "" : " · 파일 없음"}</span><span class="link drop" data-trim="${r.id}" title="앞뒤 필요 없는 부분을 잘라 냅니다(원본은 그대로 보관)">자르기</span><span class="link drop" data-join="${r.id}" title="같은 날 같은 과목의 다른 녹음과 하나로 이어 붙입니다(원본은 그대로)">이어 붙이기</span><span class="link drop" data-move="${r.id}" title="다른 회차나 수업 외 항목으로 옮깁니다">옮기기</span><span class="link drop" data-discard="${r.id}" title="휴지통으로 보내고 앱에서 숨깁니다">버리기</span></div>`).join("");
     $("filesList").innerHTML = fileHtml; $("filesList").style.display = fileHtml ? "" : "none"; $("filesEmpty").style.display = fileHtml ? "none" : "";
   }
 
@@ -736,6 +752,48 @@
       if (!(await dialog({ title: "녹음 범위 되돌리기", body: "자르기 전 전체 녹음을 다시 씁니다. 잘라 둔 파일은 지우지 않습니다.", ok: "되돌리기" }))) return;
       const r = await api.range_revert(R.media_id); if (!r.ok) { toast(r.error); return; }
     }
+    openLecture(L.id);
+  }
+
+  /* manual cut of any recording: start and end by typing or from the player position (original kept, D-057) */
+  const hms = (ms) => { const s = Math.floor((ms || 0) / 1000); return `${Math.floor(s / 3600)}:${String(Math.floor(s % 3600 / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`; };
+  const parseHms = (v) => {
+    const p = String(v).trim().split(":").map(Number);
+    if (!p.length || p.some((x) => !Number.isFinite(x) || x < 0)) return null;
+    return p.reduce((a, x) => a * 60 + x, 0) * 1000;
+  };
+  async function trimRecording(mediaId) {
+    const L = ui.lecture, rec = L.recordings.find((x) => x.id === mediaId);
+    if (!rec) return;
+    const plan = await api.range_plan(mediaId);
+    if (!plan.ok) { toast(plan.error); return; }
+    // audio time → wall clock: add the pauses before that point (the audio has no pauses in it)
+    const shift = (ms) => (plan.pauses || []).reduce((a, x) => a + (x.at_ms <= ms ? x.paused_ms : 0), 0);
+    const t0 = plan.recorded_start, dur = plan.duration_ms, playing = $("audio").dataset.src && ui.lecture && L.media && L.media.id === mediaId;
+    const scrim = document.createElement("div");
+    scrim.className = "scrim";
+    scrim.innerHTML = `<div class="dialog trim-dialog" role="dialog"><h4>녹음 자르기</h4>
+      <p>남길 부분의 시작과 끝을 녹음 안 시간(시:분:초)으로 적으세요. 원본은 그대로 두고 이 부분만 따로 저장해 재생·전사·녹음본 폴더에 씁니다. 되돌릴 수 있습니다.</p>
+      <div class="trim-row"><label>시작</label><input id="trStart" value="${hms(plan.start_ms)}"><span class="wall" id="trStartWall"></span>${playing ? `<button class="ghost" data-pos="trStart">지금 재생 위치</button>` : ""}</div>
+      <div class="trim-row"><label>끝</label><input id="trEnd" value="${hms(plan.end_ms)}"><span class="wall" id="trEndWall"></span>${playing ? `<button class="ghost" data-pos="trEnd">지금 재생 위치</button>` : ""}</div>
+      <p class="faint">녹음 길이 ${hms(dur)}${plan.reason ? ` · 제안 근거: ${esc(plan.reason)}` : ""}</p>
+      <div class="acts"><button data-r="0">취소</button><button class="primary" data-r="1">자르기</button></div></div>`;
+    document.body.appendChild(scrim);
+    const upd = () => ["trStart", "trEnd"].forEach((id) => { const ms = parseHms(scrim.querySelector("#" + id).value); scrim.querySelector("#" + id + "Wall").textContent = ms === null ? "형식: 1:05:30" : `실제 ${wall(t0 + shift(ms), ms)}쯤`; });
+    upd();
+    scrim.addEventListener("input", upd);
+    const answer = await new Promise((resolve) => scrim.addEventListener("click", (e) => {
+      const pos = e.target.closest("[data-pos]");
+      if (pos) { scrim.querySelector("#" + pos.dataset.pos).value = hms($("audio").currentTime * 1000); upd(); return; }
+      const b = e.target.closest("button[data-r]"); if (b) resolve(b.dataset.r === "1"); else if (e.target === scrim) resolve(false);
+    }));
+    const start = parseHms(scrim.querySelector("#trStart").value), end = parseHms(scrim.querySelector("#trEnd").value);
+    scrim.remove();
+    if (!answer) return;
+    if (start === null || end === null || !(start < end && end <= dur)) { toast("시작 < 끝, 끝은 녹음 길이 안으로 적어 주세요"); return; }
+    const r = await api.range_cut(mediaId, start, end);
+    if (!r.ok) { toast(r.error); return; }
+    toast(`${hms(start)}–${hms(end)}만 남겼습니다 · 원본은 그대로 보관`);
     openLecture(L.id);
   }
 
@@ -1019,7 +1077,7 @@
     document.querySelectorAll(".cal-scrim").forEach((s) => s.remove());
     const scrim = document.createElement("div");
     scrim.className = "scrim cal-scrim";
-    scrim.innerHTML = `<div class="cal-panel"><div class="cal-head"><button class="ibtn" data-c="prev"><svg><use href="#i-left"/></svg></button><b id="calTitle"></b><button class="ibtn" data-c="next"><svg><use href="#i-right"/></svg></button><span class="grow"></span><button class="ghost" data-c="add">+ 일정 추가</button><button class="ibtn" data-c="close" title="닫기">✕</button></div><div class="cal-body"><div class="cal-grid" id="calGrid"></div><div class="cal-side" id="calSide"></div></div></div>`;
+    scrim.innerHTML = `<div class="cal-panel compact"><div class="cal-head"><b id="calTitle">일정</b><span class="grow"></span><button class="ghost" data-c="add">+ 일정 추가</button><button class="ibtn" data-c="close" title="닫기">✕</button></div><div class="cal-body"><div class="cal-grid" id="calGrid"></div><div class="cal-side" id="calSide"></div></div></div>`;
     document.body.appendChild(scrim);
     const close = () => { scrim.remove(); document.removeEventListener("keydown", key); loadExamChip(); if (ui.view === "home") renderHome(); };
     const key = (e) => { if (e.key === "Escape") close(); };
@@ -1051,7 +1109,7 @@
     };
     const draw = () => {
       const r = state.data;
-      scrim.querySelector("#calTitle").textContent = `${state.year}년 ${state.month}월`;
+      scrim.querySelector("#calTitle").textContent = state.editing ? "일정" : "다가오는 일정 · 확인할 날짜";
       if (!r.ok) {
         scrim.querySelector("#calGrid").innerHTML = `<div class="hint">달력을 열 수 없습니다: ${esc(r.error)}</div>`;
         scrim.querySelector("#calSide").innerHTML = "";
@@ -1468,9 +1526,8 @@
       try { $("htmlFrame").contentDocument.addEventListener("keydown", htmlKeys); } catch (err) { /* ignore */ }
     });
     $("htmlOpen").onclick = async () => { const n = ui.htmlPages && ui.htmlPages[+$("htmlSel").value || 0]; if (n) { const r = await api.open_path(n.path); if (!r.ok) toast(r.error); } };
-    $("calBtn").onclick = () => openCalendar();
     $("roomBtn").onclick = () => openRoom();
-    $("examChip").onclick = () => openCalendar();
+    $("examChip").onclick = goHome;
     $("pickPrev").onclick = () => turnPage(-1); $("pickNext").onclick = () => turnPage(1);
     $("pickOpen").onclick = openMaterial;
     $("pickMore").onclick = (e) => { e.stopPropagation(); materialMenu($("pickMore")); };
@@ -1489,7 +1546,13 @@
     };
     $("overCard").addEventListener("click", async (e) => {
       const b = e.target.closest("[data-over]");
+      if (b && b.dataset.over === "resume") { await api.pause(false); await api.class_over_answer("snooze"); return; }
       if (b) { const r = await api.class_over_answer(b.dataset.over); if (b.dataset.over === "stop" && !r.ok) toast("멈추지 못했습니다"); }
+    });
+    $("nextCard").addEventListener("click", async (e) => {
+      const b = e.target.closest("[data-next]"); if (!b) return;
+      const r = await api.next_class_answer(b.dataset.next);
+      if (b.dataset.next === "switch") toast(r.ok ? `저장하고 ${r.course} 녹음을 준비합니다…` : "바꾸지 못했습니다");
     });
     $("overMore").onclick = (e) => {
       e.stopPropagation();
@@ -1601,6 +1664,7 @@
       const na = e.target.closest("[data-note]"); if (na && !na.disabled) { noteAction(na); return; }
       const jn = e.target.closest("[data-join]"); if (jn) { e.stopPropagation(); joinRecording(jn); return; }
       const mv = e.target.closest("[data-move]"); if (mv) { e.stopPropagation(); moveRecording(mv); return; }
+      const tm = e.target.closest("[data-trim]"); if (tm) { e.stopPropagation(); trimRecording(tm.dataset.trim); return; }
       const dc = e.target.closest("[data-discard]"); if (dc) { e.stopPropagation(); if (await discardRecording(dc.dataset.discard)) openLecture(ui.lecture.id); return; }
       const it = e.target.closest("[data-open]"); if (!it) return;
       const r = await api.open_path(it.dataset.open); if (!r.ok) toast(r.error);

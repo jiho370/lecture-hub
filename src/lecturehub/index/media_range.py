@@ -90,6 +90,36 @@ def _class_end_ms(connection: sqlite3.Connection, lecture_id: str, recorded_star
     return (min(ends) + day_start - recorded_start) if ends else None
 
 
+def _session_file(media: sqlite3.Row, name: str) -> dict | None:
+    """A JSON file the recorder/app left next to the recording's master (auto_stop.json, pauses.json)."""
+    try:
+        return json.loads((Path(media["path"]).parent / name).read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def pauses(connection: sqlite3.Connection, media_id: str) -> list[dict]:
+    """[{at_ms (audio position), paused_ms}] — the audio has no pauses in it; the wall clock does."""
+    data = _session_file(_media(connection, media_id), "pauses.json") or {}
+    out = []
+    for p in data.get("pauses", []):
+        if p.get("resumed_at") and p.get("paused_at") is not None and p.get("audio_ms") is not None:
+            out.append({"at_ms": int(p["audio_ms"]), "paused_ms": max(0, int(p["resumed_at"]) - int(p["paused_at"]))})
+    return out
+
+
+def plan(connection: sqlite3.Connection, media_id: str) -> dict:
+    """What the [자르기] dialog starts from: the decided range, else the suggested end, else the whole recording."""
+    media = _media(connection, media_id)
+    decided = decided_range(connection, media_id)
+    hint = suggest(connection, media_id)
+    start = decided["start_ms"] if decided and decided.get("cut") else 0
+    end = decided["end_ms"] if decided and decided.get("cut") else hint.get("end_ms") or media["duration_ms"]
+    return {"media_id": media_id, "recorded_start": media["recorded_start"], "duration_ms": media["duration_ms"],
+            "start_ms": start, "end_ms": end, "reason": None if decided and decided.get("cut") else hint.get("reason"),
+            "pauses": pauses(connection, media_id)}
+
+
 def suggest(connection: sqlite3.Connection, media_id: str) -> dict:
     """{ask, end_ms, reason, speech_end_ms, class_end_ms, duration_ms} — whether to show the one-click card."""
     media = _media(connection, media_id)
@@ -97,8 +127,12 @@ def suggest(connection: sqlite3.Connection, media_id: str) -> dict:
     speech = _speech_minutes(connection, media_id)
     speech_end = (speech[-1] + 1) * 60_000 if speech else None
     class_end = _class_end_ms(connection, media["lecture_id"], media["recorded_start"]) if media["lecture_id"] else None
+    auto = _session_file(media, "auto_stop.json") or {}
+    quiet_from = auto.get("quiet_since_ms")
     if speech_end is not None:
         end, reason = speech_end + MARGIN_MS, "전사에서 강의 말소리가 끝난 뒤 2분"
+    elif isinstance(quiet_from, int):  # stopped by itself after a long silence (user 2026-09-30)
+        end, reason = quiet_from + MARGIN_MS, "소리가 끊긴 뒤 2분(자동 정지한 녹음)"
     elif class_end is not None:
         end, reason = class_end + MARGIN_MS, "시간표 종료 시각 뒤 2분(전사가 아직 없음)"
     else:

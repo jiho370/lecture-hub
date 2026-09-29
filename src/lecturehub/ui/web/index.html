@@ -40,10 +40,9 @@
 <div class="app">
   <!-- left rail (user pick 2026-09-29: "B안"): destinations always visible, labelled -->
   <nav class="rail" id="rail">
-    <button class="rb" id="homeBtn" title="오늘 — 달력과 할 일"><svg><use href="#i-home"/></svg><span>오늘</span></button>
+    <button class="rb" id="homeBtn" title="오늘 — 이번 달 달력과 할 일(날짜를 누르면 일정 추가)"><svg><use href="#i-cal"/></svg><span>달력</span></button>
     <button class="rb" id="sideBtn" title="강의 목록 열기/닫기"><svg><use href="#i-folder"/></svg><span>강의</span></button>
     <button class="rb" id="searchBtn" title="전사·자료·노트 검색 (Ctrl K)"><svg><use href="#i-search"/></svg><span>검색</span></button>
-    <button class="rb" id="calBtn" title="달력 — 시험·과제·일정"><svg><use href="#i-cal"/></svg><span>달력</span></button>
     <button class="rb" id="roomBtn" title="그스룸 예약 — 관정관 4층 6인실 (정기 예약은 창 안에서)"><svg><use href="#i-door"/></svg><span>그스룸</span></button>
     <button class="rb" id="inboxBtn" title="확인함 — 앱이 확신하지 못한 것"><svg><use href="#i-check"/></svg><span>확인</span><i class="badge num" id="inboxBadge" hidden></i></button>
     <span class="grow"></span>
@@ -152,7 +151,8 @@
 
       <!-- record dock -->
       <div class="dock">
-        <div class="over-card" id="overCard" hidden><div><b>수업이 끝난 것 같아요</b><small id="overWhy"></small></div><div class="acts"><button class="primary" data-over="stop">지금 멈추고 저장</button><button class="ghost" id="overMore">계속 ▾</button></div></div>
+        <div class="over-card" id="overCard" hidden><div><b id="overTitle">수업이 끝난 것 같아요</b><small id="overWhy"></small><small class="auto" id="overAuto"></small></div><div class="acts"><button class="primary" data-over="stop" id="overMain">지금 멈추고 저장</button><button class="ghost" id="overMore">계속 ▾</button></div></div>
+        <div class="over-card next-card" id="nextCard" hidden><div><b id="nextTitle"></b><small>지금 녹음을 저장하고, 같은 소리로 다음 수업 녹음을 바로 시작합니다</small></div><div class="acts"><button class="primary" data-next="switch">다음 수업으로 바꾸기</button><button class="ghost" data-next="keep">이 녹음 계속</button></div></div>
         <div class="health" id="health"><span><i class="dot wait"></i>준비 중…</span></div>
         <div class="recrow">
         <button class="recbtn" id="recBtn">

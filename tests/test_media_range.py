@@ -116,3 +116,27 @@ def test_D057_real_ffmpeg_copy_cut(tmp_path):
     from lecturehub.transcription.audio import duration_ms
 
     assert abs(duration_ms(target) - 90_000) < 1_500 and duration_ms(source) > 149_000
+
+
+def test_D057_plan_for_manual_cut_uses_auto_stop_point_and_pauses(library):
+    """User 2026-09-30: [자르기] on any recording; a recording stopped by itself after a long silence gets its
+    end suggested from where the sound stopped, before any transcript exists; pauses map audio time to the clock."""
+    root, connection, _master = library
+    session = root / "_lecturehub" / "recordings" / "20260929_100504_mic"
+    session.mkdir()
+    master = session / "master_합성2.m4a"
+    master.write_bytes(b"synthetic master audio 2")
+    connection.execute(
+        "INSERT INTO MediaAsset VALUES ('n','l',?, 'nh', ?, 'aac', 48000, 1, 9, 'app_mic', 'laptop', 1, NULL, NULL, "
+        "?, 0, '{}', 'metadata', 'medium')", (str(master), 101 * MIN, START))
+    (master.parent / "auto_stop.json").write_text('{"reason": "합성", "quiet_since_ms": 4800000}', encoding="utf-8")
+    (master.parent / "pauses.json").write_text(
+        '{"pauses": [{"paused_at": 1000, "resumed_at": 601000, "audio_ms": 1200000}, '
+        '{"paused_at": 5, "resumed_at": null, "audio_ms": 9}]}', encoding="utf-8")
+    plan = media_range.plan(connection, "n")
+    assert plan["end_ms"] == 4800000 + 2 * MIN and "자동 정지" in plan["reason"] and plan["start_ms"] == 0
+    assert plan["pauses"] == [{"at_ms": 1200000, "paused_ms": 600000}]  # the open pause is left out
+    assert media_range.suggest(connection, "n")["ask"] is True  # 101 min − 82 min ≥ 15 min tail
+    media_range.cut(connection, root, "n", 5 * MIN, 60 * MIN, cutter=fake_cutter)
+    again = media_range.plan(connection, "n")
+    assert (again["start_ms"], again["end_ms"], again["reason"]) == (5 * MIN, 60 * MIN, None)  # the decided range
