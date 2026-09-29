@@ -190,8 +190,10 @@ def test_review_S2_2b_only_a_user_pick_links_high(library, tmp_path):
         assert app_ingest.link_recording(library, folder)["confidence"] == expected
 
 
-def test_D055_linked_recording_is_copied_to_the_archive_add_only(library, tmp_path):
+def test_D055_linked_recording_is_copied_to_the_archive_add_only(library, tmp_path, monkeypatch):
     from lecturehub.index import archive_copy
+
+    monkeypatch.setattr(archive_copy, "MIN_COPY_MS", 0)  # the synthetic recording is a few seconds long
 
     root = tmp_path / "학기(합성)"
     folder = make_session(tmp_path, "수리학", "2026-09-29T10:05:00+09:00")
@@ -222,9 +224,11 @@ def test_D055_pending_recording_is_not_copied(library, tmp_path):
     assert not (tmp_path / "녹음본").exists()
 
 
-def test_wav_goes_to_recycle_bin_only_after_the_finished_transcript(library, tmp_path):
+def test_wav_goes_to_recycle_bin_only_after_the_finished_transcript(library, tmp_path, monkeypatch):
     """User decision 2026-09-29: WAV → Recycle Bin when master verified + 녹음본 copy matches + C3 transcript."""
     from lecturehub.index import archive_copy, wav_cleanup
+
+    monkeypatch.setattr(archive_copy, "MIN_COPY_MS", 0)  # the synthetic recording is a few seconds long
 
     root = tmp_path / "학기(합성)"
     folder = make_session(tmp_path, "수리학", "2026-09-29T10:05:00+09:00")
