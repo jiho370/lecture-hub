@@ -122,7 +122,8 @@
     const todayIso = ui.info.today_iso, selected = ui.view === "lecture" && ui.lecture ? ui.lecture.id : null;
     const byKey = {}; (side ? side.groups : []).forEach((g) => g.items.forEach((it) => { byKey[it.course + "|" + it.date] = it; }));
     let html = "";
-    if (side && side.holds) html += `<div class="slabel">확인</div><div class="item inbox" data-inbox="1"><svg><use href="#i-file"/></svg>확인함<span class="count num">${side.holds}</span></div>`;
+    html += `<div class="slabel">확인</div>` + (side && side.holds ? `<div class="item inbox" data-inbox="1"><svg><use href="#i-file"/></svg>확인함<span class="count num">${side.holds}</span></div>` : "") +
+      `<div class="item" data-sessions="1"><svg><use href="#i-wave"/></svg>녹음 정리</div>`;
     const today = ui.info.today.filter((s) => !ui.filter || s.folder === ui.filter);
     if (today.length) {
       html += `<div class="slabel">오늘</div>` + today.map((s) => {
@@ -315,7 +316,7 @@
     const noteHtml = renderNote(L) + (fileNotes ? `<div class="nfiles"><div class="nlabel">노트 파일</div>${fileNotes}</div>` : "");
     $("noteList").innerHTML = noteHtml; $("noteList").style.display = noteHtml ? "" : "none"; $("noteEmpty").style.display = noteHtml ? "none" : "";
     const fileHtml = L.materials.map((m) => `<div class="item" data-open="${esc(m.path)}"><svg><use href="#i-file"/></svg>${esc(m.title)}<span class="meta num">${m.page_from ? `${m.page_from}–${m.page_to}쪽` : ""}${m.decided_by === "user" ? "" : " · 추정"}</span></div>`).join("")
-      + L.recordings.map((r) => `<div class="item" data-open="${esc(r.path)}"><svg><use href="#i-wave"/></svg>${esc(r.path.split("\\").pop())}<span class="meta num">${r.duration_ms ? clock(r.duration_ms) : ""}${r.exists ? "" : " · 파일 없음"}</span></div>`).join("");
+      + L.recordings.map((r) => `<div class="item" data-open="${esc(r.path)}"><svg><use href="#i-wave"/></svg>${esc(r.path.split("\\").pop())}<span class="meta num">${r.duration_ms ? clock(r.duration_ms) : ""}${r.exists ? "" : " · 파일 없음"}</span><span class="link drop" data-discard="${r.id}" title="휴지통으로 보내고 앱에서 숨깁니다">버리기</span></div>`).join("");
     $("filesList").innerHTML = fileHtml; $("filesList").style.display = fileHtml ? "" : "none"; $("filesEmpty").style.display = fileHtml ? "none" : "";
   }
 
@@ -393,6 +394,54 @@
     const r = await api.correct(L.in_use.transcript_id, g.seq, from, to, after, g.text);
     if (!r.ok) { toast(r.error); return; }
     toast("고쳤습니다 · 이 구간을 인용한 노트 블록에 '갱신 필요'가 붙습니다"); openLecture(L.id);
+  }
+
+  /* ---------- D-058: throw away a recording (Recycle Bin, never a hard delete) ---------- */
+  const mb = (n) => `${Math.max(1, Math.round((n || 0) / 1048576))}MB`;
+  async function discardRecording(mediaId) {
+    const p = await api.discard_plan(mediaId);
+    if (!p.ok) { toast(p.error); return false; }
+    const files = p.trash.map((x) => "· " + x.split("\\").slice(-2).join("\\")).join("\n");
+    const body = `휴지통으로 보냅니다(${mb(p.bytes)}). 휴지통을 비우기 전에는 되살릴 수 있습니다.\n${files}` +
+      (p.transcripts ? `\n이 녹음의 전사 ${p.transcripts}개는 앱에서 숨깁니다(기록은 남음).` : "") + (p.archive_note ? `\n${p.archive_note}` : "");
+    if (!(await dialog({ title: "이 녹음을 버릴까요?", body, ok: "휴지통으로", tone: "primary" }))) return false;
+    let withPair = false;
+    if (p.pair) withPair = await dialog({ title: `같이 녹음한 ${p.pair.kind} 녹음도 버릴까요?`, body: `${p.pair.session}`, ok: "같이 버리기", cancel: "이것만" });
+    const r = await api.discard(mediaId, withPair);
+    if (!r.ok) { toast(r.error); return false; }
+    toast("휴지통으로 보냈습니다 · 녹음 정리에서 되살릴 수 있습니다"); loadSidebar(); return true;
+  }
+  async function openSessions() {
+    if (document.querySelector(".hold-panel")) return;
+    const scrim = document.createElement("div");
+    scrim.className = "scrim top";
+    scrim.innerHTML = `<div class="hold-panel"><div class="hhead"><b>녹음 정리</b><span class="nsub">실수 녹음·시험 녹음을 휴지통으로 보냅니다. 완전히 지우지 않습니다.</span><button class="ibtn" data-close="1" title="닫기">✕</button></div><div class="hlist" id="slist"><div class="hint">불러오는 중…</div></div></div>`;
+    document.body.appendChild(scrim);
+    const close = () => { scrim.remove(); document.removeEventListener("keydown", key); loadSidebar(); };
+    const key = (e) => { if (e.key === "Escape") close(); };
+    document.addEventListener("keydown", key);
+    const label = { linked: "회차에 연결됨", pending: "미확정", unlinked: "연결 안 됨(시험 등)", recording: "녹음 중", discarded: "버림(휴지통)" };
+    const when = (name) => { const m = name.match(/^(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})/); return m ? `${+m[2]}/${+m[3]} ${m[4]}:${m[5]}` : name; };
+    const load = async () => {
+      const r = await api.sessions(), box = scrim.querySelector("#slist");
+      if (!r.ok) { box.innerHTML = `<div class="hint">${esc(r.error)}</div>`; return; }
+      box.innerHTML = r.sessions.length ? r.sessions.map((s) => `<div class="srow ${s.state}"><span class="num">${esc(when(s.name))}</span><span>${esc(s.name.split("_").pop() === "loopback" ? "PC 소리" : "마이크")}</span><span class="nsub">${label[s.state] || s.state} · ${mb(s.bytes)}</span>` +
+        (s.state === "discarded" ? `<span class="link" data-restore="${s.media_id}">되살리기</span>`
+          : s.state === "recording" ? "" : s.media_id ? `<span class="link" data-media="${s.media_id}">버리기</span>` : `<span class="link" data-session="${esc(s.name)}">버리기</span>`) + `</div>`).join("")
+        : `<div class="hint">녹음이 없습니다.</div>`;
+    };
+    scrim.addEventListener("click", async (e) => {
+      if (e.target === scrim || e.target.closest("[data-close]")) { close(); return; }
+      const t = e.target.closest("[data-media],[data-session],[data-restore]"); if (!t) return;
+      if (t.dataset.media) { if (await discardRecording(t.dataset.media)) load(); }
+      else if (t.dataset.session) {
+        if (!(await dialog({ title: "이 녹음 세션을 버릴까요?", body: `${t.dataset.session}\n회차에 연결되지 않은 녹음입니다. 폴더째 휴지통으로 보냅니다.`, ok: "휴지통으로" }))) return;
+        const r = await api.discard_session(t.dataset.session); if (!r.ok) toast(r.error); else { toast("휴지통으로 보냈습니다"); load(); }
+      } else if (t.dataset.restore) {
+        const r = await api.discard_restore(t.dataset.restore); if (!r.ok) toast(r.error); else { toast("되살렸습니다"); load(); }
+      }
+    });
+    load();
   }
 
   /* ---------- D-057: recording range fix (the original is kept; a derived clip is used) ---------- */
@@ -922,6 +971,7 @@
     });
     document.querySelector(".side").addEventListener("click", (e) => {
       if (e.target.closest("[data-inbox]")) { openInbox(); return; }
+      if (e.target.closest("[data-sessions]")) { openSessions(); return; }
       const lecture = e.target.closest("[data-lecture]");
       if (lecture) { openLecture(lecture.dataset.lecture); return; }
       const it = e.target.closest("[data-course]"); if (!it) return;
@@ -965,6 +1015,7 @@
       if (cm) { if (!cm.dataset.citeM) { toast("자료 파일을 찾지 못했습니다"); return; }
         const o = await api.open_material(cm.dataset.citeM, +cm.dataset.page || 1); if (!o.ok) toast(o.error); else if (o.note) toast(o.note); return; }
       const na = e.target.closest("[data-note]"); if (na && !na.disabled) { noteAction(na); return; }
+      const dc = e.target.closest("[data-discard]"); if (dc) { e.stopPropagation(); if (await discardRecording(dc.dataset.discard)) openLecture(ui.lecture.id); return; }
       const it = e.target.closest("[data-open]"); if (!it) return;
       const r = await api.open_path(it.dataset.open); if (!r.ok) toast(r.error);
     });

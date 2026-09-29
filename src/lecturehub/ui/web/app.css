@@ -350,3 +350,10 @@ textarea,input{user-select:text}
 .over-card small{color:var(--sub);font-size:12px}
 .over-card .acts{display:flex;gap:6px;flex-shrink:0}
 .over-card .primary{background:var(--accent);border:1px solid var(--accent);color:#fff;border-radius:999px;padding:6px 12px;font-size:12.5px;font-weight:600}
+/* D-058: throw away recordings */
+.item .drop{margin-left:10px;font-size:11.5px;color:var(--faint);opacity:0}
+.item:hover .drop{opacity:1}
+.item .drop:hover{color:var(--rec)}
+.srow{display:grid;grid-template-columns:90px 60px 1fr auto;gap:10px;align-items:center;padding:8px 6px;border-bottom:1px solid var(--line-2);font-size:13px}
+.srow .link{color:var(--accent);cursor:pointer}
+.srow.discarded{color:var(--faint)}

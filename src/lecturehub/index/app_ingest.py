@@ -199,6 +199,11 @@ def register_job_transcript(connection: sqlite3.Connection, job_state: dict, *, 
     if existing:
         return {"state": "registered", "transcript_id": existing[0], "lecture_id": existing[1], "already": True}
     media = connection.execute("SELECT id, lecture_id FROM MediaAsset WHERE path=?", (job_state["audio"],)).fetchone()
+    if media is not None:
+        from .discard import discarded_ids
+
+        if media[0] in discarded_ids(connection):
+            return {"state": "discarded", "reason": "버린 녹음의 전사는 등록하지 않습니다"}
     if media is None:
         return {"state": "waiting_link", "reason": "녹음이 아직 회차에 연결되지 않았습니다(미확정)"}
     parsed = parse_file(output)
