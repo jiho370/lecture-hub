@@ -24,6 +24,9 @@ CREATE TABLE CalendarEvent (
 
 CREATE INDEX idx_CalendarEvent_date ON CalendarEvent(date);
 CREATE INDEX idx_CalendarEvent_course ON CalendarEvent(course_id);
+CREATE INDEX idx_CalendarEvent_start ON CalendarEvent(start_ms);
+CREATE INDEX idx_CalendarEvent_end ON CalendarEvent(end_ms);
+CREATE INDEX idx_CalendarEvent_created ON CalendarEvent(created_at);
 CREATE UNIQUE INDEX idx_CalendarEvent_source_ref ON CalendarEvent(source, source_ref) WHERE source_ref IS NOT NULL;
 
 CREATE TRIGGER CalendarEvent_no_delete BEFORE DELETE ON CalendarEvent

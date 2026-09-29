@@ -63,6 +63,8 @@ SCHEMA_FIELDS = {
     "NoteBlock": "id artifact_id block_key seq kind text ext_confidence ext_source ext_ref ext_conflict authored_by "
     "warnings created_at",
     "NoteCitation": "id block_id kind transcript_id seg_seq material_id page_no quote",
+    "CalendarEvent": "id course_id kind title date date_precision date_text start_ms end_ms note source source_ref "
+    "status created_at updated_at",
 }
 
 
@@ -76,7 +78,7 @@ APPROVED_FIELDS = {
 @pytest.fixture
 def connection(tmp_path):
     with closing(db.connect(tmp_path / "lecturehub.sqlite")) as connection:
-        assert db.migrate(connection) == [1, 2, 3, 4, 5]
+        assert db.migrate(connection) == [1, 2, 3, 4, 5, 6]
         yield connection
 
 
@@ -156,7 +158,7 @@ def test_init_db_korean_spaces_parentheses_wal_and_idempotence(tmp_path):
         assert connection.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
         assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
         assert db.migrate(connection) == []
-        assert [row[0] for row in connection.execute("SELECT version FROM schema_version")] == [1, 2, 3, 4, 5]
+        assert [row[0] for row in connection.execute("SELECT version FROM schema_version")] == [1, 2, 3, 4, 5, 6]
         with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
             connection.execute("INSERT INTO Lecture VALUES ('bad', 'missing', '2026-09-28', 1, NULL, NULL)")
 

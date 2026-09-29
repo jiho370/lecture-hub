@@ -3,23 +3,17 @@ import json
 import sqlite3
 from contextlib import closing
 from datetime import date
-from pathlib import Path
 
 import pytest
 
 from lecturehub.core import db
 from lecturehub.index import calendar_events as cal
 
-MIGRATIONS = Path(db.__file__).resolve().parent / "migrations"
-
 
 @pytest.fixture
 def library(tmp_path):
     with closing(db.connect(tmp_path / "lecturehub.sqlite")) as connection:
         db.migrate(connection)
-        if not connection.execute("SELECT 1 FROM sqlite_schema WHERE name='CalendarEvent'").fetchone():
-            # 0006 waits for 0005 (s4 branch) before it becomes a packaged migration; apply it here directly.
-            connection.executescript(next(MIGRATIONS.glob("0006_calendar.sql*")).read_text(encoding="utf-8"))
         connection.execute("INSERT INTO Course VALUES ('gj','GJ','그지계','gj','26-2')")
         connection.execute("INSERT INTO Course VALUES ('ac','AC','회계원리','ac','26-2')")
         connection.commit()
