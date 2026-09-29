@@ -162,7 +162,7 @@ def pending(connection: sqlite3.Connection) -> list[str]:
         "SELECT id FROM MediaAsset WHERE lecture_id IS NOT NULL AND is_master = 1 AND origin IN (?, ?) "
         f"AND duration_ms >= {MIN_COPY_MS} ORDER BY recorded_start",
         APP_ORIGINS).fetchall()
-    from .discard import discarded_ids
+    from .discard import hidden_ids
 
-    gone = discarded_ids(connection)  # D-058: a thrown-away recording is never copied
+    gone = hidden_ids(connection)  # D-058: a thrown-away recording is never copied; a joined piece neither
     return [r[0] for r in rows if r[0] not in gone and copied_path(connection, r[0]) is None]

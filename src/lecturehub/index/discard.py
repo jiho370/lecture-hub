@@ -42,6 +42,13 @@ def discarded_ids(connection: sqlite3.Connection) -> set[str]:
     return {media_id for media_id, kind in latest.items() if kind == "discarded"}
 
 
+def hidden_ids(connection: sqlite3.Connection) -> set[str]:
+    """Recordings not shown, copied or searched: thrown away (D-058) or joined into another (index/join.py)."""
+    from .join import joined_parts
+
+    return discarded_ids(connection) | joined_parts(connection)
+
+
 def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as stream:
