@@ -43,6 +43,9 @@ class Library:
             courses = [{"id": r[0], "folder": r[1], "count": r[2]} for r in connection.execute(
                 "SELECT c.id, c.folder_name, count(l.id) FROM Course c LEFT JOIN Lecture l ON l.course_id = c.id "
                 "GROUP BY c.id ORDER BY c.rowid")]
+            from lecturehub.index import holds
+
+            waiting = holds.open_count(connection)
             reviewable = {r[0] for r in connection.execute(
                 "SELECT DISTINCT lecture_id FROM Transcript t WHERE EXISTS "
                 "(SELECT 1 FROM TranscriptSegment s WHERE s.transcript_id = t.id)")}
@@ -53,23 +56,114 @@ class Library:
             if not groups or groups[-1]["label"] != label:
                 groups.append({"label": label, "items": []})
             groups[-1]["items"].append(item)
-        return {"courses": courses, "groups": groups}
+        return {"courses": courses, "groups": groups, "holds": waiting}
 
     @_safe
     def lecture(self, lecture_id: str) -> dict:
         from lecturehub.index import lectures
+        from lecturehub.study import corrections, notes
 
         with self._open() as connection:
             detail = lectures.lecture_detail(connection, lecture_id)
             pointer = detail["in_use"]
             if pointer:
-                detail["segments"] = lectures.segments(connection, pointer["transcript_id"])
+                view = corrections.corrected_segments(connection, pointer["transcript_id"])  # S4: raw stays as is
+                detail["segments"], detail["orphaned_corrections"] = view["segments"], view["orphaned"]
                 detail["media"] = lectures.media_for_transcript(connection, pointer["transcript_id"])
             elif detail["recordings"]:  # no transcript yet: the lecture's own recording can still be played
                 first = detail["recordings"][0]
                 detail["media"] = {"id": first["id"], "path": first["path"], "duration_ms": first["duration_ms"],
                                    "exists": first["exists"]}
+            detail["note"] = self._note(connection, lecture_id, notes)
         return {"lecture": detail}
+
+    @staticmethod
+    def _note(connection, lecture_id: str, notes) -> dict | None:
+        """The latest evidence-linked note, with material titles/paths so chips can open the page (D-056)."""
+        note = notes.load(connection, lecture_id)
+        if note is None:
+            return None
+        materials = {r[0]: {"title": r[1], "path": r[2]} for r in connection.execute("SELECT id, title, path FROM Material")}
+        for block in note["blocks"]:
+            for cite in block["cites"]:
+                if cite["kind"] == "material":
+                    cite.update(materials.get(cite["material_id"], {"title": "", "path": None}))
+        return note
+
+    # ---------- S5: hold inbox (answer once, then only that file is registered)
+    @_safe
+    def holds(self) -> dict:
+        from lecturehub.index import holds
+
+        with self._open() as connection:
+            return holds.questions(connection)
+
+    def _rejoin(self, connection, ids: list[str]) -> list[dict]:
+        from lecturehub.index import holds, index_root
+
+        connection.commit()
+        paths = {Path(r[0]) for r in connection.execute(
+            f"SELECT source_path FROM IngestItem WHERE id IN ({','.join('?' * len(ids))})", ids)}
+        index_root(self.root, connection, only_paths=paths)
+        return holds.outcome(connection, ids)
+
+    @_safe
+    def hold_answer(self, ids: list[str], value: dict) -> dict:
+        from lecturehub.index import holds
+
+        with self._open() as connection:
+            holds.answer(connection, list(ids), dict(value))
+            return {"outcome": self._rejoin(connection, list(ids))}
+
+    @_safe
+    def hold_defer(self, ids: list[str]) -> dict:
+        from lecturehub.index import holds
+
+        with self._open() as connection, connection:
+            holds.defer(connection, list(ids))
+        return {}
+
+    @_safe
+    def hold_reject(self, ids: list[str]) -> dict:
+        from lecturehub.index import holds
+
+        with self._open() as connection, connection:
+            holds.reject(connection, list(ids))
+        return {}
+
+    @_safe
+    def hold_undo(self, item_id: str) -> dict:
+        from lecturehub.index import holds
+
+        with self._open() as connection, connection:
+            previous = holds.undo(connection, item_id)
+        return {"previous_state": previous}
+
+    @_safe
+    def correct(self, transcript_id: str, seq: int, char_from: int, char_to: int, after: str, shown_text: str) -> dict:
+        """The user fixes words in the transcript view: a Correction over the raw segment (S4, CORR-001)."""
+        from lecturehub.study import corrections
+
+        with self._open() as connection, connection:
+            correction_id = corrections.add(connection, transcript_id, int(seq), int(char_from), int(char_to), after,
+                                            shown_text=shown_text)
+        return {"correction_id": correction_id}
+
+    @_safe
+    def edit_note_block(self, lecture_id: str, key: str, text: str) -> dict:
+        from lecturehub.study import notes
+
+        with self._open() as connection, connection:
+            artifact_id = notes.edit_block(connection, lecture_id, key, text, "앱에서 사용자가 고침")
+        return {"artifact_id": artifact_id}
+
+    @_safe
+    def make_note(self, lecture_id: str, block: str | None, busy) -> dict:
+        """Run the note job (minutes; the app calls this off the UI thread)."""
+        from lecturehub.study import note_job
+
+        with self._open() as connection:
+            return note_job.run(connection, self.root, lecture_id, only_key=block or None, busy=busy)
 
     @_safe
     def transcript(self, transcript_id: str) -> dict:
@@ -103,7 +197,7 @@ class Library:
                 "n": ordinal.get(r.lecture_id), "start_ms": r.start_ms,
                 "engine": lectures.engine_label(r.engine) if r.engine else None,
                 "text": r.text, "before": r.context_before, "after": r.context_after, "page": r.page_no,
-                "no_media": r.no_media,
+                "no_media": r.no_media, "path": r.path if r.source_kind == "material" else None,
             } for r in search(connection, query, limit=40)]
             like = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
             for row in connection.execute(

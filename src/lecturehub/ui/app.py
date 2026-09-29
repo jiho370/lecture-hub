@@ -128,6 +128,59 @@ class Api:
     def search(self, query):
         return self._library.search(query)
 
+    # S5: hold inbox
+    def holds(self):
+        result = self._library.holds()
+        for card in result.get("cards", []) if result.get("ok") else []:
+            preview = card.get("preview") or {}
+            if preview.get("type") == "audio" and self._media is not None and Path(preview["path"]).is_file():
+                preview["url"] = self._media.url_for(preview["path"])
+        return result
+
+    def hold_answer(self, ids, value):
+        if self._busy():
+            return {"ok": False, "error": "녹음 중에는 등록하지 않습니다. 녹음이 끝난 뒤 답해 주세요."}
+        return self._library.hold_answer(ids, value)
+
+    def hold_defer(self, ids):
+        return self._library.hold_defer(ids)
+
+    def hold_reject(self, ids):
+        return self._library.hold_reject(ids)
+
+    def hold_undo(self, item_id):
+        return self._library.hold_undo(item_id)
+
+    # S4: evidence-linked notes and corrections
+    def correct(self, transcript_id, seq, char_from, char_to, after, shown_text):
+        return self._library.correct(transcript_id, seq, char_from, char_to, after, shown_text)
+
+    def edit_note_block(self, lecture_id, key, text):
+        return self._library.edit_note_block(lecture_id, key, text)
+
+    def make_note(self, lecture_id, block=None):
+        """Start the note job off the UI thread; poll note_status(). Never while recording (AGENTS rule 7)."""
+        import threading
+
+        if self._busy():
+            return {"ok": False, "error": "녹음 중에는 노트를 만들지 않습니다. 녹음이 끝난 뒤 다시 누르세요."}
+        job = getattr(self, "_note_job", None)
+        if job and job.get("state") == "running":
+            return {"ok": False, "error": "노트를 만드는 중입니다."}
+        self._note_job = {"state": "running", "lecture_id": lecture_id, "block": block}
+
+        def work():
+            busy = lambda: "recording" if self._busy() else None
+            result = self._library.make_note(lecture_id, block, busy)
+            self._note_job = {**result, "lecture_id": lecture_id, "block": block,
+                              "state": result.get("state") if result.get("ok") else "failed"}
+
+        threading.Thread(target=work, daemon=True).start()
+        return {"ok": True}
+
+    def note_status(self):
+        return getattr(self, "_note_job", None) or {"state": "idle"}
+
     def open_path(self, path):
         """Open a material/note/recording with its default program (read-only use of 26-2 files)."""
         target = Path(path)

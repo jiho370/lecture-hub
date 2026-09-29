@@ -60,6 +60,9 @@ SCHEMA_FIELDS = {
     "EngineMetricAggregate": "engine metric_name scope scope_value value range_lo range_hi n method calculated_at",
     "Event": "id at type subject_type subject_id payload_json",
     "TranscriptInUse": "id lecture_id transcript_id previous_transcript_id decided_by reason created_at",
+    "NoteBlock": "id artifact_id block_key seq kind text ext_confidence ext_source ext_ref ext_conflict authored_by "
+    "warnings created_at",
+    "NoteCitation": "id block_id kind transcript_id seg_seq material_id page_no quote",
 }
 
 
@@ -73,7 +76,7 @@ APPROVED_FIELDS = {
 @pytest.fixture
 def connection(tmp_path):
     with closing(db.connect(tmp_path / "lecturehub.sqlite")) as connection:
-        assert db.migrate(connection) == [1, 2, 3, 4]
+        assert db.migrate(connection) == [1, 2, 3, 4, 5]
         yield connection
 
 
@@ -153,7 +156,7 @@ def test_init_db_korean_spaces_parentheses_wal_and_idempotence(tmp_path):
         assert connection.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
         assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
         assert db.migrate(connection) == []
-        assert [row[0] for row in connection.execute("SELECT version FROM schema_version")] == [1, 2, 3, 4]
+        assert [row[0] for row in connection.execute("SELECT version FROM schema_version")] == [1, 2, 3, 4, 5]
         with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
             connection.execute("INSERT INTO Lecture VALUES ('bad', 'missing', '2026-09-28', 1, NULL, NULL)")
 

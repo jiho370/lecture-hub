@@ -30,6 +30,23 @@
     });
   }
 
+  function askText({ title, body = "", value = "", ok = "저장", multiline = false }) {
+    return new Promise((resolve) => {
+      const scrim = document.createElement("div");
+      scrim.className = "scrim";
+      const field = multiline ? `<textarea class="ask" rows="5">${esc(value)}</textarea>` : `<input class="ask" value="${esc(value)}">`;
+      scrim.innerHTML = `<div class="dialog" role="dialog"><h4>${esc(title)}</h4>${body ? `<p>${esc(body)}</p>` : ""}${field}
+        <div class="acts"><button data-r="0">취소</button><button class="primary" data-r="1">${esc(ok)}</button></div></div>`;
+      const input = scrim.querySelector(".ask");
+      const done = (r) => { scrim.remove(); document.removeEventListener("keydown", key); resolve(r ? input.value : null); };
+      const key = (e) => { if (e.key === "Escape") done(false); if (e.key === "Enter" && !multiline) done(true); };
+      scrim.addEventListener("click", (e) => { const b = e.target.closest("button[data-r]"); if (b) done(b.dataset.r === "1"); else if (e.target === scrim) done(false); });
+      document.addEventListener("keydown", key);
+      document.body.appendChild(scrim);
+      input.focus(); if (input.select) input.select();
+    });
+  }
+
   /* ---------- dropdown menu ---------- */
   function menu(anchor, sections, onPick) {
     closeMenu();
@@ -105,6 +122,7 @@
     const todayIso = ui.info.today_iso, selected = ui.view === "lecture" && ui.lecture ? ui.lecture.id : null;
     const byKey = {}; (side ? side.groups : []).forEach((g) => g.items.forEach((it) => { byKey[it.course + "|" + it.date] = it; }));
     let html = "";
+    if (side && side.holds) html += `<div class="slabel">확인</div><div class="item inbox" data-inbox="1"><svg><use href="#i-file"/></svg>확인함<span class="count num">${side.holds}</span></div>`;
     const today = ui.info.today.filter((s) => !ui.filter || s.folder === ui.filter);
     if (today.length) {
       html += `<div class="slabel">오늘</div>` + today.map((s) => {
@@ -237,6 +255,7 @@
       ? L.transcripts.map((t) => `<span class="b${t.in_use ? " use" : ""}" title="${esc(t.source_file || "")}">${esc(t.label)}${t.in_use ? " · 사용본" : ""}</span>`).join("") +
         (L.transcripts.length > 1 ? `<span class="switch" id="switchUse">사용본 바꾸기 ▾</span>` : "")
       : `<span>전사본 없음</span>`;
+    if ((L.orphaned_corrections || []).length) $("lvHead").innerHTML += `<span class="b cue" title="사용본이 바뀌어 자리를 못 찾은 교정입니다. 전사를 보고 다시 고쳐 주세요">교정 ${L.orphaned_corrections.length}건 다시 확인 필요</span>`;
     const media = L.media;
     if (media && media.url) {
       if (audio.dataset.src !== media.url) { audio.src = media.url; audio.dataset.src = media.url; }
@@ -257,7 +276,8 @@
     const rows = (L.segments || []).map((g, i) => {
       let text = esc(g.text);
       if (ui.highlight) text = text.split(esc(ui.highlight)).join(`<mark>${esc(ui.highlight)}</mark>`);
-      return `<div class="seg-row" data-i="${i}" data-ms="${g.start_ms}"><div class="t num" data-seek="${g.start_ms}">${clock(g.start_ms)}</div><div><div class="x">${g.speaker ? `<span class="who">${esc(g.speaker)}</span>` : ""}${text}</div></div></div>`;
+      const fixed = (g.corrections || []).length ? `<div class="badges"><span class="b fix" title="원시 전사는 그대로 두고 고친 내용을 보여 줍니다">교정 ${g.corrections.length}</span></div>` : "";
+      return `<div class="seg-row" data-i="${i}" data-ms="${g.start_ms}" data-seq="${g.seq}"><div class="t num" data-seek="${g.start_ms}">${clock(g.start_ms)}</div><div><div class="x">${g.speaker ? `<span class="who">${esc(g.speaker)}</span>` : ""}<span class="tx">${text}</span></div>${fixed}</div></div>`;
     });
     if (rows.length && document.body.classList.contains("masked")) {
       rows.unshift(`<div class="mask-bar">전사 내용을 가려 두었습니다 <button class="ghost" data-act="unmask">전사 보기</button></div>`);
@@ -275,11 +295,164 @@
 
   function renderLectureCenter() {
     const L = ui.lecture;
-    const noteHtml = L.notes.map((n) => `<div class="item" data-open="${esc(n.path)}"><svg><use href="#i-file"/></svg>${esc(n.path.split("\\").pop())}<span class="meta">${n.exists ? esc(n.kind) : "파일 없음"}</span></div>`).join("");
+    const fileNotes = L.notes.map((n) => `<div class="item" data-open="${esc(n.path)}"><svg><use href="#i-file"/></svg>${esc(n.path.split("\\").pop())}<span class="meta">${n.exists ? esc(n.kind) : "파일 없음"}</span></div>`).join("");
+    const noteHtml = renderNote(L) + (fileNotes ? `<div class="nfiles"><div class="nlabel">노트 파일</div>${fileNotes}</div>` : "");
     $("noteList").innerHTML = noteHtml; $("noteList").style.display = noteHtml ? "" : "none"; $("noteEmpty").style.display = noteHtml ? "none" : "";
     const fileHtml = L.materials.map((m) => `<div class="item" data-open="${esc(m.path)}"><svg><use href="#i-file"/></svg>${esc(m.title)}<span class="meta num">${m.page_from ? `${m.page_from}–${m.page_to}쪽` : ""}${m.decided_by === "user" ? "" : " · 추정"}</span></div>`).join("")
       + L.recordings.map((r) => `<div class="item" data-open="${esc(r.path)}"><svg><use href="#i-wave"/></svg>${esc(r.path.split("\\").pop())}<span class="meta num">${r.duration_ms ? clock(r.duration_ms) : ""}${r.exists ? "" : " · 파일 없음"}</span></div>`).join("");
     $("filesList").innerHTML = fileHtml; $("filesList").style.display = fileHtml ? "" : "none"; $("filesEmpty").style.display = fileHtml ? "none" : "";
+  }
+
+  /* ---------- S4: evidence-linked note (every sentence goes back to the speech time or the slide page) ---------- */
+  const EXT = { confidence: { high: "확신도 높음", mid: "확신도 중간", low: "확신도 낮음" }, source: { general: "일반", textbook: "교재", web: "웹" } };
+  function renderNote(L) {
+    const N = L.note, job = ui.noteJob || {}, running = job.state === "running" && job.lecture_id === L.id;
+    const canMake = L.in_use && !running;
+    if (!N) {
+      if (!L.in_use) return "";
+      return `<div class="nhead"><div><b>근거 있는 노트</b><div class="nsub">사용본 전사와 연결된 자료 쪽으로 만듭니다. 모든 문장에 발언 시각이나 자료 쪽이 붙습니다.</div></div>` +
+        `<button class="ghost" data-note="make" ${canMake ? "" : "disabled"}>${running ? "만드는 중…" : "간단 노트 만들기"}</button></div>`;
+    }
+    const x = N.external;
+    const head = `<div class="nhead"><div><b>근거 있는 노트</b> <span class="nsub">v${N.version}</span>` +
+      `<div class="nsub">외부 지식 블록 ${x.total}개(높음 ${x.high} · 중간 ${x.mid} · 낮음 ${x.low})` +
+      (N.rejected.length ? ` · <span class="link" data-note="rejected">근거가 없어 뺀 문장 ${N.rejected.length}</span>` : "") + `</div></div>` +
+      `<button class="ghost" data-note="make" ${canMake ? "" : "disabled"}>${running ? "만드는 중…" : "다시 만들기"}</button></div>`;
+    const body = N.blocks.map((b) => {
+      const chips = b.cites.map((c) => c.kind === "transcript"
+        ? `<span class="cite" data-cite-t="${c.start_ms ?? ""}" title="그 시각부터 듣기">${L.n ? L.n + "강 " : ""}${clock(c.start_ms || 0)}</span>`
+        : `<span class="cite m" data-cite-m="${esc(c.path || "")}" data-page="${c.page_no}" title="${esc(c.title || "")} — PDF 프로그램에서 그 쪽 열기">p.${c.page_no}</span>`).join("");
+      const warn = b.warnings.length ? `<span class="nwarn" title="${esc(b.warnings.join("\n"))}">⚠</span>` : "";
+      const stale = b.stale ? `<span class="b cue">근거가 고쳐짐 — 갱신 필요</span> <span class="link" data-note="regen" data-key="${esc(b.key)}">이 블록 다시 만들기</span>` : "";
+      const mine = b.authored_by === "user" ? `<span class="b">내가 고침</span>` : "";
+      const tools = `<span class="ntools"><span class="link" data-note="edit" data-key="${esc(b.key)}">고치기</span></span>`;
+      if (b.kind === "heading") return `<h4 class="nb" data-key="${esc(b.key)}">${esc(b.text)}${tools}</h4>`;
+      if (b.kind === "external") {
+        const e = b.ext || {};
+        return `<aside class="nb ext${e.conflict ? " conflict" : ""}" data-key="${esc(b.key)}"><span class="ext-badge">외부 지식 · ${EXT.source[e.source] || ""} · ${EXT.confidence[e.confidence] || ""}${e.conflict ? " · 강의 내용과 다름" : ""}</span>${esc(b.text)} ${mine}${tools}</aside>`;
+      }
+      return `<div class="nb ${b.kind}" data-key="${esc(b.key)}">${b.kind === "item" ? "· " : ""}${esc(b.text)} ${warn}<span class="cites">${chips}</span> ${mine} ${stale}${tools}</div>`;
+    }).join("");
+    const later = N.verify_later.length ? `<div class="nlater">검증 필요(외부 지식 · 확신도 낮음): ${N.verify_later.map(esc).join(", ")}</div>` : "";
+    return head + `<div class="nbody">${body}</div>` + later;
+  }
+  async function noteAction(el) {
+    const L = ui.lecture, act = el.dataset.note;
+    if (act === "make" || act === "regen") {
+      const r = await api.make_note(L.id, act === "regen" ? el.dataset.key : null);
+      if (!r.ok) { toast(r.error); return; }
+      ui.noteJob = { state: "running", lecture_id: L.id }; renderLectureCenter();
+      toast(act === "regen" ? "이 블록을 다시 만드는 중입니다" : "노트를 만드는 중입니다 · 몇 분 걸릴 수 있습니다");
+      pollNote();
+    } else if (act === "edit") {
+      const b = L.note.blocks.find((x) => x.key === el.dataset.key);
+      const text = await askText({ title: "노트 블록 고치기", body: "고친 블록은 새 버전으로 저장되고, 다시 만들기에서도 그대로 남습니다.", value: b.text, multiline: true });
+      if (text === null || text.trim() === b.text) return;
+      const r = await api.edit_note_block(L.id, b.key, text);
+      if (!r.ok) { toast(r.error); return; }
+      toast("고쳤습니다 · 새 버전으로 저장"); openLecture(L.id);
+    } else if (act === "rejected") {
+      dialog({ title: "근거가 없어 뺀 문장", body: L.note.rejected.map((r) => `${r.key}: ${r.reason}`).join("\n"), ok: "닫기" });
+    }
+  }
+  async function pollNote() {
+    const s = await api.note_status();
+    ui.noteJob = s;
+    if (s.state === "running") { setTimeout(pollNote, 3000); return; }
+    if (s.state === "done") toast(`노트를 만들었습니다 · 블록 ${s.blocks}개${s.rejected ? ` · 근거 없어 뺀 문장 ${s.rejected}` : ""}`);
+    else if (s.state === "waiting_user") toast("노트를 자동으로 만들지 못했습니다 · 작업 폴더의 JOB.md를 보세요");
+    else if (s.error) toast(s.error);
+    if (ui.lecture && s.lecture_id === ui.lecture.id) openLecture(ui.lecture.id);
+  }
+  async function correctSelection() {
+    const sel = window.getSelection(); if (!sel || sel.isCollapsed) return;
+    const tx = sel.anchorNode && sel.anchorNode.parentElement && sel.anchorNode.parentElement.closest(".tx");
+    if (!tx || !tx.contains(sel.focusNode)) { toast("한 구간 안에서 고칠 글자를 고르세요"); return; }
+    const row = tx.closest(".seg-row"), L = ui.lecture, g = L.segments[+row.dataset.i];
+    const range = sel.getRangeAt(0), pre = document.createRange();
+    pre.selectNodeContents(tx); pre.setEnd(range.startContainer, range.startOffset);
+    const from = pre.toString().length, to = from + range.toString().length, words = range.toString();
+    const after = await askText({ title: "전사 고치기", body: `"${words}" → 무엇으로 고칠까요? 원시 전사는 그대로 두고, 고친 내용이 화면·검색·노트에 쓰입니다.`, value: words });
+    if (after === null || after === words) return;
+    const r = await api.correct(L.in_use.transcript_id, g.seq, from, to, after, g.text);
+    if (!r.ok) { toast(r.error); return; }
+    toast("고쳤습니다 · 이 구간을 인용한 노트 블록에 '갱신 필요'가 붙습니다"); openLecture(L.id);
+  }
+
+  /* ---------- S5: hold inbox — what is uncertain, answer once, only that file rejoins ---------- */
+  async function openInbox() {
+    if (document.querySelector(".hold-panel")) return;
+    const scrim = document.createElement("div");
+    scrim.className = "scrim top";
+    scrim.innerHTML = `<div class="hold-panel"><div class="hhead"><b>확인함</b><span class="nsub">한 번 답하면 그 파일만 회차에 연결합니다. 파일은 옮기거나 지우지 않습니다.</span><button class="ibtn" data-close="1" title="닫기">✕</button></div><div class="hlist" id="hlist"><div class="hint">불러오는 중…</div></div></div>`;
+    document.body.appendChild(scrim);
+    const close = () => { scrim.remove(); document.removeEventListener("keydown", key); loadSidebar(); };
+    const key = (e) => { if (e.key === "Escape") close(); };
+    document.addEventListener("keydown", key);
+    let cards = [];
+    const draw = (data) => {
+      cards = data.cards || [];
+      const box = scrim.querySelector("#hlist");
+      if (!cards.length) { box.innerHTML = `<div class="hint">확인할 항목이 없습니다${data.deferred ? ` · 나중에 보기로 한 ${data.deferred}개는 내일 다시 보입니다` : ""}.</div>`; return; }
+      box.innerHTML = cards.map((c, i) => {
+        const ev = c.evidence.map((e) => `<span><b>${esc(e.label)}</b> ${esc(e.value)}</span>`).join("");
+        const same = c.items.length > 1 ? `<div class="hsub">내용이 같은 파일 ${c.items.length}개: ${c.items.map((x) => esc(x.name)).join(", ")}</div>` : "";
+        const p = c.preview || {};
+        const pv = p.type === "text" ? `<pre class="hpre">${p.lines.map(esc).join("\n")}${p.total_lines > p.lines.length ? "\n…" : ""}</pre>`
+          : p.type === "audio" ? (p.url ? `<audio controls preload="none" src="${esc(p.url)}"></audio>` : `<div class="hsub">녹음 파일을 찾지 못해 들을 수 없습니다</div>`) : "";
+        let ans = "";
+        if (c.question === "identity") {
+          const g = c.guesses || {};
+          ans = `<div class="hform"><select data-f="folder">${c.folders.map((f) => `<option${f === g.course ? " selected" : ""}>${esc(f)}</option>`).join("")}</select>` +
+            `<input data-f="date" type="date" value="${esc(g.date || "")}"><input data-f="session" placeholder="같은 날 두 번째면 2 (선택)" size="14">` +
+            `<button class="ghost primary" data-save="${i}">이 회차로 연결</button></div>`;
+        } else if (c.question === "device") {
+          ans = `<div class="hform"><select data-f="device_type">${c.options.map((o) => `<option value="${esc(o.value.device_type)}">${esc(o.label)}</option>`).join("")}</select>` +
+            `<input data-f="start" placeholder="녹음 시작 시각 예: 10:05 (알면)" size="22"><button class="ghost primary" data-dev="${i}">저장</button></div>` +
+            `<div class="hsub">시작 시각을 모르는 녹음은 기기만 알려 줘도 보류로 남습니다. 모르면 "나중에"를 누르세요.</div>`;
+        } else if (c.options.length) {
+          ans = `<div class="hopts">${c.options.map((o, j) => `<button class="ghost" data-opt="${i}:${j}">${esc(o.label)}</button>`).join("")}</div>`;
+        }
+        return `<div class="hcard" data-i="${i}"><div class="hq">${esc(c.text)}</div><div class="hev">${ev}</div>${same}${pv}${ans}` +
+          `<div class="hfoot"><span class="link" data-later="${i}">나중에</span> · <span class="link" data-reject="${i}">학습 대상 아님</span></div><div class="hres" id="hres${i}"></div></div>`;
+      }).join("");
+    };
+    const load = async () => { const r = await api.holds(); if (!r.ok) { scrim.querySelector("#hlist").innerHTML = `<div class="hint">${esc(r.error)}</div>`; return; } draw(r); };
+    const ids = (i) => cards[i].items.map((x) => x.id);
+    const result = (i, html) => { const el = scrim.querySelector("#hres" + i); if (el) el.innerHTML = html; };
+    const answer = async (i, value) => {
+      result(i, `<span class="nsub">연결하는 중…</span>`);
+      const r = await api.hold_answer(ids(i), value);
+      if (!r.ok) { result(i, `<span class="err">${esc(r.error)}</span>`); return; }
+      const lines = r.outcome.map((o) => o.state === "confirmed"
+        ? `✓ ${esc(o.name)} → ${esc(o.course || "")} ${o.date ? mdText(o.date) : ""} — ${esc(o.next || "연결됨")}${o.lecture_id ? ` <span class="link" data-go="${o.lecture_id}">회차 열기</span>` : ""}`
+        : `아직 보류: ${esc(o.name)} — ${esc(o.reason || "")} <span class="link" data-undo="${o.id}">답 되돌리기</span>`);
+      result(i, lines.join("<br>"));
+      loadSidebar();
+    };
+    scrim.addEventListener("click", async (e) => {
+      if (e.target === scrim || e.target.closest("[data-close]")) { close(); return; }
+      const t = e.target.closest("[data-opt],[data-save],[data-dev],[data-later],[data-reject],[data-go],[data-undo]"); if (!t) return;
+      if (t.dataset.opt) { const [i, j] = t.dataset.opt.split(":").map(Number); answer(i, cards[i].options[j].value); }
+      else if (t.dataset.dev) {
+        const i = +t.dataset.dev, card = t.closest(".hcard"), v = (f) => card.querySelector(`[data-f="${f}"]`).value.trim();
+        answer(i, { device_type: v("device_type"), start: v("start") });
+      }
+      else if (t.dataset.save) {
+        const i = +t.dataset.save, card = t.closest(".hcard"), v = (f) => card.querySelector(`[data-f="${f}"]`).value.trim();
+        if (!v("date")) { result(i, `<span class="err">날짜를 골라 주세요</span>`); return; }
+        answer(i, { folder: v("folder"), date: v("date"), session: v("session") });
+      }
+      else if (t.dataset.later) { const r = await api.hold_defer(ids(+t.dataset.later)); if (r.ok) { toast("내일 다시 묻겠습니다"); load(); } else toast(r.error); }
+      else if (t.dataset.reject) {
+        const i = +t.dataset.reject;
+        if (!(await dialog({ title: "학습 대상 아님", body: "이 파일은 회차에 연결하지 않고 목록에서 뺍니다. 파일은 그대로 두며, 나중에 되돌릴 수 있습니다.", ok: "빼기" }))) return;
+        const r = await api.hold_reject(ids(i)); if (r.ok) { result(i, `빼 두었습니다 · <span class="link" data-undo="${ids(i)[0]}">되돌리기</span>`); loadSidebar(); } else toast(r.error);
+      }
+      else if (t.dataset.undo) { const r = await api.hold_undo(t.dataset.undo); if (r.ok) { toast("되돌렸습니다"); load(); } else toast(r.error); }
+      else if (t.dataset.go) { close(); openLecture(t.dataset.go); }
+    });
+    load();
   }
 
   /* ---------- S3: this class's material (preview here, read in the user's own PDF program — D-056) ---------- */
@@ -545,6 +718,12 @@
     };
     const pick = async (r) => {
       if (!r) return; close();
+      if (r.kind === "material" && r.path) {  // S4-0: page text hit → that page in the user's PDF program (D-056)
+        if (r.lecture_id) await openLecture(r.lecture_id, null, null);
+        const o = await api.open_material(r.path, r.page || 1);
+        if (!o.ok) toast(o.error); else if (o.note) toast(o.note);
+        return;
+      }
       if (r.lecture_id) {
         await openLecture(r.lecture_id, r.kind === "transcript" ? r.start_ms : null, r.kind === "transcript" ? input.value.trim() : null);
         if (r.kind !== "transcript") selectTab("c", "c-files");
@@ -687,6 +866,7 @@
       if (a.dataset.act === "confirm-pending") { e.stopPropagation(); confirmPendingMenu(a); }
     });
     document.querySelector(".side").addEventListener("click", (e) => {
+      if (e.target.closest("[data-inbox]")) { openInbox(); return; }
       const lecture = e.target.closest("[data-lecture]");
       if (lecture) { openLecture(lecture.dataset.lecture); return; }
       const it = e.target.closest("[data-course]"); if (!it) return;
@@ -713,7 +893,22 @@
       if (e.target.closest("[data-act='transcribe-lecture']")) transcribeLecture();
       if (e.target.closest("[data-act='unmask']")) { document.body.classList.remove("masked"); renderLecture(); }
     });
+    $("lvList").addEventListener("mouseup", () => {
+      const sel = window.getSelection(), fix = $("fixBtn");
+      const inTx = sel && !sel.isCollapsed && sel.anchorNode && sel.anchorNode.parentElement && sel.anchorNode.parentElement.closest("#lvList .tx");
+      if (!inTx) { fix.hidden = true; return; }
+      const rect = sel.getRangeAt(0).getBoundingClientRect();
+      fix.style.left = `${rect.left + rect.width / 2}px`; fix.style.top = `${rect.top - 34}px`; fix.hidden = false;
+    });
+    $("fixBtn").addEventListener("mousedown", (e) => e.preventDefault());
+    $("fixBtn").addEventListener("click", () => { $("fixBtn").hidden = true; correctSelection(); });
     document.querySelector(".center").addEventListener("click", async (e) => {
+      const ct = e.target.closest("[data-cite-t]");
+      if (ct) { selectTab("r", "r-tr"); if (ct.dataset.citeT !== "") jumpTo(+ct.dataset.citeT, true); return; }
+      const cm = e.target.closest("[data-cite-m]");
+      if (cm) { if (!cm.dataset.citeM) { toast("자료 파일을 찾지 못했습니다"); return; }
+        const o = await api.open_material(cm.dataset.citeM, +cm.dataset.page || 1); if (!o.ok) toast(o.error); else if (o.note) toast(o.note); return; }
+      const na = e.target.closest("[data-note]"); if (na && !na.disabled) { noteAction(na); return; }
       const it = e.target.closest("[data-open]"); if (!it) return;
       const r = await api.open_path(it.dataset.open); if (!r.ok) toast(r.error);
     });
