@@ -439,6 +439,34 @@ class Library:
                                                             for k, v in changes.items() if k in allowed})
         return {}
 
+    # ---------- eTL assignment deadlines, fetched with the user's own Canvas token (read-only)
+    @_safe
+    def etl_status(self) -> dict:
+        from lecturehub.index import etl_sync
+
+        return etl_sync.status(self.root)
+
+    @_safe
+    def etl_sync(self, force: bool = False, token: str | None = None) -> dict:
+        """Fetch now and import. A new token is kept only when eTL accepts it."""
+        from lecturehub.index import calendar_events, etl_sync
+
+        result = etl_sync.sync(self.root, force=bool(force or token), token=(token or "").strip() or None)
+        if result["state"] == "error":
+            raise ValueError(result["error"])
+        if token and result["state"] == "synced":
+            etl_sync.save_token(token)
+        with self._open() as connection, connection:
+            imported = calendar_events.import_etl(connection, self.root / "_lecturehub" / "etl" / "assignments.json")
+        return {**result, "added": imported["added"], "updated": imported["updated"]}
+
+    @_safe
+    def etl_disconnect(self) -> dict:
+        from lecturehub.index import etl_sync
+
+        etl_sync.save_token(None)
+        return {}
+
     @_safe
     def calendar_status(self, event_id: str, status: str) -> dict:
         from lecturehub.index import calendar_events
@@ -448,12 +476,14 @@ class Library:
         return {}
 
     def calendar_refresh(self) -> dict:
-        """App start (not while recording): import eTL deadlines and find new spoken dates. Errors are returned."""
-        from lecturehub.index import calendar_events
+        """App start (not while recording): fetch eTL deadlines (when connected), import them and find new
+        spoken dates. Errors are returned."""
+        from lecturehub.index import calendar_events, etl_sync
 
         if not self.path.is_file():
             return {"ok": False, "error": "no library"}
         try:
+            etl_sync.sync(self.root)  # at most every few hours; failures are kept in etl\sync.json
             with self._open() as connection, connection:
                 etl = calendar_events.import_etl(connection, self.root / "_lecturehub" / "etl" / "assignments.json")
                 spoken = calendar_events.scan_transcripts(connection)

@@ -278,6 +278,10 @@ textarea,input{user-select:text}
 .cal-side .acts,.cal-form .acts,.cal-form .row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .cal-side .hint{color:var(--faint);font-size:12.5px;padding:4px 8px}
 .cal-side .src{font-size:11px;color:var(--faint);margin-top:auto;padding-top:8px}
+.cal-side .etl{font-size:12px;color:var(--sub);margin-top:auto;padding-top:10px;line-height:1.6}
+.cal-side .etl + .src{margin-top:0}
+.cal-side .etl .warn{color:var(--warn)}
+.cal-side .etl .link{color:var(--accent);cursor:pointer}
 .cal-form{border:1px solid var(--line);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:6px}
 .cal-form input,.cal-form select,.cal-form textarea{font:inherit;font-size:13px;border:1px solid var(--line);border-radius:8px;padding:6px 8px;background:var(--panel);color:var(--ink)}
 .cal-form textarea{min-height:56px;resize:vertical}
