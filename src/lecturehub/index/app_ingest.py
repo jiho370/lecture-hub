@@ -228,50 +228,74 @@ def pending_items(connection: sqlite3.Connection) -> list[dict]:
 
 
 def register_job_transcript(connection: sqlite3.Connection, job_state: dict, *, allow_mock: bool = False) -> dict:
-    """Register a finished Google job's output as a Transcript of the recording's lecture, then refresh the pointer.
+    """Register a finished transcription job's output(s) as Transcripts of the recording's lecture, then
+    refresh the pointer. Any engine: Google, Whisper (Groq), MAI (one Transcript per MAI run, MAI-N-001).
 
     Mock jobs (verification transport) are refused unless explicitly allowed for a synthetic library.
     """
-    if job_state.get("state") not in ("done", "qa_warning") or not job_state.get("output"):
+    from lecturehub.transcription.providers import provider as provider_info
+
+    if job_state.get("state") not in ("done", "qa_warning") or not (job_state.get("outputs") or job_state.get("output")):
         return {"state": "not_ready"}
     if job_state.get("mock") and not allow_mock:
         return {"state": "refused_mock", "reason": "모의 전사는 실제 전사본으로 등록하지 않습니다"}
-    output = Path(job_state["output"])
+    info = provider_info(job_state.get("provider") or "gemini_transcribe")
+    outputs = [Path(p) for p in (job_state.get("outputs") or [job_state["output"]])]
+    results = [_register_output(connection, job_state, info, output) for output in outputs]
+    if len(results) == 1:
+        return results[0]
+    first = next((r for r in results if r["state"] == "registered"), results[0])
+    return {**first, "transcript_ids": [r.get("transcript_id") for r in results if r.get("transcript_id")],
+            "already": all(r.get("already") for r in results)}
+
+
+def _job_media(connection: sqlite3.Connection, job_state: dict):
+    media = connection.execute("SELECT id, lecture_id FROM MediaAsset WHERE path=?", (job_state["audio"],)).fetchone()
+    if media is None and job_state.get("audio_sha256"):  # e.g. run on the 녹음본 copy of an app master (D-055)
+        media = connection.execute("SELECT id, lecture_id FROM MediaAsset WHERE sha256=? AND lecture_id IS NOT NULL "
+                                   "ORDER BY is_master DESC, id LIMIT 1", (job_state["audio_sha256"],)).fetchone()
+    return media
+
+
+def _register_output(connection: sqlite3.Connection, job_state: dict, info, output: Path) -> dict:
     digest = _sha256(output)
     existing = connection.execute("SELECT id, lecture_id FROM Transcript WHERE sha256=?", (digest,)).fetchone()
     if existing:
         return {"state": "registered", "transcript_id": existing[0], "lecture_id": existing[1], "already": True}
-    media = connection.execute("SELECT id, lecture_id FROM MediaAsset WHERE path=?", (job_state["audio"],)).fetchone()
+    media = _job_media(connection, job_state)
     if media is not None:
         from .discard import discarded_ids
 
         if media[0] in discarded_ids(connection):
             return {"state": "discarded", "reason": "버린 녹음의 전사는 등록하지 않습니다"}
-    if media is None:
+    if media is None or media[1] is None:
         return {"state": "waiting_link", "reason": "녹음이 아직 회차에 연결되지 않았습니다(미확정)"}
     parsed = parse_file(output)
-    if parsed.engine != "gemini_transcribe" or not parsed.segments:
+    if parsed.engine != info.output_format or not parsed.segments:
         raise ValueError(f"전사 결과를 읽지 못했습니다(판별 {parsed.engine})")
+    preset = job_state.get("preset", {})
+    version = preset.get("model") or preset.get("verified_at")
     transcript_id = new_ulid()
     connection.execute(
         "INSERT INTO Transcript (id,lecture_id,media_id,engine,engine_version,role,role_decided_by,chunk_plan_id,"
         "status,source_file,sha256) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-        (transcript_id, media[1], media[0], "gemini_transcribe", job_state.get("preset", {}).get("verified_at"),
-         "timeline", "policy", None, job_state["state"], str(output), digest))
+        (transcript_id, media[1], media[0], info.engine, version, info.role, "policy", None, job_state["state"],
+         str(output), digest))
     for seq, segment in enumerate(parsed.segments):
         connection.execute("INSERT INTO TranscriptSegment (transcript_id,seq,start_ms,end_ms,speaker,text,chunk_index) "
                            "VALUES (?,?,?,?,?,?,0)", (transcript_id, seq, segment.start_ms, segment.end_ms,
                                                       segment.speaker, segment.text))
     qa = sorted({issue["check"] for chunk in job_state.get("chunks", []) for issue in chunk.get("qa", [])})
     _evidence(connection, "Transcript", transcript_id, "app_job", {"job_id": job_state["job_id"], "qa": qa,
-                                                                  "chunks": len(job_state.get("chunks", []))}, "engine")
+                                                                  "chunks": len(job_state.get("chunks", [])),
+                                                                  "provider": info.name}, "engine")
     if qa:
         _evidence(connection, "Transcript", transcript_id, "qa_warning", {"checks": qa}, "engine")
     EventStore(connection).append("TRANSCRIPT_IMPORTED", "Transcript", transcript_id,
-                                  {"lecture_id": media[1], "job_id": job_state["job_id"]})
+                                  {"lecture_id": media[1], "job_id": job_state["job_id"], "engine": info.engine})
     changed = lectures.refresh_policy(connection, media[1])
     return {"state": "registered", "transcript_id": transcript_id, "lecture_id": media[1], "qa": qa,
-            "in_use_changed": bool(changed)}
+            "engine": info.engine, "in_use_changed": bool(changed)}
 
 
 def sync_jobs(connection: sqlite3.Connection, jobs_dir: Path, *, allow_mock: bool = False) -> list[dict]:

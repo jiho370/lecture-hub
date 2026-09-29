@@ -16,8 +16,10 @@ PROFILES = {
     "gemini_transcribe": ["-af", "dynaudnorm=f=150:g=15", "-ac", "1", "-b:a", "64k"],
     # MAI playground: 40 kbps / 16 kHz / mono mp3, ≤ 10 MB per file.
     "mai_playground": ["-ac", "1", "-ar", "16000", "-b:a", "40k"],
+    # Groq Whisper: 16 kHz is what Whisper hears anyway; 48 kbps keeps a 30-min chunk ≈ 11 MB (< 25 MB free tier).
+    "whisper_groq": ["-ac", "1", "-ar", "16000", "-b:a", "48k"],
 }
-PROFILE_BITRATE = {"gemini_transcribe": 64000, "mai_playground": 40000}
+PROFILE_BITRATE = {"gemini_transcribe": 64000, "mai_playground": 40000, "whisper_groq": 48000}
 
 _SILENCE_START = re.compile(r"silence_start:\s*(-?[\d.]+)")
 _SILENCE_END = re.compile(r"silence_end:\s*(-?[\d.]+)")

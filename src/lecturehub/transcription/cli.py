@@ -16,6 +16,10 @@ RootOption = Annotated[Path, typer.Option("--root", help="학기 루트(쓰기�
 
 def register(app: typer.Typer) -> None:
     app.add_typer(transcribe_app, name="transcribe")
+    app.add_typer(mai_app, name="mai")
+
+
+mai_app = typer.Typer(no_args_is_help=True, help="MAI playground(Claude in Chrome 보조): prepare → 업로드 → import")
 
 
 def _course_for(audio: Path, course: str | None) -> str:
@@ -57,20 +61,76 @@ def _recording_in_progress(root: Path) -> str | None:
     return None
 
 
-def _deps():
-    from .gemini import GeminiClient, load_api_key
+FAKE_ENV = {"gemini_transcribe": "LECTUREHUB_FAKE_GEMINI", "whisper_groq": "LECTUREHUB_FAKE_GROQ"}
+
+
+def _mock(provider: str) -> bool:
+    """Verification transport for this provider (synthetic libraries only; nothing leaves the machine)."""
+    return bool(os.environ.get(FAKE_ENV.get(provider, "")))
+
+
+def _confirm(text: str) -> bool:
+    return typer.confirm(text, default=False)
+
+
+def _deps(provider: str = "gemini_transcribe", preset: dict | None = None):
     from .job import Deps
 
-    if os.environ.get("LECTUREHUB_FAKE_GEMINI"):  # verification only: nothing leaves the machine
+    if provider == "whisper_groq":
+        if _mock(provider):
+            from .fake import FakeGroqClient
+
+            return Deps(client_factory=FakeGroqClient, confirm=_confirm, log=typer.echo)
+        from .groq import GroqWhisperClient
+        from .groq import load_api_key as groq_key
+
+        model = (preset or {}).get("model") or "whisper-large-v3"
+        language = (preset or {}).get("language") or "ko"
+        return Deps(client_factory=lambda: GroqWhisperClient(groq_key(), model=model, language=language),
+                    confirm=_confirm, log=typer.echo)
+    from .gemini import GeminiClient, load_api_key
+
+    if _mock(provider):
         from .fake import FakeGeminiClient
 
-        return Deps(client_factory=FakeGeminiClient, confirm=lambda text: typer.confirm(text, default=False),
-                    log=typer.echo)
-    return Deps(
-        client_factory=lambda: GeminiClient(load_api_key()),
-        confirm=lambda text: typer.confirm(text, default=False),
-        log=typer.echo,
-    )
+        return Deps(client_factory=FakeGeminiClient, confirm=_confirm, log=typer.echo)
+    return Deps(client_factory=lambda: GeminiClient(load_api_key()), confirm=_confirm, log=typer.echo)
+
+
+def _open_job(root: Path, job_id: str):
+    from .job import Job
+    from .providers import find_job_dir
+
+    folder = find_job_dir(root, job_id)
+    job = Job(folder, root) if folder else None
+    if job is None or not job.state:
+        typer.echo(f"작업이 없습니다: {job_id}", err=True)
+        raise typer.Exit(1)
+    return job
+
+
+ACTIVE_OR_DONE = ("queued", "running", "retrying", "waiting_for_quota", "waiting_agent", "done", "qa_warning")
+
+
+def existing_job(root: Path, provider: str, audio: Path) -> dict | None:
+    """A job of the same provider for the same recording (path or content) that is not failed or cancelled."""
+    from .job import _sha256
+    from .providers import provider as provider_info
+    from .store import app_dir, read_json
+
+    base = app_dir(root) / provider_info(provider).job_folder
+    digest = None
+    for state_path in sorted(base.glob("*/state.json"), reverse=True) if base.is_dir() else []:
+        state = read_json(state_path) or {}
+        if state.get("provider") != provider or state.get("dry_run_1min") or state.get("state") not in ACTIVE_OR_DONE:
+            continue
+        if state.get("audio") and Path(state["audio"]) == Path(audio):
+            return state
+        if state.get("audio_sha256"):
+            digest = digest or _sha256(Path(audio))
+            if state["audio_sha256"] == digest:
+                return state
+    return None
 
 
 def _report(state: dict) -> None:
@@ -94,15 +154,16 @@ def _report(state: dict) -> None:
 @transcribe_app.command()
 def run(
     audio: Annotated[Path, typer.Argument(exists=True, dir_okay=False, help="녹음 파일(읽기만 한다)")],
-    provider: Annotated[str, typer.Option(help="gemini")] = "gemini",
+    provider: Annotated[str, typer.Option(help="gemini | whisper(Groq)")] = "gemini",
     course: Annotated[str | None, typer.Option(help="과목(동의 단위). 없으면 폴더로 추정")] = None,
     dry_run_1min: Annotated[bool, typer.Option("--dry-run-1min", help="앞 1분만 한 조각으로 시험")] = False,
     root: RootOption = DEFAULT_ROOT,
     force: Annotated[bool, typer.Option(help="녹음 중이어도 실행")] = False,
     consent_once: Annotated[bool, typer.Option("--consent-once", hidden=True,
                                                help="앱이 이 녹음에 한해 동의를 받았음(저장 안 함)")] = False,
+    again: Annotated[bool, typer.Option("--again", help="같은 엔진으로 이미 전사한 녹음을 다시 보냄")] = False,
 ):
-    """Google Transcribe 원클릭: 동의 → 조각 → API → QA → 병합 → _lecturehub\\out\\*.txt"""
+    """원클릭 전사(Google·Whisper): 동의 → 조각 → API → QA → 병합 → _lecturehub\\out\\*.txt"""
     from .gemini import GeminiError
     from .job import Job
     from .job import run as run_job
@@ -116,11 +177,15 @@ def run(
         preset = load_preset(provider)
         if preset.get("mode") != "automatic":
             raise ValueError(f"{preset['provider']}는 자동 전사 제공자가 아닙니다. 'transcribe plan'을 쓰세요.")
-        mock = bool(os.environ.get("LECTUREHUB_FAKE_GEMINI"))
+        mock = _mock(preset["provider"])
         if mock and not is_synthetic_root(root):
-            raise ValueError("모의 전사(LECTUREHUB_FAKE_GEMINI)는 합성 표지(_lecturehub\\synthetic_root)가 있는 "
+            raise ValueError("모의 전사(LECTUREHUB_FAKE_*)는 합성 표지(_lecturehub\\synthetic_root)가 있는 "
                              "폴더에서만 쓸 수 있습니다. 실제 학기 폴더에서는 쓰지 않습니다.")
-        deps = _deps()
+        previous = None if (again or dry_run_1min) else existing_job(root, preset["provider"], audio.resolve())
+        if previous:  # never send the same recording twice to one engine (ad60211)
+            raise ValueError(f"이 녹음은 이미 같은 엔진의 작업이 있습니다({previous['job_id']}, {previous['state']}). "
+                             f"이어서 하려면 'transcribe resume {previous['job_id']}', 다시 보내려면 --again")
+        deps = _deps(preset["provider"], preset)
         job = Job.create(audio, root, preset["provider"], preset, course=_course_for(audio.resolve(), course),
                          dry_run_1min=dry_run_1min, now_ms=int(deps.clock().timestamp() * 1000),
                          consent_once=consent_once, mock=mock)
@@ -138,13 +203,9 @@ def run(
 def resume(job_id: str, root: RootOption = DEFAULT_ROOT):
     """한도 대기·실패 조각을 이어서 처리한다(끝난 조각은 다시 보내지 않는다)."""
     from .gemini import GeminiError
-    from .job import Job
     from .job import run as run_job
 
-    job = Job(root / "_lecturehub" / "jobs" / job_id, root)
-    if not job.state:
-        typer.echo(f"작업이 없습니다: {job_id}", err=True)
-        raise typer.Exit(1)
+    job = _open_job(root, job_id)
     job.state["metrics"]["manual_interventions"] += 1
     try:
         if job.state.get("live") and not job.state.get("audio") and job.state["state"] != "cancelled":
@@ -153,7 +214,7 @@ def resume(job_id: str, root: RootOption = DEFAULT_ROOT):
 
             state = run_live(job, _deps())
         else:
-            state = run_job(job, _deps())
+            state = run_job(job, _deps(job.state["provider"], job.state.get("preset")))
     except (OSError, ValueError, RuntimeError, GeminiError) as exc:
         typer.echo(f"전사 오류: {exc}", err=True)
         raise typer.Exit(1) from exc
@@ -200,12 +261,7 @@ def cancel(job_id: str, reason: Annotated[str, typer.Option("--reason", help="�
     """작업을 취소한다. 끝난 조각과 원시 응답은 그대로 두고, 다시 보내지 않는다(이어하기·자동 재시작 제외)."""
     import time
 
-    from .job import Job
-
-    job = Job(root / "_lecturehub" / "jobs" / job_id, root)
-    if not job.state:
-        typer.echo(f"작업이 없습니다: {job_id}", err=True)
-        raise typer.Exit(1)
+    job = _open_job(root, job_id)
     if job.state["state"] in ("done", "qa_warning"):
         typer.echo("이미 끝난 작업입니다.", err=True)
         raise typer.Exit(1)
@@ -221,13 +277,7 @@ def cancel(job_id: str, reason: Annotated[str, typer.Option("--reason", help="�
 @transcribe_app.command()
 def status(job_id: str, root: RootOption = DEFAULT_ROOT):
     """작업 상태를 보여 준다."""
-    from .store import read_json
-
-    state = read_json(root / "_lecturehub" / "jobs" / job_id / "state.json")
-    if not state:
-        typer.echo(f"작업이 없습니다: {job_id}", err=True)
-        raise typer.Exit(1)
-    _report(state)
+    _report(_open_job(root, job_id).state)
 
 
 @transcribe_app.command()
@@ -281,14 +331,10 @@ def plan(
 @transcribe_app.command()
 def reparse(job_id: str, root: RootOption = DEFAULT_ROOT):
     """저장된 원시 응답으로 파싱·QA·병합을 다시 한다(API 호출 없음, 한도 소모 없음)."""
-    from .job import Job
+    from .job import Deps
     from .job import reparse as reparse_job
 
-    job = Job(root / "_lecturehub" / "jobs" / job_id, root)
-    if not job.state:
-        typer.echo(f"작업이 없습니다: {job_id}", err=True)
-        raise typer.Exit(1)
-    from .job import Deps
+    job = _open_job(root, job_id)
 
     state = reparse_job(job, Deps(client_factory=lambda: None, confirm=lambda text: False))
     _report(state)
@@ -323,3 +369,84 @@ def consent_audit(root: RootOption = DEFAULT_ROOT,
         typer.echo(f"{change['provider']} · {change['course'] or '(과목 미지정)'} → {change['authority']} "
                    f"({change['reason']})")
     typer.echo(("표시함" if apply else "표시할 항목") + f" {len(changes)}건")
+
+
+# ---------------------------------------------------------------- MAI (§8.5, §8.6)
+@mai_app.command("prepare")
+def mai_prepare(
+    audio: Annotated[Path, typer.Argument(exists=True, dir_okay=False, help="녹음 파일(읽기만 한다)")],
+    course: Annotated[str | None, typer.Option(help="과목(동의 단위). 없으면 폴더로 추정")] = None,
+    runs: Annotated[int | None, typer.Option(min=1, max=5, help="조각당 실행 횟수(기본: 프리셋, MAI-N-001)")] = None,
+    root: RootOption = DEFAULT_ROOT,
+    again: Annotated[bool, typer.Option("--again", help="같은 녹음의 MAI 작업이 있어도 새로 만듦")] = False,
+):
+    """동의 확인 → 30분 조각 → manifest.json. 업로드는 mai-transcribe 스킬(Claude in Chrome)이 한다."""
+    from .job import Deps
+    from .mai import create
+    from .presets import load_preset
+
+    busy = _recording_in_progress(root)
+    if busy:
+        typer.echo(f"녹음 중인 세션이 있습니다({busy}). 녹음이 끝난 뒤 실행하세요.", err=True)
+        raise typer.Exit(1)
+    source = audio.resolve()
+    previous = None if again else existing_job(root, "mai_playground", source)
+    if previous:
+        typer.echo(f"이 녹음은 이미 MAI 작업이 있습니다({previous['job_id']}, {previous['state']}). "
+                   f"상태: lecturehub mai status {previous['job_id']}", err=True)
+        raise typer.Exit(1)
+    preset = load_preset("mai")
+    try:
+        job = create(source, root, preset, course=_course_for(source, course),
+                     runs=runs or int(preset.get("runs_per_chunk", {}).get("default", 2)),
+                     deps=Deps(client_factory=lambda: None, confirm=_confirm), confirm=_confirm)
+    except PermissionError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    except (OSError, ValueError, RuntimeError) as exc:
+        typer.echo(f"조각 준비 오류: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(f"MAI 작업 {job.id}: 조각 {len(job.state['chunks'])}개 × {job.state['runs']}회")
+    typer.echo(f"manifest: {job.dir / 'manifest.json'}")
+
+
+@mai_app.command("import")
+def mai_import(
+    job_id: str,
+    root: RootOption = DEFAULT_ROOT,
+    source: Annotated[list[Path] | None, typer.Option("--from", help="결과 파일을 찾을 폴더(기본: inbox, 다운로드)")] = None,
+):
+    """다운로드된 mai_<tag>_<NN>_r<run>.txt를 가져와 오프셋·QA·병합한다(여러 번 해도 같음)."""
+    from .job import Deps
+    from .mai import import_results, status_lines
+
+    job = _open_job(root, job_id)
+    result = import_results(job, Deps(client_factory=lambda: None, confirm=_confirm), source or None)
+    typer.echo(f"새로 가져온 결과 {result['imported']}개")
+    for line in status_lines(job):
+        typer.echo(line)
+
+
+@mai_app.command("finish")
+def mai_finish(job_id: str, root: RootOption = DEFAULT_ROOT,
+               partial: Annotated[bool, typer.Option("--partial", help="끝난 실행만으로 마무리")] = False):
+    """모든 조각이 모인 실행을 전사본으로 마무리한다."""
+    from .mai import finish, status_lines
+
+    job = _open_job(root, job_id)
+    try:
+        finish(job, allow_partial=partial)
+    except ValueError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    for line in status_lines(job):
+        typer.echo(line)
+
+
+@mai_app.command("status")
+def mai_status(job_id: str, root: RootOption = DEFAULT_ROOT):
+    """조각·실행별 진행 상황."""
+    from .mai import status_lines
+
+    for line in status_lines(_open_job(root, job_id)):
+        typer.echo(line)

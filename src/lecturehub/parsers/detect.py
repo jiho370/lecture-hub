@@ -5,7 +5,7 @@ import re
 
 from lecturehub.core.textio import decode_text
 
-from ._blocks import CLOVA_SPEAKER, split_mai_speaker, timestamp_line
+from ._blocks import CLOVA_SPEAKER, MAI_INLINE, split_mai_speaker, timestamp_line
 from .models import Engine
 
 
@@ -21,6 +21,8 @@ def detect_engine(data: bytes) -> Engine:
                            codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE))
     has_time = any(timestamp_line(line) for line in lines)
     structural_lines = [line for line in lines if line.strip()]
+    if any(MAI_INLINE.match(line) for line in structural_lines):  # "12:34 [S1] 본문" (playground download, K1)
+        return "mai"
     for index, line in enumerate(structural_lines):
         speaker, remainder = split_mai_speaker(line)
         if speaker and (

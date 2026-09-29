@@ -10,6 +10,9 @@ TIMESTAMP = r"\[?\d{1,3}:\d{2}(?::\d{2})?(?:\.\d{1,3})?\]?"
 TIME_LINE = re.compile(rf"^\s*(?P<time>{TIMESTAMP})(?:[ \t]+(?P<body>.*))?\s*$")
 MAI_SPEAKER = re.compile(r"^\s*(?:Speaker\s+(?P<long>\d+)|\[S(?P<short>\d+)\])\s*", re.IGNORECASE)
 CLOVA_SPEAKER = re.compile(r"^\s*(?P<speaker>참석자\s*\d+)\s*")
+# The playground's own download puts time, speaker tag and words on one line: "12:34 [S1] 본문" (K1).
+MAI_INLINE = re.compile(rf"^\s*(?P<time>{TIMESTAMP})[ \t]+(?:Speaker\s+(?P<long>\d+)|\[S(?P<short>\d+)\])"
+                        r"[ \t]*(?P<body>.*?)\s*$", re.IGNORECASE)
 
 # Bumped when a fix changes parse results of existing files (K1: 2026-09-29).
 PARSER_VERSION = 2
@@ -51,6 +54,17 @@ def parse_blocks(text: str, *, engine: str) -> list[TranscriptSegment]:
         line = raw_line
         line_speaker: str | None = None
         if engine == "mai":
+            inline = MAI_INLINE.match(line)
+            if inline:  # a speaker tag right after the time marks a timestamp, not speech (K1 exception)
+                finish()
+                try:
+                    start_ms = parse_timestamp(inline.group("time"))
+                except ValueError as exc:
+                    raise TranscriptParseError(f"{engine}: invalid timestamp at line {line_number}") from exc
+                speaker = f"S{inline.group('long') or inline.group('short')}"
+                pending_speaker = None
+                body = [inline.group("body")] if inline.group("body") else []
+                continue
             line_speaker, line = split_mai_speaker(line)
         elif engine == "clova":
             match = CLOVA_SPEAKER.match(line)

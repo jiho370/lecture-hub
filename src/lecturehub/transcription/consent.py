@@ -25,6 +25,16 @@ NOTICES = {
         "무료 티어에서는 보낸 데이터가 Google 제품 개선에 쓰일 수 있습니다(Gemini API 약관).\n"
         "업로드한 파일은 전사 후 삭제를 요청합니다."
     ),
+    "whisper_groq": (
+        "이 과목의 녹음을 Groq(Whisper large-v3, 무료 티어)로 보내 전사합니다.\n"
+        "Groq 약관상 보낸 데이터는 모델 학습에 쓰이지 않고 기본적으로 보관되지 않습니다. 다만 오류·남용 조사 때는\n"
+        "최대 30일 로그가 남을 수 있습니다(Groq 설정의 Zero Data Retention을 켜면 남기지 않음)."
+    ),
+    "mai_playground": (
+        "이 과목의 녹음 조각(30분, 40 kbps)을 Microsoft MAI playground(playground.microsoft.ai)에 올려 전사합니다.\n"
+        "사용자 Chrome에 로그인된 세션으로 Claude가 대신 올립니다. playground의 데이터 보관·활용 조건은\n"
+        "확인되지 않았습니다(Microsoft 정책을 따름)."
+    ),
 }
 
 

@@ -24,3 +24,19 @@ class FakeGeminiClient:
         raw = {"object": "interaction", "status": "completed", "mock": True, "steps": [
             {"type": "model_output", "content": [{"type": "text", "text": " ".join(texts), "annotations": words}]}]}
         return parse_result(raw)
+
+
+class FakeGroqClient:
+    """Mock Groq Whisper transport (LECTUREHUB_FAKE_GROQ=1): verbose_json segments every 30 s, sends nothing."""
+
+    def transcribe(self, path: Path) -> TranscribeResult:
+        from .groq import parse_result as parse_groq
+
+        total = max(1000, duration_ms(Path(path)))
+        segments = [{"id": n, "start": start / 1000, "end": min(total, start + 30_000) / 1000,
+                     "text": f" 합성 모의 Whisper {n + 1}번 구간입니다. 실제 음성은 보내지 않았습니다.",
+                     "avg_logprob": -0.2, "no_speech_prob": 0.01, "compression_ratio": 1.3}
+                    for n, start in enumerate(range(0, total, 30_000))]
+        raw = {"task": "transcribe", "language": "korean", "duration": total / 1000, "mock": True,
+               "text": "".join(s["text"] for s in segments), "segments": segments}
+        return parse_groq(raw)

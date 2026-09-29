@@ -6,7 +6,8 @@ from pathlib import Path
 import yaml
 
 PRESET_DIR = Path(__file__).resolve().parents[3] / "presets"
-ALIASES = {"gemini": "gemini_transcribe", "google": "gemini_transcribe", "mai": "mai_playground"}
+ALIASES = {"gemini": "gemini_transcribe", "google": "gemini_transcribe", "mai": "mai_playground",
+           "whisper": "whisper_groq", "groq": "whisper_groq"}
 
 
 def load_preset(provider: str, directory: Path = PRESET_DIR) -> dict:

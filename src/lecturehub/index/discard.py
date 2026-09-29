@@ -72,8 +72,9 @@ def _recording_now(folder: Path) -> bool:
 def _transcribing(root: Path, audio_paths: set[str], session: Path | None = None) -> bool:
     """A job still working on this audio — including a live job (D-059), which knows only its session
     folder until the recording's master exists."""
-    jobs = Path(root) / "_lecturehub" / "jobs"
-    for state_path in jobs.glob("*/state.json") if jobs.is_dir() else []:
+    from lecturehub.transcription.providers import job_roots
+
+    for state_path in (path for jobs in job_roots(Path(root)) if jobs.is_dir() for path in jobs.glob("*/state.json")):
         try:
             state = json.loads(state_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):

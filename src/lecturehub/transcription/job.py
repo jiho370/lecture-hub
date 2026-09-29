@@ -28,8 +28,8 @@ from .gemini import (
     TranscribeResult,
     TransientError,
     paragraphs,
-    parse_result,
 )
+from .providers import provider as provider_info
 from .qa import check_chunk
 from .quota import QuotaLedger, QuotaWait
 from .store import app_dir, ensure_inside, read_json, write_json
@@ -37,6 +37,7 @@ from .store import app_dir, ensure_inside, read_json, write_json
 EMPTY_NOTE = "[이 구간은 전사 결과 없음 — 소리가 작거나 말이 없음]"
 DRY_RUN_MS = 60_000
 MAX_RATE_LIMIT_WAITS = 10  # transcribe.ps1 retried per-minute 429 up to 10 times
+LONG_WAIT_S = 900          # a longer provider wait (Groq hourly/daily audio limits) parks the job instead
 
 
 class Client(Protocol):
@@ -92,7 +93,8 @@ class Job:
         if not audio_path.is_file():
             raise FileNotFoundError(f"오디오 파일이 없습니다: {audio_path}")
         job_id = new_ulid()
-        job = cls(ensure_inside(app_dir(root) / "jobs" / job_id, root), root)
+        folder = provider_info(provider).job_folder
+        job = cls(ensure_inside(app_dir(root) / folder / job_id, root), root)
         job.dir.mkdir(parents=True, exist_ok=False)
         job.state = {
             "job_id": job_id, "provider": provider, "state": "queued", "created_at": now_ms,
@@ -159,6 +161,10 @@ def _run_chunk(job: Job, entry: dict, client: Client, ledger: QuotaLedger, deps:
         try:
             result = client.transcribe(Path(entry["path"]))
         except RateLimited as exc:
+            if exc.retry_after_s is not None and exc.retry_after_s > LONG_WAIT_S:
+                entry["state"] = "queued"
+                job.event("rate_limited", _now_ms(deps), chunk=chunk.index, wait_s=exc.retry_after_s, parked=True)
+                raise QuotaWait(_now_ms(deps) + int((exc.retry_after_s + 5) * 1000), "provider_retry_after") from None
             rate_waits += 1
             job.state["metrics"]["rate_limit_waits"] += 1
             if rate_waits > MAX_RATE_LIMIT_WAITS:
@@ -199,7 +205,7 @@ def _run_chunk(job: Job, entry: dict, client: Client, ledger: QuotaLedger, deps:
         write_json(raw_path, result.raw)  # every raw output is kept, including rejected ones
         entry["raw_outputs"].append(str(raw_path))
         local = paragraphs(result)
-        issues = check_chunk(local, chunk.duration_ms, tail_lines=int(preset.get("tail_repetition_lines", 40)))
+        issues = _qa(job, local, chunk, result.raw)
         if any(issue.check == "monotonic" for issue in issues) and monotonic_left > 0:
             monotonic_left -= 1
             entry["qa_reruns"] += 1
@@ -213,6 +219,14 @@ def _run_chunk(job: Job, entry: dict, client: Client, ledger: QuotaLedger, deps:
         for issue in issues:
             deps.log(f"  {label}: QA 경고 {issue.check} — {issue.detail}")
         return
+
+
+def _qa(job: Job, local: list[tuple[int, str]], chunk: Chunk, raw: dict) -> list:
+    preset = job.state["preset"]
+    issues = check_chunk(local, chunk.duration_ms, tail_lines=int(preset.get("tail_repetition_lines", 40)))
+    extra = provider_info(job.state["provider"]).extra_qa(raw) if raw else []
+    have = {issue.check for issue in issues}
+    return issues + [issue for issue in extra if issue.check not in have]
 
 
 def _accept(job: Job, entry: dict, chunk: Chunk, local: list[tuple[int, str]], issues: list) -> None:
@@ -236,7 +250,8 @@ def merged_text(job: Job) -> str:
 
 def write_output(job: Job) -> Path:
     """Transcribe-compatible txt (UTF-8 BOM + CRLF) in _lecturehub/out only — never 전사본."""
-    stem = Path(job.state["audio"]).stem + (" (dryrun-1min)" if job.state["dry_run_1min"] else "")
+    suffix = provider_info(job.state["provider"]).output_suffix
+    stem = Path(job.state["audio"]).stem + suffix + (" (dryrun-1min)" if job.state["dry_run_1min"] else "")
     out_dir = ensure_inside(app_dir(job.root) / "out", job.root)
     out_dir.mkdir(parents=True, exist_ok=True)
     path, n = out_dir / f"{stem}.txt", 2
@@ -266,13 +281,13 @@ def reparse(job: Job, deps: Deps) -> dict:
     For parser/QA fixes in the improvement loop (§8.4a) without spending quota.
     Only chunks that already have a raw output are rebuilt; the last try is used.
     """
-    preset = job.state["preset"]
     for entry in job.state["chunks"]:
         if not entry["raw_outputs"]:
             continue
         chunk = Chunk(entry["index"], entry["start_ms"], entry["end_ms"])
-        local = paragraphs(parse_result(read_json(Path(entry["raw_outputs"][-1]))))
-        issues = check_chunk(local, chunk.duration_ms, tail_lines=int(preset.get("tail_repetition_lines", 40)))
+        raw = read_json(Path(entry["raw_outputs"][-1]))
+        local = paragraphs(provider_info(job.state["provider"]).parse_raw(raw))
+        issues = _qa(job, local, chunk, raw)
         _accept(job, entry, chunk, local, issues)
     job.event("reparsed", _now_ms(deps))
     if any(c["state"] not in ("done", "qa_warning") for c in job.state["chunks"]):
