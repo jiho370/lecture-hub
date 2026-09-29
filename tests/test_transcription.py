@@ -531,3 +531,17 @@ def test_D054_v1_ledger_counts_as_personal(tmp_path):
     assert ledger.used_personal() == 2 and ledger.used() == 0
     ledger.record()
     assert _json.loads(path.read_text(encoding="utf-8"))["version"] == 2
+
+
+def test_D054_summary_shows_what_is_left_without_writing(tmp_path):
+    from lecturehub.transcription.quota import summary
+
+    path = tmp_path / "quota.json"
+    clock = Clock(datetime(2026, 9, 29, 15, 30))
+    QuotaLedger(path, "gemini_transcribe", 25, 10, clock).record(4)
+    before = path.read_bytes()
+    info = summary(path, "gemini_transcribe", 25, 10, clock)
+    assert (info["limit"], info["used"], info["used_personal"], info["remaining"]) == (25, 4, 4, 6)
+    assert info["provider_reset_at"] < info["personal_reset_at"]  # Pacific midnight = 16:00 KST, before local midnight
+    assert path.read_bytes() == before
+    assert summary(tmp_path / "none.json", "gemini_transcribe", 25, clock=clock)["remaining"] == 25

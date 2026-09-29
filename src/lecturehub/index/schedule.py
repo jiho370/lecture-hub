@@ -184,6 +184,8 @@ def _day(connection: sqlite3.Connection, day: date) -> tuple[list[ScheduledClass
     # D-052: an exception the user has not confirmed is applied but shown as an estimate.
     warnings = [f"{day.isoformat()} {e['course']} {e['kind']}: 추정 — 사용자 확인 전"
                 for e in listed if e["confirmation"] == INFERRED]
+    warnings += [f"{day.isoformat()} {e['course']} {e['kind']}: 원격·동영상 강의로 대체될 수 있음(미정) — "
+                 "열리면 과목을 골라 PC 소리로 녹음" for e in listed if e["maybe_online"]]
     # An explicitly registered all-course closure takes precedence over every
     # regular or make-up class on that day, regardless of insertion order.
     if any(course_id is None and kind == "휴강" for course_id, _course, kind, _note in exceptions):

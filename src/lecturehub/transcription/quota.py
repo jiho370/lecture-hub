@@ -101,3 +101,17 @@ class QuotaLedger:
         days = self._days(data)
         days["pt"][self._pt_day()] = max(self.limit, int(days["pt"].get(self._pt_day(), 0)))
         write_json(self.path, data)
+
+
+def summary(path: Path, provider: str, requests_per_day: int, personal_budget: int | None = None,
+            clock=lambda: datetime.now().astimezone()) -> dict:
+    """What is left today, for display (reads the ledger only). Counts only requests this app sent."""
+    ledger = QuotaLedger(path, provider, requests_per_day, personal_budget, clock)
+    now = clock()
+    return {
+        "provider": provider, "limit": ledger.limit, "used": ledger.used(),
+        "personal_budget": ledger.personal_budget, "used_personal": ledger.used_personal(),
+        "remaining": ledger.remaining(),
+        "provider_reset_at": _next_midnight_ms(now, PACIFIC),  # D-054: Pacific midnight
+        "personal_reset_at": _next_midnight_ms(now, now.tzinfo),
+    }

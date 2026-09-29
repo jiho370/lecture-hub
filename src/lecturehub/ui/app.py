@@ -89,6 +89,9 @@ class Api:
     def transcription_start(self, consent=False, master=None, course=None):
         return self._backend.transcription_start(bool(consent), master, course)
 
+    def quota(self):
+        return self._backend.quota_status()
+
     # library (DB) — failures come back as {"ok": False, "error": ...}; recording is unaffected
     def sidebar(self):
         return self._library.sidebar(_now().date())

@@ -69,10 +69,28 @@
       $("subtitle").textContent = info.date + (slot ? " " + slot.start : "") + (c && c.name !== c.folder ? " · " + c.name : "");
       $("lstate").hidden = true; $("lnext").hidden = true;
     }
-    const e = info.engines, dot = (k) => (k === "ok" ? "ok" : "wait");
-    $("engines").innerHTML = `<span><i class="dot ${dot(e.google)}"></i>Google${e.google === "ok" ? "" : " 키 없음"}</span>` +
+    const e = info.engines, dot = (k) => (k === "ok" ? "ok" : "wait"), q = ui.quota;
+    const left = e.google === "ok" && q && q.ok ? ` <b class="num">${q.remaining}/${q.limit}</b>` : "";
+    const gdot = e.google !== "ok" ? "wait" : q && q.ok && q.remaining === 0 ? "wait" : "ok";
+    $("engines").innerHTML = `<span title="${esc(quotaTitle())}"><i class="dot ${gdot}"></i>Google${e.google === "ok" ? left : " 키 없음"}</span>` +
       `<span><i class="dot wait"></i>MAI 수동</span><span><i class="dot"></i>Whisper 준비 전</span>`;
   }
+
+  const hm = (ms) => { const d = new Date(ms); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+  function quotaTitle() {
+    const q = ui.quota;
+    if (!q) return "Google 전사 한도 확인 중";
+    if (!q.ok) return "Google 전사 한도를 읽지 못함: " + (q.error || "");
+    const perLecture = Math.ceil(110 * 60 / (q.chunk_s || 1200));
+    const lines = [`오늘 남은 Google 전사 요청: ${q.remaining}회 (하루 ${q.limit}회)`,
+      `요청 1회 = ${Math.round((q.chunk_s || 1200) / 60)}분 조각 1개 · 110분 수업 ≈ ${perLecture}회 → 수업 약 ${Math.floor(q.remaining / perLecture)}개분`,
+      `Google 기준(태평양 날짜) 오늘 ${q.used}회 사용 · ${hm(q.provider_reset_at)}에 다시 채워짐`,
+      `내 예산(한국 날짜) 하루 ${q.personal_budget}회 중 ${q.used_personal}회 사용 · ${hm(q.personal_reset_at)}에 초기화`,
+      "남은 횟수는 둘 중 적은 쪽입니다"];
+    lines.push("이 앱이 보낸 요청만 셉니다(다른 곳에서 같은 키를 쓰면 실제로는 더 적을 수 있음)");
+    return lines.join("\n");
+  }
+  async function loadQuota() { try { ui.quota = await api.quota(); renderTop(); } catch (err) { /* keep the last value */ } }
 
   /* ---------- sidebar: course folders + lectures (오늘 / 어제 / weeks) from the library ---------- */
   function renderSide() {
@@ -620,7 +638,8 @@
     const pick = mics.find((d) => want && d.name.toLowerCase().includes(want.toLowerCase())) || mics.find((d) => d.default) || mics[0];
     ui.device = pick ? pick.name : null;
     bind(); renderAll();
-    loadSidebar(); loadMaterial();
+    loadSidebar(); loadMaterial(); loadQuota();
+    setInterval(loadQuota, 30000);  // requests used by running jobs, and the Pacific-midnight refill
     setInterval(() => { if (ui.view !== "lecture") loadMaterial(); }, 60000);  // the current/next class moves on
     await syncSelection();
     ui.state = await api.state();

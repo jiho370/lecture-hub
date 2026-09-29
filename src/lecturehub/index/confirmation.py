@@ -45,11 +45,37 @@ def state_of(connection: sqlite3.Connection, subject_type: str, subject_id: str)
     return row[0] if row else INFERRED
 
 
+# A confirmed closure may still be replaced by a remote or video lecture; the user has not decided.
+REPLACEMENT_FIELD, MAYBE_ONLINE = "replacement", "possible_online_undecided"
+
+
+def record_maybe_online(connection: sqlite3.Connection, exception_id: str, reason: str) -> str:
+    """Mark a closure as "may be replaced by a remote/video lecture — undecided" (user's word). Caller commits."""
+    if not reason.strip():
+        raise ValueError("a reason is required")
+    evidence_id = new_ulid()
+    connection.execute(
+        "INSERT INTO Evidence(id,subject_type,subject_id,field,kind,detail,source,created_at) "
+        "VALUES (?,?,?,?,?,?,?,?)",
+        (evidence_id, "ScheduleException", exception_id, REPLACEMENT_FIELD, MAYBE_ONLINE, reason.strip(), "user",
+         time.time_ns() // 1_000_000),
+    )
+    return evidence_id
+
+
+def maybe_online(connection: sqlite3.Connection, exception_id: str) -> bool:
+    row = connection.execute(
+        "SELECT kind FROM Evidence WHERE subject_type='ScheduleException' AND subject_id=? AND field=? "
+        "ORDER BY created_at DESC, id DESC LIMIT 1", (exception_id, REPLACEMENT_FIELD)).fetchone()
+    return bool(row and row[0] == MAYBE_ONLINE)
+
+
 def schedule_exceptions(connection: sqlite3.Connection, day: str | None = None) -> list[dict]:
     query = ("SELECT e.id, e.date, e.kind, e.note, e.course_id, c.folder_name FROM ScheduleException e "
              "LEFT JOIN Course c ON c.id = e.course_id")
     rows = connection.execute(query + (" WHERE e.date = ?" if day else "") + " ORDER BY e.date, e.id",
                               (day,) if day else ()).fetchall()
     return [{"id": r[0], "date": r[1], "kind": r[2], "note": r[3], "course_id": r[4],
-             "course": r[5] or "전체 과목", "confirmation": state_of(connection, "ScheduleException", r[0])}
+             "course": r[5] or "전체 과목", "confirmation": state_of(connection, "ScheduleException", r[0]),
+             "maybe_online": maybe_online(connection, r[0])}
             for r in rows]

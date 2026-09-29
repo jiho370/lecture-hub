@@ -251,6 +251,21 @@ class Backend:
             "loopback": [{"name": d.name, "default": d.is_default} for d in found if d.is_loopback],
         }
 
+    def quota_status(self) -> dict:
+        """Google requests left today (D-054), from the job ledger; one request = one ≤20-minute chunk."""
+        try:
+            from lecturehub.transcription import quota
+            from lecturehub.transcription.presets import load_preset
+
+            preset = load_preset("gemini_transcribe")
+            limits = preset.get("quota", {})
+            result = quota.summary(self.root / "_lecturehub" / "quota.json", "gemini_transcribe",
+                                   int(limits.get("requests_per_day", 25)), limits.get("personal_requests_per_day"))
+            result.update(ok=True, chunk_s=int(preset.get("chunk_max_duration_s", 1200)))
+            return result
+        except Exception as exc:  # noqa: BLE001 - the chip just shows no number
+            return {"ok": False, "error": str(exc)}
+
     def engine_status(self) -> dict:
         try:
             from lecturehub.transcription.gemini import load_api_key

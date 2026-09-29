@@ -95,6 +95,8 @@ def register(app: typer.Typer) -> None:
             return
         for item in items:
             mark = "확인됨" if item["confirmation"] == confirmation.CONFIRMED else "추정(확인 필요)"
+            if item["maybe_online"]:
+                mark += " · 원격·동영상 대체 가능(미정)"
             typer.echo(f"{item['date']} {item['course']} {item['kind']} · {mark} · {item['id']}")
 
     @exception_app.command("confirm")
@@ -102,6 +104,8 @@ def register(app: typer.Typer) -> None:
         ids: Annotated[list[str] | None, typer.Argument(help="확인할 예외 ID")] = None,
         root: RootOption = Path("."),
         note: Annotated[str, typer.Option("--note", help="확인 근거")] = "사용자가 직접 확인",
+        maybe_online: Annotated[bool, typer.Option(
+            "--maybe-online", help="휴강은 맞지만 원격·동영상 강의로 대체될 수 있음(미정)")] = False,
     ) -> None:
         """사용자가 직접 확인한 예외를 confirmed_by_user로 기록한다(원래 행은 그대로)."""
         if not ids:
@@ -113,9 +117,11 @@ def register(app: typer.Typer) -> None:
                     if identity not in known:
                         raise ValueError(f"없는 예외 ID: {identity}")
                     confirmation.record(connection, "ScheduleException", identity, confirmation.CONFIRMED, note)
+                    if maybe_online:
+                        confirmation.record_maybe_online(connection, identity, note)
         except (OSError, ValueError, sqlite3.Error) as exc:
             _fail(exc)
-        typer.echo(f"확인 기록 {len(ids)}건")
+        typer.echo(f"확인 기록 {len(ids)}건" + (" · 원격·동영상 대체 가능(미정)표시" if maybe_online else ""))
 
     @exception_app.command("mark-inferred")
     def mark_inferred(

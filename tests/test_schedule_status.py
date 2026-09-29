@@ -240,3 +240,19 @@ def test_D052_exceptions_stay_inferred_until_the_user_confirms(connection):
     assert connection.execute("SELECT * FROM ScheduleException WHERE id=?", (closure,)).fetchone() == before
     source = connection.execute("SELECT source FROM Evidence WHERE field='confirmation'").fetchone()[0]
     assert source == "user"
+
+
+def test_confirmed_closure_that_may_become_online_keeps_a_warning(connection):
+    """User (2026-09-29): all-course closures are right, but a remote/video lecture may replace them — undecided."""
+    from lecturehub.index import confirmation
+
+    closure = new_ulid()
+    insert(connection, "ScheduleException", id=closure, course_id=None, date="2026-10-05", kind="휴강",
+           note="휴강(합성)")
+    confirmation.record(connection, "ScheduleException", closure, confirmation.CONFIRMED, "사용자 확인(합성)")
+    confirmation.record_maybe_online(connection, closure, "원격·동영상 대체 가능, 미정(합성)")
+    result = today(connection, datetime(2026, 10, 5, 9, 0, tzinfo=KST), horizon_days=0)
+    assert result.classes == []  # no classroom class to record automatically
+    assert [w for w in result.warnings if "미정" in w] and not [w for w in result.warnings if "추정" in w]
+    listed = confirmation.schedule_exceptions(connection, "2026-10-05")[0]
+    assert listed["confirmation"] == confirmation.CONFIRMED and listed["maybe_online"]
