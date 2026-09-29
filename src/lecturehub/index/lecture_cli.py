@@ -43,6 +43,31 @@ def register(app: typer.Typer) -> None:
         for step in detail["history"]:
             typer.echo(f"  사용본 기록: {step['from']} → {step['to']} ({step['decided_by']}: {step['reason']})")
 
+    @lecture_app.command("join")
+    def join_cmd(media_ids: list[str], root: RootOption = Path("."),
+                 dry_run: bool = typer.Option(False, "--dry-run", help="만들 내용만 보여 준다")) -> None:
+        """같은 날 같은 과목의 녹음들을 하나로 이어 붙인다(원본 그대로, 전사도 시간 맞춰 이어 붙임). 결과는 JSON."""
+        import json
+
+        from . import archive_copy, join
+
+        try:
+            with _library(root) as connection, connection:
+                if dry_run:
+                    plan = join.plan(connection, media_ids)
+                    result = {k: plan[k] for k in ("duration_ms", "lecture_id", "course", "date", "engines",
+                                                   "engines_partial")}
+                    result["pieces"] = [{k: p.get(k) for k in ("id", "recorded_start", "duration_ms", "offset_ms",
+                                                               "gap_before_ms")} for p in plan["pieces"]]
+                else:
+                    result = join.join(connection, root, media_ids)
+            if not dry_run:
+                with _library(root) as connection, connection:
+                    result["copy"] = archive_copy.copy_media(connection, root, result["joined_id"])
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            _fail(exc)
+        typer.echo(json.dumps(result, ensure_ascii=False))
+
     @lecture_app.command("ingest-app")
     def ingest_app(session_dir: Path, root: RootOption = Path("."),
                    lead_min: int = typer.Option(15, "--lead-min", help="수업 시작 몇 분 전부터 그 수업으로 볼지")) -> None:

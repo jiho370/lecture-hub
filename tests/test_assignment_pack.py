@@ -233,3 +233,90 @@ def test_assign_009_library_prepare_consent_and_claude(semester, monkeypatch):
     result = library.assignment_claude("etl:380150", launcher=lambda command, repo: launched.append((command, repo)))
     assert result["ok"] and launched[0][0][-1] == "/assignment etl:380150" and (launched[0][1] / "pyproject.toml").is_file()
     assert library.assignment_open("etl:380150", opener=opened.append)["ok"] and opened[0].endswith("etl-380150")
+
+
+# ---------- playbook (user request 2026-09-29: 과목별·유형별 과제 준비 체계화)
+def test_assign_010_classify_types_from_title_sheet_and_extensions():
+    qa = ap.classify("그린지역계획론 과제 #2", ["토지이용계획의 목적에 대하여 설명하시오.\n환지란 무엇인가 정리하시오."], [])
+    assert qa["type"] == "qa" and qa["section"] == "3.2" and qa["source"] == "auto"
+    assert ap.classify("소논문 제출", [], [])["type"] == "report"
+    assert ap.classify("화학실험 결과보고서", ["측정값과 오차를 고찰하라"], [])["type"] == "lab"
+    assert ap.classify("HW #3", ["다음 보의 처짐을 구하시오. 단위를 쓰시오."], [])["type"] == "calc"
+    assert ap.classify("[실습 6주차]", ["매개변수 보정"], ["xlsx"])["type"] == "excel"
+    assert ap.classify("(관개) 과제제출", ["assignment01 양식 작성, B/C와 IRR"], [], ["design"])["type"] == "design"
+    assert ap.classify("3주차 과제", ["File → export → .msh로 저장"], ["zip"])["type"] == "code"
+    unknown = ap.classify("과제", [], [])
+    assert unknown["type"] == "report" and unknown["confidence"] == "낮음"
+
+
+def test_assign_011_class_remarks_catch_an_ai_rule_said_in_class():
+    transcript = ("오늘은 계획 이야기\n강의 계획서 보면 AI를 이 과목은 가운데 옵션이에요.\n"
+                  "하나는 절대 쓰지 말 것 두 번째는 쓰되 방법과 결과를 명확히 제시할 것.\n"
+                  "AI 시대의 농촌 이야기(내용 언급, 규정 아님)\n")
+    hits = ap.class_ai_remarks({"9.7 합성.txt": transcript})
+    assert len(hits) == 1 and hits[0]["line"] == 2 and "명확히 제시" in hits[0]["text"]
+
+
+def test_assign_012_submit_rules_and_schedule():
+    rules = ap.submit_rules({"eTL": "과제 설명\n제출 파일명: 과제02_2020-12345_홍길동.pdf\n분량은 A4 3쪽 이내"})
+    assert [r["line"] for r in rules] == ["제출 파일명: 과제02_2020-12345_홍길동.pdf", "분량은 A4 3쪽 이내"]
+    steps = ap.schedule("2026-10-11", date(2026, 9, 29), "design")
+    assert steps[0]["date"] == "2026-09-29" and steps[-1]["date"] == "2026-10-11"
+    assert any("정밀 모드" in s["step"] for s in steps) and not any(s["late"] for s in steps)
+    late = ap.schedule("2026-09-30", date(2026, 9, 29), "calc")
+    assert all(s["date"] >= "2026-09-29" for s in late) and any(s["late"] for s in late)
+    assert not any("정밀 모드" in s["step"] for s in late)
+
+
+def test_assign_013_pack_reads_guide_inputs_style_and_keeps_type(semester):
+    from lecturehub.index import assignment_guides as ag
+
+    guide = ag.guide_path(semester, "그지계")
+    assert guide.parent.name == semester.name  # current semester = the root folder's own name
+    guide.parent.mkdir(parents=True)
+    guide.write_text("# 그지계 — 그린지역계획론 (합성)\n\n- 유형: qa, report\n- AI 규정: 조건부: 사용 방법 명시(합성)\n"
+                     "- 내보내기: --font \"합성 바탕\" --size 10.5 --line 170\n\n## 메모\n- 합성 메모\n", encoding="utf-8")
+    _pdf(semester / "그지계" / "소논문_2020-12345_합성.pdf", "이전 제출물 합성 문장이다")
+    (semester / "수리학").mkdir()
+    (semester / "수리학" / "HW1_2020-12345_합성.pdf").write_bytes(b"%PDF-1.4 damaged")  # unreadable: noted, not fatal
+    (semester / "그지계" / "강의노트_합성.txt").write_text("학번 없는 파일", encoding="utf-8")
+    pack = semester / "_lecturehub" / "assignments" / "etl-380150"
+    (pack / "inputs").mkdir(parents=True)
+    (pack / "inputs" / "eTL_과제설명.txt").write_text("제출 파일명: 과제02_학번_이름.pdf\n환지에 대하여 설명하시오.", encoding="utf-8")
+    with _open(semester) as connection:
+        m = ap.build(connection, semester, "etl:380150", consent=Consent("그지계"), fetch_etl=False,
+                     today=date(2026, 9, 29), kind="qa")
+        assert m["type"]["type"] == "qa" and m["type"]["source"] == "user"
+        assert m["course_guide"]["fields"]["AI 규정"].startswith("조건부")
+        assert [e["name"] for e in m["inputs"]] == ["eTL_과제설명.txt"]
+        assert [Path(e["path"]).name for e in m["style"]] == ["소논문_2020-12345_합성.pdf", "HW1_2020-12345_합성.pdf"]
+        assert "합성 문장" in Path(m["style"][0]["text"]).read_text(encoding="utf-8") and "읽지 못함" in m["style"][1]["note"]
+        assert any("과제02_" in r["line"] for r in m["submit_rules"])
+        again = ap.build(connection, semester, "etl:380150", consent=Consent("그지계"), fetch_etl=False)
+        with pytest.raises(ValueError):
+            ap.build(connection, semester, "etl:380150", consent=Consent("그지계"), fetch_etl=False, kind="novel")
+    assert again["type"]["source"] == "user" and (pack / "inputs" / "eTL_과제설명.txt").is_file()
+    readme = (pack / "README.md").read_text(encoding="utf-8")
+    assert "## 유형과 절차" in readme and "플레이북 §3.2" in readme and "## 일정 제안" in readme
+    assert "AI 규정: 조건부" in readme and "소논문_2020-12345_합성.pdf" in readme
+    assert ag.export_options(m["course_guide"]["fields"]["내보내기"]) == {"font": "합성 바탕", "size": 10.5, "line": 170}
+
+
+def test_assign_014_guides_by_semester_template_and_html(semester):
+    from lecturehub.index import assignment_guides as ag
+
+    made = ag.init(semester, ["그지계", "저수지"])
+    assert [p.name for p in made] == ["그지계.md", "저수지.md"]
+    made[0].write_text(made[0].read_text(encoding="utf-8").replace("- 유형: (report", "- 유형: qa (report"), encoding="utf-8")
+    assert ag.init(semester, ["그지계"]) == []  # never overwritten
+    assert ag.fields(made[0].read_text(encoding="utf-8")) == {"유형": "qa (report · qa · calc · excel · lab · design · slides · code · language 중에서)"}
+    assert ag.fields(made[1].read_text(encoding="utf-8")) == {}  # placeholders are not values
+    old = ag.guide_path(semester, "재료역학", "2025-2")
+    old.parent.mkdir(parents=True)
+    old.write_text("# 재료역학 (합성)\n\n- 유형: calc\n", encoding="utf-8")
+    groups = ag.listing(semester)
+    assert [g["semester"] for g in groups] == [semester.name, "2025-2"] and groups[0]["current"]
+    page = ag.to_html(semester).read_text(encoding="utf-8")
+    assert "과목별 과제 지침" in page and "2025-2" in page and "재료역학 (합성)" in page
+    with pytest.raises(ValueError):
+        ag.guide_path(semester, "..", "..")

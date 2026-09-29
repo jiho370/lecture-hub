@@ -81,7 +81,7 @@ def test_D058_plan_names_what_goes_to_the_recycle_bin(library):
     p = discard.plan(c, root, "m")
     assert set(p["trash"]) == {str(f["mic"]), str(f["derived"]), str(f["archive"])}
     assert p["transcripts"] == 1 and p["archive_note"] is None and p["bytes"] > 0
-    assert p["pair"] == {"session": f["pc"].name, "media_id": None, "kind": "PC 소리"}
+    assert p["pair"] == {"session": f["pc"].name, "media_id": None, "transcripts": 0, "kind": "PC 소리"}
 
 
 def test_D058_discard_hides_the_recording_everywhere_and_moves_files_to_the_bin(library):
@@ -135,16 +135,63 @@ def test_D058_with_pair_also_bins_the_unlinked_pc_sound_session(library):
     assert c.execute("SELECT count(*) FROM Event WHERE type='RECORDING_SESSION_DISCARDED'").fetchone()[0] == 1
 
 
-def test_D058_restore_needs_the_files_back_first(library):
+def test_D058_restore_takes_the_files_back_out_of_the_recycle_bin(library):
+    """User 2026-09-29: [되살리기] must work without restoring by hand in Explorer."""
     root, c, fake, f = library
     discard.discard(c, root, "m", trash=fake)
     c.commit()
     with pytest.raises(ValueError, match="휴지통"):
-        discard.restore(c, "m")
-    fake.restore(f["mic"])
-    discard.restore(c, "m")
+        discard.restore(c, "m", undelete=lambda paths, not_before_ms: [])  # e.g. the bin was emptied
+    asked = []
+
+    def undelete(paths, not_before_ms):
+        asked.extend(paths)
+        back = [q for q in paths if str(q) in fake.moved]
+        for q in back:
+            fake.restore(q)
+        return back
+
+    result = discard.restore(c, "m", undelete=undelete)
     c.commit()
+    assert f["mic"].is_dir() and f["archive"].is_file() and f["derived"].is_file()
+    assert set(map(str, asked)) == {str(f["mic"]), str(f["derived"]), str(f["archive"])}
+    assert len(result["restored"]) == 3
     assert discard.discarded_ids(c) == set() and lectures.lecture_detail(c, "l")["recordings"]
+
+
+def test_D058_recycle_bin_records_are_read_and_put_back(tmp_path):
+    import struct
+
+    from lecturehub.index import wav_cleanup
+
+    sid = tmp_path / "$Recycle.Bin" / "S-1-5-21-합성"
+    sid.mkdir(parents=True)
+    original = tmp_path / "녹음 (합성)" / "20260929_194942_loopback"
+    for name, when in (("$IAAAAAA", 1000), ("$IBBBBBB", 2000)):  # two deletions of the same path: newest wins
+        (sid / ("$R" + name[2:])).mkdir()
+        (sid / ("$R" + name[2:]) / "master.mp3").write_bytes(name.encode())
+        path = str(original).encode("utf-16-le") + b"\0\0"
+        filetime = (when + 11_644_473_600_000) * 10_000
+        (sid / name).write_bytes(struct.pack("<qqqi", 2, 0, filetime, len(path) // 2) + path)
+    entries = wav_cleanup.recycle_bin_entries(tmp_path)
+    assert [e["deleted_ms"] for e in entries] == [2000, 1000]
+    assert wav_cleanup.from_recycle_bin([original], not_before_ms=1500, entries=entries) == [original]
+    assert (original / "master.mp3").read_bytes() == b"$IBBBBBB" and not (sid / "$IBBBBBB").exists()
+    assert wav_cleanup.from_recycle_bin([original], entries=entries) == []  # exists again: left alone
+
+
+def test_D058_plan_says_which_lecture_and_what_the_pair_holds(library):
+    root, c, _fake, f = library
+    c.execute("INSERT INTO MediaAsset VALUES ('p','l',?, 'ph', ?, 'mp3', 48000, 1, 9, 'app_loopback', 'laptop', 1, NULL, "
+              "NULL, 0, 0, '{}', 'metadata', 'medium')", (str(f["pc"] / "master_pc.mp3"), 60 * MIN))
+    (f["pc"] / "master_pc.mp3").write_bytes(b"synthetic pc")
+    c.execute("INSERT INTO Transcript (id,lecture_id,media_id,engine,role,role_decided_by,status,source_file,sha256) "
+              "VALUES ('pt','l','p','gemini_transcribe','timeline','policy','done','pt','pt')")
+    plan = discard.plan(c, root, "m")
+    assert plan["lecture"] == "저수지 2강 (9/29)"
+    assert plan["pair"]["kind"] == "PC 소리" and plan["pair"]["transcripts"] == 1
+    rows = {s["name"]: s for s in discard.sessions(c, root)}
+    assert rows["20260929_140120_mic"]["lecture"] == "저수지 2강 (9/29)" and rows["20260929_140120_mic"]["segments"] == 1
 
 
 def test_D058_sessions_list_and_unlinked_session_discard(library):

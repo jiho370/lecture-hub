@@ -227,9 +227,9 @@ class Library:
         if hit.source_kind != "transcript" or hit.start_ms is None:
             return True
         if "gone" not in spans:  # D-058: transcripts of a thrown-away recording are not searched
-            from lecturehub.index.discard import discarded_ids
+            from lecturehub.index.discard import hidden_ids
 
-            gone = discarded_ids(connection)
+            gone = hidden_ids(connection)
             spans["gone"] = {r[0] for r in connection.execute("SELECT id, media_id FROM Transcript") if r[1] in gone}
         if hit.source_id in spans["gone"]:
             return False
@@ -249,6 +249,27 @@ class Library:
             if moved["moved"]:
                 moved["copy"] = archive_copy.copy_media(connection, self.root, media_id)  # into the right folder
         return moved
+
+    # ---------- join recordings of one class (user request 2026-09-29)
+    @_safe
+    def join_candidates(self, media_id: str) -> dict:
+        from lecturehub.index import join
+
+        with self._open() as connection:
+            return {"items": join.candidates(connection, media_id)}
+
+    @_safe
+    def join(self, media_ids: list[str]) -> dict:
+        from lecturehub.index import archive_copy, join
+
+        with self._open() as connection, connection:
+            result = join.join(connection, self.root, list(media_ids))
+        with self._open() as connection, connection:  # the joined one gets its own 녹음본 copy (D-055)
+            try:
+                result["copy"] = archive_copy.copy_media(connection, self.root, result["joined_id"])
+            except Exception as exc:  # noqa: BLE001 - the join itself is done; copying retries later
+                result["copy"] = {"state": "failed", "reason": str(exc)}
+        return result
 
     # ---------- D-058: throw away a recording (Recycle Bin, never a hard delete)
     @_safe
@@ -270,8 +291,7 @@ class Library:
         from lecturehub.index import discard
 
         with self._open() as connection, connection:
-            discard.restore(connection, media_id)
-        return {}
+            return discard.restore(connection, media_id)
 
     @_safe
     def sessions(self) -> dict:

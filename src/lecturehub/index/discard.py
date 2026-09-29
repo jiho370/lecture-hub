@@ -8,7 +8,7 @@ What goes to the Recycle Bin (only after the user confirms in the app):
   copied (user-approved exception to "course folders are add-only").
 Nothing outside those is touched. DB rows stay (raw records are immutable): an Evidence ``discarded``
 (source user) hides the recording and its transcripts from lectures, search, notes, copies and
-automatic transcription. Undo ("되살리기") works once the files are back from the Recycle Bin.
+automatic transcription. Undo ("되살리기") takes the files back out of the Recycle Bin by itself.
 
 Recording sessions that were never linked (test runs, pending ones) can be thrown away as folders.
 """
@@ -40,6 +40,13 @@ def discarded_ids(connection: sqlite3.Connection) -> set[str]:
             "AND kind IN ('discarded', 'discard_revoked') ORDER BY created_at, rowid"):
         latest[subject_id] = kind
     return {media_id for media_id, kind in latest.items() if kind == "discarded"}
+
+
+def hidden_ids(connection: sqlite3.Connection) -> set[str]:
+    """Recordings not shown, copied or searched: thrown away (D-058) or joined into another (index/join.py)."""
+    from .join import joined_parts
+
+    return discarded_ids(connection) | joined_parts(connection)
 
 
 def _sha256(path: Path) -> str:
@@ -130,9 +137,24 @@ def plan(connection: sqlite3.Connection, root: Path, media_id: str) -> dict:
             trash.append(copy)
     size = sum(p.stat().st_size for q in trash for p in ([q] if q.is_file() else q.rglob("*")) if p.is_file())
     transcripts = connection.execute("SELECT count(*) FROM Transcript WHERE media_id = ?", (media_id,)).fetchone()[0]
-    return {"media_id": media_id, "lecture_id": row[1], "trash": [str(p) for p in trash], "archive": archive,
+    return {"media_id": media_id, "lecture_id": row[1], "lecture": _lecture_label(connection, row[1]),
+            "trash": [str(p) for p in trash], "archive": archive,
             "archive_note": archive_note, "bytes": size, "transcripts": transcripts,
             "pair": _pair(connection, session) if session is not None else None}
+
+
+def _lecture_label(connection: sqlite3.Connection, lecture_id: str | None) -> str | None:
+    """'AI 외부 강의 2강 (9/29)' — which lecture a recording belongs to, for confirmations and the cleanup list."""
+    if not lecture_id:
+        return None
+    row = connection.execute("SELECT c.id, c.folder_name, l.date, l.session_index FROM Lecture l JOIN Course c "
+                             "ON c.id = l.course_id WHERE l.id = ?", (lecture_id,)).fetchone()
+    if row is None:
+        return None
+    n = connection.execute("SELECT count(*) FROM Lecture WHERE course_id = ? AND (date < ? OR (date = ? AND "
+                           "session_index <= ?))", (row[0], row[2], row[2], row[3])).fetchone()[0]
+    month, day = int(row[2][5:7]), int(row[2][8:10])
+    return f"{row[1]} {n}강 ({month}/{day})"
 
 
 def _pair(connection: sqlite3.Connection, session: Path) -> dict | None:
@@ -146,7 +168,9 @@ def _pair(connection: sqlite3.Connection, session: Path) -> dict | None:
         return None
     row = connection.execute("SELECT id FROM MediaAsset WHERE is_master = 1 AND path LIKE ?",
                              (f"%{other.name}%",)).fetchone()
-    return {"session": other.name, "media_id": row[0] if row else None,
+    transcripts = connection.execute("SELECT count(*) FROM Transcript WHERE media_id = ?",
+                                     (row[0],)).fetchone()[0] if row else 0
+    return {"session": other.name, "media_id": row[0] if row else None, "transcripts": transcripts,
             "kind": "PC 소리" if data.get("pc") and Path(data["pc"]).name == other.name else "마이크"}
 
 
@@ -176,15 +200,25 @@ def discard(connection: sqlite3.Connection, root: Path, media_id: str, *, with_p
     return what
 
 
-def restore(connection: sqlite3.Connection, media_id: str) -> None:
-    """Bring a thrown-away recording back once its files are restored from the Recycle Bin."""
+def restore(connection: sqlite3.Connection, media_id: str, *, undelete: Callable | None = None) -> dict:
+    """Bring a thrown-away recording back: its files come back from the Recycle Bin by themselves
+    (user 2026-09-29: a mic discard also took the PC-sound recording and its transcript), then it shows again."""
+    from .wav_cleanup import from_recycle_bin
+
     if media_id not in discarded_ids(connection):
         raise ValueError("버린 녹음이 아닙니다")
+    row = connection.execute(
+        "SELECT detail, created_at FROM Evidence WHERE subject_type = 'MediaAsset' AND subject_id = ? "
+        "AND kind = 'discarded' ORDER BY created_at DESC, rowid DESC LIMIT 1", (media_id,)).fetchone()
+    detail, discarded_at = (json.loads(row[0]), row[1]) if row else ({}, 0)
     master = connection.execute("SELECT path FROM MediaAsset WHERE id = ?", (media_id,)).fetchone()[0]
+    wanted = [Path(p) for p in detail.get("recycle_bin", [])]
+    back = (undelete or from_recycle_bin)(wanted, not_before_ms=discarded_at - 60_000) if wanted else []
     if not Path(master).is_file():
-        raise ValueError(f"먼저 휴지통에서 '{Path(master).parent.name}'을(를) 복원하세요. 그다음 다시 누르면 되살아납니다")
-    _evidence(connection, media_id, "discard_revoked", {"decided_by": "user"})
-    append(connection, "MEDIA_DISCARD_REVOKED", "MediaAsset", media_id, {})
+        raise ValueError(f"휴지통에서 '{Path(master).parent.name}'을(를) 찾지 못했습니다(휴지통을 비웠을 수 있음)")
+    _evidence(connection, media_id, "discard_revoked", {"decided_by": "user", "restored": [str(p) for p in back]})
+    append(connection, "MEDIA_DISCARD_REVOKED", "MediaAsset", media_id, {"restored": [str(p) for p in back]})
+    return {"restored": [str(p) for p in back]}
 
 
 def sessions(connection: sqlite3.Connection, root: Path) -> list[dict]:
@@ -195,6 +229,9 @@ def sessions(connection: sqlite3.Connection, root: Path) -> list[dict]:
     for media_id, path, lecture_id in connection.execute(
             "SELECT id, path, lecture_id FROM MediaAsset WHERE is_master = 1 AND path LIKE ?", (f"%{folder.name}%",)):
         linked[Path(path).parent.name] = (media_id, lecture_id)
+    segments = dict(connection.execute(
+        "SELECT t.media_id, count(s.seq) FROM Transcript t JOIN TranscriptSegment s ON s.transcript_id = t.id "
+        "GROUP BY t.media_id").fetchall())
     pending = {Path(r[0]).parent.name for r in connection.execute(
         "SELECT source_path FROM IngestItem WHERE state = 'pending'")}
     out = []
@@ -204,7 +241,8 @@ def sessions(connection: sqlite3.Connection, root: Path) -> list[dict]:
                  else "linked" if lecture_id else "pending" if session.name in pending else "unlinked")
         size = sum(p.stat().st_size for p in session.rglob("*") if p.is_file())
         out.append({"name": session.name, "path": str(session), "state": state, "media_id": media_id,
-                    "lecture_id": lecture_id, "bytes": size})
+                    "lecture_id": lecture_id, "bytes": size, "lecture": _lecture_label(connection, lecture_id),
+                    "segments": segments.get(media_id, 0)})
     return out
 
 
