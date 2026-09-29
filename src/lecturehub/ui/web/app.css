@@ -492,3 +492,10 @@ body.home-view #r-tr{display:none!important}
 .rec2.on svg{stroke:#fff}
 .rec2 .sq{width:9px;height:9px;background:#fff;border-radius:2px;display:inline-block}
 .rec2.busy{opacity:.7;cursor:progress}
+
+/* dock (UI 2차): source picker; pause · 중요 · 버리기 only while recording */
+.toolbar .grow{flex:1}
+.dock:not(.live) .rec-only{display:none}
+.toolbar .tb .v{max-width:150px}
+/* calendar form: the date field shows the whole date */
+.cal-form .row input[type=date]{flex:1.6;min-width:128px}
