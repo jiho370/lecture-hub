@@ -44,3 +44,4 @@ git checkout -B stable <커밋ID>
 | 2026-09-29 | 5cb1876 (main) | 446 passed | 4 / 4 | S3 자료 자동 선택 + 검토 반영. stable venv에 `materials`(PyMuPDF) 추가 |
 | 2026-09-29 | d24fdb8 (main) | 448 passed | 4 / 4 | Google 남은 한도 표시, 휴강 "원격·동영상 대체 미정" 표시 |
 | 2026-09-29 13:30 | d00bef9 (main) | 509 passed | 6 / 6 | 실제 DB 4→6(0005 노트, 0006 달력)을 stable로 마이그레이션, 백업 `backup\lecturehub_before_0005_0006_20260929_132044.sqlite`, integrity ok. 일시정지·MP3·녹음본 복사·가림·달력·S4/S5·자르기. 켜져 있던 새 앱은 재시작 필요 |
+| 2026-09-29 13:40 | ad60211 (main) | 510 passed | 6 / 6 | 같은 녹음 중복 전사 방지(시작·재시작 때), transcribe cancel. 9/29 중복 작업 01M3NHCK… 취소. 앱 재시작 불필요(다음 시작부터 적용) |
