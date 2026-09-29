@@ -24,6 +24,8 @@ def semester(tmp_path, monkeypatch):
     for name in ("26.9.1 수리학.m4a", "26.9.8 수리학.m4a", "메모.txt"):
         (root / "녹음본" / "수리학" / name).write_bytes(b"x")
     (root / "시간표.csv").write_bytes(codecs.BOM_UTF8 + TIMETABLE.encode("utf-8"))
+    (root / "_lecturehub").mkdir(exist_ok=True)
+    (root / "_lecturehub" / "synthetic_root").write_text("합성 시험 루트", encoding="utf-8")  # fake engine may link here
     config = tmp_path / "recorder.toml"
     config.write_text("\n".join([
         "[recorder]", f"out_dir = '{root / '_lecturehub' / 'recordings'}'", 'device_name = "Fake"',
@@ -467,3 +469,74 @@ def test_discard_while_recording_recycles_the_session_and_skips_linking(semester
     assert recycled == ["20260929_174645_loopback"] and linked == []
     state = app.state()
     assert state["phase"] == "done" and state["summary"]["discarded"] and state["summary"]["recycled"]
+
+
+def test_second_source_starts_and_stops_on_its_own(semester, monkeypatch, tmp_path):
+    """User 2026-09-29: one record button; while it records a small button starts the other source on its own —
+    own file, own stop, own transcription; the main button no longer stops it."""
+    spawned = []
+    monkeypatch.setattr(backend_module.EngineLink, "spawn", lambda self, args, cwd=None: spawned.append(args))
+    app = Backend(clock=tuesday, fake_engine=True)
+    assert app.start_companion()["ok"] is False  # nothing recording yet
+    assert app.start("AI 외부 강의", "loopback", None, "user_pick")["ok"]  # PC sound only
+    pc_dir, mic_dir = tmp_path / "pc", tmp_path / "mic"
+    pc_dir.mkdir(), mic_dir.mkdir()
+    app.engine.session_dir = pc_dir
+    app._on_event({"type": "started", "device": "Spk", "course": "AI 외부 강의", "mode": "loopback",
+                   "session_dir": str(pc_dir)})
+    started = app.start_companion()
+    assert started == {"ok": True, "mode": "mic"} and app.start_companion()["ok"] is False
+    assert spawned[-1][spawned[-1].index("--mode") + 1] == "mic"
+    assert spawned[-1][spawned[-1].index("--course") + 1] == "AI 외부 강의"
+    app.pc_engine.session_dir = mic_dir
+    app._on_pc_event({"type": "started", "session_dir": str(mic_dir)})
+    pair = json.loads((mic_dir / "pair.json").read_text(encoding="utf-8"))
+    assert pair == {"mic": str(mic_dir), "pc": str(pc_dir), "independent": True}
+    assert app.state()["pc"]["mode"] == "mic" and app.recording
+    assert app.stop_companion()["ok"] and (mic_dir / "control.stop").exists() and not (pc_dir / "control.stop").exists()
+    assert app.start("x", "mic", None, "user_pick")["ok"] is False  # still recording the first one
+    assert app.stop()["ok"] and (pc_dir / "control.stop").exists()
+
+    transcribed = []
+    monkeypatch.setattr(app, "_maybe_auto_transcribe", lambda link: transcribed.append(link["master"]))
+    monkeypatch.setattr(app, "_cli", lambda *a, **k: {"state": "linked", "master": a[2], "course": "AI 외부 강의"})
+    app._after_recording(pc_dir, "main")
+    app._after_recording(mic_dir, "pc")
+    assert transcribed == [str(pc_dir), str(mic_dir)]  # each covers its own span: both are transcribed
+
+
+def test_main_stop_leaves_an_independent_second_source_running(semester, monkeypatch, tmp_path):
+    monkeypatch.setattr(backend_module.EngineLink, "spawn", lambda self, args, cwd=None: None)
+    app = Backend(clock=tuesday, fake_engine=True)
+    app.start("수리학", "mic", "Fake", "user_pick")
+    mic_dir, pc_dir = tmp_path / "m", tmp_path / "p"
+    mic_dir.mkdir(), pc_dir.mkdir()
+    app.engine.session_dir = mic_dir
+    app._on_event({"type": "started", "device": "Fake", "course": "수리학", "mode": "mic", "session_dir": str(mic_dir)})
+    app.start_companion()
+    app.pc_engine.session_dir = pc_dir
+    app._on_pc_event({"type": "started", "session_dir": str(pc_dir)})
+    assert app.stop()["ok"] and (mic_dir / "control.stop").exists() and not (pc_dir / "control.stop").exists()
+    app._on_event({"type": "stopped", "report": {"total_ms": 1}, "session_dir": str(mic_dir)})
+    app._on_event({"type": "finalized", "master": "m.mp3", "session_dir": str(mic_dir)})
+    assert app.state()["phase"] == "done" and app.state()["pc"]["state"] == "recording" and app.recording
+    assert app.start("수리학", "mic", "Fake", "user_pick")["ok"] is False  # the second one is still running
+
+
+def test_fake_engine_never_touches_a_real_library(tmp_path, monkeypatch):
+    """2026-09-29: a UI check with the synthetic source linked pending items into the real library and sent the
+    sine recording through live transcription. Without the synthetic marker nothing is linked or sent."""
+    root = tmp_path / "실제처럼 (합성)"
+    root.mkdir()
+    (root / "시간표.csv").write_bytes(codecs.BOM_UTF8 + TIMETABLE.encode("utf-8"))
+    config = tmp_path / "recorder.toml"
+    config.write_text("\n".join(["[recorder]", f"out_dir = '{tmp_path / 'rec'}'", 'device_name = "Fake"',
+                                 f"timetable = '{root / '시간표.csv'}'"]), encoding="utf-8")
+    monkeypatch.setenv("LECTUREHUB_RECORDER_CONFIG", str(config))
+    app = Backend(clock=tuesday, fake_engine=True)
+    called = []
+    monkeypatch.setattr(app, "_cli", lambda *a, **k: called.append(a) or {})
+    monkeypatch.setattr(backend_module, "spawn", lambda *a, **k: called.append(a))
+    app._after_recording(tmp_path / "rec" / "s")
+    app._start_live(str(tmp_path / "rec" / "s"), "수리학")
+    assert called == [] and app.state()["link"]["state"] == "skipped"

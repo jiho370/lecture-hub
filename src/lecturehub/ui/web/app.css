@@ -481,3 +481,14 @@ body.home-view #r-tr{display:none!important}
 .td .hw-acts{display:flex;gap:6px}
 .td .mini{font-size:11.5px;padding:2px 9px;border-radius:999px;background:var(--chip);color:var(--ink);white-space:nowrap}
 .todo .none{color:var(--faint);font-size:13px;padding:6px 10px}
+
+/* second source on its own, next to the record button (user 2026-09-29) */
+.recrow{display:flex;align-items:center;gap:8px}
+.rec2{display:flex;align-items:center;gap:6px;height:36px;padding:0 12px;border-radius:999px;background:var(--chip);color:var(--ink);font-size:12.5px;font-weight:600;white-space:nowrap}
+.rec2[hidden]{display:none}
+.rec2 svg{width:15px;height:15px}
+.rec2:hover{background:var(--line-2)}
+.rec2.on{background:var(--rec);color:#fff}
+.rec2.on svg{stroke:#fff}
+.rec2 .sq{width:9px;height:9px;background:#fff;border-radius:2px;display:inline-block}
+.rec2.busy{opacity:.7;cursor:progress}

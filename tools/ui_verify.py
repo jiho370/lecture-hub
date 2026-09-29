@@ -38,6 +38,8 @@ def log(*args):
 
 def launch_app(env_extra: dict) -> subprocess.Popen:
     env = {**os.environ, "LECTUREHUB_UI_CDP_PORT": str(APP_PORT), **env_extra}
+    if env.get("LECTUREHUB_UI_FAKE_ENGINE"):  # a synthetic run never sends anything to Google
+        env["LECTUREHUB_FAKE_GEMINI"] = "1"
     return subprocess.Popen([str(PYTHONW), "-m", "lecturehub.ui.app"], env=env, cwd=str(REPO))
 
 

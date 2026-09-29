@@ -273,6 +273,19 @@
     $("courseBtn").classList.toggle("off", locked);
     $("micBtn").classList.toggle("off", locked);
     $("pcBtn").classList.toggle("off", locked);
+    // second source on its own (user 2026-09-29): "+ PC 소리"/"+ 마이크" while recording, then its own timer and stop
+    const pc = st.pc || {}, second = ["starting", "recording", "stopping", "finalizing"].includes(pc.state);
+    const other = second ? (pc.mode || "loopback") : ((st.status && st.status.mode) === "loopback" ? "mic" : "loopback");
+    const otherName = other === "mic" ? "마이크" : "PC 소리", icon = other === "mic" ? "i-mic" : "i-speaker";
+    const r2 = $("rec2Btn");
+    r2.hidden = !(second || live);
+    const r2html = second
+      ? `<svg><use href="#${icon}"/></svg><span class="num">${pc.state === "recording" ? fmt(pc.status && pc.status.elapsed_ms) : pc.state === "starting" ? "시작 중" : "저장 중"}</span>${pc.state === "recording" ? '<i class="sq"></i>' : ""}`
+      : `<svg><use href="#${icon}"/></svg><span>+ ${otherName}</span>`;
+    if (r2.dataset.h !== r2html) { r2.innerHTML = r2html; r2.dataset.h = r2html; }
+    r2.classList.toggle("on", second);
+    r2.classList.toggle("busy", second && pc.state !== "recording");
+    r2.title = second ? `${otherName} 따로 녹음 중 — 누르면 이것만 멈추고 저장합니다` : `${otherName}도 따로 녹음 시작 — 따로 저장되고 따로 멈춥니다`;
     const over = live && st.class_over;  // never stops by itself (D-050); the user decides
     $("overCard").hidden = !over;
     if (over) $("overWhy").textContent = ` — ${st.class_over.reason} · 녹음은 계속되고 있습니다`;
@@ -1306,6 +1319,17 @@
     });
     $("miniBtn").onclick = async () => { await syncSelection(); api.show_mini(); };
     $("recBtn").onclick = onRec;
+    $("rec2Btn").onclick = async () => {
+      const pc = (ui.state || {}).pc || {}, name = pc.mode === "mic" ? "마이크" : "PC 소리";
+      if (pc.state === "recording") {
+        if (!(await dialog({ title: `따로 녹음한 ${name}만 멈출까요?`, body: "다른 녹음은 계속됩니다. 멈춘 것은 따로 저장하고 전사합니다.", ok: "멈추고 저장" }))) return;
+        const r = await api.stop_companion(); if (!r.ok) toast("멈추지 못했습니다");
+        return;
+      }
+      if (["starting", "stopping", "finalizing"].includes(pc.state)) return;
+      const r = await api.start_companion();
+      if (!r.ok) toast(r.reason || "시작하지 못했습니다");
+    };
     $("htmlSel").onchange = () => showHtml(ui.htmlPages[+$("htmlSel").value]);
     document.querySelectorAll("[data-size]").forEach((b) => b.addEventListener("click", () => setHtmlSize(b.dataset.size)));
     document.addEventListener("keydown", htmlKeys);

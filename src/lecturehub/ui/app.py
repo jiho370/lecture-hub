@@ -119,6 +119,12 @@ class Api:
     def stop(self):
         return self._backend.stop()
 
+    def start_companion(self):
+        return self._backend.start_companion()
+
+    def stop_companion(self):
+        return self._backend.stop_companion()
+
     # after recording
     def transcription_check(self, master=None, course=None):
         return self._backend.transcription_check(master, course)
@@ -291,7 +297,8 @@ class Api:
 
     def _busy(self) -> bool:
         """Recording in progress: no PowerPoint conversions next to the recorder (AGENTS rule 7)."""
-        return self._backend.state().get("phase") in ("starting", "recording", "stopping", "finalizing")
+        state = self._backend.state()  # a second source recording on its own counts too
+        return state.get("phase") in ("starting", "recording", "stopping", "finalizing") or             (state.get("pc") or {}).get("state") in ("starting", "recording", "stopping", "finalizing")
 
     def material_preview(self, path, page):
         result = self._library.preview(path, page, allow_convert=not self._busy())
