@@ -8,7 +8,7 @@
   const shortDevice = (name) => String(name || "").split("(")[0].trim() || "마이크";
   const db = (v) => (v === null || v === undefined ? "-∞" : Math.round(v)) + " dB";
 
-  const ui = { info: null, course: "", device: null, pc: false, state: null, levels: [], lastToast: 0, attachedShown: false };
+  const ui = { info: null, course: "", device: null, mic: true, pc: false, state: null, levels: [], lastToast: 0, attachedShown: false };
   let api = null;
 
   /* ---------- toast ---------- */
@@ -262,6 +262,8 @@
     const r = await api.lecture(id);
     if (!r.ok) { toast(r.error || "회차를 열 수 없습니다"); return; }
     ui.lecture = r.lecture; ui.view = "lecture"; ui.highlight = highlight || null; ui.materialFor = null;
+    // jumping to a quote wants the transcript; a running recording must stay visible (user 2026-09-29)
+    ui.noFullHtml = (atMs !== undefined && atMs !== null) || ["starting", "recording", "stopping", "finalizing"].includes((ui.state || {}).phase);
     selectTab("r", "r-tr");
     renderLecture(); renderTop(); renderSide(); renderTranscript();
     if (atMs !== undefined && atMs !== null) jumpTo(atMs);
@@ -335,7 +337,8 @@
       $("htmlSel").hidden = pages.length < 2;
       ui.htmlPages = pages;
       selectTab("c", "c-html");
-      if ($("htmlFrame").dataset.path !== pages[0].path) { showHtml(pages[0]); setHtmlSize("full"); }  // default: full window
+      if ($("htmlFrame").dataset.path !== pages[0].path) { showHtml(pages[0]); setHtmlSize(ui.noFullHtml ? "pane" : "full"); }  // default: full window
+      else if (ui.noFullHtml && ui.htmlSize === "full") setHtmlSize("pane");
     } else {
       $("htmlFrame").removeAttribute("srcdoc"); $("htmlFrame").dataset.path = "";
       setHtmlSize("pane");
@@ -1131,9 +1134,16 @@
       }
     } catch (err) { /* keep the current choice */ }
   }
-  // [PC 소리] adds a second file with the computer's sound; the mic is always recorded (user request 9/29).
-  async function syncSelection() { await api.set_selection(ui.course, "mic", ui.device, ui.courseSource, ui.pc); }
-  function probe() { api.probe("mic", ui.device); }
+  // [마이크] and [PC 소리] are separate switches (user 2026-09-29): mic only, PC sound only, or both (two files).
+  function recMode() {
+    if (ui.mic) return { mode: "mic", withPc: ui.pc };
+    return { mode: ui.pc ? "loopback" : null, withPc: false };
+  }
+  async function syncSelection() {
+    const m = recMode();
+    await api.set_selection(ui.course, m.mode || "mic", ui.device, ui.courseSource, m.withPc);
+  }
+  function probe() { const m = recMode(); if (m.mode) api.probe(m.mode, ui.device); }
 
   async function onRec() {
     const st = ui.state || {};
@@ -1143,12 +1153,14 @@
       return;
     }
     if (["starting", "stopping", "finalizing"].includes(st.phase)) return;
+    const m = recMode();
+    if (!m.mode) { toast("마이크나 PC 소리 중 하나는 켜 주세요"); return; }
     await refreshCourse();
     ui.levels = []; ui.view = "live"; renderTop(); renderSide(); loadMaterial();
     setHtmlSize("pane"); document.querySelector(".center").classList.remove("has-html");
     $("htmlTab").hidden = true; $("htmlTools").hidden = true; selectTab("c", "c-slide");
     await syncSelection();
-    const r = await api.start(ui.course, "mic", ui.device, ui.courseSource, ui.pc);
+    const r = await api.start(ui.course, m.mode, ui.device, ui.courseSource, m.withPc);
     if (!r.ok) toast(r.reason || "시작하지 못했습니다");
   }
 
@@ -1233,7 +1245,7 @@
         (v) => api.class_over_answer(v));
     };
     $("starBtn").onclick = async () => { const r = await api.bookmark(); if (r.ok) toast("★ 중요 표시 · " + fmt(r.at_ms)); };
-    $("pcBtn").onclick = () => { ui.pc = !ui.pc; $("pcToggle").classList.toggle("on", ui.pc); syncSelection(); probe(); };
+    $("pcBtn").onclick = () => { ui.pc = !ui.pc; renderMic(); syncSelection(); probe(); };
     $("courseBtn").onclick = (e) => {
       e.stopPropagation();
       const today = new Set(ui.info.today.map((s) => s.folder));
@@ -1253,6 +1265,7 @@
     };
     $("micBtn").onclick = (e) => {
       e.stopPropagation();
+      if (e.target.closest("#micToggle")) { ui.mic = !ui.mic; renderMic(); syncSelection(); probe(); return; }
       const mics = ui.info.devices.mic || [];
       if (!mics.length) { toast(ui.info.devices.error || "마이크를 찾지 못했습니다"); return; }
       menu($("micBtn"), [{ label: "마이크 (이름으로 기억)", items: mics.map((d) => ({ value: d.name, text: d.name, note: d.default ? "기본" : "", sel: d.name === ui.device })) }],
@@ -1344,7 +1357,12 @@
     document.addEventListener("keydown", (e) => { if (e.ctrlKey && (e.key === "b" || e.key === "B") && (ui.state || {}).phase === "recording") $("starBtn").click(); });
   }
 
-  function renderMic() { $("micName").textContent = "마이크"; $("micBtn").title = (ui.device || "마이크") + (ui.pc ? " + PC 소리(따로 저장)" : ""); }
+  function renderMic() {
+    $("micName").textContent = "마이크";
+    $("micToggle").classList.toggle("on", ui.mic); $("pcToggle").classList.toggle("on", ui.pc);
+    $("micBtn").title = `${ui.device || "마이크"} — 스위치로 마이크 녹음 켜고 끄기, 이름을 누르면 장치 선택`;
+    $("recBtn").title = ui.mic && ui.pc ? "마이크와 PC 소리를 따로 두 파일로 녹음" : ui.mic ? "마이크 녹음" : ui.pc ? "PC 소리만 녹음" : "마이크나 PC 소리를 켜 주세요";
+  }
   function renderAll() { renderTop(); renderSide(); renderMic(); $("courseName").textContent = ui.course || "과목 없음"; renderDock(); renderTranscript(); }
 
   async function poll() {

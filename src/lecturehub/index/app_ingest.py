@@ -108,6 +108,24 @@ def _register_media(connection, lecture_id, master: Path, digest, session, stop,
     return media_id
 
 
+def partner_lecture(connection: sqlite3.Connection, session_dir: Path) -> str | None:
+    """The lecture of the other half of a mic + PC-sound pair (pair.json), if that half is already linked."""
+    try:
+        pair = json.loads((Path(session_dir) / "pair.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    me = str(Path(session_dir))
+    other = pair.get("pc") if pair.get("mic") == me else pair.get("mic") if pair.get("pc") == me else None
+    if not other:
+        return None
+    row = connection.execute("SELECT lecture_id FROM MediaAsset WHERE path LIKE ? AND lecture_id IS NOT NULL "
+                             "ORDER BY recorded_start, id LIMIT 1", (str(Path(other)) + "\\%",)).fetchone()
+    if row is None:
+        row = connection.execute("SELECT lecture_id FROM MediaAsset WHERE path LIKE ? AND lecture_id IS NOT NULL "
+                                 "ORDER BY recorded_start, id LIMIT 1", (str(Path(other)) + "/%",)).fetchone()
+    return row[0] if row else None
+
+
 def link_recording(connection: sqlite3.Connection, session_dir: Path, *, lead_min: int = DEFAULT_LEAD_MIN,
                    ffprobe: str | None = None) -> dict:
     """Register a finished app recording; the caller commits."""
@@ -133,7 +151,9 @@ def link_recording(connection: sqlite3.Connection, session_dir: Path, *, lead_mi
         from .extra import ensure_course, new_lecture
 
         picked = (session.get("course_source") or "unknown") == "user_pick"
-        lecture_id = new_lecture(connection, ensure_course(connection, app_course), started.date().isoformat())
+        # the mic and PC-sound files of one recording (pair.json) belong to one lecture, whichever links first
+        lecture_id = partner_lecture(connection, session_dir) or new_lecture(
+            connection, ensure_course(connection, app_course), started.date().isoformat())
         decided_by, confidence = ("metadata", "high") if picked else ("policy", "medium")
         media_id = _register_media(connection, lecture_id, master, digest, session, stop, decided_by, confidence, ffprobe)
         _evidence(connection, "MediaAsset", media_id, "extra_topic",

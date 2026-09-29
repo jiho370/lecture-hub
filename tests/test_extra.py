@@ -155,3 +155,20 @@ def test_move_refuses_when_something_was_built_on_the_transcript(library):
     with pytest.raises(ValueError, match="교정 1건"):
         relink.move(c, root, linked["media_id"], "AI 외부 강의", "2026-09-29", with_transcripts=True,
                     trash=lambda p: None)
+
+
+def test_mic_and_pc_halves_of_one_recording_share_one_lecture(library):
+    """User 2026-09-29: a mic + PC-sound recording showed up as two lectures (5강, 6강) — pair.json joins them."""
+    root, c = library
+    extra_courses.add(root, "AI 외부 강의")
+    mic = session(root, "20260929_194942_mic", "AI 외부 강의", mode="mic")
+    pc = session(root, "20260929_194942_loopback", "AI 외부 강의")
+    pair = json.dumps({"mic": str(mic), "pc": str(pc)}, ensure_ascii=False)
+    for folder in (mic, pc):
+        (folder / "pair.json").write_text(pair, encoding="utf-8")
+    first = app_ingest.link_recording(c, pc)  # either half may finish first
+    second = app_ingest.link_recording(c, mic)
+    alone = app_ingest.link_recording(c, session(root, "20260929_200000_loopback", "AI 외부 강의"))
+    c.commit()
+    assert first["lecture_id"] == second["lecture_id"] != alone["lecture_id"]
+    assert c.execute("SELECT count(*) FROM Lecture").fetchone()[0] == 2
