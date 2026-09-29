@@ -138,6 +138,11 @@ def run_live(job: Job, deps, *, poll_s: float = 20, master_wait_s: float = 900,
     state["state"] = "running"
     while True:
         stopped = (session / "stop.json").exists()
+        if stopped and (read_json(session / "stop.json", {}) or {}).get("cause") == "user_discard":
+            state["state"] = "cancelled"  # the user threw the recording away while recording
+            job.event("cancelled", int(deps.clock().timestamp() * 1000), reason="녹음 버림(녹음 중)")
+            job.save()
+            return state
         live["heartbeat_at"] = int(deps.clock().timestamp() * 1000)  # a restarted app sees this job is alive
         if not stopped and (reason := pressure(session, baseline)):  # also before encoding (review L3)
             live["pressure_waits"] += 1

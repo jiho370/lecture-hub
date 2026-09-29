@@ -102,3 +102,19 @@ def test_probe_reports_levels_without_writing_files(tmp_path, level, verdict):
     assert any(e["type"] == "probe" for e in events)
     assert events[-1]["verdict"] == verdict
     assert list(tmp_path.iterdir()) == []
+
+
+def test_discard_while_recording_stops_without_a_master(tmp_path):
+    """User 2026-09-29: a mistaken recording is thrown away while it runs — no finalize, no master."""
+    process, events, thread = _spawn("--course", "수리학", "--out", str(tmp_path / "버리기 (합성)"))
+    folder = Path(_wait(events, "started")["session_dir"])
+    time.sleep(0.6)
+    (folder / service.DISCARD_FILE).write_text("discard", encoding="utf-8")
+    assert process.wait(30) == 0
+    thread.join(5)
+    kinds = [e["type"] for e in events if e["type"] != "status"]
+    assert kinds == ["started", "discarded"]
+    stop = json.loads((folder / "stop.json").read_text(encoding="utf-8"))
+    assert (stop["cause"], stop["trigger"]) == ("user_discard", "app_discard")
+    assert json.loads((folder / service.LIVE).read_text(encoding="utf-8"))["state"] == "discarded"
+    assert not list(folder.glob("master_*")) and not list(folder.glob("finalize_*"))

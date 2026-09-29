@@ -19,7 +19,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from lecturehub.core.textio import read_text_any
-from lecturehub.recorder.service import BOOKMARK_FILE, LIVE, PAUSE_FILE, STOP_FILE
+from lecturehub.recorder.service import BOOKMARK_FILE, DISCARD_FILE, LIVE, PAUSE_FILE, STOP_FILE
 
 WEEKDAYS = "월화수목금토일"
 CLASS_OVER_GRACE_MIN = 5      # "수업이 끝난 것 같아요": timetable end + 5 minutes…
@@ -133,6 +133,10 @@ class EngineLink:
             state = live.get("state")
             if state == "recording":
                 self.on_event({"type": "status", **{k: v for k, v in live.items() if k not in ("state", "pid")}})
+            elif state == "discarded":
+                self.on_event({"type": "discarded", "session_dir": str(self.session_dir)})
+                self.on_event({"type": "exited", "code": 0})
+                return
             elif state != last_state and state in ("stopped", "finalized"):
                 if state == "stopped" or last_state is None or last_state == "recording":
                     self.on_event({"type": "stopped", "report": live.get("report"),
@@ -153,6 +157,10 @@ class EngineLink:
     def request_stop(self) -> None:
         if self.session_dir:
             (self.session_dir / STOP_FILE).write_text(str(int(time.time() * 1000)), encoding="utf-8")
+
+    def request_discard(self) -> None:
+        if self.session_dir:
+            (self.session_dir / DISCARD_FILE).write_text(str(int(time.time() * 1000)), encoding="utf-8")
 
     def request_pause(self, paused: bool) -> None:
         if self.session_dir:
@@ -422,6 +430,11 @@ class Backend:
                 session_dir = summary.get("session_dir") or event.get("session_dir")
                 if session_dir:  # S2: link to the lecture and maybe transcribe - never blocks the recording
                     threading.Thread(target=self._after_recording, args=(Path(session_dir),), daemon=True).start()
+            elif kind == "discarded":
+                self._state.update(phase="done", summary={"discarded": True, "session_dir": event.get("session_dir"),
+                                                          "total_ms": (event.get("report") or {}).get("total_ms")},
+                                   link=None, class_over=None)
+                threading.Thread(target=self._recycle_discarded, args=(event.get("session_dir"),), daemon=True).start()
             elif kind == "finalize_error":
                 summary = self._state.get("summary") or {}
                 summary.update(finalize_error=event.get("message"))
@@ -460,6 +473,9 @@ class Backend:
                 if session_dir:
                     threading.Thread(target=self._after_recording, args=(Path(session_dir), "pc"),
                                      daemon=True).start()
+            elif kind == "discarded":
+                pc.update(state="discarded")
+                threading.Thread(target=self._recycle_discarded, args=(event.get("session_dir"),), daemon=True).start()
             elif kind in ("finalize_error", "error"):
                 pc.update(state="error", error=event.get("message"))
                 if self._pair is not None:
@@ -621,6 +637,34 @@ class Backend:
         for engine in self._each_engine():  # the PC-sound file pauses with the mic
             engine.request_pause(bool(paused))
         return {"ok": True, "paused": bool(paused)}
+
+    def discard(self) -> dict:
+        """User: throw the running recording away now — engines stop without a master; folders go to the Recycle Bin."""
+        if self._state["phase"] != "recording" or not self.engine:
+            return {"ok": False}
+        self._set(phase="stopping")
+        for engine in self._each_engine():
+            engine.request_discard()
+        return {"ok": True}
+
+    discard_hook = None  # set by the app: recycles a session folder through the library (D-058)
+
+    def _recycle_discarded(self, session_dir: str | None) -> None:
+        if not session_dir:
+            return
+        live = getattr(self, "_live", None)
+        if live and live["session_dir"] == session_dir:
+            try:
+                live["process"].wait(timeout=60)  # the live job cancels itself when it sees the discard
+            except subprocess.TimeoutExpired:
+                pass
+        result = self.discard_hook(Path(session_dir).name) if self.discard_hook else {"ok": False}
+        with self._lock:
+            summary = self._state.get("summary") or {}
+            if summary.get("session_dir") == session_dir:
+                summary["recycled"] = bool(result.get("ok"))
+                summary["recycle_error"] = None if result.get("ok") else result.get("error")
+        self._bump_library()
 
     def stop(self) -> dict:
         if self._state["phase"] != "recording" or not self.engine:

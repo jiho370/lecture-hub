@@ -17,6 +17,7 @@
   <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
   <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
   <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/></symbol>
   <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></symbol>
   <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></symbol>
@@ -173,7 +174,7 @@
           <button class="tb" id="courseBtn"><span class="v" id="courseName">과목</span> <svg><use href="#i-down"/></svg></button><span class="sep"></span>
           <button class="tb" id="micBtn"><svg><use href="#i-mic"/></svg><span class="v" id="micName">마이크</span> <svg><use href="#i-down"/></svg></button><span class="sep"></span>
           <button class="tb" id="pcBtn" title="PC 소리(스피커 출력)도 함께 녹음합니다 — 마이크와 따로 저장, 온라인·영상 강의용"><svg><use href="#i-speaker"/></svg>PC 소리 <span class="toggle" id="pcToggle"></span></button><span class="sep"></span>
-          <button class="tb dis" id="pauseBtn" title="녹음 일시정지 — 쉬는 시간 등. 멈춘 동안의 소리는 저장하지 않습니다"><svg><use href="#i-pause"/></svg><span id="pauseLabel"></span></button>
+          <button class="tb dis" id="discardBtn" title="지금 녹음을 버리기 — 휴지통으로(되살릴 수 있음)"><svg><use href="#i-trash"/></svg></button><button class="tb dis" id="pauseBtn" title="녹음 일시정지 — 쉬는 시간 등. 멈춘 동안의 소리는 저장하지 않습니다"><svg><use href="#i-pause"/></svg><span id="pauseLabel"></span></button>
           <button class="tb dis" id="starBtn"><svg><use href="#i-star"/></svg>중요</button>
           <button class="tb" title="녹음 설정" data-later="녹음 설정"><svg><use href="#i-sliders"/></svg></button>
         </div>

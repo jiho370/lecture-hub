@@ -446,3 +446,24 @@ def test_live_transcription_starts_only_for_consented_courses_at_low_priority(se
     result = app.transcription_start(True, master, "수리학")
     assert result == {"ok": True, "resumed": "L"}  # review L2: the live job is resumed, never replaced
     assert spawned[-1][0][3:6] == ["transcribe", "resume", "L"]
+
+
+def test_discard_while_recording_recycles_the_session_and_skips_linking(semester, monkeypatch, tmp_path):
+    monkeypatch.setattr(backend_module.EngineLink, "spawn", lambda self, args, cwd=None: None)
+    app = Backend(clock=tuesday, fake_engine=True)
+    recycled, linked = [], []
+    app.discard_hook = lambda name: recycled.append(name) or {"ok": True}
+    monkeypatch.setattr(app, "_after_recording", lambda *a, **k: linked.append(a))
+    session = tmp_path / "20260929_174645_loopback"
+    session.mkdir()
+    app.start("수리학", "mic", "Fake", "user_pick")
+    app.engine.session_dir = session
+    app._on_event({"type": "started", "device": "Fake", "course": "수리학", "mode": "mic", "session_dir": str(session)})
+    assert app.discard()["ok"] and (session / "control.discard").exists()
+    app._on_event({"type": "discarded", "session_dir": str(session), "report": {"total_ms": 1000}})
+    deadline = time.monotonic() + 2
+    while "recycled" not in (app.state()["summary"] or {}) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert recycled == ["20260929_174645_loopback"] and linked == []
+    state = app.state()
+    assert state["phase"] == "done" and state["summary"]["discarded"] and state["summary"]["recycled"]

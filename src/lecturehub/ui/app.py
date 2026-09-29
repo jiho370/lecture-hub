@@ -93,6 +93,9 @@ class Api:
     def selection(self):
         return self._backend.selection
 
+    def discard_recording(self):
+        return self._backend.discard()
+
     def pause(self, paused=True):
         return self._backend.pause(bool(paused))
 
@@ -366,6 +369,7 @@ def main() -> int:
 
     backend = Backend(fake_engine=bool(os.environ.get("LECTUREHUB_UI_FAKE_ENGINE")))
     api = Api(backend, open_library(backend.root), MediaServer())
+    backend.discard_hook = lambda name: api._library.discard_session(name)  # D-058 path, Recycle Bin only
     import threading
 
     threading.Thread(target=backend.resume_jobs, daemon=True).start()  # S2: carry on after a restart

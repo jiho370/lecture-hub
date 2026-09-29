@@ -175,6 +175,10 @@
     }
     if (st.phase === "stopping") return `<span><i class="dot wait"></i>녹음 끝내는 중…</span>`;
     if (st.phase === "finalizing") return `<span><i class="dot wait"></i>저장 중(병합)… ${fmt(sum && sum.total_ms)}</span>`;
+    if (st.phase === "done" && sum && sum.discarded) {
+      const t = sum.recycled ? "녹음을 버렸습니다 · 휴지통으로 옮김" : sum.recycle_error ? "녹음은 멈췄지만 휴지통으로 옮기지 못함: " + esc(sum.recycle_error) : "녹음을 버리는 중…";
+      return `<span><i class="dot ${sum.recycle_error ? "warn" : "wait"}"></i>${t}</span>`;
+    }
     if (st.phase === "done" && sum) {
       const warn = sum.partial || sum.finalize_error;
       let html = `<span class="${warn ? "warn" : ""}"><i class="dot ${warn ? "warn" : "ok"}"></i>저장됨 · <span class="num">${fmt(sum.total_ms)}</span> · 누락 ${sum.dropped_samples || 0}${sum.paused_ms ? " · 일시정지 " + fmt(sum.paused_ms) + " 제외" : ""}${sum.bookmarks ? " · ★ " + sum.bookmarks : ""}${st.pc ? (st.pc.state === "error" ? " · PC 소리 저장 실패" : st.pc.state === "done" ? " · PC 소리 따로 저장" : " · PC 소리 저장 중…") : ""}</span>`;
@@ -211,6 +215,7 @@
     if (live) renderWave(paused ? null : st.status && st.status.rms);
     $("starBtn").classList.toggle("dis", !live || paused);
     $("pauseBtn").classList.toggle("dis", !live);
+    $("discardBtn").classList.toggle("dis", !live);
     $("pauseBtn").classList.toggle("on", paused);
     $("pauseLabel").textContent = "";  // icon only (toolbar width); the timer and status line say "일시정지"
     $("pauseBtn").title = paused ? "다시 녹음 — 이어서 저장합니다" : "녹음 일시정지 — 쉬는 시간 등. 멈춘 동안의 소리는 저장하지 않습니다";
@@ -1004,6 +1009,12 @@
     $("pickPrev").onclick = () => turnPage(-1); $("pickNext").onclick = () => turnPage(1);
     $("pickOpen").onclick = openMaterial;
     $("pickMore").onclick = (e) => { e.stopPropagation(); materialMenu($("pickMore")); };
+    $("discardBtn").onclick = async () => {
+      const st = ui.state || {};
+      if (st.phase !== "recording") return;
+      const ok = await dialog({ title: "이 녹음을 버릴까요?", body: `지금까지 ${fmt(st.status && st.status.elapsed_ms)} 녹음한 것을 멈추고 휴지통으로 보냅니다.\n회차 연결·전사·녹음본 복사는 하지 않습니다(휴지통에서 되살릴 수 있음).`, ok: "버리기", cancel: "계속 녹음", tone: "danger" });
+      if (ok) { const r = await api.discard_recording(); if (!r.ok) toast("버리지 못했습니다"); }
+    };
     $("pauseBtn").onclick = async () => {
       const st = ui.state || {};
       if (st.phase !== "recording") return;

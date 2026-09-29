@@ -135,3 +135,15 @@ def test_slow_finalize_keeps_sent_parts_and_resume_attaches_the_master(session):
     state = live.run_live(Job(job.dir, root), deps, encoder=stub_encoder, pressure=lambda s, b: None)
     assert state["state"] in ("done", "qa_warning") and state["audio"] == str(master)
     assert client.calls == ["chunk_01.mp3"]  # the part was not sent again
+
+
+def test_discarded_recording_cancels_live_transcription(session):
+    root, folder = session
+    for n in range(1, 4):
+        segment(folder, n, seconds=1)
+    (folder / "stop.json").write_text(json.dumps({"cause": "user_discard"}), encoding="utf-8")
+    job = live.create(root, folder, "수리학", load_preset("gemini"), now_ms=0)
+    client = Client()
+    deps = Deps(client_factory=lambda: client, confirm=lambda text: True, sleep=lambda s: None)
+    state = live.run_live(job, deps, encoder=stub_encoder, pressure=lambda s, b: None)
+    assert state["state"] == "cancelled" and client.calls == []  # nothing more is sent

@@ -32,6 +32,7 @@ from .power import KeepAwake
 STOP_FILE = "control.stop"
 BOOKMARK_FILE = "control.bookmarks"
 PAUSE_FILE = "control.pause"
+DISCARD_FILE = "control.discard"  # user: throw this recording away now (stop, no finalize; the app recycles it)
 BOOKMARKS = "bookmarks.jsonl"
 LIVE = "live.json"
 PROBE_OK_DBFS = -45.0      # peak at or above: clearly hearing sound
@@ -40,6 +41,7 @@ PROBE_SILENT_DBFS = -85.0  # peak at or below: (almost) digital silence
 _CAUSES = {
     "app_button": ("user_stop", "confirmed"),
     "app_stop_file": ("user_stop", "confirmed"),
+    "app_discard": ("user_discard", "confirmed"),
     "ctrl_c": ("user_stop", "confirmed"),
     "ctrl_break": ("user_stop", "confirmed"),
     "console_close": ("user_stop", "estimated"),
@@ -171,6 +173,8 @@ def record(args, emit: Emitter) -> int:
             cause, certainty, trigger = "unknown", "unknown", None
             while True:
                 now = time.monotonic()
+                if (folder / DISCARD_FILE).exists():
+                    request_stop("app_discard")
                 if (folder / STOP_FILE).exists():
                     request_stop("app_stop_file")
                 if requested:
@@ -203,6 +207,10 @@ def record(args, emit: Emitter) -> int:
     finally:
         if started:
             session.stop("unknown", "unknown")
+    if report.get("cause") == "user_discard":  # no master, no link, no transcription: the app recycles the folder
+        write_json(folder / LIVE, {"at": now_ms(), "pid": _pid(), "state": "discarded", "report": report})
+        emit("discarded", report=report, session_dir=str(folder))
+        return 0
     write_json(folder / LIVE, {"at": now_ms(), "pid": _pid(), "state": "stopped", "report": report})
     emit("stopped", report=report, session_dir=str(folder), bookmarks=bookmarks)
     if not args.no_finalize and report["total_samples"]:
