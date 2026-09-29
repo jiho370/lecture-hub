@@ -4,6 +4,7 @@
 - 바탕화면 **"수업 녹음 (새 앱)"** → `C:\dev\lecture-hub-stable\.venv\Scripts\pythonw.exe -m lecturehub.ui.app`(아이콘 `src\lecturehub\ui\assets\app.ico`).
   이 바로가기(바탕화면·시작 메뉴)에는 AppUserModelID `LectureHub.App`이 붙어 있어야 작업 표시줄에 앱 아이콘이 뜨고 고정된다. 바로가기를 새로 만들면 `.venv\Scripts\python.exe tools\shortcut_app_id.py "<바로가기.lnk>"`(`--read`로 확인)로 다시 붙인다(앱 쪽 id는 `ui/app.py`의 `APP_ID`).
 - 콘솔 **"수업 녹음"**(conhost → `C:\dev\lecture-hub\.venv`)은 사용자가 바꾸라고 할 때까지 그대로 둔다. 이 바로가기는 개발 중인 main을 실행하므로, main의 모든 커밋은 `recorder class --help`가 import되는 상태여야 한다.
+- **stable 갱신은 한 세션("LectureHub 병합·재검토·원클릭 녹음")만 한다.** 다른 세션은 커밋 ID와 테스트 결과를 보내 요청한다(2026-09-29: 두 세션이 몇 분 차이로 갱신해 기능 하나가 빠졌던 일).
 - 갱신은 **테스트가 통과한 main 커밋으로만** 한다. 수업 중에는 갱신하지 않는다(녹음 엔진이 stable 코드를 쓴다).
 - **실제 DB 마이그레이션은 stable 갱신 단계에서 stable 코드로만 한다.** 개발·검증은 DB 복사본(임시 폴더)으로 한다. 앱이 아는 것보다 새 DB는 앱이 거부하므로(D-051), 개발 main으로 실제 DB를 먼저 올리면 stable의 DB 명령이 멈춘다(녹음은 영향 없음).
 
@@ -64,3 +65,5 @@ git checkout -B stable <커밋ID>
 | 2026-09-29 21:32 | 53781d5 (main) | 621 passed | 7 / 7 | 트랙 C: MAI 끝까지 검증·Whisper(Groq, D-061, 과목별 동의 whisper_groq) 수업 뒤 자동 실행, 작업 폴더 엔진별(jobs·jobs_whisper·jobs_mai). 새 앱 첫 시작 때 sync-jobs가 9/28 그지계 Whisper 1개·MAI 1개를 등록하고 그 회차 사용본이 새 MAI로 바뀜(정책, 사용자 선택 아님). 새 앱 재시작 필요 |
 | 2026-09-29 21:37 | 24a9cf1 (main, ui-dock 62838ff 포함) | 621 passed | 7 / 7 | UI 2차: [녹음할 소리 ▾] 메뉴 하나(마이크/PC 소리/둘 다 + 장치), 일시정지·중요·버리기는 녹음 중에만, 달력 날짜 칸. 작은 [+ 소스] 버튼 유지. 새 앱 재시작 필요 |
 | 2026-09-29 21:48 | 03f32c7 (main) | 622 passed | 7 / 7 | 합성 엔진 out_dir 가드(표지 없는 라이브러리 아래면 녹음 거부), 과제 파일 ruff 정리. 새 앱 재시작 필요 |
+| 2026-09-29 21:54 | 7f46ee5 (main) | 626 passed | 7 / 7 | 트랙 C 후속: 원격 전사 동의 전 과목("*", D-062), 녹음 중 Whisper(D-063), MAI 조각당 1회(D-064). 몇 분 앞서 다른 세션이 올린 1877bdb를 되돌려 버림 → 바로 아래 줄에서 바로잡음 |
+| 2026-09-29 22:01 | 1877bdb (main) | 628 passed | 7 / 7 | [이 회차 버리기](헤더 휴지통·정리본 바·사이드바 우클릭), 회차 번호 한 곳에서 계산(lectures.ordinal). 7f46ee5 포함. 새 앱 재시작 필요 |
