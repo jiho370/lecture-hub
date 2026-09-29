@@ -86,6 +86,9 @@ class Api:
     def pause(self, paused=True):
         return self._backend.pause(bool(paused))
 
+    def class_over_answer(self, action):
+        return self._backend.class_over_answer(str(action))
+
     def bookmark(self):
         return self._backend.bookmark()
 

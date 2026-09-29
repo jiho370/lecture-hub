@@ -27,6 +27,7 @@ from pathlib import Path
 
 from .console import CloseGuard
 from .heartbeat import now_ms, write_json
+from .power import KeepAwake
 
 STOP_FILE = "control.stop"
 BOOKMARK_FILE = "control.bookmarks"
@@ -159,12 +160,12 @@ def record(args, emit: Emitter) -> int:
     started = False
     bookmarks = 0
     try:
-        with CloseGuard(request_stop) as guard:
+        with CloseGuard(request_stop) as guard, KeepAwake() as awake:  # K6: no sleep while recording
             session.start()
             started = True
             folder = session.session_dir
             emit("started", session_dir=str(folder), device=source.device_name, mode=args.mode,
-                 course=args.course, sample_rate=source.sample_rate, pid=_pid())
+                 course=args.course, sample_rate=source.sample_rate, pid=_pid(), keep_awake=awake.active)
             begin = time.monotonic()
             next_status = next_live = begin
             cause, certainty, trigger = "unknown", "unknown", None

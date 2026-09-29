@@ -288,3 +288,48 @@ def test_review_duplicate_jobs_are_never_started_or_resumed(semester, monkeypatc
     monkeypatch.setattr(app, "transcription_check", lambda master, course: {"master": audio, "course": "수리학"})
     result = app.transcription_start(True, audio, "수리학")
     assert not result["ok"] and result["job"] in ("A", "B") and spawned == []
+
+
+def test_class_seems_over_notice_never_stops_by_itself(semester):
+    """Speakly §3: timetable end + 5 min (or 5 min of near silence) → a notice; the recording keeps going."""
+    from datetime import timedelta
+
+    now = {"at": datetime(2026, 9, 29, 10, 5).astimezone()}
+    app = Backend(clock=lambda: now["at"], fake_engine=True)
+
+    def status(**extra):
+        app._on_event({"type": "status", "elapsed_ms": 1, "course": "수리학", "quiet": False, **extra})
+
+    app._on_event({"type": "started", "device": "Fake", "course": "수리학", "mode": "mic", "session_dir": "s",
+                   "keep_awake": True})
+    assert app.state()["keep_awake"] is True
+    now["at"] = now["at"].replace(hour=11, minute=54)
+    status()
+    assert app.state()["class_over"] is None  # 4 min after 11:50
+    now["at"] = now["at"].replace(minute=56)
+    status()
+    over = app.state()["class_over"]
+    assert over and "11:50" in over["reason"] and app.state()["phase"] == "recording"  # still recording
+    app.class_over_answer("snooze")
+    status()
+    assert app.state()["class_over"] is None
+    now["at"] += timedelta(minutes=11)
+    status()
+    assert app.state()["class_over"]  # asked again after the snooze
+    app.class_over_answer("mute")
+    now["at"] += timedelta(hours=1)
+    status()
+    assert app.state()["class_over"] is None  # not again for this recording
+
+
+def test_class_seems_over_after_long_silence(semester):
+    from datetime import timedelta
+
+    now = {"at": datetime(2026, 9, 29, 10, 5).astimezone()}
+    app = Backend(clock=lambda: now["at"], fake_engine=True)
+    app._on_event({"type": "started", "device": "Fake", "course": "수리학", "mode": "mic", "session_dir": "s"})
+    for minutes in range(0, 7):
+        now["at"] = datetime(2026, 9, 29, 10, 20).astimezone() + timedelta(minutes=minutes)
+        app._on_event({"type": "status", "elapsed_ms": 1, "course": "수리학", "quiet": True, "paused": minutes == 6})
+        if minutes == 5:
+            assert "소리" in app.state()["class_over"]["reason"]

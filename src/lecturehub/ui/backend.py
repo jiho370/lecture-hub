@@ -15,13 +15,16 @@ import sys
 import threading
 import time
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from lecturehub.core.textio import read_text_any
 from lecturehub.recorder.service import BOOKMARK_FILE, LIVE, PAUSE_FILE, STOP_FILE
 
 WEEKDAYS = "월화수목금토일"
+CLASS_OVER_GRACE_MIN = 5      # "수업이 끝난 것 같아요": timetable end + 5 minutes…
+CLASS_OVER_QUIET_MIN = 5      # …or this long with almost no sound (never stops by itself, D-050)
+CLASS_OVER_SNOOZE_MIN = 10
 AUDIO_SUFFIXES = {".m4a", ".mp3", ".wav"}
 CREATE_NO_WINDOW = 0x08000000
 CREATE_BREAKAWAY_FROM_JOB = 0x01000000
@@ -293,6 +296,62 @@ class Backend:
         with self._lock:
             return json.loads(json.dumps(self._state))
 
+    # ---------- "수업이 끝난 것 같아요" (user request 2026-09-29; benchmark speakly §3)
+    def _class_end(self, course: str, started: datetime) -> datetime | None:
+        """Timetable end of the recording's class: its course today, else the class that covers the start."""
+        best = None
+        for slot in today_slots(self.courses, started):
+            try:
+                begin, end = (started.replace(hour=int(t[:2]), minute=int(t[3:5]), second=0, microsecond=0)
+                              for t in (slot["start"].zfill(5), slot["end"].zfill(5)))
+            except ValueError:
+                continue
+            if (course and slot["folder"] == course and end >= started) or (
+                    not course and begin - timedelta(minutes=30) <= started <= end):
+                best = end if best is None else min(best, end)
+        return best
+
+    def _check_class_over(self, status: dict) -> None:
+        """Called with the lock held on each status line. Sets state["class_over"]; never stops anything."""
+        over = getattr(self, "_over", None)
+        if not over or over["muted"] or self._state.get("class_over") or status.get("paused"):
+            return
+        now = self.clock()
+        if over["snooze_until"] and now < over["snooze_until"]:
+            return
+        over["quiet_since"] = (over["quiet_since"] or now) if status.get("quiet") else None
+        reason = None
+        end = self._class_end(status.get("course") or "", over["started"])
+        if end and now >= end + timedelta(minutes=CLASS_OVER_GRACE_MIN):
+            reason = f"시간표 수업 종료 {end:%H:%M}에서 {CLASS_OVER_GRACE_MIN}분 지남"
+        elif over["quiet_since"] and now - over["quiet_since"] >= timedelta(minutes=CLASS_OVER_QUIET_MIN):
+            reason = f"{CLASS_OVER_QUIET_MIN}분 넘게 소리가 거의 없음"
+        if reason:
+            self._state["class_over"] = {"reason": reason, "at_ms": int(now.timestamp() * 1000)}
+
+    def class_over_answer(self, action: str) -> dict:
+        """[지금 멈추고 저장] / [계속: 10분 뒤 다시] / [이번 수업은 묻지 않기]."""
+        over = getattr(self, "_over", None)
+        with self._lock:
+            self._state["class_over"] = None
+            if over and action == "snooze":
+                over["snooze_until"] = self.clock() + timedelta(minutes=CLASS_OVER_SNOOZE_MIN)
+            elif over and action == "mute":
+                over["muted"] = True
+        if action == "stop":
+            return self.stop()
+        return {"ok": True}
+
+    def _log_start(self, **decision) -> None:
+        """One JSON line per recording start: which course was asked for and what was used (diagnostics)."""
+        try:
+            logs = self.root / "_lecturehub" / "logs"
+            logs.mkdir(parents=True, exist_ok=True)
+            with (logs / "app_start.jsonl").open("a", encoding="utf-8") as stream:
+                stream.write(json.dumps({"at": self.clock().isoformat(), **decision}, ensure_ascii=False) + "\n")
+        except OSError:
+            pass  # a log must never block a recording
+
     def _set(self, **changes) -> None:
         with self._lock:
             self._state.update(changes)
@@ -304,11 +363,14 @@ class Backend:
                 self._state.update(phase="recording", status={"elapsed_ms": 0, "device": event["device"],
                                                               "course": event["course"], "mode": event["mode"],
                                                               "session_dir": event["session_dir"]},
-                                   bookmarks=[], summary=None, error=None)
+                                   bookmarks=[], summary=None, error=None, keep_awake=event.get("keep_awake"),
+                                   class_over=None)
+                self._over = {"started": self.clock(), "quiet_since": None, "snooze_until": None, "muted": False}
             elif kind == "status":
                 if self._state["phase"] in ("starting", "recording"):
                     self._state["phase"] = "recording"
                 self._state["status"] = event
+                self._check_class_over(event)
             elif kind == "bookmark":
                 self._state["bookmarks"].append({"n": event["n"], "at_ms": event["at_ms"]})
             elif kind == "stopped":
@@ -379,6 +441,7 @@ class Backend:
 
     def start(self, course: str, mode: str = "mic", device_name: str | None = None,
               course_source: str = "unknown") -> dict:
+        asked = {"course_in": course, "source_in": course_source}
         if course_source != "user_pick":
             # Not the user's pick: take the timetable's class at the moment recording starts (the window may
             # have been open since before the class window began).
@@ -386,6 +449,7 @@ class Backend:
             course_source = "timetable_auto" if course else "unknown"
         elif not course:
             course_source = "unknown"  # "no course" is not a course choice (D-052)
+        self._log_start(**asked, course=course, source=course_source, mode=mode)
         with self._lock:
             if self._state["phase"] in ("starting", "recording", "stopping", "finalizing"):
                 return {"ok": False, "reason": "이미 녹음 중입니다."}

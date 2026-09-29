@@ -343,3 +343,10 @@ textarea,input{user-select:text}
 .range-card{border:1px solid var(--warn-soft);background:linear-gradient(0deg,var(--panel),var(--warn-soft));border-radius:12px;padding:10px 12px;margin:4px 0 10px;font-size:13.5px}
 .range-card .acts{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px;font-size:12.5px}
 .range-card .link{color:var(--accent);cursor:pointer}
+
+/* "수업이 끝난 것 같아요" card above the dock (never stops by itself) */
+.over-card{display:flex;align-items:center;gap:10px;justify-content:space-between;margin:0 12px 8px;padding:10px 12px;border-radius:12px;background:var(--accent-soft);color:var(--ink);font-size:13px}
+.over-card[hidden]{display:none}
+.over-card small{color:var(--sub);font-size:12px}
+.over-card .acts{display:flex;gap:6px;flex-shrink:0}
+.over-card .primary{background:var(--accent);border:1px solid var(--accent);color:#fff;border-radius:999px;padding:6px 12px;font-size:12.5px;font-weight:600}

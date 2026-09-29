@@ -75,6 +75,7 @@ def _run_session(source, session, *, duration: float | None, title: str | None =
     close waits (bounded) for it before Windows ends the process.
     """
     from .console import CloseGuard, set_title
+    from .power import KeepAwake
 
     requested: list[str] = []
 
@@ -88,9 +89,11 @@ def _run_session(source, session, *, duration: float | None, title: str | None =
     previous = {signum: signal.signal(signum, handler) for signum, handler in handlers.items()}
     started = False
     try:
-        with CloseGuard(request_stop) as guard:
+        with CloseGuard(request_stop) as guard, KeepAwake() as awake:  # K6: no sleep while recording
             session.start()
             started = True
+            typer.echo("잠자기 방지: " + ("켜짐" if awake.active else "켜지 못함(전원 설정 확인)")
+                       + " · 노트북 덮개를 닫으면 녹음이 멈출 수 있습니다")
             begin = time.monotonic()
             next_meter = begin
             cause, certainty, trigger = "unknown", "unknown", None

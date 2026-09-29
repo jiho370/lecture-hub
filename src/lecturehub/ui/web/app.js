@@ -207,6 +207,9 @@
     $("courseBtn").classList.toggle("off", locked);
     $("micBtn").classList.toggle("off", locked || ui.pc);
     $("pcBtn").classList.toggle("off", locked);
+    const over = live && st.class_over;  // never stops by itself (D-050); the user decides
+    $("overCard").hidden = !over;
+    if (over) $("overWhy").textContent = ` — ${st.class_over.reason} · 녹음은 계속되고 있습니다`;
     const h = healthHtml(st);
     if ($("health").dataset.h !== h) { $("health").innerHTML = h; $("health").dataset.h = h; }
   }
@@ -881,6 +884,15 @@
       const r = await api.pause(paused);
       if (r.ok) toast(paused ? "일시정지 — 다시 누르면 이어서 녹음합니다(멈춘 동안은 저장 안 함)" : "다시 녹음합니다");
     };
+    $("overCard").addEventListener("click", async (e) => {
+      const b = e.target.closest("[data-over]");
+      if (b) { const r = await api.class_over_answer(b.dataset.over); if (b.dataset.over === "stop" && !r.ok) toast("멈추지 못했습니다"); }
+    });
+    $("overMore").onclick = (e) => {
+      e.stopPropagation();
+      menu($("overMore"), [{ items: [{ value: "snooze", text: "계속 녹음 — 10분 뒤 다시 묻기" }, { value: "mute", text: "계속 녹음 — 이번 수업은 묻지 않기" }] }],
+        (v) => api.class_over_answer(v));
+    };
     $("starBtn").onclick = async () => { const r = await api.bookmark(); if (r.ok) toast("★ 중요 표시 · " + fmt(r.at_ms)); };
     $("pcBtn").onclick = () => { ui.pc = !ui.pc; $("pcToggle").classList.toggle("on", ui.pc); syncSelection(); probe(); };
     $("courseBtn").onclick = (e) => {
@@ -978,6 +990,12 @@
   async function poll() {
     try {
       ui.state = await api.state();
+      const sd = ui.state.status && ui.state.status.session_dir;
+      if (ui.state.phase === "recording" && sd && ui.awakeShown !== sd && ui.state.keep_awake !== undefined && ui.state.keep_awake !== null) {
+        ui.awakeShown = sd;  // K6: once per recording
+        toast(ui.state.keep_awake ? "녹음하는 동안 PC가 잠자기로 들어가지 않습니다 · 노트북 덮개를 닫으면 멈출 수 있어요"
+          : "잠자기 방지를 켜지 못했습니다 · 전원 설정에서 잠자기를 늦춰 주세요");
+      }
       if (ui.state.attached && !ui.attachedShown) { ui.attachedShown = true; toast("진행 중인 녹음에 다시 연결했습니다"); if (ui.state.status && ui.state.status.course !== undefined) ui.course = ui.state.status.course; renderTop(); }
       if (ui.state.library_version !== ui.libraryVersion) {
         const first = ui.libraryVersion === undefined;
