@@ -170,7 +170,8 @@ def lecture_detail(connection: sqlite3.Connection, lecture_id: str) -> dict:
             "FROM MaterialMatch mm JOIN Material m ON m.id = mm.material_id WHERE mm.lecture_id = ? "
             "ORDER BY m.title", (lecture_id,))]
     notes = []
-    for r in connection.execute("SELECT id, path, kind, lecture_ids FROM StudyArtifact"):
+    # Note files only; evidence-linked notes (kind lecture_note) live in the DB and load via study.notes (S4).
+    for r in connection.execute("SELECT id, path, kind, lecture_ids FROM StudyArtifact WHERE kind != 'lecture_note'"):
         try:
             ids = json.loads(r[3] or "[]")
         except ValueError:

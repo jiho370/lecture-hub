@@ -58,18 +58,60 @@ class Library:
     @_safe
     def lecture(self, lecture_id: str) -> dict:
         from lecturehub.index import lectures
+        from lecturehub.study import corrections, notes
 
         with self._open() as connection:
             detail = lectures.lecture_detail(connection, lecture_id)
             pointer = detail["in_use"]
             if pointer:
-                detail["segments"] = lectures.segments(connection, pointer["transcript_id"])
+                view = corrections.corrected_segments(connection, pointer["transcript_id"])  # S4: raw stays as is
+                detail["segments"], detail["orphaned_corrections"] = view["segments"], view["orphaned"]
                 detail["media"] = lectures.media_for_transcript(connection, pointer["transcript_id"])
             elif detail["recordings"]:  # no transcript yet: the lecture's own recording can still be played
                 first = detail["recordings"][0]
                 detail["media"] = {"id": first["id"], "path": first["path"], "duration_ms": first["duration_ms"],
                                    "exists": first["exists"]}
+            detail["note"] = self._note(connection, lecture_id, notes)
         return {"lecture": detail}
+
+    @staticmethod
+    def _note(connection, lecture_id: str, notes) -> dict | None:
+        """The latest evidence-linked note, with material titles/paths so chips can open the page (D-056)."""
+        note = notes.load(connection, lecture_id)
+        if note is None:
+            return None
+        materials = {r[0]: {"title": r[1], "path": r[2]} for r in connection.execute("SELECT id, title, path FROM Material")}
+        for block in note["blocks"]:
+            for cite in block["cites"]:
+                if cite["kind"] == "material":
+                    cite.update(materials.get(cite["material_id"], {"title": "", "path": None}))
+        return note
+
+    @_safe
+    def correct(self, transcript_id: str, seq: int, char_from: int, char_to: int, after: str, shown_text: str) -> dict:
+        """The user fixes words in the transcript view: a Correction over the raw segment (S4, CORR-001)."""
+        from lecturehub.study import corrections
+
+        with self._open() as connection, connection:
+            correction_id = corrections.add(connection, transcript_id, int(seq), int(char_from), int(char_to), after,
+                                            shown_text=shown_text)
+        return {"correction_id": correction_id}
+
+    @_safe
+    def edit_note_block(self, lecture_id: str, key: str, text: str) -> dict:
+        from lecturehub.study import notes
+
+        with self._open() as connection, connection:
+            artifact_id = notes.edit_block(connection, lecture_id, key, text, "앱에서 사용자가 고침")
+        return {"artifact_id": artifact_id}
+
+    @_safe
+    def make_note(self, lecture_id: str, block: str | None, busy) -> dict:
+        """Run the note job (minutes; the app calls this off the UI thread)."""
+        from lecturehub.study import note_job
+
+        with self._open() as connection:
+            return note_job.run(connection, self.root, lecture_id, only_key=block or None, busy=busy)
 
     @_safe
     def transcript(self, transcript_id: str) -> dict:
