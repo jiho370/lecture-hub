@@ -241,7 +241,8 @@
         : slot && !todayL ? `<span class="meta num">오늘 ${esc(slot.start)}</span>` : counts[f] ? `<span class="count num">${counts[f]}</span>` : "";
       const html = `<div class="item crs${open.has(f) ? " open" : ""}" data-toggle="${esc(f)}"><svg class="chev"><use href="#i-right"/></svg>${esc(f)}${tail}</div>`;
       if (!open.has(f)) return html;
-      let sub = slot && !todayL ? `<div class="item sub" data-course="${esc(f)}"><span class="d num">오늘</span>${esc(slot.start)} 수업 · 녹음 전</div>` : "";
+      let sub = extraSet.has(f) ? "" : `<div class="item sub files" data-files="${esc(f)}"><svg><use href="#i-folder"/></svg>자료</div>`;
+      if (slot && !todayL) sub += `<div class="item sub" data-course="${esc(f)}"><span class="d num">오늘</span>${esc(slot.start)} 수업 · 녹음 전</div>`;
       sub += items.map((it) => `<div class="item sub${it.id === selected ? " sel" : ""}" data-lecture="${it.id}"><span class="d num">${it.date === todayIso ? "오늘" : mdText(it.date)}</span>${it.n}강<span class="meta">${it.reviewable ? "✓" : ""}</span></div>`).join("");
       return html + `<div class="subs">${sub || `<div class="item sub dim">회차 없음</div>`}</div>`;
     };
@@ -729,6 +730,55 @@
     load();
   }
 
+  /* ---------- a course folder by category (user 2026-10-01): the folder a file sits in is its category ---------- */
+  async function openFiles(course) {
+    if (document.querySelector(".hold-panel")) return;
+    const scrim = document.createElement("div");
+    scrim.className = "scrim top";
+    scrim.innerHTML = `<div class="hold-panel"><div class="hhead"><b>${esc(course)} 자료</b><span class="nsub">누르면 열립니다. 폴더가 곧 분류입니다.</span><button class="ibtn" data-close="1" title="닫기">✕</button></div><div class="hlist" id="flist"><div class="hint">불러오는 중…</div></div></div>`;
+    document.body.appendChild(scrim);
+    const close = () => { scrim.remove(); document.removeEventListener("keydown", key); closeMenu(); };
+    const key = (e) => { if (e.key === "Escape") close(); };
+    document.addEventListener("keydown", key);
+    const size = (b) => b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`;
+    const row = (it, loose) => `<div class="frow" data-path="${esc(it.path)}"><svg><use href="#${it.folder ? "i-folder" : "i-file"}"/></svg><span class="fname">${esc(it.name)}</span><span class="nsub num">${it.folder ? `${it.count}개` : size(it.bytes)}</span>` +
+      (loose ? `<span class="link" data-sort="${esc(it.path)}" data-suggest="${esc(it.suggest || "")}">${it.suggest ? `${esc(it.suggest)}?` : "분류"} ▾</span>` : "") + `</div>`;
+    let data = null;
+    const load = async () => {
+      const r = await api.course_files(course), box = scrim.querySelector("#flist");
+      if (!r.ok) { box.innerHTML = `<div class="hint">${esc(r.error)}</div>`; return; }
+      data = r;
+      box.innerHTML = r.groups.map((g) => `<div class="fhead">${esc(g.category)}<span class="nsub num">${g.items.length}</span></div>` + g.items.map((it) => row(it)).join("")).join("") +
+        (r.loose.length ? `<div class="fhead">분류 안 됨<span class="nsub num">${r.loose.length}</span><span class="nsub">오른쪽에서 분류를 고르면 그 폴더로 옮깁니다</span></div>` + r.loose.map((it) => row(it, true)).join("") : "") +
+        (r.top.length ? `<div class="fhead">강의계획서</div>` + r.top.map((it) => row(it)).join("") : "") +
+        (!r.groups.length && !r.loose.length && !r.top.length ? `<div class="hint">이 과목 폴더는 비어 있습니다.</div>` : "") +
+        `<div class="hfoot"><span class="link" data-path="${esc(r.folder)}">탐색기에서 폴더 열기</span>${r.undo ? `<span class="link" data-undo="${r.undo.batch}">마지막 이동 되돌리기 (${r.undo.moves}건)</span>` : ""}</div>`;
+    };
+    scrim.addEventListener("click", async (e) => {
+      if (e.target === scrim || e.target.closest("[data-close]")) { close(); return; }
+      const sort = e.target.closest("[data-sort]");
+      if (sort) {
+        e.stopPropagation();
+        menu(sort, [{ label: "어디에 둘까요", items: data.categories.map((c) => ({ value: c, text: c, note: c === sort.dataset.suggest ? "이름으로 본 추천" : "", sel: c === sort.dataset.suggest })) }], async (category) => {
+          const r = await api.file_sort(sort.dataset.sort, category);
+          if (!r.ok) { toast(r.error); return; }
+          toast(`${category}(으)로 옮겼습니다`); load(); loadSidebar();
+        });
+        return;
+      }
+      const undo = e.target.closest("[data-undo]");
+      if (undo) {
+        if (!(await dialog({ title: "마지막 이동 되돌리기", body: "마지막에 옮긴 파일들을 원래 자리로 돌려놓습니다.", ok: "되돌리기" }))) return;
+        const r = await api.files_undo(+undo.dataset.undo);
+        if (!r.ok) toast(r.error); else { toast(`${r.moved.length}건을 되돌렸습니다${r.stopped ? " · 일부는 못 옮김" : ""}`); load(); loadSidebar(); }
+        return;
+      }
+      const it = e.target.closest("[data-path]");
+      if (it) { const r = await api.open_path(it.dataset.path); if (!r.ok) toast(r.error); }
+    });
+    load();
+  }
+
   /* ---------- D-057: recording range fix (the original is kept; a derived clip is used) ---------- */
   const wall = (t0, ms) => { const d = new Date((t0 || 0) + (ms || 0)); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`; };
   async function rangeAction(el) {
@@ -957,10 +1007,12 @@
   function materialMenu(anchor) {
     const M = ui.mat || {}, P = M.pick;
     const order = (w) => (w === null || w === undefined ? "" : w > 1000 ? `${+String(w).slice(4, 6)}/${+String(w).slice(6)}` : `${w}주`);
-    menu(anchor, [{ label: `${M.class ? M.class.course : ""} 자료 — 고르면 다음 수업부터 여기서 이어서 고릅니다`, items: (M.alternatives || []).map((a) => ({
-      value: a.material_id, text: a.title, sel: P && P.material_id === a.material_id,
-      note: [order(a.week), a.page_count ? `${a.page_count}쪽` : a.kind].filter(Boolean).join(" · "),
-    })) }], async (id) => {
+    const kinds = [...new Set((M.alternatives || []).map((a) => a.category || ""))];  // by folder: 강의자료 · 실습자료 · unsorted
+    menu(anchor, kinds.map((kind, i) => ({ label: (i ? "" : `${M.class ? M.class.course : ""} 자료 — 고르면 다음 수업부터 여기서 이어서 고릅니다`) + (kinds.length > 1 ? `${i ? "" : " · "}${kind || "분류 안 됨"}` : ""),
+      items: (M.alternatives || []).filter((a) => (a.category || "") === kind).map((a) => ({
+        value: a.material_id, text: a.title, sel: P && P.material_id === a.material_id,
+        note: [order(a.week), a.page_count ? `${a.page_count}쪽` : a.kind].filter(Boolean).join(" · "),
+      })) })), async (id) => {
       if (!M.class) return;
       const r = await api.choose_material(M.class.course_id, M.class.date, id, 1);
       if (!r.ok) { toast(r.error || "바꾸지 못했습니다"); return; }
@@ -1663,6 +1715,8 @@
       if (tg) { const f = tg.dataset.toggle, open = ui.open || (ui.open = new Set()); if (open.has(f)) open.delete(f); else open.add(f); renderSide(); return; }
       const lecture = e.target.closest("[data-lecture]");
       if (lecture) { openLecture(lecture.dataset.lecture); return; }
+      const files = e.target.closest("[data-files]");
+      if (files) { openFiles(files.dataset.files); return; }
       const it = e.target.closest("[data-course]"); if (it) openToday(it.dataset.course);
     });
     function openToday(folder) {

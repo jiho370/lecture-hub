@@ -448,6 +448,48 @@ class Library:
             raise ValueError(result.get("error") or "열지 못했습니다.")
         return result
 
+    # ---------- course folders by category (user request 2026-10-01, index/organize.py)
+    @_safe
+    def course_files(self, course: str) -> dict:
+        from lecturehub.index import organize
+
+        with self._open() as connection:
+            return {**organize.inventory(connection, self.root, course), "categories": list(organize.CATEGORIES),
+                    "undo": (organize.batches(connection) or [None])[0]}
+
+    @_safe
+    def file_sort(self, path: str, category: str) -> dict:
+        """The user files one item of a course folder under a category folder (logged, undoable)."""
+        from lecturehub.index import organize
+
+        root = self.root.resolve()
+        source = Path(path).resolve()
+        if category not in organize.CATEGORIES or not source.is_relative_to(root) or len(source.relative_to(root).parts) < 2:
+            raise ValueError("과목 폴더 안의 파일을 정해진 분류로만 옮깁니다.")
+        relative = source.relative_to(root)
+        with self._open() as connection:
+            result = organize.apply(connection, root, [
+                {"from": str(relative),
+                 "to": str(organize.folder_for(root / relative.parts[0], category).relative_to(root) / source.name)}])
+        if result.get("stopped"):
+            raise ValueError(f"옮기지 못했습니다 — {result['stopped']} (파일이 열려 있으면 닫고 다시 해 보세요)")
+        return result
+
+    @_safe
+    def files_undo(self, batch: int | None = None) -> dict:
+        from lecturehub.index import organize
+
+        with self._open() as connection:
+            return organize.undo(connection, self.root, batch)
+
+    @_safe
+    def files_relocate(self) -> dict:
+        """Files moved in Explorer: follow them by content hash so materials and notes still open."""
+        from lecturehub.index import organize
+
+        with self._open() as connection, connection:
+            return {"found": organize.relocate(connection, self.root)}
+
     # ---------- calendar (user request 2026-09-29): exams, quizzes, assignments, closures, personal
     @_safe
     def calendar(self, year: int, month: int, today: date) -> dict:

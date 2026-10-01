@@ -75,17 +75,30 @@ def pdf_page_count(path: str) -> int | None:
         return None
 
 
+def _inside(folder: str | None, path: str) -> tuple[str, ...]:
+    """A material's path below its course folder ("강의자료", "Week 5.pdf"); the file name alone when unknown."""
+    parts = Path(path).parts
+    return parts[parts.index(folder) + 1:] if folder in parts[:-1] else parts[-1:]
+
+
 def _materials(connection, course_id: str) -> list[dict]:
+    """Class materials: unsorted files at the top of the course folder and those under 강의자료·실습자료.
+    Assignments, references, textbooks and notes (the other folders) are never a class's slides."""
+    from .organize import PICKABLE
+
+    folder = connection.execute("SELECT folder_name FROM Course WHERE id = ?", (course_id,)).fetchone()
     rows = connection.execute(
         "SELECT id, title, path, kind, page_count, etl_uploaded_at FROM Material WHERE course_id = ? ORDER BY title",
         (course_id,)).fetchall()
     items = []
     for r in rows:
         title = r[1] or Path(r[2]).stem
-        if SKIP.search(title):
+        inside = _inside(folder[0] if folder else None, r[2])
+        if SKIP.search(title) or (len(inside) > 1 and (inside[0] not in PICKABLE or SKIP.search("/".join(inside[1:-1])))):
             continue
         items.append({"id": r[0], "title": title, "path": r[2], "kind": r[3], "page_count": r[4] or None,
-                      "uploaded_ms": r[5], "week": order_of(title)})
+                      "uploaded_ms": r[5], "week": order_of(title),
+                      "category": inside[0] if len(inside) > 1 else None})
     return sorted(items, key=lambda m: (m["week"] is None, m["week"] or 0, m["title"]))
 
 
@@ -236,7 +249,7 @@ def pick(connection: sqlite3.Connection, course_id: str, day: date, class_start_
     result = choose()
     notes = ["계획서 주차 정보(Syllabus)가 아직 없어 계획서 기준 규칙은 쓰지 않았습니다"]
     alternatives = [{"material_id": m["id"], "title": m["title"], "path": m["path"], "kind": m["kind"],
-                     "page_count": m["page_count"], "week": m["week"]} for m in materials]
+                     "page_count": m["page_count"], "week": m["week"], "category": m["category"]} for m in materials]
     return {"pick": result.as_dict() if result else None, "alternatives": alternatives, "notes": notes}
 
 
