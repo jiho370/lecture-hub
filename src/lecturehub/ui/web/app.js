@@ -1105,7 +1105,35 @@
     $("htmlFrame").dataset.path = note.path; $("htmlFloatName").textContent = note.path.split("\\").pop();
     const r = await api.note_html(note.path);
     if ($("htmlFrame").dataset.path !== note.path) return;
-    $("htmlFrame").srcdoc = r.ok ? r.html : `<p style="font:14px sans-serif;padding:24px">${esc(r.error || "열지 못했습니다")}</p>`;
+    ui.htmlDoc = r.ok ? r.html : `<p style="font:14px sans-serif;padding:24px">${esc(r.error || "열지 못했습니다")}</p>`;
+    $("htmlFrame").srcdoc = ui.htmlDoc;
+  }
+  /* A srcdoc page takes the app's own address as its base, so a table-of-contents link ("#2-1") would load the
+     app itself inside the frame (user 2026-10-01: 회계원리 3강). Links inside the note are scrolled to by hand. */
+  function noteLink(e) {
+    const a = e.target.closest ? e.target.closest("a[href]") : null;
+    if (!a || e.defaultPrevented) return;
+    const href = a.getAttribute("href") || "";
+    if (/^javascript:/i.test(href)) return;
+    e.preventDefault();
+    if (!href.startsWith("#")) { toast("바깥 링크는 [새 창]으로 연 정리본에서 누르세요"); return; }
+    if (href === "#") return;
+    const doc = a.ownerDocument; let id = href.slice(1);
+    try { id = decodeURIComponent(id); } catch (err) { /* keep it as written */ }
+    const target = doc.getElementById(id) || doc.getElementsByName(id)[0];
+    if (target) target.scrollIntoView({ block: "start" }); else if (/^top$/i.test(id)) doc.defaultView.scrollTo(0, 0);
+  }
+  function noteFrameLoaded() {
+    const frame = $("htmlFrame");
+    try {
+      if (frame.dataset.path && frame.contentWindow.location.href !== "about:srcdoc") {  // left the note anyway: put it back
+        if (ui.htmlDoc && (noteFrameLoaded.fixed || 0) < 3) { noteFrameLoaded.fixed = (noteFrameLoaded.fixed || 0) + 1; frame.removeAttribute("srcdoc"); frame.srcdoc = ui.htmlDoc; }
+        return;
+      }
+      noteFrameLoaded.fixed = 0;
+      frame.contentDocument.addEventListener("keydown", htmlKeys);  // srcdoc is same-origin: Esc works after clicking into the note
+      frame.contentDocument.addEventListener("click", noteLink);
+    } catch (err) { /* ignore */ }
   }
   function setHtmlSize(size) {
     ui.htmlSize = size;
@@ -1703,9 +1731,7 @@
     $("htmlSel").onchange = () => showHtml(ui.htmlPages[+$("htmlSel").value]);
     document.querySelectorAll("[data-size]").forEach((b) => b.addEventListener("click", () => setHtmlSize(b.dataset.size)));
     document.addEventListener("keydown", htmlKeys);
-    $("htmlFrame").addEventListener("load", () => {  // srcdoc is same-origin: Esc works after clicking into the note
-      try { $("htmlFrame").contentDocument.addEventListener("keydown", htmlKeys); } catch (err) { /* ignore */ }
-    });
+    $("htmlFrame").addEventListener("load", noteFrameLoaded);
     $("htmlOpen").onclick = async () => { const n = ui.htmlPages && ui.htmlPages[+$("htmlSel").value || 0]; if (n) { const r = await api.open_path(n.path); if (!r.ok) toast(r.error); } };
     $("roomBtn").onclick = () => openRoom();
     $("examChip").onclick = goHome;
