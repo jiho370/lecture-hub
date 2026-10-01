@@ -130,9 +130,10 @@ def test_a_file_moved_in_explorer_is_found_by_its_bytes(library):
     os.rename(files["lab"], target)
     (root / "수리학" / "강의자료").mkdir()
     os.rename(files["note"], root / "수리학" / "강의자료" / files["note"].name)
+    quick = organize.relocate(connection, root, deep=False)  # app start: only files that kept their name
+    assert [item["to"] for item in quick] == [str(Path("수리학", "강의자료", "수리학_1강.html"))]
     found = organize.relocate(connection, root)
-    assert {item["to"] for item in found} == {str(Path("수리학", "내가 만든 폴더", "실습 2주차.pdf")),
-                                              str(Path("수리학", "강의자료", "수리학_1강.html"))}
+    assert [item["to"] for item in found] == [str(Path("수리학", "내가 만든 폴더", "실습 2주차.pdf"))]
     assert path_of(connection, "Material", "lab") == str(target)
     assert organize.relocate(connection, root) == []
     assert connection.execute("SELECT source FROM Evidence WHERE kind = 'relocated' AND subject_id = 'lab'").fetchone()[0] == "metadata"

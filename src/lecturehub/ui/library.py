@@ -517,11 +517,11 @@ class Library:
 
     @_safe
     def files_relocate(self) -> dict:
-        """Files moved in Explorer: follow them by content hash so materials and notes still open."""
+        """Files moved in Explorer (name kept): follow them by content hash so materials and notes still open."""
         from lecturehub.index import organize
 
         with self._open() as connection, connection:
-            return {"found": organize.relocate(connection, self.root)}
+            return {"found": organize.relocate(connection, self.root, deep=False)}
 
     # ---------- calendar (user request 2026-09-29): exams, quizzes, assignments, closures, personal
     @_safe

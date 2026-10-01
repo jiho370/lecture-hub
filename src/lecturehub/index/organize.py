@@ -268,12 +268,12 @@ def undo(connection: sqlite3.Connection, root: Path, batch: int | None = None) -
 
 # ---------- files moved by hand
 
-def _find(folder: Path, name: str, suffix: str, digest: str) -> Path | None:
-    """The file with these bytes somewhere in the course folder: same name first, then same type."""
+def _find(folder: Path, name: str, suffix: str, digest: str, deep: bool) -> Path | None:
+    """The file with these bytes somewhere in the course folder: same name first, then (``deep``) same type."""
     candidates = []
     for base, dirs, files in os.walk(folder):
         dirs[:] = [d for d in dirs if not _HIDDEN.match(d)]
-        candidates += [Path(base) / f for f in files if Path(f).suffix.lower() == suffix]
+        candidates += [Path(base) / f for f in files if Path(f).suffix.lower() == suffix and (deep or f == name)]
     for path in sorted(candidates, key=lambda p: (p.name != name, str(p))):
         try:
             if sha256_file(path) == digest:
@@ -283,9 +283,10 @@ def _find(folder: Path, name: str, suffix: str, digest: str) -> Path | None:
     return None
 
 
-def relocate(connection: sqlite3.Connection, root: Path) -> list[dict]:
+def relocate(connection: sqlite3.Connection, root: Path, *, deep: bool = True) -> list[dict]:
     """Rows whose file is no longer where they remember it: find the same bytes in the same course
-    folder (moved in Explorer) and follow them. Caller commits."""
+    folder (moved in Explorer) and follow them. ``deep=False`` (app start) reads only files that kept
+    their name, so a deleted file does not cost a hash of the whole folder each time. Caller commits."""
     root = Path(root).resolve()
     found = []
     rows = [("Material", r[0], r[1], r[2]) for r in connection.execute("SELECT id, path, sha256 FROM Material")]
@@ -299,7 +300,7 @@ def relocate(connection: sqlite3.Connection, root: Path) -> list[dict]:
         parts = old.relative_to(root).parts
         if len(parts) < 2 or parts[0].startswith("_") or not (root / parts[0]).is_dir():
             continue
-        new = _find(root / parts[0], old.name, old.suffix.lower(), digest)
+        new = _find(root / parts[0], old.name, old.suffix.lower(), digest, deep)
         if new is None or connection.execute(f"SELECT 1 FROM {table} WHERE path = ?", (str(new),)).fetchone():
             continue
         connection.execute(f"UPDATE {table} SET path = ? WHERE id = ?", (str(new), row_id))

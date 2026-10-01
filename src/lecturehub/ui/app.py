@@ -402,7 +402,7 @@ class Api:
     def _prewarm(self):
         """At start-up (not recording): convert today's remaining slides so class time needs no PowerPoint."""
         try:
-            if hasattr(self._library, "files_relocate"):
+            if not self._busy() and hasattr(self._library, "files_relocate"):
                 self._library.files_relocate()  # files the user moved in Explorer: follow them
             if not self._busy() and hasattr(self._library, "calendar_refresh"):
                 self._library.calendar_refresh()  # eTL deadlines + dates spoken in class (candidates only)
