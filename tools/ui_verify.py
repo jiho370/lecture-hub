@@ -4,6 +4,7 @@
   real    20 s real-microphone recording → ★ bookmark → stop → summary (real config)
   kill    force-kill the UI process while recording → engine keeps going → reopen → stop
   lecture / s2 / s3  S1 lecture view, S2 record→link→transcribe, S3 material pick and override
+  imports  a recording made outside the app: drop on the window / received-files list → lecture (P-024)
 
 Drives the real pywebview window over the WebView2 DevTools port (no screen control).
 Usage: .venv\\Scripts\\python.exe tools\\ui_verify.py visual|real|kill [--scratch DIR]
@@ -621,16 +622,124 @@ def extras(scratch: Path) -> None:
         app.terminate()
 
 
+def imports(scratch: Path) -> None:
+    """P-024: a recording made outside the app — dropped on the window, or taken from the received-files list.
+
+    Synthetic library, synthetic sine files in a scratch "카카오톡 받은 파일" folder, mock Gemini: nothing real is read
+    or sent. The drop is a DevTools drag event carrying the file path (no screen control).
+    """
+    import hashlib
+    from datetime import datetime, timedelta
+
+    root, config = s2_root(scratch)
+    inbox = scratch / "카카오톡 받은 파일"
+    inbox.mkdir(exist_ok=True)
+    started = datetime.now().astimezone() - timedelta(minutes=5)
+    phone = inbox / f"음성 {started:%y%m%d_%H%M%S}.m4a"
+    call = inbox / "통화 녹음 (합성).amr"
+    for target, extra in ((phone, ["-t", "70", "-c:a", "aac"]),
+                          (call, ["-t", "65", "-ar", "8000", "-ac", "1", "-c:a", "libopencore_amrnb"])):
+        subprocess.run(["ffmpeg", "-hide_banner", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440",
+                        *extra, str(target)], check=True)
+    before = {f: hashlib.sha256(f.read_bytes()).hexdigest() for f in (phone, call)}
+    app = launch_app({"LECTUREHUB_UI_FAKE_ENGINE": "1", "LECTUREHUB_RECORDER_CONFIG": str(config),
+                      "LECTUREHUB_UI_SIZE": "1280x760", "LECTUREHUB_IMPORT_FOLDERS": str(inbox)})
+    try:
+        page = app_page()
+        page.viewport(W, H)
+        wait_probe(page)
+
+        def drag(kind: str, path: Path) -> None:
+            page.send("Input.dispatchDragEvent", type=kind, x=700, y=420,
+                      data={"items": [], "files": [str(path)], "dragOperationsMask": 1})
+
+        rows = "document.querySelectorAll('#impList .irow').length === 1"
+        drag("dragEnter", phone)
+        drag("dragOver", phone)
+        page.wait_for("!document.querySelector('.drop-veil').hidden", 5)
+        time.sleep(0.3)
+        page.screenshot(DOCS / "import_drop_veil_light.png")
+        drag("drop", phone)
+        try:
+            page.wait_for(rows, 15)
+            log("drop: the dropped file's full path reached the app")
+        except TimeoutError:
+            log("drop: NO PATH from the DevTools drag event — falling back to the received-files list:",
+                page.eval("document.getElementById('toast').innerText"))
+            if not page.eval("!!document.querySelector('.import-scrim')"):
+                click(page, "#importBtn")
+            page.wait_for("document.querySelectorAll('#impRecent [data-iadd]').length === 2", 15)
+            page.eval("[...document.querySelectorAll('#impRecent [data-iadd]')].find(e => e.dataset.iadd === "
+                      f"{json.dumps(str(phone))}).click(); 1")
+            page.wait_for(rows, 15)
+        page.wait_for("document.querySelectorAll('#impRecent .srow').length === 2", 15)
+        filled = page.eval("(() => { const r = document.querySelector('#impList .irow'); return {"
+                           "course: r.querySelector('[data-f=course]').value, date: r.querySelector('[data-f=date]').value,"
+                           "time: r.querySelector('[data-f=time]').value, device: r.querySelector('[data-f=device]').value,"
+                           "note: r.querySelector('.hform + .nsub').innerText, go: document.getElementById('impGo').innerText,"
+                           "off: document.getElementById('impGo').disabled}; })()")
+        log("pre-filled:", filled)
+        assert filled["course"] == "수리학" and filled["date"] == f"{started:%Y-%m-%d}", filled
+        assert filled["time"] == f"{started:%H:%M}" and not filled["off"] and "추정" in filled["note"], filled
+        shoot_both(page, "import_ready")
+        click(page, "#impGo")
+        page.wait_for("!document.querySelector('.import-scrim') && "
+                      "document.getElementById('title').innerText.includes('수리학')", 60)
+        page.wait_for("document.getElementById('lvEngines').innerText.includes('가져온 녹음')", 30)
+        page.wait_for("document.querySelectorAll('#lvList .seg-row').length > 0 && "
+                      "document.getElementById('lvHead').innerText.includes('Google')", 180)  # mock transport
+        time.sleep(0.8)
+        log("lecture:", page.eval("document.getElementById('title').innerText + ' | ' + "
+                                  "document.getElementById('lvEngines').innerText.split(String.fromCharCode(10)).join(' ')"))
+        shoot_both(page, "import_lecture")
+        # the second file: from the received-files list, another course by hand, a format that needs an MP3
+        click(page, "#importBtn")
+        page.wait_for("document.querySelectorAll('#impRecent .srow').length === 2", 15)
+        log("received list:", page.eval("[...document.querySelectorAll('#impRecent .srow')].map(r => "
+                                        "r.innerText.split(String.fromCharCode(10)).join(' ')).join(' / ')"))
+        assert page.eval("document.querySelector('#impRecent .srow.discarded').innerText.includes('가져옴')")
+        page.eval("document.querySelector('#impRecent [data-iadd]').click(); 1")
+        page.wait_for(rows, 15)
+        assert "MP3로 바꿔서 보관" in page.eval("document.querySelector('#impList .ihead').innerText")
+        page.eval("(() => { const s = document.querySelector('#impList [data-f=course]'); s.value = '저수지'; "
+                  "s.dispatchEvent(new Event('change', { bubbles: true })); return 1; })()")
+        time.sleep(0.3)
+        page.screenshot(DOCS / "import_convert_light.png")
+        click(page, "#impGo")
+        page.wait_for("!document.querySelector('.import-scrim') && "
+                      "document.getElementById('title').innerText.includes('저수지')", 90)
+        masters = page.eval("window.pywebview.api.sidebar().then(async s => { const out = []; for (const g of s.groups) "
+                            "for (const it of g.items) { const L = (await window.pywebview.api.lecture(it.id)).lecture; "
+                            "out.push([L.course, L.recordings.map(r => r.path.split(String.fromCharCode(92)).pop()), "
+                            "L.transcripts.length]); } return out; })")
+        log("lectures:", masters)
+        assert any(c == "저수지" and paths and paths[0].endswith(".mp3") for c, paths, _n in masters), masters
+        click(page, "#sessionsBtn")
+        page.wait_for("document.querySelectorAll('#slist .srow').length >= 2", 15)
+        log("녹음 정리:", page.eval("[...document.querySelectorAll('#slist .srow')].map(r => "
+                                 "r.innerText.split(String.fromCharCode(10)).join(' ')).join(' / ')"))
+        time.sleep(0.3)
+        page.screenshot(DOCS / "import_sessions_light.png")
+        page.close()
+    finally:
+        app.terminate()
+    assert {f: hashlib.sha256(f.read_bytes()).hexdigest() for f in (phone, call)} == before, "a source file changed"
+    log("sources untouched:", [f.name for f in before])
+    log("imports folder:", sorted(str(f.relative_to(root)) for f in (root / "_lecturehub" / "imports").rglob("*")
+                                  if f.is_file()))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("scenario", choices=["visual", "real", "kill", "compose", "lecture", "s2", "s3", "extras"])
+    parser.add_argument("scenario", choices=["visual", "real", "kill", "compose", "lecture", "s2", "s3", "extras", "imports"])
     parser.add_argument("--scratch", default=tempfile.mkdtemp(prefix="lh-ui-"))
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
     DOCS.mkdir(parents=True, exist_ok=True)
     {"visual": lambda: visual(Path(args.scratch)), "real": real, "kill": kill, "compose": compose,
      "lecture": lambda: lecture(Path(args.scratch)), "s2": lambda: s2(Path(args.scratch)),
-     "s3": lambda: s3(Path(args.scratch)), "extras": lambda: extras(Path(args.scratch))}[args.scenario]()
+     "s3": lambda: s3(Path(args.scratch)), "extras": lambda: extras(Path(args.scratch)),
+     "imports": lambda: imports(Path(args.scratch))}[args.scenario]()
 
 
 if __name__ == "__main__":

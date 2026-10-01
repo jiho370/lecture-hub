@@ -68,6 +68,27 @@ def register(app: typer.Typer) -> None:
             _fail(exc)
         typer.echo(json.dumps(result, ensure_ascii=False))
 
+    @lecture_app.command("import-audio")
+    def import_audio_cmd(file: Path, course: str = typer.Option(..., "--course", help="과목 폴더 이름 또는 수업 외 항목"),
+                         day: str = typer.Option(..., "--date", help="YYYY-MM-DD"),
+                         clock: str = typer.Option(None, "--time", help="녹음 시작 HH:MM(모르면 생략)"),
+                         device: str = typer.Option("phone", "--device", help="phone | laptop | external_mic"),
+                         root: RootOption = Path(".")) -> None:
+        """앱 밖에서 녹음한 파일(휴대폰 녹음 등)을 회차에 가져온다. 원본은 그대로 두고 _lecturehub\\imports에 복사한다. JSON 한 줄."""
+        import json
+        from datetime import datetime
+
+        from . import import_audio
+
+        try:
+            with _library(root) as connection, connection:
+                result = import_audio.commit(connection, root, {"path": str(file), "course": course, "date": day,
+                                                                "time": clock, "device": device},
+                                             today=datetime.now().astimezone().date())
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            _fail(exc)
+        typer.echo(json.dumps(result, ensure_ascii=False))
+
     @lecture_app.command("ingest-app")
     def ingest_app(session_dir: Path, root: RootOption = Path("."),
                    lead_min: int = typer.Option(15, "--lead-min", help="수업 시작 몇 분 전부터 그 수업으로 볼지")) -> None:

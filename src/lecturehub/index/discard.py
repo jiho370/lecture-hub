@@ -106,7 +106,9 @@ def plan(connection: sqlite3.Connection, root: Path, media_id: str) -> dict:
     app_dir = Path(root) / "_lecturehub"
     master = Path(row[0])
     recordings = app_dir / "recordings"
-    session = master.parent if _inside(master, recordings) and master.parent != recordings else None
+    # an app session folder, or the folder of a recording brought in from outside (index/import_audio.py)
+    session = next((master.parent for base in (recordings, app_dir / "imports")
+                    if _inside(master, base) and master.parent != base), None)
     if session is not None and _recording_now(session):
         raise ValueError("녹음 중인 세션은 버릴 수 없습니다. 녹음을 멈춘 뒤 다시 누르세요")
     trash: list[Path] = []
@@ -263,29 +265,42 @@ def restore(connection: sqlite3.Connection, media_id: str, *, undelete: Callable
     return {"restored": [str(p) for p in back]}
 
 
-def sessions(connection: sqlite3.Connection, root: Path) -> list[dict]:
-    """Recording session folders with what they are: linked, pending, not linked, recording, thrown away."""
-    folder = Path(root) / "_lecturehub" / "recordings"
+def sessions(connection: sqlite3.Connection, root: Path, *, now_ms: int | None = None) -> list[dict]:
+    """Recording folders with what they are: linked, pending, not linked, recording, thrown away. App sessions
+    and recordings brought in from outside (``imports``). A thrown-away one is in the Recycle Bin, so its folder
+    is gone here: it stays listed for 30 days so that [되살리기] can be pressed."""
+    folders = [Path(root) / "_lecturehub" / name for name in ("recordings", "imports")]
     gone = discarded_ids(connection)
     linked = {}
-    for media_id, path, lecture_id in connection.execute(
-            "SELECT id, path, lecture_id FROM MediaAsset WHERE is_master = 1 AND path LIKE ?", (f"%{folder.name}%",)):
-        linked[Path(path).parent.name] = (media_id, lecture_id)
+    for media_id, path, lecture_id in connection.execute("SELECT id, path, lecture_id FROM MediaAsset WHERE is_master = 1"):
+        parent = Path(path).parent
+        if parent.parent in folders:
+            linked[parent.name] = (media_id, lecture_id, parent)
     segments = dict(connection.execute(
         "SELECT t.media_id, count(s.seq) FROM Transcript t JOIN TranscriptSegment s ON s.transcript_id = t.id "
         "GROUP BY t.media_id").fetchall())
     pending = {Path(r[0]).parent.name for r in connection.execute(
         "SELECT source_path FROM IngestItem WHERE state = 'pending'")}
     out = []
-    for session in sorted((p for p in folder.iterdir() if p.is_dir()), reverse=True) if folder.is_dir() else []:
-        media_id, lecture_id = linked.get(session.name, (None, None))
+    for session in (p for folder in folders if folder.is_dir() for p in folder.iterdir() if p.is_dir()):
+        media_id, lecture_id, _parent = linked.get(session.name, (None, None, None))
         state = ("recording" if _recording_now(session) else "discarded" if media_id in gone
                  else "linked" if lecture_id else "pending" if session.name in pending else "unlinked")
         size = sum(p.stat().st_size for p in session.rglob("*") if p.is_file())
         out.append({"name": session.name, "path": str(session), "state": state, "media_id": media_id,
                     "lecture_id": lecture_id, "bytes": size, "lecture": _lecture_label(connection, lecture_id),
                     "segments": segments.get(media_id, 0) if media_id else 0})
-    return out
+    listed = {row["name"] for row in out}
+    since = (now_ms if now_ms is not None else time.time_ns() // 1_000_000) - 30 * 86_400_000
+    thrown = dict(connection.execute(
+        "SELECT subject_id, max(created_at) FROM Evidence WHERE subject_type = 'MediaAsset' AND source = 'user' "
+        "AND kind = 'discarded' GROUP BY subject_id").fetchall())
+    for name, (media_id, lecture_id, parent) in linked.items():
+        if media_id in gone and name not in listed and thrown.get(media_id, 0) >= since:
+            out.append({"name": name, "path": str(parent), "state": "discarded", "media_id": media_id,
+                        "lecture_id": lecture_id, "bytes": 0, "lecture": _lecture_label(connection, lecture_id),
+                        "segments": segments.get(media_id, 0)})
+    return sorted(out, key=lambda row: row["name"], reverse=True)
 
 
 def discard_session(connection: sqlite3.Connection, root: Path, name: str, *,

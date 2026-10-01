@@ -199,6 +199,56 @@ class Api:
             return {"ok": False, "error": "녹음 중에는 이어 붙이지 않습니다. 녹음이 끝난 뒤 다시 누르세요."}
         return self._library.join(media_ids)
 
+    # recordings made outside the app (phone recorder, KakaoTalk file): drop on the window or pick (2026-10-01)
+    def import_pick(self):
+        import webview
+
+        kinds = ";".join(f"*{s}" for s in self._import_suffixes(False)) or "*.m4a;*.mp3;*.wav"
+        picked = self._main.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=True,
+                                               file_types=(f"녹음 파일 ({kinds})", "모든 파일 (*.*)"))
+        return {"ok": True, "paths": [str(p) for p in picked or []]}
+
+    def _import_suffixes(self, convert_only):
+        found = self._library.import_suffixes(convert_only)  # the library layer owns the list (D-050: no index import here)
+        return found if isinstance(found, list) else []
+
+    def import_recent(self):
+        return self._library.import_recent(_now())
+
+    def import_probe(self, paths):
+        return self._library.import_probe([str(p) for p in paths or []][:20], _now().date())
+
+    def import_commit(self, item):
+        item = dict(item or {})
+        needs_ffmpeg = Path(str(item.get("path") or "")).suffix.lower() in self._import_suffixes(True)
+        if needs_ffmpeg and self._busy():  # AGENTS §2.7
+            return {"ok": False, "error": "녹음 중에는 형식을 바꿔야 하는 파일을 가져오지 않습니다. 녹음이 끝난 뒤 다시 하세요."}
+        result = self._library.import_commit(item, _now().date())
+        if result.get("ok"):
+            result["transcription"] = self._backend.after_import(result)
+        return result
+
+    def _on_drop(self, event):
+        """Files dropped on the window (Explorer, a KakaoTalk chat): hand their full paths to the page."""
+        import json
+
+        files = ((event or {}).get("dataTransfer") or {}).get("files") or []
+        paths = [f["pywebviewFullPath"] for f in files if f.get("pywebviewFullPath")]
+        names = [f.get("name") or "" for f in files]
+        try:
+            self._main.evaluate_js(f"window.__lecturehubDropped && window.__lecturehubDropped("
+                                   f"{json.dumps(paths)}, {json.dumps(names)})")
+        except Exception:  # noqa: BLE001, S110 - a failed drop only means the user picks the file instead
+            pass
+
+    def _bind_drop(self):
+        from webview.dom import DOMEventHandler
+
+        try:
+            self._main.dom.document.events.drop += DOMEventHandler(self._on_drop, True, False)
+        except Exception:  # noqa: BLE001, S110 - dropping is a convenience; [파일 고르기] still works
+            pass
+
     # D-058: throw away a recording (Recycle Bin)
     def discard_plan(self, media_id):
         return self._library.discard_plan(media_id)
@@ -519,6 +569,7 @@ def main() -> int:
         "수업 녹음 · 미니", url=str(WEB / "mini.html"), js_api=api, width=340, height=150,
         resizable=False, hidden=True, on_top=True, background_color="#f5f0e8")
     api._main, api._mini = main_window, mini
+    main_window.events.loaded += api._bind_drop
     main_window.events.closing += api._on_main_closing
     main_window.events.closed += api._on_main_closed
     mini.events.closing += api._on_mini_closing
