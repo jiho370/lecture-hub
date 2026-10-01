@@ -11,12 +11,15 @@
       ['라마바', '202000012'],
       ['사아자', '202000013'],
     ],
-    roomNo: '141',           // 관정관 그룹스터디룸
-    sectorNo: '14103',       // 4층 6인실 (14101 = 402/403/423/425, 14102 = 401)
-    sectorName: '6인실',
+    // 구역(sector) 목록: 4층 우선, 2층은 보조(4명 가능한 12103만. 12101 G201 최소 11명·12102 G203/207/208 최소 7명은 제외)
+    sectors: [
+      { roomNo: '141', sectorNo: '14103', sectorName: '6인실', floor: 4 },   // 4층 6인실 (14101 = 402/403/423/425, 14102 = 401은 제외)
+      { roomNo: '121', sectorNo: '12103', sectorName: '6인실', floor: 2 },   // 2층 G204/205/206/211 (최소 4명)
+    ],
     center: 416.5,           // 복도 중간(416~417)에 가까운 방부터
     exclude: ['G431'],       // 개방형(예약 없이 선착순)
-    dur: 180,                // 항상 3시간(사용자 결정)
+    dur: 180,                // 기본 3시간(사용자 결정). 3시간 빈 방이 없으면 같은 시작에서 가장 긴 시간으로 줄여 예약
+    minDur: 30,
   };
   const BASE = '/NEW_SNU_BOOKING';
 
@@ -47,20 +50,38 @@
     catch (e) { throw new Error('서버 응답을 읽지 못했습니다 (로그인 만료 가능성)'); }
   }
 
+  // 4층 방을 먼저(복도 가운데에 가까운 순), 그다음 2층 방. 2층 조회가 실패해도 4층만으로 진행한다.
   async function getRooms(date) {
-    const j = await post('/json/getRoomList', { roomNo: CFG.roomNo, sectorNo: CFG.sectorNo, searchDate: date });
-    if (j.successYN !== 'Y') throw new Error(j.msg || '빈 방 조회 실패');
     const rank = (n) => Math.abs(Number(n.replace(/\D/g, '')) - CFG.center);
-    return (j.BookingTimeList || [])
-      .filter((r) => !CFG.exclude.includes(r.NAME))
-      .map((r) => ({
-        seat: r.SEATNO, name: r.NAME, open: r.OPENTIME, close: r.CLOSETIME,
-        able: new Set((r.ABLETIME || '').split(',').filter(Boolean).map((s) => s.slice(11, 16).replace(':', ''))),
-      }))
-      .sort((a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name));
+    const all = [];
+    for (const sec of CFG.sectors) {
+      let j;
+      try {
+        j = await post('/json/getRoomList', { roomNo: sec.roomNo, sectorNo: sec.sectorNo, searchDate: date });
+        if (j.successYN !== 'Y') throw new Error(j.msg || '빈 방 조회 실패');
+      } catch (e) {
+        if (sec.floor === CFG.sectors[0].floor) throw e;
+        continue;
+      }
+      all.push(...(j.BookingTimeList || [])
+        .filter((r) => !CFG.exclude.includes(r.NAME))
+        .map((r) => ({
+          seat: r.SEATNO, name: r.NAME, open: r.OPENTIME, close: r.CLOSETIME, sec,
+          able: new Set((r.ABLETIME || '').split(',').filter(Boolean).map((s) => s.slice(11, 16).replace(':', ''))),
+        }))
+        .sort((a, b) => (sec.floor === 4 ? rank(a.name) - rank(b.name) : 0) || a.name.localeCompare(b.name)));
+    }
+    return all;
   }
 
   const fits = (room, start, dur) => slotsOf(start, dur).every((s) => room.able.has(s));
+
+  // start부터 이어서 비어 있는 시간(분), 최대 maxDur
+  const freeRun = (room, start, maxDur) => {
+    let d = 0;
+    while (d < maxDur && room.able.has(toHHMM(toMin(start) + d))) d += 30;
+    return d;
+  };
 
   // 원하는 시각에 방이 없을 때: 길이는 그대로 두고 가까운 시작시각 순으로 최대 limit개
   function alternatives(rooms, start, dur, limit = 6) {
@@ -87,13 +108,12 @@
     }));
   }
 
-  async function book(room, date, start, useDesc) {
-    const dur = CFG.dur;
+  async function book(room, date, start, useDesc, dur = CFG.dur) {
     // 1) 예약 폼(수동 예약 때 여는 페이지)에서 신청인 정보·hidden 필드 확보
     const html = await post('/pc/booking/roomForm', {
-      searchDate: date, roomNo: CFG.roomNo, sectorNo: CFG.sectorNo, seatNo: room.seat,
+      searchDate: date, roomNo: room.sec.roomNo, sectorNo: room.sec.sectorNo, seatNo: room.seat,
       TIME_START: room.open, TIME_END: room.close, ABLETIME: [...room.able].join(','),
-      NAME: room.name, sectorName: CFG.sectorName, roomName: '그룹스터디룸', tab_on: 'tabBooking', libNo: '1',
+      NAME: room.name, sectorName: room.sec.sectorName, roomName: '그룹스터디룸', tab_on: 'tabBooking', libNo: '1',
     }, false);
     const doc = new DOMParser().parseFromString(html, 'text/html');
     const form = doc.getElementById('bookingFrm');
@@ -111,7 +131,7 @@
     const members = [[selfName, selfNo]];
     for (const [n, no] of CFG.companions) {
       if (no === selfNo) continue;
-      const j = await post('/json/getUserCheck', { pRoomNo: CFG.roomNo, pUserName: n, pSchoolNo: no });
+      const j = await post('/json/getUserCheck', { pRoomNo: room.sec.roomNo, pUserName: n, pSchoolNo: no });
       if (j.successYN !== 'Y') throw new Error(`동반이용자 확인 실패: ${n} (${j.msg || '사유 미상'})`);
       members.push([j.useCheckInfo.NAME, j.useCheckInfo.SCHOOLNO]);
     }
@@ -138,12 +158,27 @@
     return { ok: true, ...base, id: hit ? hit.id : null, members: members.map((m) => m[0]) };
   }
 
-  // 조건(날짜·시작, 선택: 방)에 맞는 3시간 빈 방 중 중간에 가까운 방을 예약
+  // 조건(날짜·시작, 선택: 방)에 맞는 3시간 빈 방 중 중간에 가까운 방을 예약. 없으면 가장 길게 비는 방을 그 길이만큼
   async function run({ date, start, useDesc = '과제', room: want } = {}) {
     const rooms = await getRooms(date);
-    const cand = rooms.filter((r) => (!want || r.name === want) && fits(r, start, CFG.dur));
+    const pool = rooms.filter((r) => !want || r.name === want);
+    const cand = pool.filter((r) => fits(r, start, CFG.dur)); // 목록이 4층 → 2층 순이라 앞이 우선
     if (!cand.length) {
-      return { ok: false, date, start, why: '그 시각에 3시간 빈 방이 없습니다', alternatives: alternatives(rooms, start, CFG.dur) };
+      // 3시간이 안 되면 같은 시작 시각에서 가장 길게 이어지는 방. 4층에서 먼저 찾고, 없을 때만 2층(동률이면 앞선 방 = 복도 가운데에 가까운 방)
+      let best = null, bestDur = 0;
+      for (const floor of [...new Set(CFG.sectors.map((x) => x.floor))]) {
+        for (const r of pool.filter((x) => x.sec.floor === floor)) {
+          const d = freeRun(r, start, CFG.dur);
+          if (d > bestDur) { best = r; bestDur = d; }
+        }
+        if (best) break;
+      }
+      if (best && bestDur >= CFG.minDur) {
+        const res = await book(best, date, start, useDesc, bestDur);
+        // 줄여 잡았으니, 3시간이 되는 다른 시작 시각도 추천으로 같이 돌려준다
+        return { ...res, shortened: true, minutes: bestDur, alternatives: alternatives(rooms, start, CFG.dur) };
+      }
+      return { ok: false, date, start, why: '그 시각에 빈 방이 없습니다', alternatives: alternatives(rooms, start, CFG.dur) };
     }
     return book(cand[0], date, start, useDesc);
   }

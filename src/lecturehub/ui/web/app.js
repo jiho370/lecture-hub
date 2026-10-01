@@ -1251,11 +1251,11 @@
       const res = job.result || {};
       let text;
       if (res.login_required) text = "SNU 로그인이 풀려 있고 자동 로그인도 되지 않았습니다. Chrome에서 로그인한 뒤 다시 누르세요.";
-      else if (job.action === "book") text = res.ok ? `${res.room} 예약했습니다 — ${dayLabel(`${res.date.slice(0, 4)}-${res.date.slice(4, 6)}-${res.date.slice(6)}`)} ${hm(res.start)}~${hm(res.end)}` : `예약하지 못했습니다: ${res.why || res.error || "이유 미상"}`;
+      else if (job.action === "book") text = res.ok ? `${res.room} 예약했습니다 — ${dayLabel(`${res.date.slice(0, 4)}-${res.date.slice(4, 6)}-${res.date.slice(6)}`)} ${hm(res.start)}~${hm(res.end)}${res.shortened ? ` (3시간 빈 방이 없어 ${res.minutes}분만 잡음)` : ""}` : `예약하지 못했습니다: ${res.why || res.error || "이유 미상"}`;
       else if (job.action === "return") text = res.ok ? `${res.room || ""} 반납했습니다` : `반납하지 않았습니다: ${res.why || res.error || "이유 미상"}`;
       else text = res.ok ? "예약 목록을 새로 받았습니다" : `확인하지 못했습니다: ${res.error || "이유 미상"}`;
       st.notice = { tone: res.ok ? "ok" : "bad", text };
-      if (job.action === "book") st.alts = res.ok ? null : res.alternatives || null;
+      if (job.action === "book") st.alts = res.ok && !res.shortened ? null : res.alternatives || null;
     };
     const row = (b, dis) => `<div class="room-bk${b.active ? "" : " past"}"><i class="dot ${b.tone === "done" ? "" : b.tone}"></i><div class="grow"><b>${esc(b.seat)}</b> ${esc(b.when)}<small>${esc(b.status_name)}${b.auto_at ? " · " + esc(b.auto_at) : ""}</small></div>` +
       (b.can_return ? `<button class="ghost" data-ret="${esc(b.id)}" data-seat="${esc(b.seat)}"${dis}>반납</button>` : "") + `</div>`;
