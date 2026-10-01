@@ -869,3 +869,65 @@ def test_a_recording_under_a_minute_waits_for_keep_or_discard(semester, monkeypa
     time.sleep(0.2)
     assert [Path(a[0]).name for a in linked] == ["short2", "long"] and app.state()["short"] is None
     assert app.short_answer("keep")["ok"] is False  # nothing held
+
+
+def test_IMPORT_011_an_imported_recording_is_sent_by_itself_only_as_the_lectures_first_source(semester, monkeypatch):
+    """P-024: consent decides, a class that is already covered is not sent twice, nothing new next to a recording."""
+    app = Backend(clock=tuesday, fake_engine=True)
+    started = []
+    monkeypatch.setattr(app, "transcription_start", lambda consent, master=None, course=None: started.append(
+        (consent, master, course)) or {"ok": True})
+    (semester / "_lecturehub" / "consent.json").write_text(json.dumps({"gemini_transcribe": {
+        "수리학": {"granted_by": "user_app_dialog", "authority": "confirmed_by_user"}}}, ensure_ascii=False), encoding="utf-8")
+    link = {"state": "linked", "master": "a.m4a", "course": "수리학", "duration_ms": 75 * 60_000,
+            "other_recordings": 0, "transcripts": 0}
+    before = app.state()["library_version"]
+    assert app.after_import(link) == {"started": ["google"], "why": ""}
+    assert started == [(False, "a.m4a", "수리학")] and app.state()["library_version"] == before + 1
+    assert app.after_import({**link, "course": "저수지"}) == {"started": [], "why": "이 과목은 아직 전사 동의가 없습니다"}
+    assert "이미 녹음이나 전사" in app.after_import({**link, "other_recordings": 1})["why"]
+    assert "이미 녹음이나 전사" in app.after_import({**link, "transcripts": 1})["why"]
+    assert "1분보다 짧은" in app.after_import({**link, "duration_ms": 20_000})["why"]
+    app._state["phase"] = "recording"
+    assert app.after_import(link) == {"started": [], "why": "녹음 중이라 Google 전사는 시작하지 않았습니다"}
+    assert len(started) == 1
+
+
+def test_IMPORT_012_a_file_that_needs_converting_waits_for_the_recording_to_end():
+    """AGENTS §2.7: ffmpeg is not run next to a recording; a plain copy is."""
+    from lecturehub.ui.app import Api, _NoLibrary
+    from lecturehub.ui.library import Library
+
+    assert Api(None, _NoLibrary(".", "합성 오류"))._import_suffixes(True) == []  # D-050: no library, no crash
+
+    class Lib:
+        def __init__(self):
+            self.seen = []
+
+        import_suffixes = staticmethod(Library.import_suffixes)
+
+        def import_commit(self, item, today):
+            self.seen.append(item["path"])
+            return {"ok": True, "master": item["path"], "course": "수리학"}
+
+    class Back:
+        phase = "recording"
+
+        def state(self):
+            return {"phase": self.phase}
+
+        def after_import(self, link):
+            return {"started": [], "why": ""}
+
+    lib, back = Lib(), Back()
+    api = Api(back, lib)
+    assert "녹음 중에는 형식을 바꿔야" in api.import_commit({"path": "통화.amr"})["error"] and lib.seen == []
+    assert api.import_commit({"path": "음성.m4a"})["transcription"] == {"started": [], "why": ""}
+    back.phase = "idle"
+    assert api.import_commit({"path": "통화.amr"})["ok"] and lib.seen == ["음성.m4a", "통화.amr"]
+    dropped = []
+    api._main = type("W", (), {"evaluate_js": lambda self, js: dropped.append(js)})()
+    api._on_drop({"dataTransfer": {"files": [{"name": "음성.m4a", "pywebviewFullPath": "C:/받은 파일/음성.m4a"},
+                                             {"name": "경로 없음.m4a"}]}})
+    assert dropped == [("window.__lecturehubDropped && window.__lecturehubDropped("
+                        f"{json.dumps(['C:/받은 파일/음성.m4a'])}, {json.dumps(['음성.m4a', '경로 없음.m4a'])})")]

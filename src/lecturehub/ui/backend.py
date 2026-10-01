@@ -1311,6 +1311,31 @@ class Backend:
                         below_normal=True)
         threading.Thread(target=self._wait_then_register, args=(process,), daemon=True).start()
 
+    def after_import(self, link: dict) -> dict:
+        """A recording brought in from outside was linked (index/import_audio.py). It is sent by itself only when
+        it is the lecture's first source and the course already has the user's consent — a second recording of a
+        class that is already covered would spend the day's requests twice; [실행] on the lecture screen stays."""
+        self._bump_library()
+        course, master = link.get("course", ""), link.get("master")
+        if not master or (link.get("duration_ms") or 0) < AUTO_MIN_MS:
+            return {"started": [], "why": "1분보다 짧은 녹음은 자동으로 전사하지 않습니다"}
+        if link.get("other_recordings") or link.get("transcripts"):
+            return {"started": [], "why": "이 회차에는 이미 녹음이나 전사가 있어 자동으로 보내지 않았습니다"}
+        started = []
+        if self.recording:  # Google is not started next to a running recording; Whisper (remote) may be (D-063)
+            why = "녹음 중이라 Google 전사는 시작하지 않았습니다"
+        elif not self.auto_transcription_allowed(course):
+            why = "이 과목은 아직 전사 동의가 없습니다"
+        else:
+            result = self.transcription_start(False, master, course)
+            why = "" if result.get("ok") else result.get("reason", "")
+            if result.get("ok"):
+                started.append("google")
+        if self.whisper_allowed(course):
+            self._maybe_auto_whisper({"state": "linked", "master": master, "course": course})
+            started.append("whisper")
+        return {"started": started, "why": why}
+
     def confirm_pending(self, ingest_id: str, course: str) -> dict:
         try:
             link = self._cli("lecture", "confirm-pending", ingest_id, "--course", course)

@@ -172,7 +172,7 @@
       let r;
       try { r = await api.recording_engines(rec.path, L.course); } catch (err) { r = null; }
       if (!r || !r.ok) return "";
-      const name = rec.origin === "app_loopback" ? "PC 소리" : "녹음";
+      const name = rec.origin === "app_loopback" ? "PC 소리" : rec.origin === "app_mic" ? "녹음" : "가져온 녹음";
       // a transcript can exist without an app job (imported files, older runs): show it as done
       const have = new Set(L.transcripts.filter((t) => t.media_id === rec.id || !t.media_id).map((t) => t.engine));
       const cells = ENGINES.map(([key, arg, label]) => {
@@ -711,7 +711,7 @@
     const load = async () => {
       const r = await api.sessions(), box = scrim.querySelector("#slist");
       if (!r.ok) { box.innerHTML = `<div class="hint">${esc(r.error)}</div>`; return; }
-      box.innerHTML = r.sessions.length ? r.sessions.map((s) => `<div class="srow ${s.state}"><span class="num">${esc(when(s.name))}</span><span>${esc(s.name.split("_").pop() === "loopback" ? "PC 소리" : "마이크")}</span><span class="nsub">${s.lecture ? esc(s.lecture) + " · " : ""}${label[s.state] || s.state}${s.segments ? ` · 전사 ${s.segments}문단` : ""} · ${mb(s.bytes)}</span>` +
+      box.innerHTML = r.sessions.length ? r.sessions.map((s) => `<div class="srow ${s.state}"><span class="num">${esc(when(s.name))}</span><span>${esc({ loopback: "PC 소리", import: "가져옴" }[s.name.split("_").pop()] || "마이크")}</span><span class="nsub">${s.lecture ? esc(s.lecture) + " · " : ""}${label[s.state] || s.state}${s.segments ? ` · 전사 ${s.segments}문단` : ""} · ${s.bytes ? mb(s.bytes) : "휴지통"}</span>` +
         (s.state === "discarded" ? `<span class="link" data-restore="${s.media_id}">되살리기</span>`
           : s.state === "recording" ? "" : s.media_id ? `<span class="link" data-media="${s.media_id}">버리기</span>` : `<span class="link" data-session="${esc(s.name)}">버리기</span>`) + `</div>`).join("")
         : `<div class="hint">녹음이 없습니다.</div>`;
@@ -777,6 +777,137 @@
       if (it) { const r = await api.open_path(it.dataset.path); if (!r.ok) toast(r.error); }
     });
     load();
+  }
+
+  /* ---------- recordings made outside the app: drop on the window, pick, or take a recently received file
+     (user 2026-10-01: "핸드폰 녹음앱 … 카카오톡 드래그앤드롭"). The app pre-fills; the user's click decides. ---------- */
+  const imp = { items: [], open: false, busy: false, recent: null };
+  const DEVICE_LABEL = { phone: "휴대폰", laptop: "노트북", external_mic: "외장 마이크" };
+  function importCourseOptions(selected) {
+    const courses = ui.info.courses.map((c) => c.folder), extras = ui.info.extras || [];
+    const opt = (v) => `<option value="${esc(v)}"${v === selected ? " selected" : ""}>${esc(v)}</option>`;
+    return `<option value=""${selected ? "" : " selected"}>과목 선택…</option>` + courses.map(opt).join("") +
+      `<optgroup label="수업 외">${extras.map(opt).join("")}<option value="__new__">+ 새로 만들기…</option></optgroup>`;
+  }
+  function renderImport() {
+    const box = document.querySelector("#impList"); if (!box) return;
+    const ready = imp.items.filter((x) => x.ok && !x.done);
+    const row = (x, i) => {
+      const head = `<div class="ihead"><b title="${esc(x.path)}">${esc(x.name)}</b><span class="nsub num">${x.duration_ms ? clock(x.duration_ms) + " · " : ""}${x.bytes ? mb(x.bytes) : ""}${x.convert ? " · MP3로 바꿔서 보관" : ""}</span>` +
+        (x.done || x.working ? "" : `<span class="link" data-idrop="${i}">빼기</span>`) + `</div>`;
+      if (!x.ok) return `<div class="irow bad">${head}<div class="nsub warn">${esc(x.error || "가져올 수 없는 파일입니다")}</div></div>`;
+      if (x.done) return `<div class="irow done">${head}<div class="nsub">✓ ${esc(x.done)} <span class="link" data-iopen="${esc(x.lecture_id)}">회차 열기</span></div></div>`;
+      const g = x.guess || {};
+      return `<div class="irow">${head}<div class="hform">` +
+        `<select data-i="${i}" data-f="course">${importCourseOptions(x.course)}</select>` +
+        `<input data-i="${i}" data-f="date" type="date" value="${esc(x.date || "")}" max="${esc(ui.info.today_iso)}" title="녹음한 날">` +
+        `<input data-i="${i}" data-f="time" type="time" value="${esc(x.time || "")}" title="녹음을 시작한 시각(모르면 비워 두세요)">` +
+        `<select data-i="${i}" data-f="device" title="녹음한 기기">${Object.entries(DEVICE_LABEL).map(([v, t]) => `<option value="${v}"${v === x.device ? " selected" : ""}>${t}</option>`).join("")}</select></div>` +
+        `<div class="nsub">${g.note ? `미리 채운 근거(추정): ${esc(g.note)} — 맞는지 확인하세요` : "날짜와 과목을 알 수 없어 비워 두었습니다. 직접 골라 주세요"}${x.time ? "" : " · 시작 시각을 비우면 시간표의 수업 시작 시각으로 기록합니다"}</div>` +
+        (x.working ? `<div class="nsub">가져오는 중…</div>` : x.failed ? `<div class="nsub warn">${esc(x.failed)}</div>` : "") + `</div>`;
+    };
+    box.innerHTML = imp.items.length ? imp.items.map(row).join("") : "";
+    const go = document.querySelector("#impGo");
+    const complete = ready.length && ready.every((x) => x.course && x.date);
+    go.hidden = !ready.length; go.disabled = !complete || imp.busy;
+    go.textContent = imp.busy ? "가져오는 중…" : ready.length > 1 ? `${ready.length}개 가져오기` : "가져오기";
+    go.title = complete ? "원본 파일은 그대로 두고 앱 안에 복사해 회차에 연결합니다" : "과목과 날짜를 골라 주세요";
+    const rec = document.querySelector("#impRecent"), R = imp.recent;
+    if (!R) rec.innerHTML = `<div class="hint">최근 받은 파일을 찾는 중…</div>`;
+    else if (!R.ok) rec.innerHTML = `<div class="hint">${esc(R.error)}</div>`;
+    else {
+      const taken = new Set(imp.items.map((x) => x.path));
+      const when = (ms) => { const d = new Date(ms); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+      rec.innerHTML = `<div class="sl">최근 받은 파일 <small>${R.folders.map((f) => esc(f.split("\\").pop())).join(" · ") || "받은 파일 폴더를 찾지 못함"}</small></div>` +
+        (R.items.length ? R.items.map((f) => `<div class="srow${f.imported ? " discarded" : ""}"><span class="num">${when(f.mtime_ms)}</span><span>${esc(f.folder === "Downloads" ? "다운로드" : "카카오톡")}</span><span title="${esc(f.path)}">${esc(f.name)} <small class="nsub">${mb(f.bytes)}</small></span>` +
+          (f.imported ? `<span class="nsub">가져옴</span>` : taken.has(f.path) ? `<span class="nsub">위에 있음</span>` : `<span class="link" data-iadd="${esc(f.path)}">추가</span>`) + `</div>`).join("")
+          : `<div class="hint">최근 30일 안에 받은 녹음 파일이 없습니다.</div>`);
+    }
+  }
+  async function importAdd(paths) {
+    const fresh = paths.filter((p) => !imp.items.some((x) => x.path === p)); if (!fresh.length) return;
+    const r = await api.import_probe(fresh);
+    if (!r.ok) { toast(r.error); return; }
+    r.items.forEach((x) => { const g = x.guess || {}; imp.items.push({ ...x, course: g.course || "", date: g.date || "", time: g.time || "", device: "phone" }); });
+    renderImport();
+  }
+  async function importRun() {
+    if (imp.busy) return;
+    imp.busy = true;
+    const done = [];
+    for (const x of imp.items.filter((y) => y.ok && !y.done)) {
+      x.working = true; x.failed = null; renderImport();
+      const r = await api.import_commit({ path: x.path, course: x.course, date: x.date, time: x.time || null, device: x.device, guess: x.guess || null });
+      x.working = false;
+      if (!r.ok) { x.failed = r.error || "가져오지 못했습니다"; continue; }
+      const t = r.transcription || {}, names = { google: "Google", whisper: "Whisper" };
+      x.lecture_id = r.lecture_id;
+      x.done = `${x.course}에 연결` + ((t.started || []).length ? ` · ${t.started.map((k) => names[k] || k).join("·")} 전사 시작` : t.why ? ` · ${t.why}` : "");
+      done.push(x);
+    }
+    imp.busy = false;
+    loadSidebar(); loadEngines();
+    imp.recent = await api.import_recent();
+    renderImport();
+    if (done.length === 1 && imp.items.every((x) => x.done)) { toast(`가져왔습니다 · ${done[0].done}`); closeImport(); openLecture(done[0].lecture_id); }
+    else if (done.length) toast(`${done.length}개 가져왔습니다`);
+  }
+  function closeImport() {
+    const scrim = document.querySelector(".import-scrim"); if (scrim) scrim.remove();
+    document.removeEventListener("keydown", importKey);
+    imp.open = false; imp.items = imp.items.filter((x) => x.ok && !x.done);
+  }
+  function importKey(e) { if (e.key === "Escape" && !document.querySelector(".dialog")) closeImport(); }
+  function openImport(paths) {
+    if (!imp.open) {
+      const scrim = document.createElement("div");
+      scrim.className = "scrim top import-scrim";
+      scrim.innerHTML = `<div class="hold-panel"><div class="hhead"><b>녹음 가져오기</b><span class="nsub">휴대폰 등 앱 밖에서 녹음한 파일 · 원본은 그대로 두고 앱 안에 복사합니다</span><button class="ibtn" data-close="1" title="닫기">✕</button></div>` +
+        `<div class="hlist"><div class="idrop"><svg><use href="#i-import"/></svg><div><b>녹음 파일을 이 창에 끌어다 놓으세요</b><div class="nsub">탐색기나 카카오톡 대화창에서 바로 끌어올 수 있습니다 (m4a · mp3 · wav 등)</div></div><button class="ghost" id="impPick">파일 고르기…</button></div>` +
+        `<div id="impList"></div><div class="iacts"><button class="ghost primary" id="impGo" hidden>가져오기</button></div><div id="impRecent"></div></div></div>`;
+      document.body.appendChild(scrim);
+      imp.open = true; imp.recent = null;
+      document.addEventListener("keydown", importKey);
+      scrim.addEventListener("click", async (e) => {
+        if (e.target === scrim || e.target.closest("[data-close]")) { if (!imp.busy) closeImport(); return; }
+        const t = e.target.closest("[data-idrop],[data-iadd],[data-iopen],#impPick,#impGo"); if (!t) return;
+        if (t.id === "impPick") { const r = await api.import_pick(); if (r.ok && r.paths.length) importAdd(r.paths); }
+        else if (t.id === "impGo") importRun();
+        else if (t.dataset.idrop) { imp.items.splice(+t.dataset.idrop, 1); renderImport(); }
+        else if (t.dataset.iadd) importAdd([t.dataset.iadd]);
+        else if (t.dataset.iopen) { closeImport(); openLecture(t.dataset.iopen); }
+      });
+      scrim.addEventListener("change", async (e) => {
+        const f = e.target.closest("[data-f]"); if (!f) return;
+        const x = imp.items[+f.dataset.i]; if (!x) return;
+        if (f.dataset.f === "course" && f.value === "__new__") {
+          const name = await askText({ title: "수업 외 항목 만들기", body: "예: AI 외부 강의", value: "" });
+          const a = name ? await api.add_extra(name) : null;
+          if (a && a.ok) { ui.info.extras = a.extras; x.course = name.trim().split(/\s+/).join(" "); } else if (a) toast(a.error);
+        } else x[f.dataset.f] = f.value;
+        renderImport();
+      });
+      api.import_recent().then((r) => { imp.recent = r; renderImport(); });
+    }
+    renderImport();
+    if (paths && paths.length) importAdd(paths);
+  }
+  function bindDrop() {
+    const veil = document.createElement("div");
+    veil.className = "drop-veil"; veil.hidden = true;
+    veil.innerHTML = `<div><svg><use href="#i-import"/></svg><b>여기에 놓으면 녹음을 가져옵니다</b><span>과목과 날짜는 놓은 뒤에 확인합니다</span></div>`;
+    document.body.appendChild(veil);
+    const files = (e) => e.dataTransfer && [...(e.dataTransfer.types || [])].includes("Files");
+    let depth = 0;
+    window.addEventListener("dragenter", (e) => { if (!files(e)) return; e.preventDefault(); depth++; veil.hidden = false; });
+    window.addEventListener("dragover", (e) => { if (!files(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = "copy"; });
+    window.addEventListener("dragleave", (e) => { if (!files(e)) return; depth = Math.max(0, depth - 1); if (!depth) veil.hidden = true; });
+    window.addEventListener("drop", (e) => { if (!files(e)) return; e.preventDefault(); depth = 0; veil.hidden = true; }, true);
+    // the full paths arrive from the app side (ui/app.py _on_drop); a web page alone only sees file names
+    window.__lecturehubDropped = (paths, names) => {
+      if (paths && paths.length) openImport(paths);
+      else toast(names && names.length ? "파일 위치를 읽지 못했습니다 — [파일 고르기]를 써 주세요" : "파일이 아닙니다");
+    };
   }
 
   /* ---------- D-057: recording range fix (the original is kept; a derived clip is used) ---------- */
@@ -1586,6 +1717,8 @@
     $("searchBtn").onclick = openSearch;
     $("inboxBtn").onclick = openInbox;
     $("sessionsBtn").onclick = openSessions;
+    $("importBtn").onclick = () => openImport();
+    bindDrop();
     $("homePrev").onclick = () => { const d = new Date(ui.home.year, ui.home.month - 2, 1); ui.home = { year: d.getFullYear(), month: d.getMonth() + 1 }; renderHome(); };
     $("homeNext").onclick = () => { const d = new Date(ui.home.year, ui.home.month, 1); ui.home = { year: d.getFullYear(), month: d.getMonth() + 1 }; renderHome(); };
     $("homeAdd").onclick = () => openCalendar(ui.home.year, ui.home.month, { day: ui.info.today_iso });

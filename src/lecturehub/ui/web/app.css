@@ -540,6 +540,32 @@ body.html-full .html-float > button.float-trash:hover{color:var(--danger,#c0392b
 .trim-dialog .faint{font-size:12px;color:var(--faint)}
 .next-card small{display:block;margin-top:2px}
 
+/* recordings made outside the app: import panel and the drop veil (2026-10-01) */
+.idrop{display:flex;align-items:center;gap:12px;border:1.5px dashed var(--line);border-radius:12px;padding:14px 16px;margin-bottom:12px;background:var(--panel-2)}
+.idrop svg{width:26px;height:26px;color:var(--sub);flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.idrop>div{flex:1;min-width:0;font-size:13.5px}
+.irow{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:8px}
+.irow.bad{background:var(--panel-2)}
+.irow.done{border-color:var(--line-2)}
+.ihead{display:flex;align-items:baseline;gap:10px;font-size:13.5px}
+.ihead b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.ihead .link{margin-left:auto;flex:none}
+.irow .hform{margin-top:8px}
+.irow .hform select[data-f="course"]{min-width:150px}
+.irow .link,#impRecent .link{color:var(--accent);cursor:pointer;font-size:12.5px}
+.irow .warn{color:var(--warn)}
+.iacts{display:flex;justify-content:flex-end;margin:4px 0 12px}
+.iacts .ghost[disabled]{opacity:.5;cursor:default}
+#impRecent .sl{font-size:12px;font-weight:600;color:var(--sub);margin:6px 2px 4px}
+#impRecent .sl small{font-weight:400;color:var(--faint);margin-left:6px}
+#impRecent .hint{color:var(--faint);font-size:12.5px;padding:6px 2px}
+#impRecent .srow{grid-template-columns:86px 56px 1fr auto}
+#impRecent .srow>span:nth-child(3){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.drop-veil{position:fixed;inset:0;z-index:60;background:rgba(30,24,18,.34);display:grid;place-items:center;pointer-events:none}
+.drop-veil[hidden]{display:none}
+.drop-veil>div{display:flex;flex-direction:column;align-items:center;gap:6px;padding:26px 38px;border-radius:18px;border:2px dashed var(--accent);background:var(--panel);box-shadow:var(--shadow);font-size:15px}
+.drop-veil svg{width:34px;height:34px;color:var(--accent);fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.drop-veil span{font-size:12.5px;color:var(--sub)}
 /* a course folder by category (user 2026-10-01) */
 .item.sub.files{color:var(--sub)}
 .item.sub.files svg{width:14px;height:14px;flex:none}

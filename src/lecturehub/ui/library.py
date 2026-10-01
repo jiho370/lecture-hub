@@ -273,6 +273,39 @@ class Library:
                 result["copy"] = {"state": "failed", "reason": str(exc)}
         return result
 
+    # ---------- recordings made outside the app (phone, KakaoTalk file): user request 2026-10-01
+    @staticmethod
+    def import_suffixes(convert_only: bool) -> list[str]:
+        """File types that can come in; ``convert_only``: the ones that need ffmpeg (not next to a recording)."""
+        try:
+            from lecturehub.index import import_audio
+        except Exception:  # noqa: BLE001 - the window keeps working without the library layer (D-050)
+            return []
+        return sorted(import_audio.CONVERT if convert_only else import_audio.AUDIO)
+
+    @_safe
+    def import_recent(self, now) -> dict:
+        from lecturehub.index import import_audio
+
+        folders = [f for f in import_audio.default_folders() if f.is_dir()]
+        with self._open() as connection:
+            return {"items": import_audio.recent(connection, folders, now_ms=int(now.timestamp() * 1000)),
+                    "folders": [str(f) for f in folders]}
+
+    @_safe
+    def import_probe(self, paths: list[str], today: date) -> dict:
+        from lecturehub.index import import_audio
+
+        with self._open() as connection:
+            return {"items": [import_audio.probe(connection, self.root, path, today=today) for path in paths]}
+
+    @_safe
+    def import_commit(self, item: dict, today: date) -> dict:
+        from lecturehub.index import import_audio
+
+        with self._open() as connection, connection:
+            return import_audio.commit(connection, self.root, dict(item), today=today)
+
     # ---------- D-058: throw away a recording (Recycle Bin, never a hard delete)
     @_safe
     def discard_plan(self, media_id: str) -> dict:

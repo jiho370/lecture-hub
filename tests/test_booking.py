@@ -267,8 +267,9 @@ def test_GSR_010_cli_run_prints_one_json_line(root, monkeypatch):
 
     from lecturehub.cli import _register_all, app
 
+    tomorrow = (datetime.now().astimezone() + timedelta(days=1)).date()  # the CLI uses the real clock: a fixed date expires
     monkeypatch.setattr(claude_cli, "run", lambda action: {"ok": True, "action": action["action"],
-                                                           "bookings": [booking("9", "2026-10-01 09:00:00", "2026-10-01 12:00:00")]})
+                                                           "bookings": [booking("9", f"{tomorrow} 09:00:00", f"{tomorrow} 12:00:00")]})
     _register_all()
     result = CliRunner().invoke(app, ["gsr", "run", "list", "--root", str(root), "--by", "task"])
     assert result.exit_code == 0, result.output
