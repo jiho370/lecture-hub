@@ -7,6 +7,17 @@ from lecturehub.parsers.dedupe import sha256_file
 
 AUDIO_EXTENSIONS = {".m4a", ".mp3", ".wav", ".flac", ".aac", ".ogg", ".wma"}
 MATERIAL_EXTENSIONS = {".pdf", ".ppt", ".pptx", ".pps", ".ppsx", ".hwp", ".hwpx"}
+NOTE_FOLDERS = {"정리본", "수업정리html"}  # compared without spaces ("수업 정리 html" is the older name)
+
+
+def _walk(folder: Path):
+    """Files under a folder in name order, skipping folders whose name starts with _ or . (work files)."""
+    for path in sorted(folder.iterdir()):
+        if path.is_dir():
+            if not path.name.startswith(("_", ".")) and not path.is_symlink() and not path.is_junction():
+                yield from _walk(path)
+        else:
+            yield path
 
 
 @dataclass(frozen=True)
@@ -43,14 +54,20 @@ def scan_sources(root: Path, folders: list[str], *, explicit_transcripts: list[P
         if not parent.is_dir():
             continue
         for path in sorted(parent.iterdir()):
-            if path.suffix.lower() in MATERIAL_EXTENSIONS:
+            if path.is_dir():
+                # sorted course folders (index/organize.py): slides and handouts at any depth; notes only
+                # in the notes folder, so an html inside an assignment or a manual is not taken for one
+                notes = path.name.replace(" ", "") in NOTE_FOLDERS
+                if not path.name.startswith(("_", ".")):
+                    for child in _walk(path):
+                        if child.suffix.lower() in MATERIAL_EXTENSIONS:
+                            add(child, "material", folder)
+                        elif notes and child.suffix.lower() in {".html", ".htm"}:
+                            add(child, "note", folder)
+            elif path.suffix.lower() in MATERIAL_EXTENSIONS:
                 add(path, "material", folder)
             elif path.suffix.lower() in {".html", ".htm"}:
                 add(path, "note", folder)
-            elif path.is_dir() and path.name.replace(" ", "") == "수업정리html":
-                for note in sorted(path.iterdir()):
-                    if note.suffix.lower() in {".html", ".htm"}:
-                        add(note, "note", folder)
     for relative in explicit_transcripts or []:
         if len(relative.parts) == 2 and relative.parts[0] in folders and relative.suffix.lower() == ".txt":
             add(root / relative, "transcript", relative.parts[0])

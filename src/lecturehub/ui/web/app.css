@@ -566,3 +566,15 @@ body.html-full .html-float > button.float-trash:hover{color:var(--danger,#c0392b
 .drop-veil>div{display:flex;flex-direction:column;align-items:center;gap:6px;padding:26px 38px;border-radius:18px;border:2px dashed var(--accent);background:var(--panel);box-shadow:var(--shadow);font-size:15px}
 .drop-veil svg{width:34px;height:34px;color:var(--accent);fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .drop-veil span{font-size:12.5px;color:var(--sub)}
+/* a course folder by category (user 2026-10-01) */
+.item.sub.files{color:var(--sub)}
+.item.sub.files svg{width:14px;height:14px;flex:none}
+.fhead{display:flex;align-items:baseline;gap:8px;margin:14px 0 4px;font-size:12.5px;font-weight:600;color:var(--sub)}
+.fhead:first-child{margin-top:0}
+.frow{display:grid;grid-template-columns:16px minmax(0,1fr) auto auto;gap:10px;align-items:center;padding:6px;border-radius:8px;font-size:13px;cursor:pointer}
+.frow:hover{background:var(--panel-2)}
+.frow svg{width:15px;height:15px;color:var(--faint)}
+.frow .fname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.frow .link,.hfoot .link{color:var(--accent);cursor:pointer;white-space:nowrap}
+.hlist .hfoot{display:flex;justify-content:space-between;gap:12px;margin-top:14px;padding-top:10px;border-top:1px solid var(--line-2);font-size:12.5px}
+.menu{z-index:60}  /* above a panel: a menu opened from inside it */

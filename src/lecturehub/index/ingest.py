@@ -717,13 +717,23 @@ def _index_transcript(root, connection, report, source, lecture_id, references=(
     report.stats["transcript"]["indexed"] += 1
 
 
+def _follow_moved(connection, table, existing, source) -> None:
+    """The same bytes at a new path while the remembered path is gone: the file was moved; follow it."""
+    old = existing["path"]
+    if old and old != str(source.path) and not Path(old).is_file():
+        connection.execute(f"UPDATE {table} SET path=? WHERE id=?", (str(source.path), existing["id"]))
+        _evidence(connection, table, existing["id"], "relocated", {"from": old, "to": str(source.path)},
+                  field_name="path")
+
+
 def _index_material(root, connection, report, source, course_id):
     digest = _source_digest(root, source, report)
-    existing = connection.execute("SELECT id,course_id FROM Material WHERE sha256=?", (digest,)).fetchone()
+    existing = connection.execute("SELECT id,course_id,path FROM Material WHERE sha256=?", (digest,)).fetchone()
     if existing:
         if existing["course_id"] != course_id:
             _held(connection, report, source, "same material hash belongs to another course", digest)
             return None
+        _follow_moved(connection, "Material", existing, source)
         report.stats["material"]["duplicate"] += 1
         _evidence(connection, "Material", existing["id"], "source_alias", {"path": str(source.path)})
         _registered(connection, source, "Material", existing["id"])
@@ -772,12 +782,13 @@ def _index_note(root, connection, report, source, lecture_ids, references=()):
         _held(connection, report, source, "note lecture is unconfirmed", digest)
         return
     existing = connection.execute(
-        "SELECT id,lecture_ids FROM StudyArtifact WHERE json_extract(inputs,'$.source_sha256')=?", (digest,),
+        "SELECT id,lecture_ids,path FROM StudyArtifact WHERE json_extract(inputs,'$.source_sha256')=?", (digest,),
     ).fetchone()
     if existing:
         if set(json.loads(existing["lecture_ids"])) != set(lecture_ids):
             _held(connection, report, source, "same note hash has different lecture links", digest)
             return
+        _follow_moved(connection, "StudyArtifact", existing, source)
         report.stats["note"]["duplicate"] += 1
         _confirmed_evidence(connection, "StudyArtifact", existing["id"], references)
         _registered(connection, source, "StudyArtifact", existing["id"])

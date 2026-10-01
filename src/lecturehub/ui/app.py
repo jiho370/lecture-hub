@@ -360,10 +360,10 @@ class Api:
             return {"ok": False, "error": str(exc)}
 
     def open_path(self, path):
-        """Open a material/note/recording with its default program (read-only use of 26-2 files)."""
+        """Open a material/note/recording with its default program, or a folder in Explorer."""
         target = Path(path)
         root = self._library.root.resolve()
-        if not target.is_file() or not target.resolve().is_relative_to(root):
+        if not target.exists() or not target.resolve().is_relative_to(root):
             return {"ok": False, "error": "학기 폴더 안의 파일만 열 수 있습니다."}
         os.startfile(str(target))
         return {"ok": True}
@@ -389,9 +389,21 @@ class Api:
     def open_material(self, path, page):
         return self._library.open_material(path, page, allow_convert=not self._busy())
 
+    # course folders by category (index/organize.py): list, file one item, undo
+    def course_files(self, course):
+        return self._library.course_files(course)
+
+    def file_sort(self, path, category):
+        return self._library.file_sort(path, category)
+
+    def files_undo(self, batch=None):
+        return self._library.files_undo(batch)
+
     def _prewarm(self):
         """At start-up (not recording): convert today's remaining slides so class time needs no PowerPoint."""
         try:
+            if not self._busy() and hasattr(self._library, "files_relocate"):
+                self._library.files_relocate()  # files the user moved in Explorer: follow them
             if not self._busy() and hasattr(self._library, "calendar_refresh"):
                 self._library.calendar_refresh()  # eTL deadlines + dates spoken in class (candidates only)
             if not self._busy() and hasattr(self._library, "prewarm"):
