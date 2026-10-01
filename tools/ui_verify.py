@@ -729,9 +729,77 @@ def imports(scratch: Path) -> None:
                                   if f.is_file()))
 
 
+def notelink(scratch: Path) -> None:
+    """An organized HTML note with a table of contents: "#section" links scroll inside the note.
+
+    2026-10-01: the note is shown as srcdoc, whose base address is the app's own page, so such a link loaded the
+    app itself inside the frame. Synthetic library and a synthetic note; nothing real is read.
+    """
+    root, config = s2_root(scratch)
+    sys.path.insert(0, str(REPO / "src"))
+    from contextlib import closing
+
+    from lecturehub.core import db
+    from lecturehub.core.paths import database_path
+
+    note = root / "수리학" / "정리본 (합성).html"
+    note.parent.mkdir(parents=True, exist_ok=True)
+    body = "".join(f'<h2 id="s{i}">{i}. 합성 절</h2>' + "<p>합성 문단</p>" * 40 for i in range(1, 6))
+    note.write_text('<!doctype html><meta charset="utf-8"><title>합성 정리본</title><nav>'
+                    + "".join(f'<a href="#s{i}">{i}절</a> ' for i in range(1, 6))
+                    + '<a id="out" href="https://example.invalid/">바깥</a></nav>' + body, encoding="utf-8")
+    with closing(db.connect(database_path(root))) as connection, connection:
+        course = connection.execute("SELECT id FROM Course WHERE folder_name='수리학'").fetchone()[0]
+        connection.execute("INSERT INTO Lecture (id, course_id, date, session_index, title, lecture_type) "
+                           "VALUES ('LNOTE', ?, '2026-09-22', 1, NULL, NULL)", (course,))
+        connection.execute(
+            "INSERT INTO StudyArtifact (id, lecture_ids, path, kind, version, parent_version, build_script_path, mode, "
+            "inputs, created_by, qa_status) VALUES ('ANOTE', '[\"LNOTE\"]', ?, 'note', 1, NULL, NULL, 'new', '{}', "
+            "'verification', 'ok')", (str(note),))
+    app = launch_app({"LECTUREHUB_UI_FAKE_ENGINE": "1", "LECTUREHUB_RECORDER_CONFIG": str(config),
+                      "LECTUREHUB_UI_SIZE": "1280x760"})
+    frame = "document.getElementById('htmlFrame')"
+    inside = (f"(() => {{ const w = {frame}.contentWindow; return {{href: w.location.href, y: Math.round(w.scrollY), "
+              f"title: w.document.title, app: !!w.document.getElementById('recBtn')}}; }})()")
+    try:
+        page = app_page()
+        page.viewport(W, H)
+        wait_probe(page)
+        expand_courses(page)
+        click(page, "#courseList [data-lecture='LNOTE']")
+        page.wait_for(f"{frame}.contentDocument && {frame}.contentDocument.title === '합성 정리본'", 30)
+        time.sleep(0.5)
+        log("opened:", page.eval(inside))
+        page.eval(f"{frame}.contentDocument.querySelector('a[href=\"#s4\"]').click(); 1")
+        time.sleep(1.0)
+        after = page.eval(inside)
+        log("after the #s4 link:", after)
+        assert after["href"] == "about:srcdoc" and after["title"] == "합성 정리본" and not after["app"], after
+        assert after["y"] > 500, after
+        page.screenshot(DOCS / "note_link_light.png")
+        page.eval(f"{frame}.contentDocument.getElementById('out').click(); 1")
+        time.sleep(0.8)
+        out = page.eval(inside)
+        log("after an outside link:", out, "| toast:", page.eval("document.getElementById('toast').innerText"))
+        assert out["href"] == "about:srcdoc" and out["title"] == "합성 정리본", out
+        # why it happened: inside srcdoc a "#…" address is the app's own page
+        resolved = page.eval(f"new URL('#s4', {frame}.contentDocument.baseURI).href")
+        log("'#s4' inside the note resolves to:", resolved.rsplit("/", 1)[-1])
+        assert resolved.endswith("index.html#s4"), resolved
+        # the frame left the note some other way (a script in the note, a form): it is put back, from the top
+        page.eval(f"{frame}.contentWindow.location.href = '#s2'; 1")
+        time.sleep(2.5)
+        back = page.eval(inside)
+        log("put back after leaving:", back)
+        assert back["href"] == "about:srcdoc" and back["title"] == "합성 정리본" and back["y"] == 0, back
+        page.close()
+    finally:
+        app.terminate()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("scenario", choices=["visual", "real", "kill", "compose", "lecture", "s2", "s3", "extras", "imports"])
+    parser.add_argument("scenario", choices=["visual", "real", "kill", "compose", "lecture", "s2", "s3", "extras", "imports", "notelink"])
     parser.add_argument("--scratch", default=tempfile.mkdtemp(prefix="lh-ui-"))
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
@@ -739,7 +807,7 @@ def main() -> None:
     {"visual": lambda: visual(Path(args.scratch)), "real": real, "kill": kill, "compose": compose,
      "lecture": lambda: lecture(Path(args.scratch)), "s2": lambda: s2(Path(args.scratch)),
      "s3": lambda: s3(Path(args.scratch)), "extras": lambda: extras(Path(args.scratch)),
-     "imports": lambda: imports(Path(args.scratch))}[args.scenario]()
+     "imports": lambda: imports(Path(args.scratch)), "notelink": lambda: notelink(Path(args.scratch))}[args.scenario]()
 
 
 if __name__ == "__main__":
