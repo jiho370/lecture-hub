@@ -3,6 +3,8 @@
 사용자 요청(D-066). 아래 목록대로 **같은 과목 폴더 안에서** 옮긴다. 덮어쓰기·삭제는 없고, 옮긴 기록(MoveLog)으로 되돌릴 수 있다.
 이동 73건. 실제 폴더 기준 사전 점검: 문제 없음.
 
+**적용함: 2026-10-01 17:00** (사용자 지시 "폴더 정리 먼저 빨리"). main ac81081의 `lecturehub organize apply`로 실행, 묶음 `1790841651006`. 그 전에 `organize relocate`로 손으로 옮겨져 있던 생환공 실습 PDF 3개의 경로를 고쳤다. DB 백업: `_lecturehubackup\lecturehub_before_organize_20261001_165902.sqlite`. 확인: 파일 225개 그대로(이름 목록 동일), Material 49·StudyArtifact 26 경로 모두 유효, integrity ok. 되돌리기: `lecturehub organize undo --root <학기 루트> --batch 1790841651006`.
+
 ## 수리학
 
 | 옮길 곳 | 항목 |
