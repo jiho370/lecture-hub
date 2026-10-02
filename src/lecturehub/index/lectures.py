@@ -144,14 +144,21 @@ def lecture_list(connection: sqlite3.Connection) -> list[dict]:
             f"UNION SELECT DISTINCT lecture_id FROM Transcript WHERE media_id IS NULL OR media_id NOT IN ({marks}) "
             "UNION SELECT DISTINCT mm.lecture_id FROM MaterialMatch mm", tuple(gone) * 2)}
         only_gone = with_gone - kept
+    from .note_attach import titles
+
+    named = titles(connection)  # a lecture the user named shows that name and takes no number
     ordinal: dict[str, int] = {}
     lectures = []
     for r in rows:
         if r[0] in only_gone:
             continue
-        ordinal[r[4]] = ordinal.get(r[4], 0) + 1
+        name = named.get(r[0])
+        if name is None:
+            ordinal[r[4]] = ordinal.get(r[4], 0) + 1
+        n = None if name else ordinal[r[4]]
         lectures.append({"id": r[0], "date": r[1], "session_index": r[2], "title": r[3], "course_id": r[4],
-                         "course": r[5], "n": ordinal[r[4]], "recordings": r[6], "transcripts": r[7]})
+                         "course": r[5], "n": n, "name": name, "label": name or f"{n}강",
+                         "recordings": r[6], "transcripts": r[7]})
     return lectures[::-1]
 
 
@@ -159,6 +166,11 @@ def ordinal(connection: sqlite3.Connection, lecture_id: str) -> int | None:
     """The n-th lecture of its course as the sidebar counts it (lectures left with only thrown-away
     recordings are not counted), so a header, a dialog and the sidebar say the same "3강"."""
     return next((x["n"] for x in lecture_list(connection) if x["id"] == lecture_id), None)
+
+
+def label(connection: sqlite3.Connection, lecture_id: str) -> str | None:
+    """What the lecture is called everywhere: the user's own name for it, else "n강"."""
+    return next((x["label"] for x in lecture_list(connection) if x["id"] == lecture_id), None)
 
 
 def group_label(day: str, today: date) -> str:
@@ -180,7 +192,10 @@ def lecture_detail(connection: sqlite3.Connection, lecture_id: str) -> dict:
         "FROM Lecture l JOIN Course c ON c.id = l.course_id WHERE l.id = ?", (lecture_id,)).fetchone()
     if row is None:
         raise ValueError("없는 회차입니다.")
-    n = ordinal(connection, lecture_id) or connection.execute(
+    from .note_attach import titles
+
+    name = titles(connection).get(lecture_id)
+    n = None if name else ordinal(connection, lecture_id) or connection.execute(
         "SELECT count(*) FROM Lecture WHERE course_id = ? AND (date < ? OR (date = ? AND (session_index < ? "
         "OR (session_index = ? AND id <= ?))))", (row[5], row[1], row[1], row[2], row[2], row[0])).fetchone()[0]
     d = date.fromisoformat(row[1])
@@ -212,6 +227,7 @@ def lecture_detail(connection: sqlite3.Connection, lecture_id: str) -> dict:
     detail = {
         "id": row[0], "date": row[1], "weekday": WEEKDAYS[d.weekday()], "session_index": row[2], "title": row[3],
         "lecture_type": row[4], "course_id": row[5], "course": row[6], "course_code": row[7], "n": n,
+        "name": name, "label": name or f"{n}강",
         "recordings": recordings, "transcripts": transcripts, "in_use": pointer, "materials": materials,
         "notes": notes, "history": history(connection, lecture_id),
     }

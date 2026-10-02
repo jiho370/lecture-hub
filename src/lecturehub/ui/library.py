@@ -202,11 +202,13 @@ class Library:
         if not query:
             return {"results": []}
         with self._open() as connection:
-            ordinal = {item["id"]: item["n"] for item in lectures.lecture_list(connection)}
+            listed = {item["id"]: item for item in lectures.lecture_list(connection)}
+            ordinal = {key: item["n"] for key, item in listed.items()}
+            labels = {key: item["label"] for key, item in listed.items()}
             spans: dict = {}
             results = [{
                 "kind": r.source_kind, "lecture_id": r.lecture_id, "course": r.course, "date": r.date,
-                "n": ordinal.get(r.lecture_id), "start_ms": r.start_ms,
+                "n": ordinal.get(r.lecture_id), "label": labels.get(r.lecture_id), "start_ms": r.start_ms,
                 "engine": lectures.engine_label(r.engine) if r.engine else None,
                 "text": r.text, "before": r.context_before, "after": r.context_after, "page": r.page_no,
                 "no_media": r.no_media, "path": r.path if r.source_kind == "material" else None,
@@ -217,7 +219,8 @@ class Library:
                     "JOIN Course c ON c.id = m.course_id LEFT JOIN MaterialMatch mm ON mm.material_id = m.id "
                     "LEFT JOIN Lecture l ON l.id = mm.lecture_id WHERE m.title LIKE ? ESCAPE '\\' LIMIT 10", (like,)):
                 results.append({"kind": "material_title", "lecture_id": row[3], "course": row[2], "date": row[4],
-                                "n": ordinal.get(row[3]), "start_ms": None, "engine": None, "text": row[0],
+                                "n": ordinal.get(row[3]), "label": labels.get(row[3]), "start_ms": None,
+                                "engine": None, "text": row[0],
                                 "before": "", "after": "", "page": row[5], "path": row[1], "no_media": True})
         return {"results": results}
 

@@ -1,0 +1,74 @@
+"""A finished HTML note attached to a lecture by hand, and a lecture the user named (2026-10-02)."""
+from contextlib import closing
+
+import pytest
+
+from lecturehub.core import db
+from lecturehub.index import lectures, note_attach
+from lecturehub.index.discard import _lecture_label
+
+
+@pytest.fixture
+def library(tmp_path):
+    root = tmp_path / "26-2"
+    (root / "AI강의" / "정리본").mkdir(parents=True)
+    (root / "_lecturehub").mkdir()
+    with closing(db.connect(root / "_lecturehub" / "lecturehub.sqlite")) as connection:
+        db.migrate(connection)
+        connection.execute("INSERT INTO Course VALUES ('ai','EXTRA','AI 외부 강의','ex','26-2')")
+        for lecture_id, day, index in (("a1", "2026-09-29", 1), ("a2", "2026-09-29", 2), ("f1", "2026-10-02", 1),
+                                       ("a3", "2026-10-02", 2)):
+            connection.execute("INSERT INTO Lecture VALUES (?, 'ai', ?, ?, NULL, NULL)", (lecture_id, day, index))
+        connection.commit()
+        yield root, connection
+
+
+def test_an_attached_note_opens_in_its_lecture_and_a_rebuilt_file_keeps_one_row(library):
+    root, connection = library
+    note = root / "AI강의" / "정리본" / "AI강의_01강.html"
+    note.write_text("<p>합성 노트</p>", encoding="utf-8")
+    first = note_attach.attach(connection, root, "a1", note)
+    assert first["state"] == "attached"
+    assert [n["path"] for n in lectures.lecture_detail(connection, "a1")["notes"]] == [str(note)]
+    assert lectures.lecture_detail(connection, "a2")["notes"] == []
+    assert note_attach.attach(connection, root, "a1", note)["state"] == "already"
+
+    note.write_text("<p>합성 노트, 고친 판</p>", encoding="utf-8")  # the note was rebuilt
+    again = note_attach.attach(connection, root, "a1", note)
+    assert again == {"artifact_id": first["artifact_id"], "state": "updated", "lecture_ids": ["a1"]}
+    assert connection.execute("SELECT count(*) FROM StudyArtifact").fetchone()[0] == 1
+    assert note_attach.attach(connection, root, "a2", note)["lecture_ids"] == ["a1", "a2"]  # one note, two lectures
+
+
+def test_only_html_inside_the_semester_folder_is_attached(library, tmp_path):
+    root, connection = library
+    outside = tmp_path / "밖.html"
+    outside.write_text("<p>x</p>", encoding="utf-8")
+    inside_app = root / "_lecturehub" / "노트.html"
+    inside_app.write_text("<p>x</p>", encoding="utf-8")
+    text = root / "AI강의" / "메모.txt"
+    text.write_text("x", encoding="utf-8")
+    for path in (outside, inside_app, text, root / "AI강의" / "없는 파일.html"):
+        with pytest.raises(ValueError):
+            note_attach.attach(connection, root, "a1", path)
+    with pytest.raises(ValueError, match="없는 회차"):
+        note_attach.attach(connection, root, "nope", outside)
+    assert connection.execute("SELECT count(*) FROM StudyArtifact").fetchone()[0] == 0
+
+
+def test_a_named_lecture_shows_its_name_and_takes_no_number(library):
+    _root, connection = library
+    note_attach.set_title(connection, "f1", "  무료 특강  1강 ")
+    by_id = {x["id"]: x for x in lectures.lecture_list(connection)}
+    assert [by_id[k]["label"] for k in ("a1", "a2", "f1", "a3")] == ["1강", "2강", "무료 특강 1강", "3강"]
+    assert by_id["f1"]["n"] is None and by_id["a3"]["n"] == 3
+    detail = lectures.lecture_detail(connection, "f1")
+    assert (detail["n"], detail["name"], detail["label"]) == (None, "무료 특강 1강", "무료 특강 1강")
+    assert lectures.lecture_detail(connection, "a3")["label"] == "3강"
+    assert _lecture_label(connection, "f1") == "AI 외부 강의 무료 특강 1강 (10/2)"
+    assert _lecture_label(connection, "a3") == "AI 외부 강의 3강 (10/2)"
+
+    note_attach.set_title(connection, "f1", "")  # back to a number
+    assert {x["id"]: x["label"] for x in lectures.lecture_list(connection)}["f1"] == "3강"
+    with pytest.raises(ValueError):
+        note_attach.set_title(connection, "f1", "가" * 41)

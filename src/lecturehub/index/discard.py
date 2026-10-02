@@ -153,13 +153,15 @@ def _lecture_label(connection: sqlite3.Connection, lecture_id: str | None) -> st
                              "ON c.id = l.course_id WHERE l.id = ?", (lecture_id,)).fetchone()
     if row is None:
         return None
-    from .lectures import ordinal
+    from .lectures import label
 
-    n = ordinal(connection, lecture_id) or connection.execute(
-        "SELECT count(*) FROM Lecture WHERE course_id = ? AND (date < ? OR (date = ? AND session_index <= ?))",
-        (row[0], row[2], row[2], row[3])).fetchone()[0]
+    name = label(connection, lecture_id)
+    if name is None:  # a lecture the list leaves out (only thrown-away recordings): count it by position
+        name = str(connection.execute(
+            "SELECT count(*) FROM Lecture WHERE course_id = ? AND (date < ? OR (date = ? AND session_index <= ?))",
+            (row[0], row[2], row[2], row[3])).fetchone()[0]) + "강"
     month, day = int(row[2][5:7]), int(row[2][8:10])
-    return f"{row[1]} {n}강 ({month}/{day})"
+    return f"{row[1]} {name} ({month}/{day})"
 
 
 def _pair(connection: sqlite3.Connection, session: Path) -> dict | None:
