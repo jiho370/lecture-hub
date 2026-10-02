@@ -84,7 +84,7 @@
       $("subtitle").textContent = info.date;
       $("lstate").hidden = true; $("lnext").hidden = true; $("lecDiscard").hidden = true;
     } else if (L) {
-      $("title").firstChild.nodeValue = `${L.course} ${L.n}강 `;
+      $("title").firstChild.nodeValue = `${L.course} ${L.label} `;
       $("subtitle").textContent = `${mdText(L.date)}(${L.weekday})` + (courseName(L.course) ? " · " + courseName(L.course) : "");
       const st = L.state, tone = st.key === "reviewable" ? "ok" : st.key === "needs_transcript" ? "wait" : "";
       const tr = (ui.state || {}).transcription, paths = L.recordings.map((r) => r.path);
@@ -243,7 +243,7 @@
       if (!open.has(f)) return html;
       let sub = extraSet.has(f) ? "" : `<div class="item sub files" data-files="${esc(f)}"><svg><use href="#i-folder"/></svg>자료</div>`;
       if (slot && !todayL) sub += `<div class="item sub" data-course="${esc(f)}"><span class="d num">오늘</span>${esc(slot.start)} 수업 · 녹음 전</div>`;
-      sub += items.map((it) => `<div class="item sub${it.id === selected ? " sel" : ""}" data-lecture="${it.id}"><span class="d num">${it.date === todayIso ? "오늘" : mdText(it.date)}</span>${it.n}강<span class="meta">${it.reviewable ? "✓" : ""}</span></div>`).join("");
+      sub += items.map((it) => `<div class="item sub${it.id === selected ? " sel" : ""}" data-lecture="${it.id}"><span class="d num">${it.date === todayIso ? "오늘" : mdText(it.date)}</span>${esc(it.label)}<span class="meta">${it.reviewable ? "✓" : ""}</span></div>`).join("");
       return html + `<div class="subs">${sub || `<div class="item sub dim">회차 없음</div>`}</div>`;
     };
     let html = folders.filter((f) => !extraSet.has(f)).map(row).join("") +
@@ -552,7 +552,7 @@
       `<button class="ghost" data-note="make" ${canMake ? "" : "disabled"}>${running ? "만드는 중…" : "다시 만들기"}</button></div>`;
     const body = N.blocks.map((b) => {
       const chips = b.cites.map((c) => c.kind === "transcript"
-        ? `<span class="cite" data-cite-t="${c.start_ms ?? ""}" title="그 시각부터 듣기">${L.n ? L.n + "강 " : ""}${clock(c.start_ms || 0)}</span>`
+        ? `<span class="cite" data-cite-t="${c.start_ms ?? ""}" title="그 시각부터 듣기">${L.label ? esc(L.label) + " " : ""}${clock(c.start_ms || 0)}</span>`
         : `<span class="cite m" data-cite-m="${esc(c.path || "")}" data-page="${c.page_no}" title="${esc(c.title || "")} — PDF 프로그램에서 그 쪽 열기">p.${c.page_no}</span>`).join("");
       const warn = b.warnings.length ? `<span class="nwarn" title="${esc(b.warnings.join("\n"))}">⚠</span>` : "";
       const stale = b.stale ? `<span class="b cue">근거가 고쳐짐 — 갱신 필요</span> <span class="link" data-note="regen" data-key="${esc(b.key)}">이 블록 다시 만들기</span>` : "";
@@ -1569,7 +1569,7 @@
     const close = () => { scrim.remove(); document.removeEventListener("keydown", key, true); };
     const draw = () => {
       box.innerHTML = results.length ? results.map((r, i) => {
-        const where = r.lecture_id ? `${esc(r.course)} ${r.n || ""}강 · ${r.date ? mdText(r.date) : ""}` : esc(r.course);
+        const where = r.lecture_id ? `${esc(r.course)} ${esc(r.label || "")} · ${r.date ? mdText(r.date) : ""}` : esc(r.course);
         const at = r.start_ms !== null && r.start_ms !== undefined ? ` · ${clock(r.start_ms)}` : r.page ? ` · ${r.page}쪽` : "";
         const tag = r.kind === "material_title" ? "자료" : r.kind === "material" ? "자료 본문" : esc(r.engine || "전사");
         return `<div class="r${i === on ? " on" : ""}" data-i="${i}"><div class="h"><span>${where}${at}</span><span class="b">${tag}</span></div><div class="x">${snippet(r.text, input.value.trim())}</div></div>`;

@@ -35,7 +35,7 @@ def register(app: typer.Typer) -> None:
                 detail = lectures.lecture_detail(connection, lecture_id)
         except (OSError, ValueError, sqlite3.Error) as exc:
             _fail(exc)
-        typer.echo(f"{detail['course']} {detail['n']}강 · {detail['date']}({detail['weekday']}) · {detail['state']['label']}")
+        typer.echo(f"{detail['course']} {detail['label']} · {detail['date']}({detail['weekday']}) · {detail['state']['label']}")
         for t in detail["transcripts"]:
             typer.echo(f"  전사 {t['label']}: {t['segments']}문단{' · 사용본' if t['in_use'] else ''}"
                        f"{'' if t['media_id'] else ' · 연결된 원음 없음'}")
@@ -85,6 +85,35 @@ def register(app: typer.Typer) -> None:
                 result = import_audio.commit(connection, root, {"path": str(file), "course": course, "date": day,
                                                                 "time": clock, "device": device},
                                              today=datetime.now().astimezone().date())
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            _fail(exc)
+        typer.echo(json.dumps(result, ensure_ascii=False))
+
+    @lecture_app.command("attach-note")
+    def attach_note(lecture_id: str, file: Path, root: RootOption = Path(".")) -> None:
+        """정리된 HTML 노트 파일을 회차에 연결한다(파일은 그대로 둔다). 회차 화면에서 바로 열린다. JSON 한 줄."""
+        import json
+
+        from . import note_attach
+
+        try:
+            with _library(root) as connection, connection:
+                result = note_attach.attach(connection, root, lecture_id, file)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            _fail(exc)
+        typer.echo(json.dumps(result, ensure_ascii=False))
+
+    @lecture_app.command("set-title")
+    def set_title(lecture_id: str, title: str = typer.Argument("", help="회차 이름(비우면 번호로 되돌림)"),
+                  root: RootOption = Path(".")) -> None:
+        """회차에 이름을 붙인다(예: 무료 특강 1강). 이름 붙은 회차는 'n강' 번호를 차지하지 않는다. JSON 한 줄."""
+        import json
+
+        from . import note_attach
+
+        try:
+            with _library(root) as connection, connection:
+                result = note_attach.set_title(connection, lecture_id, title)
         except (OSError, ValueError, sqlite3.Error) as exc:
             _fail(exc)
         typer.echo(json.dumps(result, ensure_ascii=False))
