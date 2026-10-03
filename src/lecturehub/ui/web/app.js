@@ -424,7 +424,7 @@
     if (!show) return;
     const rows = [];
     const link = st.link || {}, tr = st.transcription;
-    const first = st.phase !== "done" ? (st.live && st.live.state === "running" ? "녹음 중… 동의한 과목이라 20분마다 전사도 함께 진행합니다."
+    const first = st.phase !== "done" ? (st.live && st.live.state === "running" ? "녹음 중… 동의한 과목이라 40분마다 전사도 함께 진행합니다."
       : "녹음 중… 전사는 녹음을 끝내면 시작합니다.")
       : link.state === "pending" ? "녹음을 저장했습니다. 어느 과목인지 확인하면 회차에 연결합니다."
       : tr && tr.auto ? `녹음을 저장하고 회차에 연결했습니다. 동의한 과목이라 Google 전사를 자동으로 진행합니다(${tr.label || "준비"}).`

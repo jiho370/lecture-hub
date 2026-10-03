@@ -77,7 +77,7 @@ def encode_part(segments: list[Path], out: Path, provider: str) -> Path:
 
 
 def add_ready_parts(job: Job, *, final: bool, encoder: Callable = encode_part) -> int:
-    """Append chunks for every complete 20-segment part (and the remainder once the recording stopped)."""
+    """Append chunks for every complete part (preset chunk length) (and the remainder once the recording stopped)."""
     live = job.state["live"]
     session = Path(live["session_dir"])
     per_part = max(1, int(job.state["preset"]["chunk_max_duration_s"]) // 60)
