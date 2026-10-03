@@ -251,13 +251,13 @@ def live(
     root: RootOption = DEFAULT_ROOT,
 ):
     """녹음 중 전사(D-059): 20분 조각이 찰 때마다 보내고, 녹음이 끝나면 마저 보내 작업을 마친다."""
-    from .consent import ConsentStore
+    from .consent import ConsentStore, named
     from .gemini import GeminiError
     from .live import create, run_live
     from .presets import load_preset
     from .store import app_dir
 
-    if not course.strip() or not ConsentStore(app_dir(root) / "consent.json").granted("gemini_transcribe", course):
+    if not named(course) or not ConsentStore(app_dir(root) / "consent.json").granted("gemini_transcribe", course):
         typer.echo("녹음 중 전사는 사용자가 동의한 과목만 합니다.", err=True)
         raise typer.Exit(1)
     try:

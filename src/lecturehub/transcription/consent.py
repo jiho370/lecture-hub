@@ -18,6 +18,7 @@ from pathlib import Path
 from .store import read_json, write_json
 
 CONFIRMED, SYNTHETIC, INVALID = "confirmed_by_user", "synthetic_test", "invalid"
+UNSORTED = "미분류"  # core.extra_courses.UNSORTED: a recording without a course, shown under this name
 ALL_COURSES = "*"  # D-062: a provider-wide entry; a blank course is still asked per recording
 
 NOTICES = {
@@ -39,9 +40,15 @@ NOTICES = {
 }
 
 
+def named(course: str | None) -> bool:
+    """A real course name. Blank and "미분류" are not: a yes there is for one recording and is never stored."""
+    name = (course or "").strip()
+    return bool(name) and name != UNSORTED and name[0] not in "\u0000\ufffd"  # a menu marker is not a name
+
+
 def authority_of(course: str, entry: dict) -> str:
     """Explicit authority wins; legacy entries are judged conservatively."""
-    if not course.strip():
+    if not named(course):
         return INVALID
     if entry.get("authority") in (CONFIRMED, SYNTHETIC, INVALID):
         return entry["authority"]
@@ -61,7 +68,7 @@ class ConsentStore:
         if entry is None:
             # D-062: the user's standing consent for every named course. Never covers a blank course.
             every = courses.get(ALL_COURSES)
-            return bool(course.strip()) and every is not None and every.get("authority") == CONFIRMED
+            return bool(named(course)) and every is not None and every.get("authority") == CONFIRMED
         authority = authority_of(course, entry)
         return authority == CONFIRMED or (allow_synthetic and authority == SYNTHETIC)
 
@@ -75,7 +82,7 @@ class ConsentStore:
 
     def grant(self, provider: str, course: str, at_ms: int, notice: str, by: str = "user",
               authority: str = CONFIRMED) -> None:
-        if not course.strip():
+        if not named(course):
             raise ValueError("과목 미지정 녹음에는 동의를 저장하지 않습니다(그 작업에만 적용).")
         if authority not in (CONFIRMED, SYNTHETIC):
             raise ValueError("authority must be confirmed_by_user or synthetic_test")
@@ -92,7 +99,7 @@ class ConsentStore:
             for course, entry in courses.items():
                 if "authority" in entry:
                     continue
-                if not course.strip():
+                if not named(course):
                     verdict, reason = INVALID, "과목 미지정 동의는 과목 동의가 아님(D-052)"
                 elif "합성" in course:
                     verdict, reason = SYNTHETIC, "합성 음성 드라이런을 위해 에이전트가 대리 기록(D-052)"
@@ -112,12 +119,12 @@ def ensure_consent(store: ConsentStore, provider: str, course: str, confirm: Cal
 
     A blank course is asked every time and never stored.
     """
-    if course.strip() and store.granted(provider, course):
+    if named(course) and store.granted(provider, course):
         return True
     notice = NOTICES.get(provider, f"{provider}로 오디오를 보냅니다.")
-    scope = f"과목: {course}" if course.strip() else "과목 미지정 — 이번 녹음에만 적용됩니다"
+    scope = f"과목: {course}" if named(course) else "과목 미지정 — 이번 녹음에만 적용됩니다"
     if not confirm(f"{notice}\n{scope} — 보내도 됩니까?"):
         return False
-    if course.strip():
+    if named(course):
         store.grant(provider, course, now_ms, notice)
     return True

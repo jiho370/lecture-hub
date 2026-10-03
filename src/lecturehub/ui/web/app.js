@@ -53,18 +53,22 @@
   }
 
   /* ---------- dropdown menu ---------- */
+  const UNSORTED = "미분류";  // core/extra_courses.py UNSORTED
   function menu(anchor, sections, onPick) {
     closeMenu();
     const m = document.createElement("div");
     m.className = "menu"; m.id = "menu";
+    // values stay in JS and the element carries only a position: an attribute cannot hold "\u0000…" (the HTML
+    // parser turns NUL into U+FFFD, so "과목 없이 녹음" and "+ 새로 만들기" were saved as course names, 2026-10-03)
+    const values = [];
     m.innerHTML = sections.map((s) => (s.label ? `<div class="ml">${esc(s.label)}</div>` : "") +
-      s.items.map((it) => `<div class="mi${it.sel ? " sel" : ""}" data-v="${esc(it.value)}">${esc(it.text)}${it.note ? `<small>${esc(it.note)}</small>` : ""}</div>`).join("")).join("");
+      s.items.map((it) => `<div class="mi${it.sel ? " sel" : ""}" data-i="${values.push(it.value) - 1}">${esc(it.text)}${it.note ? `<small>${esc(it.note)}</small>` : ""}</div>`).join("")).join("");
     document.body.appendChild(m);
     const r = anchor.getBoundingClientRect();
     m.style.left = Math.max(8, Math.min(r.left, innerWidth - m.offsetWidth - 8)) + "px";
     const above = r.top - m.offsetHeight - 6;  // open upward (dock), or downward when there is no room (panel heads)
     m.style.top = (above >= 8 ? above : Math.max(8, Math.min(r.bottom + 6, innerHeight - m.offsetHeight - 8))) + "px";
-    m.addEventListener("click", (e) => { const it = e.target.closest(".mi"); if (it) { closeMenu(); onPick(it.dataset.v); } });
+    m.addEventListener("click", (e) => { const it = e.target.closest(".mi"); if (it) { closeMenu(); onPick(values[+it.dataset.i]); } });
     setTimeout(() => document.addEventListener("click", closeMenu, { once: true }), 0);
   }
   function closeMenu() { const m = $("menu"); if (m) m.remove(); }
@@ -713,12 +717,13 @@
       if (!r.ok) { box.innerHTML = `<div class="hint">${esc(r.error)}</div>`; return; }
       box.innerHTML = r.sessions.length ? r.sessions.map((s) => `<div class="srow ${s.state}"><span class="num">${esc(when(s.name))}</span><span>${esc({ loopback: "PC 소리", import: "가져옴" }[s.name.split("_").pop()] || "마이크")}</span><span class="nsub">${s.lecture ? esc(s.lecture) + " · " : ""}${label[s.state] || s.state}${s.segments ? ` · 전사 ${s.segments}문단` : ""} · ${s.bytes ? mb(s.bytes) : "휴지통"}</span>` +
         (s.state === "discarded" ? `<span class="link" data-restore="${s.media_id}">되살리기</span>`
-          : s.state === "recording" ? "" : s.media_id ? `<span class="link" data-media="${s.media_id}">버리기</span>` : `<span class="link" data-session="${esc(s.name)}">버리기</span>`) + `</div>`).join("")
+          : s.state === "recording" ? "" : `<span class="sacts">` + (s.ingest_id ? `<span class="link" data-ingest="${s.ingest_id}" data-day="${esc(s.date || "")}">과목 정하기</span>` : "") + (s.media_id ? `<span class="link" data-media="${s.media_id}">버리기</span>` : `<span class="link" data-session="${esc(s.name)}">버리기</span>`) + `</span>`) + `</div>`).join("")
         : `<div class="hint">녹음이 없습니다.</div>`;
     };
     scrim.addEventListener("click", async (e) => {
       if (e.target === scrim || e.target.closest("[data-close]")) { close(); return; }
-      const t = e.target.closest("[data-media],[data-session],[data-restore]"); if (!t) return;
+      const t = e.target.closest("[data-media],[data-session],[data-restore],[data-ingest]"); if (!t) return;
+      if (t.dataset.ingest) { e.stopPropagation(); confirmPendingMenu(t, { ingest_id: t.dataset.ingest, date: t.dataset.day }, load); return; }
       if (t.dataset.media) { if (await discardRecording(t.dataset.media)) load(); }
       else if (t.dataset.session) {
         if (!(await dialog({ title: "이 녹음 세션을 버릴까요?", body: `${t.dataset.session}\n회차에 연결되지 않은 녹음입니다. 폴더째 휴지통으로 보냅니다.`, ok: "휴지통으로" }))) return;
@@ -1717,15 +1722,24 @@
     return runTranscription(null, null);
   }
 
-  function confirmPendingMenu(anchor) {
-    const link = (ui.state || {}).link || {};
+  function confirmPendingMenu(anchor, pending, done) {
+    const link = pending || (ui.state || {}).link || {};
     const hints = (link.candidates || []).map((c) => c.course);
     const folders = ui.info.courses.map((c) => c.folder);
-    menu(anchor, [{ label: `어느 과목 녹음인가요? (${link.date || ""})`, items: folders.map((f) => ({ value: f, text: f, note: hints.includes(f) ? "시간표 후보" : f === link.course_hint ? "고른 과목" : "" })) }],
+    menu(anchor, [{ label: `어느 과목 녹음인가요? (${link.date || ""})`, items: folders.map((f) => ({ value: f, text: f, note: hints.includes(f) ? "시간표 후보" : f === link.course_hint ? "고른 과목" : "" })) },
+      { label: "수업 외", items: (ui.info.extras || []).map((x) => ({ value: x, text: x })).concat([{ value: "\u0000new", text: "+ 새로 만들기" }]) },
+      { items: [{ value: UNSORTED, text: UNSORTED, note: "나중에 옮길 수 있습니다" }] }],
       async (course) => {
+        if (course === "\u0000new") {
+          const name = await askText({ title: "수업 외 항목 만들기", body: "학교 수업이 아닌 녹음(외부 강의 등)을 모아 둘 이름입니다. 녹음본\\수업 외\\<이름>에 복사됩니다.", value: "" });
+          if (!name) return;
+          const a = await api.add_extra(name); if (!a.ok) { toast(a.error); return; }
+          ui.info.extras = a.extras; course = name.trim().split(/\s+/).join(" ");
+        }
         const r = await api.confirm_pending(link.ingest_id, course);
         if (!r.ok) { toast(r.reason || "연결하지 못했습니다"); return; }
         toast(`${course} 회차에 연결했습니다`);
+        loadSidebar(); if (done) done(r);
       });
   }
 
