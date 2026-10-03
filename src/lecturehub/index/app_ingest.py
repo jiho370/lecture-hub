@@ -46,6 +46,13 @@ def session_master(session_dir: Path) -> tuple[dict, Path | None, dict]:
     return session, master, stop
 
 
+def _picked(session: dict) -> str:
+    """The course written at the start. A menu value that was never a name (the app once wrote its
+    "no course" marker here, 2026-10-03) counts as no course."""
+    course = str(session.get("course") or "").strip()
+    return "" if course[:1] in ("\u0000", "\ufffd") else course
+
+
 def _evidence(connection, subject_type, subject_id, kind, detail, source) -> None:
     connection.execute(
         "INSERT INTO Evidence(id,subject_type,subject_id,kind,detail,source,created_at) VALUES (?,?,?,?,?,?,?)",
@@ -143,7 +150,7 @@ def link_recording(connection: sqlite3.Connection, session_dir: Path, *, lead_mi
     if pending:
         return {"state": "pending", "ingest_id": pending[0], "master": str(master), **json.loads(pending[1])}
     started = datetime.fromisoformat(session["started_local"])
-    app_course = session.get("course") or ""
+    app_course = _picked(session)
     root = session_dir.parent.parent.parent  # <root>/_lecturehub/recordings/<session>
     from lecturehub.core import extra_courses
 
@@ -162,10 +169,22 @@ def link_recording(connection: sqlite3.Connection, session_dir: Path, *, lead_mi
         return {"state": "linked", "lecture_id": lecture_id, "media_id": media_id, "course": app_course,
                 "confidence": confidence, "decided_by": decided_by, "reason": "수업 외 항목으로 녹음", "master": str(master)}
     found = candidates(connection, started, lead_min)
-    course, confidence, decided_by, reason = decide(session.get("course") or "", found,
+    if not app_course and not found:  # no course and no class at that time: open it under 미분류, moved later
+        from .extra import ensure_course, new_lecture
+
+        lecture_id = partner_lecture(connection, session_dir) or new_lecture(
+            connection, ensure_course(connection, extra_courses.UNSORTED), started.date().isoformat())
+        media_id = _register_media(connection, lecture_id, master, digest, session, stop, "policy", "low", ffprobe)
+        _evidence(connection, "MediaAsset", media_id, "unsorted",
+                  {"course_source": session.get("course_source") or "unknown", "started_local": session["started_local"]},
+                  "heuristic")
+        return {"state": "linked", "lecture_id": lecture_id, "media_id": media_id, "course": extra_courses.UNSORTED,
+                "confidence": "low", "decided_by": "policy", "unsorted": True,
+                "reason": "과목 없이 녹음했고 그 시각에 시간표 수업이 없음 — 미분류에 둠", "master": str(master)}
+    course, confidence, decided_by, reason = decide(app_course, found,
                                                     session.get("course_source") or "unknown")
     detail = {"session_dir": str(session_dir), "started_local": session["started_local"],
-              "app_course": session.get("course") or "", "course_source": session.get("course_source") or "unknown",
+              "app_course": app_course, "course_source": session.get("course_source") or "unknown",
               "candidates": found, "reason": reason, "lead_min": lead_min}
     course_row = connection.execute("SELECT id FROM Course WHERE folder_name=?", (course,)).fetchone() if course else None
     if course and course_row:
@@ -181,7 +200,7 @@ def link_recording(connection: sqlite3.Connection, session_dir: Path, *, lead_mi
             return {"state": "linked", "lecture_id": lecture_id, "media_id": media_id, "course": course,
                     "confidence": confidence, "decided_by": decided_by, "reason": reason, "master": str(master)}
     suggestion = {**detail, "reason": reason, "date": started.date().isoformat(),
-                  "course_hint": session.get("course") or "", "sha256": digest}
+                  "course_hint": app_course, "sha256": digest}
     ingest_id = new_ulid()
     connection.execute("INSERT INTO IngestItem(id,source_path,suggestion,state) VALUES (?,?,?, 'pending')",
                        (ingest_id, str(master), json.dumps(suggestion, ensure_ascii=False)))

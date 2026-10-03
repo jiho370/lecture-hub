@@ -53,18 +53,22 @@
   }
 
   /* ---------- dropdown menu ---------- */
+  const UNSORTED = "미분류";  // core/extra_courses.py UNSORTED
   function menu(anchor, sections, onPick) {
     closeMenu();
     const m = document.createElement("div");
     m.className = "menu"; m.id = "menu";
+    // values stay in JS and the element carries only a position: an attribute cannot hold "\u0000…" (the HTML
+    // parser turns NUL into U+FFFD, so "과목 없이 녹음" and "+ 새로 만들기" were saved as course names, 2026-10-03)
+    const values = [];
     m.innerHTML = sections.map((s) => (s.label ? `<div class="ml">${esc(s.label)}</div>` : "") +
-      s.items.map((it) => `<div class="mi${it.sel ? " sel" : ""}" data-v="${esc(it.value)}">${esc(it.text)}${it.note ? `<small>${esc(it.note)}</small>` : ""}</div>`).join("")).join("");
+      s.items.map((it) => `<div class="mi${it.sel ? " sel" : ""}" data-i="${values.push(it.value) - 1}">${esc(it.text)}${it.note ? `<small>${esc(it.note)}</small>` : ""}</div>`).join("")).join("");
     document.body.appendChild(m);
     const r = anchor.getBoundingClientRect();
     m.style.left = Math.max(8, Math.min(r.left, innerWidth - m.offsetWidth - 8)) + "px";
     const above = r.top - m.offsetHeight - 6;  // open upward (dock), or downward when there is no room (panel heads)
     m.style.top = (above >= 8 ? above : Math.max(8, Math.min(r.bottom + 6, innerHeight - m.offsetHeight - 8))) + "px";
-    m.addEventListener("click", (e) => { const it = e.target.closest(".mi"); if (it) { closeMenu(); onPick(it.dataset.v); } });
+    m.addEventListener("click", (e) => { const it = e.target.closest(".mi"); if (it) { closeMenu(); onPick(values[+it.dataset.i]); } });
     setTimeout(() => document.addEventListener("click", closeMenu, { once: true }), 0);
   }
   function closeMenu() { const m = $("menu"); if (m) m.remove(); }
@@ -420,7 +424,7 @@
     if (!show) return;
     const rows = [];
     const link = st.link || {}, tr = st.transcription;
-    const first = st.phase !== "done" ? (st.live && st.live.state === "running" ? "녹음 중… 동의한 과목이라 20분마다 전사도 함께 진행합니다."
+    const first = st.phase !== "done" ? (st.live && st.live.state === "running" ? "녹음 중… 동의한 과목이라 40분마다 전사도 함께 진행합니다."
       : "녹음 중… 전사는 녹음을 끝내면 시작합니다.")
       : link.state === "pending" ? "녹음을 저장했습니다. 어느 과목인지 확인하면 회차에 연결합니다."
       : tr && tr.auto ? `녹음을 저장하고 회차에 연결했습니다. 동의한 과목이라 Google 전사를 자동으로 진행합니다(${tr.label || "준비"}).`
@@ -452,12 +456,23 @@
     loadMaterial();
   }
 
+  async function saveTranscript(anchor) {
+    const list = ui.lecture.transcripts.filter((t) => t.segments);
+    const save = async (id) => {
+      const r = await api.transcript_save(id);
+      toast(r.ok ? `다운로드 폴더에 저장했습니다 · ${r.name}` : r.error || "저장하지 못했습니다");
+    };
+    if (list.length === 1) return save(list[0].id);
+    menu(anchor, [{ label: "어느 전사본을 내려받을까요?", items: list.map((t) => ({ value: t.id, text: t.label, note: `~${Math.round((t.last_ms || 0) / 60000)}분${t.in_use ? " · 사용본" : ""}` })) }], save);
+  }
+
   function renderLecture() {
     const L = ui.lecture, audio = $("audio");
     const inUse = L.in_use && L.transcripts.find((t) => t.id === L.in_use.transcript_id);
     $("lvHead").innerHTML = L.transcripts.length
       ? L.transcripts.map((t) => `<span class="b${t.in_use ? " use" : ""}" title="${esc(t.source_file || "")}">${esc(t.label)}${t.in_use ? " · 사용본" : ""}</span>`).join("") +
-        (L.transcripts.length > 1 ? `<span class="switch" id="switchUse">사용본 바꾸기 ▾</span>` : "")
+        (L.transcripts.length > 1 ? `<span class="switch" id="switchUse">사용본 바꾸기 ▾</span>` : "") +
+        (L.transcripts.some((t) => t.segments) ? `<span class="switch" id="saveTr" title="전사본을 .txt로 다운로드 폴더에 저장합니다(내가 고친 곳 반영)">내려받기${L.transcripts.filter((t) => t.segments).length > 1 ? " ▾" : ""}</span>` : "")
       : `<span>전사본 없음</span>`;
     const R = L.range, D = R && R.decided;
     if (D && D.cut) $("lvHead").innerHTML += `<span class="b" title="원본 전체는 _lecturehub에 그대로 있습니다">녹음 범위 ${wall(R.suggest.recorded_start, D.start_ms)}–${wall(R.suggest.recorded_start, D.end_ms)} · 원본 보관${L.hidden_segments ? ` · 수업 뒤 ${L.hidden_segments}구간 숨김` : ""}</span><span class="switch" data-range="revert">되돌리기</span>`;
@@ -713,12 +728,13 @@
       if (!r.ok) { box.innerHTML = `<div class="hint">${esc(r.error)}</div>`; return; }
       box.innerHTML = r.sessions.length ? r.sessions.map((s) => `<div class="srow ${s.state}"><span class="num">${esc(when(s.name))}</span><span>${esc({ loopback: "PC 소리", import: "가져옴" }[s.name.split("_").pop()] || "마이크")}</span><span class="nsub">${s.lecture ? esc(s.lecture) + " · " : ""}${label[s.state] || s.state}${s.segments ? ` · 전사 ${s.segments}문단` : ""} · ${s.bytes ? mb(s.bytes) : "휴지통"}</span>` +
         (s.state === "discarded" ? `<span class="link" data-restore="${s.media_id}">되살리기</span>`
-          : s.state === "recording" ? "" : s.media_id ? `<span class="link" data-media="${s.media_id}">버리기</span>` : `<span class="link" data-session="${esc(s.name)}">버리기</span>`) + `</div>`).join("")
+          : s.state === "recording" ? "" : `<span class="sacts">` + (s.ingest_id ? `<span class="link" data-ingest="${s.ingest_id}" data-day="${esc(s.date || "")}">과목 정하기</span>` : "") + (s.media_id ? `<span class="link" data-media="${s.media_id}">버리기</span>` : `<span class="link" data-session="${esc(s.name)}">버리기</span>`) + `</span>`) + `</div>`).join("")
         : `<div class="hint">녹음이 없습니다.</div>`;
     };
     scrim.addEventListener("click", async (e) => {
       if (e.target === scrim || e.target.closest("[data-close]")) { close(); return; }
-      const t = e.target.closest("[data-media],[data-session],[data-restore]"); if (!t) return;
+      const t = e.target.closest("[data-media],[data-session],[data-restore],[data-ingest]"); if (!t) return;
+      if (t.dataset.ingest) { e.stopPropagation(); confirmPendingMenu(t, { ingest_id: t.dataset.ingest, date: t.dataset.day }, load); return; }
       if (t.dataset.media) { if (await discardRecording(t.dataset.media)) load(); }
       else if (t.dataset.session) {
         if (!(await dialog({ title: "이 녹음 세션을 버릴까요?", body: `${t.dataset.session}\n회차에 연결되지 않은 녹음입니다. 폴더째 휴지통으로 보냅니다.`, ok: "휴지통으로" }))) return;
@@ -1717,15 +1733,24 @@
     return runTranscription(null, null);
   }
 
-  function confirmPendingMenu(anchor) {
-    const link = (ui.state || {}).link || {};
+  function confirmPendingMenu(anchor, pending, done) {
+    const link = pending || (ui.state || {}).link || {};
     const hints = (link.candidates || []).map((c) => c.course);
     const folders = ui.info.courses.map((c) => c.folder);
-    menu(anchor, [{ label: `어느 과목 녹음인가요? (${link.date || ""})`, items: folders.map((f) => ({ value: f, text: f, note: hints.includes(f) ? "시간표 후보" : f === link.course_hint ? "고른 과목" : "" })) }],
+    menu(anchor, [{ label: `어느 과목 녹음인가요? (${link.date || ""})`, items: folders.map((f) => ({ value: f, text: f, note: hints.includes(f) ? "시간표 후보" : f === link.course_hint ? "고른 과목" : "" })) },
+      { label: "수업 외", items: (ui.info.extras || []).map((x) => ({ value: x, text: x })).concat([{ value: "\u0000new", text: "+ 새로 만들기" }]) },
+      { items: [{ value: UNSORTED, text: UNSORTED, note: "나중에 옮길 수 있습니다" }] }],
       async (course) => {
+        if (course === "\u0000new") {
+          const name = await askText({ title: "수업 외 항목 만들기", body: "학교 수업이 아닌 녹음(외부 강의 등)을 모아 둘 이름입니다. 녹음본\\수업 외\\<이름>에 복사됩니다.", value: "" });
+          if (!name) return;
+          const a = await api.add_extra(name); if (!a.ok) { toast(a.error); return; }
+          ui.info.extras = a.extras; course = name.trim().split(/\s+/).join(" ");
+        }
         const r = await api.confirm_pending(link.ingest_id, course);
         if (!r.ok) { toast(r.reason || "연결하지 못했습니다"); return; }
         toast(`${course} 회차에 연결했습니다`);
+        loadSidebar(); if (done) done(r);
       });
   }
 
@@ -1902,7 +1927,7 @@
         ui.maiShown = "running"; api.mai_prepare(rec.path); toast("MAI용 조각을 만드는 중…");
       }
     };
-    $("lvHead").addEventListener("click", (e) => { if (e.target.id === "switchUse") chooseTranscript(e); const r = e.target.closest("[data-range]"); if (r) rangeAction(r); });
+    $("lvHead").addEventListener("click", (e) => { if (e.target.id === "switchUse") chooseTranscript(e); if (e.target.id === "saveTr") { e.stopPropagation(); saveTranscript(e.target); } const r = e.target.closest("[data-range]"); if (r) rangeAction(r); });
     $("lvList").addEventListener("click", (e) => {
       const t = e.target.closest("[data-seek]"); if (t) { jumpTo(+t.dataset.seek, true); return; }
       if (e.target.closest("[data-act='transcribe-lecture']")) transcribeLecture();

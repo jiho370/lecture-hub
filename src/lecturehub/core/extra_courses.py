@@ -12,6 +12,7 @@ from pathlib import Path
 
 FILE = "extra_courses.json"
 ARCHIVE_GROUP = "수업 외"
+UNSORTED = "미분류"  # where a recording made without a course goes; never in the list, never a consent unit
 _BAD = re.compile(r'[\\/:*?"<>|]')
 
 
@@ -32,7 +33,7 @@ def add(root: Path, name: str, timetable_folders: list[str] = ()) -> list[str]:
     name = " ".join(str(name).split())
     if not name:
         raise ValueError("이름을 적어 주세요")
-    if len(name) > 40 or _BAD.search(name) or name in (".", "..") or name == ARCHIVE_GROUP:
+    if len(name) > 40 or _BAD.search(name) or name in (".", "..") or name in (ARCHIVE_GROUP, UNSORTED):
         raise ValueError('이름에 \\ / : * ? " < > | 는 쓸 수 없고 40자까지입니다')
     if name in timetable_folders:
         raise ValueError(f"'{name}'은(는) 시간표 과목 이름입니다. 다른 이름을 쓰세요")
@@ -48,4 +49,4 @@ def add(root: Path, name: str, timetable_folders: list[str] = ()) -> list[str]:
 
 
 def is_extra(root: Path, name: str) -> bool:
-    return bool(name) and name in names(root)
+    return bool(name) and (name == UNSORTED or name in names(root))

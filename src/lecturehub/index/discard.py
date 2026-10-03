@@ -281,8 +281,8 @@ def sessions(connection: sqlite3.Connection, root: Path, *, now_ms: int | None =
     segments = dict(connection.execute(
         "SELECT t.media_id, count(s.seq) FROM Transcript t JOIN TranscriptSegment s ON s.transcript_id = t.id "
         "GROUP BY t.media_id").fetchall())
-    pending = {Path(r[0]).parent.name for r in connection.execute(
-        "SELECT source_path FROM IngestItem WHERE state = 'pending'")}
+    pending = {Path(r[0]).parent.name: (r[1], json.loads(r[2]).get("date")) for r in connection.execute(
+        "SELECT source_path, id, suggestion FROM IngestItem WHERE state = 'pending'")}
     out = []
     for session in (p for folder in folders if folder.is_dir() for p in folder.iterdir() if p.is_dir()):
         media_id, lecture_id, _parent = linked.get(session.name, (None, None, None))
@@ -291,7 +291,9 @@ def sessions(connection: sqlite3.Connection, root: Path, *, now_ms: int | None =
         size = sum(p.stat().st_size for p in session.rglob("*") if p.is_file())
         out.append({"name": session.name, "path": str(session), "state": state, "media_id": media_id,
                     "lecture_id": lecture_id, "bytes": size, "lecture": _lecture_label(connection, lecture_id),
-                    "segments": segments.get(media_id, 0) if media_id else 0})
+                    "segments": segments.get(media_id, 0) if media_id else 0,
+                    **({"ingest_id": pending[session.name][0], "date": pending[session.name][1]}
+                       if state == "pending" else {})})
     listed = {row["name"] for row in out}
     since = (now_ms if now_ms is not None else time.time_ns() // 1_000_000) - 30 * 86_400_000
     thrown = dict(connection.execute(

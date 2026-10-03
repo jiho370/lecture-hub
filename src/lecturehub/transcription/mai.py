@@ -18,7 +18,7 @@ from pathlib import Path
 
 from lecturehub.core.timeutil import add_chunk_offset
 
-from .consent import CONFIRMED, ConsentStore, authority_of, ensure_consent
+from .consent import CONFIRMED, ConsentStore, authority_of, ensure_consent, named
 from .job import Deps, Job, _now_ms, clock_text, prepare
 from .qa import QAIssue, check_chunk
 from .store import app_dir, ensure_inside, read_json, write_json
@@ -46,17 +46,17 @@ def create(audio: Path, root: Path, preset: dict, *, course: str, runs: int, dep
     if not ensure_consent(store, PROVIDER, course, confirm, _now_ms(deps)):
         raise PermissionError("동의하지 않아 MAI 조각을 만들지 않았습니다.")
     courses = store.entries().get(PROVIDER, {})
-    entry = courses.get(course) if course.strip() else None
+    entry = courses.get(course) if named(course) else None
     if entry:
         authority = authority_of(course, entry)
-    elif course.strip() and store.granted(PROVIDER, course):
+    elif named(course) and store.granted(PROVIDER, course):
         authority = CONFIRMED  # the user's standing consent for every named course (D-062)
     else:
         authority = "once_for_this_recording"
     job = Job.create(audio, root, PROVIDER, preset, course=course, now_ms=_now_ms(deps),
-                     consent_once=not course.strip())
+                     consent_once=not named(course))
     job.state["consent"] = {"provider": PROVIDER, "course": course, "authority": authority,
-                            **({"scope": "all_named_courses"} if course.strip() and not entry else {})}
+                            **({"scope": "all_named_courses"} if named(course) and not entry else {})}
     job.state["runs"] = runs
     job.event("consent_checked", _now_ms(deps), **job.state["consent"])
     prepare(job, deps)

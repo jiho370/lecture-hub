@@ -185,6 +185,39 @@ class Library:
                     "media": lectures.media_for_transcript(connection, transcript_id)}
 
     @_safe
+    def transcript_export(self, transcript_id: str) -> dict:
+        """One transcript as a text file to take away: a short head, then "[h:mm:ss] text" lines with the
+        user's corrections applied (the raw file stays as it is). Returns {"name", "text"}."""
+        from lecturehub.index import lectures
+        from lecturehub.study import corrections
+
+        with self._open() as connection:
+            row = connection.execute(
+                "SELECT t.lecture_id, c.folder_name, l.date FROM Transcript t JOIN Lecture l ON l.id = t.lecture_id "
+                "JOIN Course c ON c.id = l.course_id WHERE t.id = ?", (transcript_id,)).fetchone()
+            if row is None:
+                raise ValueError("전사본을 찾지 못했습니다")
+            detail = lectures.lecture_detail(connection, row[0])
+            mine = next((t for t in detail["transcripts"] if t["id"] == transcript_id), None)
+            if mine is None:
+                raise ValueError("이 회차에서 볼 수 없는 전사본입니다(버린 녹음의 전사)")
+            view = corrections.corrected_segments(connection, transcript_id)["segments"]
+        if not view:
+            raise ValueError("전사 내용이 비어 있습니다")
+        fixed = sum(1 for s in view if s["corrections"])
+
+        def clock(ms: int) -> str:
+            seconds = max(0, int(ms or 0)) // 1000
+            return f"{seconds // 3600}:{seconds // 60 % 60:02d}:{seconds % 60:02d}"
+
+        head = [f"{row[1]} · {row[2]} · {detail['label']}", f"전사 엔진: {mine['label']}"
+                + (" (사용본)" if mine.get("in_use") else "") + (f" · 내가 고친 곳 {fixed}문단 반영" if fixed else ""), ""]
+        lines = [f"[{clock(s['start_ms'])}] " + (f"{s['speaker']}: " if s.get("speaker") else "") + s["text"].strip()
+                 for s in view]
+        safe = "".join("_" if ch in '\\/:*?"<>|' else ch for ch in f"{row[1]}_{row[2]}_{detail['label']}_{mine['label']}")
+        return {"name": " ".join(safe.split()) + ".txt", "text": "\n".join(head + lines) + "\n", "segments": len(view)}
+
+    @_safe
     def choose(self, lecture_id: str, transcript_id: str) -> dict:
         from lecturehub.index import lectures
 

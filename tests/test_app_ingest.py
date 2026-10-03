@@ -67,7 +67,7 @@ def test_S2_no_course_but_one_class_is_inferred(library, tmp_path):
 
 
 @pytest.mark.parametrize(("course", "when", "reason"), [
-    ("", "2026-09-29T12:30:00+09:00", "시간표 수업이 없음"),
+    ("저수지", "2026-09-29T12:30:00+09:00", "시간표에 없음"),  # a blank course at such a time goes to 미분류 (test_extra)
     ("저수지", "2026-09-29T10:05:00+09:00", "다름"),
 ])
 def test_S2_uncertain_recordings_are_kept_pending_and_confirmed_with_one_click(library, tmp_path, course, when, reason):
@@ -115,7 +115,7 @@ def test_S2_finished_job_becomes_the_lectures_transcript_in_use(library, tmp_pat
 
 
 def test_S2_job_for_a_pending_recording_waits_for_the_link(library, tmp_path):
-    folder = make_session(tmp_path, "", "2026-09-29T12:30:00+09:00")
+    folder = make_session(tmp_path, "저수지", "2026-09-29T12:30:00+09:00")
     pending = app_ingest.link_recording(library, folder)
     job = {"job_id": "job2", "state": "done", "audio": pending["master"], "output": str(_job_output(tmp_path, "b.txt"))}
     assert app_ingest.register_job_transcript(library, job)["state"] == "waiting_link"
@@ -218,7 +218,7 @@ def test_D055_linked_recording_is_copied_to_the_archive_add_only(library, tmp_pa
 def test_D055_pending_recording_is_not_copied(library, tmp_path):
     from lecturehub.index import archive_copy
 
-    folder = make_session(tmp_path, "", "2026-09-29T12:30:00+09:00")
+    folder = make_session(tmp_path, "저수지", "2026-09-29T12:30:00+09:00")
     assert app_ingest.link_recording(library, folder)["state"] == "pending"
     assert archive_copy.pending(library) == []
     assert not (tmp_path / "녹음본").exists()

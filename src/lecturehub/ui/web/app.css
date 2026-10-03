@@ -360,6 +360,7 @@ textarea,input{user-select:text}
 .item .drop:hover{color:var(--rec)}
 .srow{display:grid;grid-template-columns:90px 60px 1fr auto;gap:10px;align-items:center;padding:8px 6px;border-bottom:1px solid var(--line-2);font-size:13px}
 .srow .link{color:var(--accent);cursor:pointer}
+.srow .sacts{display:flex;gap:14px;white-space:nowrap}
 .srow.discarded{color:var(--faint)}
 
 /* organized HTML note, opened large for finished lectures (user 2026-09-29) */

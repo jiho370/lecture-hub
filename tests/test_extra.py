@@ -172,3 +172,38 @@ def test_mic_and_pc_halves_of_one_recording_share_one_lecture(library):
     c.commit()
     assert first["lecture_id"] == second["lecture_id"] != alone["lecture_id"]
     assert c.execute("SELECT count(*) FROM Lecture").fetchone()[0] == 2
+
+
+def test_a_recording_without_a_course_outside_class_hours_opens_under_unsorted(library):
+    root, c = library
+    night = "2026-10-03T19:29:19+09:00"  # a Saturday evening: no class in the timetable
+    first = app_ingest.link_recording(c, session(root, "20261003_192919_loopback", "", "unknown", started=night))
+    marker = app_ingest.link_recording(c, session(root, "20261003_213000_loopback", chr(0xFFFD) + "none",
+                                                  started="2026-10-03T21:30:00+09:00"))
+    c.commit()
+    assert first["state"] == marker["state"] == "linked" and first["lecture_id"] != marker["lecture_id"]
+    assert first["course"] == marker["course"] == extra_courses.UNSORTED
+    assert (first["confidence"], first["decided_by"]) == ("low", "policy")
+    assert extra_courses.is_extra(root, extra_courses.UNSORTED) and extra_courses.names(root) == []
+    with pytest.raises(ValueError):
+        extra_courses.add(root, extra_courses.UNSORTED)
+    # during class hours a blank course is still the timetable's guess, and a wrong pick still waits for the user
+    guessed = app_ingest.link_recording(c, session(root, "20260929_153447_loopback", "", "unknown"))
+    assert guessed["course"] == "저수지" and guessed["confidence"] == "medium"
+    waiting = app_ingest.link_recording(c, session(root, "20261003_220000_loopback", "저수지",
+                                                   started="2026-10-03T22:00:00+09:00"))
+    assert waiting["state"] == "pending"
+    moved = app_ingest.confirm_pending(c, waiting["ingest_id"], extra_courses.UNSORTED)
+    assert moved["state"] == "linked" and moved["course"] == extra_courses.UNSORTED
+
+
+def test_unsorted_is_never_a_consent_unit(tmp_path):
+    from lecturehub.transcription.consent import CONFIRMED, ConsentStore, named
+
+    store = ConsentStore(tmp_path / "consent.json")
+    store.grant_all("whisper_groq", 1, "user", "합성")
+    assert store.granted("whisper_groq", "저수지")
+    for course in ("", "  ", extra_courses.UNSORTED, chr(0xFFFD) + "none", chr(0) + "none"):
+        assert not named(course) and not store.granted("whisper_groq", course)
+        with pytest.raises(ValueError):
+            store.grant("whisper_groq", course, 1, "합성", authority=CONFIRMED)

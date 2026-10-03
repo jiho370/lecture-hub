@@ -190,6 +190,13 @@ def _claude_exe() -> str | None:
     return found or (str(local) if local.is_file() else None)
 
 
+def _named(course: str | None) -> bool:
+    """A real course name; blank and "미분류" are asked for each recording and never stored (D-052)."""
+    from lecturehub.transcription.consent import named
+
+    return named(course)
+
+
 def _course_of(master: str) -> str:
     """Course of a recording as the transcription CLI would infer it (녹음본 folder or session.json)."""
     from lecturehub.transcription.cli import _course_for
@@ -390,7 +397,7 @@ class Backend:
         status = self.engine_status()
         return {"ok": True, "at": now, "recording": bool(self.recording),
                 "google": {"state": status["google"], "quota": self.quota_status(),
-                           "note": "하루 요청 수 한도(요청 1회 = 20분 조각 1개)"},
+                           "note": "하루 요청 수 한도(요청 1회 = 40분 조각 1개)"},
                 "whisper": {"state": status["whisper"], "usage": usage.whisper_usage(self.root, now),
                             "note": "Groq 무료 티어: 오디오 시간 한도(시간당 2시간, 하루 8시간)"},
                 "mai": {"state": status["mai"], "usage": usage.mai_usage(self.root, now),
@@ -404,7 +411,7 @@ class Backend:
         status = self.engine_status()
         course = course or _course_of(master)
         exists = Path(master).is_file()
-        blank = not (course or "").strip()
+        blank = not _named(course)
         busy = {"queued", "running", "retrying", "waiting_for_quota", "waiting_agent", "waiting_master"}
 
         def can(engine: str, key_state: str) -> tuple[bool, str]:
@@ -451,7 +458,7 @@ class Backend:
             if again:
                 return {"ok": False, "reason": "Google 전사는 이미 있습니다(한도를 아끼려고 다시 보내지 않음)"}
             return self.transcription_start(consent, master, course)
-        blank = not (course or "").strip()
+        blank = not _named(course)
         if blank and not consent:
             from lecturehub.transcription.consent import NOTICES
 
@@ -1134,8 +1141,8 @@ class Backend:
         store = ConsentStore(self.root / "_lecturehub" / "consent.json")
         return {"master": summary.get("master"), "course": course,
                 # A blank course is asked every time and never stored (D-052).
-                "needs_consent": not course.strip() or not store.granted("gemini_transcribe", course),
-                "once_only": not course.strip(), "notice": NOTICES["gemini_transcribe"]}
+                "needs_consent": not _named(course) or not store.granted("gemini_transcribe", course),
+                "once_only": not _named(course), "notice": NOTICES["gemini_transcribe"]}
 
     def _jobs_for(self, audio: str) -> list[dict]:
         """Existing transcription jobs for the same recording (by path), newest first."""
@@ -1242,7 +1249,7 @@ class Backend:
         """Only a real course with the user's own consent is sent without asking (D-052)."""
         from lecturehub.transcription.consent import ConsentStore
 
-        return bool(course.strip()) and ConsentStore(self.root / "_lecturehub" / "consent.json").granted(
+        return _named(course) and ConsentStore(self.root / "_lecturehub" / "consent.json").granted(
             "gemini_transcribe", course)
 
     def _after_recording(self, session_dir: Path, role: str = "main", pair: dict | None | object = ...) -> None:
@@ -1289,7 +1296,7 @@ class Backend:
         """D-061: Whisper runs on Groq, so it needs its own per-course consent and the user's Groq key."""
         from lecturehub.transcription.consent import ConsentStore
 
-        if not course.strip() or not ConsentStore(self.root / "_lecturehub" / "consent.json").granted(
+        if not _named(course) or not ConsentStore(self.root / "_lecturehub" / "consent.json").granted(
                 "whisper_groq", course):
             return False
         try:
@@ -1407,7 +1414,7 @@ class Backend:
 
         def work():
             course = _course_of(master)
-            if not course.strip():  # never consent for the user: a blank course goes through engine_start's dialog
+            if not _named(course):  # never consent for the user: a blank course goes through engine_start's dialog
                 self._set(mai={"state": "failed", "master": master,
                                "error": "과목 미지정 녹음입니다. 회차 화면의 MAI [실행]에서 동의를 받은 뒤 진행하세요"})
                 return

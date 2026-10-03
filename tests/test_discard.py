@@ -275,3 +275,20 @@ def test_D058_lecture_discard_refuses_while_recording(library, monkeypatch):
     monkeypatch.setattr(discard, "_recording_now", lambda folder: True)
     with pytest.raises(ValueError, match="녹음 중인 세션"):
         discard.discard_lecture(c, root, "l", trash=fake)
+
+
+def test_a_transcript_is_saved_as_text_without_overwriting(library, tmp_path):
+    from lecturehub.ui.app import Api
+    from lecturehub.ui.library import Library
+
+    root, _c, _fake, _f = library
+    made = Library(root).transcript_export("g")
+    assert made["ok"] and made["name"].startswith("저수지_2026-09-29_") and made["name"].endswith(".txt")
+    assert "[0:00:00] 합성 gemini_transcribe 저수지 문장" in made["text"] and made["text"].startswith("저수지 · 2026-09-29")
+    api, out = Api(object(), library=Library(root)), tmp_path / "받은 파일"
+    first = api.transcript_save("g", folder=str(out), reveal=False)
+    second = api.transcript_save("g", folder=str(out), reveal=False)
+    assert first["ok"] and second["ok"] and first["path"] != second["path"] and second["name"].endswith("(2).txt")
+    assert "저수지 문장" in (out / first["name"]).read_text(encoding="utf-8-sig")
+    assert api.transcript_save("없는 전사", folder=str(out), reveal=False)["ok"] is False
+    assert len(list(out.iterdir())) == 2

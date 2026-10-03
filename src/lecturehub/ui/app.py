@@ -9,6 +9,7 @@ LECTUREHUB_UI_MASK=1 hides transcript text and slide images (verification screen
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 from datetime import UTC
 from pathlib import Path
@@ -177,6 +178,25 @@ class Api:
         result = self._library.transcript(transcript_id)
         self._attach_media(result.get("media"))
         return result
+
+    def transcript_save(self, transcript_id, folder=None, reveal=True):
+        """[내려받기]: the transcript as a .txt in the Downloads folder; an existing file is never overwritten."""
+        made = self._library.transcript_export(transcript_id)
+        if not made.get("ok", True) or "text" not in made:
+            return made
+        target_dir = Path(folder) if folder else Path.home() / "Downloads"
+        try:
+            target_dir.mkdir(parents=True, exist_ok=True)
+            stem, target, n = Path(made["name"]).stem, target_dir / made["name"], 1
+            while target.exists():
+                n += 1
+                target = target_dir / f"{stem} ({n}).txt"
+            target.write_text(made["text"], encoding="utf-8-sig", newline="\r\n")
+        except OSError as exc:
+            return {"ok": False, "error": f"저장하지 못했습니다: {exc}"}
+        if reveal:
+            subprocess.Popen(["explorer", "/select,", str(target)])
+        return {"ok": True, "path": str(target), "name": target.name, "segments": made["segments"]}
 
     def confirm_pending(self, ingest_id, course):
         return self._backend.confirm_pending(ingest_id, course)

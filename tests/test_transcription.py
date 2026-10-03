@@ -259,7 +259,7 @@ def semester(tmp_path):
 
 
 def new_job(root, source, preset=None, **kwargs):
-    preset = preset or load_preset("gemini")
+    preset = preset or dict(load_preset("gemini"), chunk_max_duration_s=1200)  # these tests plan 20-minute chunks
     return Job.create(source, root, "gemini_transcribe", preset, course="수리학", now_ms=0, **kwargs)
 
 
@@ -494,7 +494,7 @@ def test_consent_once_job_uploads_without_storing_consent(semester):
     root, source = semester
     asked = []
     client = FakeClient()
-    job = Job.create(source, root, "gemini_transcribe", load_preset("gemini"), course="", now_ms=0,
+    job = Job.create(source, root, "gemini_transcribe", dict(load_preset("gemini"), chunk_max_duration_s=1200), course="", now_ms=0,
                      consent_once=True)
     state = run(job, make_deps(client, confirm=lambda text: asked.append(text) or False))
     assert state["state"] == "done" and asked == [] and client.calls

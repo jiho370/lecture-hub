@@ -53,7 +53,7 @@ def test_parts_are_built_as_twenty_segments_complete_and_the_rest_at_stop(sessio
     root, folder = session
     for n in range(1, 46):  # 45 one-minute segments; the newest one is still being written
         segment(folder, n)
-    job = live.create(root, folder, "수리학", load_preset("gemini"), now_ms=0)
+    job = live.create(root, folder, "수리학", dict(load_preset("gemini"), chunk_max_duration_s=1200), now_ms=0)
     assert live.add_ready_parts(job, final=False, encoder=stub_encoder) == 2
     assert [(c["start_ms"], c["end_ms"]) for c in job.state["chunks"]] == [(0, 1_200_000), (1_200_000, 2_400_000)]
     assert live.add_ready_parts(job, final=False, encoder=stub_encoder) == 0  # nothing new yet
@@ -83,7 +83,7 @@ def test_pressure_holds_sending_while_recording(session):
     root, folder = session
     for n in range(1, 22):
         segment(folder, n, seconds=1)
-    job = live.create(root, folder, "수리학", load_preset("gemini"), now_ms=0)
+    job = live.create(root, folder, "수리학", dict(load_preset("gemini"), chunk_max_duration_s=1200), now_ms=0)
     client, sleeps = Client(), []
     calls = {"n": 0}
 
@@ -124,7 +124,7 @@ def test_slow_finalize_keeps_sent_parts_and_resume_attaches_the_master(session):
     for n in range(1, 4):
         segment(folder, n, seconds=1)
     (folder / "stop.json").write_text("{}", encoding="utf-8")
-    job = live.create(root, folder, "수리학", load_preset("gemini"), now_ms=0)
+    job = live.create(root, folder, "수리학", dict(load_preset("gemini"), chunk_max_duration_s=1200), now_ms=0)
     client = Client()
     deps = Deps(client_factory=lambda: client, confirm=lambda text: True, sleep=lambda s: None)
     state = live.run_live(job, deps, encoder=stub_encoder, pressure=lambda s, b: None, master_wait_s=0)
@@ -142,7 +142,7 @@ def test_discarded_recording_cancels_live_transcription(session):
     for n in range(1, 4):
         segment(folder, n, seconds=1)
     (folder / "stop.json").write_text(json.dumps({"cause": "user_discard"}), encoding="utf-8")
-    job = live.create(root, folder, "수리학", load_preset("gemini"), now_ms=0)
+    job = live.create(root, folder, "수리학", dict(load_preset("gemini"), chunk_max_duration_s=1200), now_ms=0)
     client = Client()
     deps = Deps(client_factory=lambda: client, confirm=lambda text: True, sleep=lambda s: None)
     state = live.run_live(job, deps, encoder=stub_encoder, pressure=lambda s, b: None)
