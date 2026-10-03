@@ -456,12 +456,23 @@
     loadMaterial();
   }
 
+  async function saveTranscript(anchor) {
+    const list = ui.lecture.transcripts.filter((t) => t.segments);
+    const save = async (id) => {
+      const r = await api.transcript_save(id);
+      toast(r.ok ? `다운로드 폴더에 저장했습니다 · ${r.name}` : r.error || "저장하지 못했습니다");
+    };
+    if (list.length === 1) return save(list[0].id);
+    menu(anchor, [{ label: "어느 전사본을 내려받을까요?", items: list.map((t) => ({ value: t.id, text: t.label, note: `~${Math.round((t.last_ms || 0) / 60000)}분${t.in_use ? " · 사용본" : ""}` })) }], save);
+  }
+
   function renderLecture() {
     const L = ui.lecture, audio = $("audio");
     const inUse = L.in_use && L.transcripts.find((t) => t.id === L.in_use.transcript_id);
     $("lvHead").innerHTML = L.transcripts.length
       ? L.transcripts.map((t) => `<span class="b${t.in_use ? " use" : ""}" title="${esc(t.source_file || "")}">${esc(t.label)}${t.in_use ? " · 사용본" : ""}</span>`).join("") +
-        (L.transcripts.length > 1 ? `<span class="switch" id="switchUse">사용본 바꾸기 ▾</span>` : "")
+        (L.transcripts.length > 1 ? `<span class="switch" id="switchUse">사용본 바꾸기 ▾</span>` : "") +
+        (L.transcripts.some((t) => t.segments) ? `<span class="switch" id="saveTr" title="전사본을 .txt로 다운로드 폴더에 저장합니다(내가 고친 곳 반영)">내려받기${L.transcripts.filter((t) => t.segments).length > 1 ? " ▾" : ""}</span>` : "")
       : `<span>전사본 없음</span>`;
     const R = L.range, D = R && R.decided;
     if (D && D.cut) $("lvHead").innerHTML += `<span class="b" title="원본 전체는 _lecturehub에 그대로 있습니다">녹음 범위 ${wall(R.suggest.recorded_start, D.start_ms)}–${wall(R.suggest.recorded_start, D.end_ms)} · 원본 보관${L.hidden_segments ? ` · 수업 뒤 ${L.hidden_segments}구간 숨김` : ""}</span><span class="switch" data-range="revert">되돌리기</span>`;
@@ -1916,7 +1927,7 @@
         ui.maiShown = "running"; api.mai_prepare(rec.path); toast("MAI용 조각을 만드는 중…");
       }
     };
-    $("lvHead").addEventListener("click", (e) => { if (e.target.id === "switchUse") chooseTranscript(e); const r = e.target.closest("[data-range]"); if (r) rangeAction(r); });
+    $("lvHead").addEventListener("click", (e) => { if (e.target.id === "switchUse") chooseTranscript(e); if (e.target.id === "saveTr") { e.stopPropagation(); saveTranscript(e.target); } const r = e.target.closest("[data-range]"); if (r) rangeAction(r); });
     $("lvList").addEventListener("click", (e) => {
       const t = e.target.closest("[data-seek]"); if (t) { jumpTo(+t.dataset.seek, true); return; }
       if (e.target.closest("[data-act='transcribe-lecture']")) transcribeLecture();
