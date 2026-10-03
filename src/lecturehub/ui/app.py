@@ -453,8 +453,8 @@ class Api:
     def room_refresh(self):
         return self._room.refresh() if self._room else self.room()
 
-    def room_book(self, day, start, use="과제", room=None):
-        return self._room.book(str(day), str(start), str(use), room) if self._room else self.room()
+    def room_book(self, day, start, use="과제", room=None, hours=3):
+        return self._room.book(str(day), str(start), str(use), room, hours=hours) if self._room else self.room()
 
     def room_return(self, booking_id):
         return self._room.return_now(str(booking_id)) if self._room else self.room()

@@ -158,10 +158,44 @@
     return { ok: true, ...base, id: hit ? hit.id : null, members: members.map((m) => m[0]) };
   }
 
+  // 6·9·12시간: 한 번에 3시간까지라 3시간 블록을 이어서 예약한다. 전체가 비는 한 방이 먼저, 없으면 블록마다 빈 방(앞 블록과 같은 방 우선).
+  // 모든 블록에 3시간 빈 방이 있을 때만 시작하고, 사이트가 중간 블록을 거절하면 거기서 멈춘다(앞 블록은 남는다 → partial).
+  async function runChain(pool, rooms, date, start, useDesc, hours) {
+    const starts = [];
+    for (let m = toMin(start); m < toMin(start) + hours * 60; m += CFG.dur) starts.push(toHHMM(m));
+    const end = toHHMM(toMin(start) + hours * 60);
+    const whole = pool.find((r) => fits(r, start, hours * 60));
+    const plan = [];
+    for (const s of starts) {
+      const prev = plan.length ? plan[plan.length - 1] : null;
+      const r = whole || (prev && fits(prev, s, CFG.dur) ? prev : pool.find((x) => fits(x, s, CFG.dur)));
+      if (!r) {
+        return { ok: false, date, start, end, hours,
+          why: `${s.slice(0, 2)}:${s.slice(2)}부터 3시간 빈 방이 없습니다 (${hours}시간 연속 불가, 예약하지 않음)`,
+          alternatives: alternatives(rooms, start, CFG.dur) };
+      }
+      plan.push(r);
+    }
+    const blocks = [];
+    for (let i = 0; i < starts.length; i++) {
+      let res;
+      try { res = await book(plan[i], date, starts[i], useDesc); }
+      catch (e) { res = { ok: false, why: e.message }; }
+      if (!res.ok) {
+        return { ok: false, partial: blocks.length > 0, date, start, end, hours, blocks,
+          room: [...new Set(blocks.map((b) => b[0]))].join('·'),
+          why: `${i + 1}번째 블록(${starts[i].slice(0, 2)}:${starts[i].slice(2)}) 실패: ${res.why}` };
+      }
+      blocks.push([res.room, res.start, res.end, res.id]);
+    }
+    return { ok: true, date, start, end, hours, blocks, room: [...new Set(blocks.map((b) => b[0]))].join('·') };
+  }
+
   // 조건(날짜·시작, 선택: 방)에 맞는 3시간 빈 방 중 중간에 가까운 방을 예약. 없으면 가장 길게 비는 방을 그 길이만큼
-  async function run({ date, start, useDesc = '과제', room: want } = {}) {
+  async function run({ date, start, useDesc = '과제', room: want, hours = 3 } = {}) {
     const rooms = await getRooms(date);
     const pool = rooms.filter((r) => !want || r.name === want);
+    if (hours > 3) return runChain(pool, rooms, date, start, useDesc, hours);
     const cand = pool.filter((r) => fits(r, start, CFG.dur)); // 목록이 4층 → 2층 순이라 앞이 우선
     if (!cand.length) {
       // 3시간이 안 되면 같은 시작 시각에서 가장 길게 이어지는 방. 4층에서 먼저 찾고, 없을 때만 2층(동률이면 앞선 방 = 복도 가운데에 가까운 방)

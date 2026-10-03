@@ -35,7 +35,8 @@ def register(app: typer.Typer) -> None:
         action: Annotated[str, typer.Argument(help="list | book | return")],
         root: Root = DEFAULT_ROOT,
         day: Annotated[str, typer.Option("--date", help="book: YYYY-MM-DD")] = "",
-        start: Annotated[str, typer.Option("--start", help="book: HH:MM (3시간)")] = "",
+        start: Annotated[str, typer.Option("--start", help="book: HH:MM")] = "",
+        hours: Annotated[int, typer.Option("--hours", help="book: 3·6·9·12 (6부터는 3시간 블록을 이어서 예약)")] = 3,
         use: Annotated[str, typer.Option("--use", help="book: 용도")] = "과제",
         room: Annotated[str, typer.Option("--room", help="book: 방 지정(예: G415)")] = "",
         booking_id: Annotated[str, typer.Option("--id", help="return: 예약 번호")] = "",
@@ -48,7 +49,7 @@ def register(app: typer.Typer) -> None:
         if action == "list":
             started = service.refresh(by)
         elif action == "book":
-            started = service.book(day, start, use, room or None, by)
+            started = service.book(day, start, use, room or None, by, hours)
         elif action == "return":
             started = service.return_now(booking_id, by, skip_if_done)
             if started.get("skipped"):

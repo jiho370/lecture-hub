@@ -15,7 +15,9 @@ from lecturehub.core.paths import app_dir
 
 WEEKDAYS = "월화수목금토일"
 USES = ("과제", "강의", "동아리활동", "연구", "취업", "기타")
-FIRST_START, LAST_START = "09:00", "20:00"  # 운영 09:00~23:00, 항상 3시간이라 20:00 시작이 마지막
+FIRST_START, LAST_START = "09:00", "20:00"  # 운영 09:00~23:00, 3시간 예약은 20:00 시작이 마지막
+HOURS = (3, 6, 9, 12)  # 한 번에 3시간까지라 6시간부터는 3시간 블록을 이어서 예약한다
+CLOSE_MIN = 23 * 60
 _TIME = re.compile(r"^([01]\d|2[0-3]):(00|30)$")
 
 
@@ -41,6 +43,21 @@ def valid_start(start: str) -> bool:
     return bool(_TIME.match(start or "")) and FIRST_START <= start <= LAST_START
 
 
+def clean_hours(hours) -> int:
+    try:
+        value = int(hours or 3)
+    except (TypeError, ValueError):
+        value = 0
+    if value not in HOURS:
+        raise ValueError("길이는 " + "·".join(str(h) for h in HOURS) + "시간 중 하나입니다")
+    return value
+
+
+def fits_day(start: str, hours: int) -> bool:
+    """start(HH:MM)부터 hours시간이 운영 시간(23:00까지) 안에 들어가나."""
+    return int(start[:2]) * 60 + int(start[3:5]) + hours * 60 <= CLOSE_MIN
+
+
 # ------------------------------------------------------------------ rules
 def load_settings(root: Path) -> dict:
     data = _read_json(folder(root) / "rules.json", {})
@@ -59,7 +76,10 @@ def clean_rule(rule: dict) -> dict:
         raise ValueError(f"시작은 {FIRST_START}~{LAST_START}, 30분 단위입니다 (3시간 예약)")
     if use not in USES:
         raise ValueError("용도는 " + "·".join(USES) + " 중 하나입니다")
-    return {"weekday": weekday, "start": start, "use": use, "enabled": bool(rule.get("enabled", True)),
+    hours = clean_hours(rule.get("hours"))
+    if not fits_day(start, hours):
+        raise ValueError(f"{start}부터 {hours}시간은 23:00을 넘습니다")
+    return {"weekday": weekday, "start": start, "use": use, "hours": hours, "enabled": bool(rule.get("enabled", True)),
             "memo": str(rule.get("memo", ""))[:60]}
 
 
@@ -69,7 +89,7 @@ def save_settings(root: Path, rules: list[dict], auto_return: bool) -> dict:
     if len(keys) != len(set(keys)):
         raise ValueError("같은 요일·시작 규칙이 두 번 있습니다")
     data = {"rules": cleaned, "auto_return": bool(auto_return),
-            "note": "정기 예약: Claude 예약 작업(gsr-weekly-book)이 매일 오늘+3일 요일에 맞는 enabled 규칙을 3시간 예약한다"}
+            "note": "정기 예약: Claude 예약 작업(gsr-weekly-book)이 매일 오늘+3일 요일에 맞는 enabled 규칙을 hours시간(3시간 블록 연속) 예약한다"}
     _write_json(folder(root) / "rules.json", data)
     return {"rules": cleaned, "auto_return": bool(auto_return)}
 

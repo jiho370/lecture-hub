@@ -53,7 +53,7 @@ def make(root, result=None, now=None, courses=()):
 # ---------------------------------------------------------------- files (AGENTS rule 1)
 def test_GSR_001_rules_are_validated_and_saved_under_lecturehub(root):
     saved = store.save_settings(root, [{"weekday": "화", "start": "15:00", "use": "과제"}], auto_return=False)
-    assert saved["rules"][0] == {"weekday": "화", "start": "15:00", "use": "과제", "enabled": True, "memo": ""}
+    assert saved["rules"][0] == {"weekday": "화", "start": "15:00", "use": "과제", "hours": 3, "enabled": True, "memo": ""}
     assert (root / "_lecturehub" / "gsr" / "rules.json").is_file()
     assert store.load_settings(root) == {"rules": saved["rules"], "auto_return": False}
     assert sorted(p.name for p in root.iterdir()) == ["_lecturehub"]  # nothing outside _lecturehub
@@ -186,6 +186,24 @@ def test_GSR_006_book_input_is_checked_before_claude_runs(root):
     assert "지난 시각" in svc.book("2026-09-29", "15:00")["error"]
     assert "용도" in svc.book("2026-09-30", "15:00", "놀기")["error"]
     assert runner.calls == []
+
+
+def test_GSR_011_long_booking_is_sent_as_chained_three_hour_blocks(root):
+    result = {"ok": True, "action": "book", "room": "G416", "date": "20260930", "start": "0900", "end": "1500",
+              "hours": 6, "blocks": [["G416", "0900", "1200", "1"], ["G416", "1200", "1500", "2"]], "bookings": []}
+    svc, runner = make(root, result)
+    assert svc.book("2026-09-30", "09:00", "과제", hours=6) == {"ok": True}
+    assert runner.calls == [{"action": "book", "date": "20260930", "start": "0900", "useDesc": "과제", "hours": 6}]
+    assert store.read_log(root)[-1]["hours"] == 6 and svc.state()["hours"] == [3, 6, 9, 12]
+    assert "23:00" in svc.book("2026-09-30", "18:00", hours=6)["error"]
+    assert "시간 중 하나" in svc.book("2026-09-30", "09:00", hours=5)["error"]
+    assert len(runner.calls) == 1
+    saved = store.save_settings(root, [{"weekday": "수", "start": "09:00", "hours": 12}, {"weekday": "목", "start": "13:00"}], True)
+    assert [r["hours"] for r in saved["rules"]] == [12, 3]
+    with pytest.raises(ValueError, match="23:00"):
+        store.clean_rule({"weekday": "수", "start": "15:00", "hours": 9})
+    core = claude_cli.CORE_JS.read_text(encoding="utf-8")
+    assert "runChain" in core and "예약하지 않음" in core  # 모든 블록에 빈 방이 있을 때만 시작한다
 
 
 def test_GSR_006_one_claude_job_at_a_time(root):
