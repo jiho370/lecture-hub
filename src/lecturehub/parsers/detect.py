@@ -5,7 +5,7 @@ import re
 
 from lecturehub.core.textio import decode_text
 
-from ._blocks import CLOVA_SPEAKER, MAI_INLINE, split_mai_speaker, timestamp_line
+from ._blocks import CLOVA_SPEAKER, CLOVA_TIME_FIRST, MAI_INLINE, split_mai_speaker, timestamp_line
 from .models import Engine
 
 
@@ -32,6 +32,9 @@ def detect_engine(data: bytes) -> Engine:
                 and timestamp_line(structural_lines[index + 1]))
         ):
             return "mai"
+
+    if sum(1 for line in structural_lines if CLOVA_TIME_FIRST.match(line)) >= 2:  # "00:45 참석자 2" lines
+        return "clova"
 
     header = "\n".join(lines[:10])
     clova_header = re.search(r"\d{4}[./-]\d{1,2}[./-]\d{1,2}", header) and re.search(

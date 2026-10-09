@@ -100,3 +100,15 @@ def test_a_transcript_from_a_classmate_is_attached_to_a_lecture_without_a_record
         with pytest.raises(ValueError):
             note_attach.attach_transcript(connection, root, "a2", path, **kwargs)
     assert connection.execute("SELECT count(*) FROM Transcript").fetchone()[0] == 1
+
+
+def test_clova_text_with_the_time_before_the_speaker_is_read_as_clova():
+    from lecturehub.parsers import clova
+    from lecturehub.parsers.detect import detect_engine
+
+    text = "00:11 참석자 1\n응 \n\n00:45 참석자 2\n합성 저수지를 설명합니다.\n10:30 참석자 1 명만 오세요\n\n01:02:03 참석자 1\n끝.\n"
+    assert detect_engine(text.encode()) == "clova"
+    segments = clova.parse(text)
+    assert [(s.start_ms, s.speaker) for s in segments] == [(11_000, "참석자 1"), (45_000, "참석자 2"), (3_723_000, "참석자 1")]
+    assert "10:30 참석자 1 명만 오세요" in segments[1].text  # words after the speaker: speech, not a new block
+    assert detect_engine("00:11 참석자 1\n한 번뿐\n".encode()) == "unknown"

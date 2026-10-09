@@ -10,6 +10,9 @@ TIMESTAMP = r"\[?\d{1,3}:\d{2}(?::\d{2})?(?:\.\d{1,3})?\]?"
 TIME_LINE = re.compile(rf"^\s*(?P<time>{TIMESTAMP})(?:[ \t]+(?P<body>.*))?\s*$")
 MAI_SPEAKER = re.compile(r"^\s*(?:Speaker\s+(?P<long>\d+)|\[S(?P<short>\d+)\])\s*", re.IGNORECASE)
 CLOVA_SPEAKER = re.compile(r"^\s*(?P<speaker>참석자\s*\d+)\s*")
+# Clova Note text copied with the time first: "00:45 참석자 2", the words on the next lines (a classmate's
+# export, 2026-10-09). Nothing else may follow the speaker, so "10:30 참석자 1 명만 오세요" stays speech.
+CLOVA_TIME_FIRST = re.compile(rf"^\s*(?P<time>{TIMESTAMP})[ \t]+(?P<speaker>참석자\s*\d+)\s*$")
 # The playground's own download puts time, speaker tag and words on one line: "12:34 [S1] 본문" (K1).
 MAI_INLINE = re.compile(rf"^\s*(?P<time>{TIMESTAMP})[ \t]+(?:Speaker\s+(?P<long>\d+)|\[S(?P<short>\d+)\])"
                         r"[ \t]*(?P<body>.*?)\s*$", re.IGNORECASE)
@@ -67,6 +70,17 @@ def parse_blocks(text: str, *, engine: str) -> list[TranscriptSegment]:
                 continue
             line_speaker, line = split_mai_speaker(line)
         elif engine == "clova":
+            time_first = CLOVA_TIME_FIRST.match(line)
+            if time_first:
+                finish()
+                try:
+                    start_ms = parse_timestamp(time_first.group("time"))
+                except ValueError as exc:
+                    raise TranscriptParseError(f"{engine}: invalid timestamp at line {line_number}") from exc
+                speaker = re.sub(r"\s+", " ", time_first.group("speaker"))
+                pending_speaker = None
+                body = []
+                continue
             match = CLOVA_SPEAKER.match(line)
             if match:
                 line_speaker = re.sub(r"\s+", " ", match.group("speaker"))
