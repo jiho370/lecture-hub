@@ -89,6 +89,21 @@ def register(app: typer.Typer) -> None:
             _fail(exc)
         typer.echo(json.dumps(result, ensure_ascii=False))
 
+    @lecture_app.command("tidy-empty")
+    def tidy_empty(root: RootOption = Path("."),
+                   apply: bool = typer.Option(False, "--apply", help="지운다(없으면 목록만)")) -> None:
+        """녹음본 복사본의 파일 이름으로 잘못 만들어진 빈 회차를 찾아 지운다(다른 데서 가리키는 것은 남긴다)."""
+        import json
+
+        from . import tidy
+
+        try:
+            with _library(root) as connection, connection:
+                found = tidy.remove_empty_copy_lectures(connection) if apply else tidy.empty_copy_lectures(connection)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            _fail(exc)
+        typer.echo(json.dumps({"applied": apply, "lectures": found}, ensure_ascii=False))
+
     @lecture_app.command("attach-note")
     def attach_note(lecture_id: str, file: Path, root: RootOption = Path(".")) -> None:
         """정리된 HTML 노트 파일을 회차에 연결한다(파일은 그대로 둔다). 회차 화면에서 바로 열린다. JSON 한 줄."""

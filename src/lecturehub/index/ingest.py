@@ -227,6 +227,21 @@ def _load_schedule(root: Path, connection, report) -> dict[str, str]:
     return courses
 
 
+def _copy_lecture(connection, path: Path) -> str | None:
+    """The lecture of the app recording that this 녹음본 file is the copy of (archive_copy wrote the path down)."""
+    for lecture_id, detail in connection.execute(
+            "SELECT m.lecture_id, e.detail FROM Evidence e JOIN MediaAsset m ON m.id = e.subject_id "
+            "WHERE e.subject_type = 'MediaAsset' AND e.kind = 'source_alias' AND m.lecture_id IS NOT NULL "
+            "AND e.detail LIKE '%archive_copy_D055%' ORDER BY e.created_at DESC, e.id DESC"):
+        try:
+            data = json.loads(detail)
+        except ValueError:
+            continue
+        if data.get("role") == "archive_copy_D055" and data.get("path") == str(path):
+            return lecture_id
+    return None
+
+
 def _lecture(connection, name: LectureName, course_id: str) -> str:
     candidates = connection.execute(
         "SELECT id,title FROM Lecture WHERE course_id=? AND date=?", (course_id, name.date),
@@ -847,6 +862,11 @@ def _run_index(root, connection, ffprobe, only_paths=None):
             source_refs[source.path].extend(references)
         if name and source.folder in courses:
             names[source.path] = name
+            copied_from = _copy_lecture(connection, source.path) if source.kind == "media" else None
+            if copied_from:  # the D-055 copy of an app recording: its lecture exists, the name makes none
+                lecture_ids[source.path] = copied_from
+                report.stats[source.kind]["matched"] += 1
+                continue
             lecture_id = _lecture(connection, name, courses[source.folder])
             lecture_ids[source.path] = lecture_id
             named_lectures[lecture_id] = (name, lecture_id)

@@ -269,3 +269,31 @@ def test_D057_recording_far_past_class_end_waits_for_its_range(library, tmp_path
     assert archive_copy.range_hold(library, linked["media_id"])[0] is None  # a normal-length recording is not held
     held = next(i for i in wav_cleanup.candidates(library) if i["media_id"] == "LONG")
     assert held["reason"] == "녹음 범위(끝 지점) 결정 전"
+
+
+def test_a_copy_in_the_archive_makes_no_lecture_and_old_empty_ones_are_removed(library, tmp_path, monkeypatch):
+    """User request 2026-10-09: the index made an empty lecture from the file name of each 녹음본 copy."""
+    from lecturehub.index import archive_copy, ingest, tidy
+
+    monkeypatch.setattr(archive_copy, "MIN_COPY_MS", 0)
+    root = tmp_path / "학기(합성)"
+    linked = app_ingest.link_recording(library, make_session(tmp_path, "수리학", "2026-09-29T10:05:00+09:00"))
+    copy = Path(archive_copy.copy_media(library, root, linked["media_id"])["path"])
+    assert ingest._copy_lecture(library, copy) == linked["lecture_id"]
+    assert ingest._copy_lecture(library, copy.with_name("26.9.22 수리학.m4a")) is None  # a file the app did not copy
+    # what the older index left behind: a lecture named after the copy, with nothing in it
+    for lecture_id, in_use in (("empty", False), ("used", True)):
+        library.execute("INSERT INTO Lecture VALUES (?,?,?,?,?,NULL)",
+                        (lecture_id, "su", "2026-09-29", 2 + in_use, copy.stem))
+        library.execute("INSERT INTO Evidence (id,subject_type,subject_id,kind,detail,source,created_at) "
+                        "VALUES (?,'Lecture',?,'filename_keyword','{}','heuristic',1)", (f"e-{lecture_id}", lecture_id))
+    library.execute("INSERT INTO Transcript (id,lecture_id,media_id,engine,role,role_decided_by,status,source_file,"
+                    "sha256) VALUES ('t','used',NULL,'daglo','timeline','policy','done','x','x')")
+    found = {item["lecture_id"]: item for item in tidy.empty_copy_lectures(library)}
+    assert set(found) == {"empty", "used"} and found["empty"]["removable"] and not found["used"]["removable"]
+    assert "Transcript.lecture_id" in found["used"]["kept_because"]
+    assert [item["lecture_id"] for item in tidy.remove_empty_copy_lectures(library)] == ["empty"]
+    left = {r[0] for r in library.execute("SELECT id FROM Lecture")}
+    assert "empty" not in left and {"used", linked["lecture_id"]} <= left
+    assert library.execute("SELECT count(*) FROM Event WHERE type = 'LECTURE_REMOVED'").fetchone()[0] == 1
+    assert tidy.remove_empty_copy_lectures(library) == []
