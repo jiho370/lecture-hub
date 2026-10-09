@@ -72,3 +72,31 @@ def test_a_named_lecture_shows_its_name_and_takes_no_number(library):
     assert {x["id"]: x["label"] for x in lectures.lecture_list(connection)}["f1"] == "3강"
     with pytest.raises(ValueError):
         note_attach.set_title(connection, "f1", "가" * 41)
+
+
+def test_a_transcript_from_a_classmate_is_attached_to_a_lecture_without_a_recording(library, tmp_path):
+    root, connection = library
+    folder = root / "전사본" / "합성과목"
+    folder.mkdir(parents=True)
+    plain = folder / "26.9.29 합성 (동기).txt"  # a Clova Note export without its header reads as the Daglo layout
+    plain.write_bytes("00:01 \r\n합성 수로를 설명합니다.\r\n\r\n00:42 \r\n가상 물의 흐름입니다.\r\n".encode())
+    made = note_attach.attach_transcript(connection, root, "a1", plain, engine="clova", origin="동기 클로바노트(합성)")
+    assert made["state"] == "attached" and made["engine"] == "clova" and made["segments"] == 2
+    detail = lectures.lecture_detail(connection, "a1")
+    assert [t["label"] for t in detail["transcripts"]] == ["클로바"] and detail["in_use"]["transcript_id"] == made["transcript_id"]
+    assert detail["recordings"] == []
+    import json
+    evidence = json.loads(connection.execute(
+        "SELECT detail FROM Evidence WHERE subject_type='Transcript' AND kind='user_attached'").fetchone()[0])
+    assert evidence["layout_read_as"] == "daglo" and evidence["engine_named"] == "clova" and evidence["named_by_user"]
+    assert note_attach.attach_transcript(connection, root, "a1", plain)["state"] == "already"
+    with pytest.raises(ValueError, match="다른 회차"):
+        note_attach.attach_transcript(connection, root, "a2", plain)
+    outside = tmp_path / "밖.txt"
+    outside.write_bytes(plain.read_bytes() + b"x")
+    junk = folder / "메모.txt"
+    junk.write_text("시각이 없는 글", encoding="utf-8")
+    for path, kwargs in ((outside, {}), (junk, {}), (plain.with_suffix(".md"), {})):
+        with pytest.raises(ValueError):
+            note_attach.attach_transcript(connection, root, "a2", path, **kwargs)
+    assert connection.execute("SELECT count(*) FROM Transcript").fetchone()[0] == 1

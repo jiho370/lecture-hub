@@ -118,6 +118,22 @@ def register(app: typer.Typer) -> None:
             _fail(exc)
         typer.echo(json.dumps(result, ensure_ascii=False))
 
+    @lecture_app.command("attach-transcript")
+    def attach_transcript(lecture_id: str, file: Path, root: RootOption = Path("."),
+                          engine: str = typer.Option(None, "--engine", help="도구 이름(clova | daglo), 형식만으로 다르게 읽힐 때"),
+                          origin: str = typer.Option("", "--origin", help="어디서 받았는지(예: 동기 클로바노트)")) -> None:
+        """다른 사람에게 받은 전사 텍스트를 회차에 연결한다(녹음 없어도 됨, 파일은 그대로 둔다). JSON 한 줄."""
+        import json
+
+        from . import note_attach
+
+        try:
+            with _library(root) as connection, connection:
+                result = note_attach.attach_transcript(connection, root, lecture_id, file, engine=engine, origin=origin)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            _fail(exc)
+        typer.echo(json.dumps(result, ensure_ascii=False))
+
     @lecture_app.command("set-title")
     def set_title(lecture_id: str, title: str = typer.Argument("", help="회차 이름(비우면 번호로 되돌림)"),
                   root: RootOption = Path(".")) -> None:

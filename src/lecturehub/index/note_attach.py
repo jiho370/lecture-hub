@@ -76,6 +76,58 @@ def attach(connection: sqlite3.Connection, root: Path, lecture_id: str, path: st
     return {"artifact_id": artifact_id, "state": "attached", "lecture_ids": [lecture_id]}
 
 
+NAMEABLE = ("clova", "daglo")  # tools whose text exports come from outside the app
+
+
+def attach_transcript(connection: sqlite3.Connection, root: Path, lecture_id: str, path: str | Path, *,
+                      engine: str | None = None, origin: str = "") -> dict:
+    """Link a transcript text file the user got from someone else (a classmate's export) to a lecture.
+
+    The lecture needs no recording. The file stays where it is. ``engine`` is the tool the user names when
+    the file's layout alone reads as another one (a Clova Note export without its header reads like Daglo);
+    both the layout that was read and the name given are written down. Caller commits."""
+    from lecturehub.parsers import parse_file
+
+    from .lectures import refresh_policy
+
+    root, source = Path(root).resolve(), Path(path).resolve()
+    if connection.execute("SELECT 1 FROM Lecture WHERE id = ?", (lecture_id,)).fetchone() is None:
+        raise ValueError("없는 회차입니다.")
+    if not source.is_file() or source.suffix.lower() != ".txt":
+        raise ValueError("전사 텍스트(.txt) 파일이 아닙니다.")
+    if not source.is_relative_to(root) or "_lecturehub" in (p.lower() for p in source.relative_to(root).parts):
+        raise ValueError("학기 폴더 안(앱 폴더 밖)의 전사 파일만 연결합니다.")
+    digest = sha256_file(source)
+    existing = connection.execute("SELECT id, lecture_id FROM Transcript WHERE sha256 = ?", (digest,)).fetchone()
+    if existing is not None:
+        if existing[1] != lecture_id:
+            raise ValueError("같은 내용의 전사가 이미 다른 회차에 있습니다.")
+        return {"transcript_id": existing[0], "state": "already", "lecture_id": lecture_id}
+    parsed = parse_file(source)
+    if parsed.engine == "unknown" or not parsed.segments:
+        raise ValueError("전사 형식을 읽지 못했습니다(시각과 문단이 있는 클로바·다글로 형식만).")
+    named = engine or parsed.engine
+    if named not in NAMEABLE or parsed.engine not in NAMEABLE:
+        raise ValueError(f"여기서 연결할 수 있는 것은 {', '.join(NAMEABLE)} 형식의 받은 전사뿐입니다.")
+    transcript_id = new_ulid()
+    connection.execute(
+        "INSERT INTO Transcript (id,lecture_id,media_id,engine,engine_version,role,role_decided_by,chunk_plan_id,"
+        "status,source_file,sha256) VALUES (?,?,NULL,?,NULL,'timeline','policy',NULL,'done',?,?)",
+        (transcript_id, lecture_id, named, str(source), digest))
+    for seq, segment in enumerate(parsed.segments):
+        connection.execute("INSERT INTO TranscriptSegment (transcript_id,seq,start_ms,end_ms,speaker,text,chunk_index) "
+                           "VALUES (?,?,?,?,?,?,0)", (transcript_id, seq, segment.start_ms, segment.end_ms,
+                                                      segment.speaker, segment.text))
+    _evidence(connection, "Transcript", transcript_id, "user_attached", {
+        "lecture_id": lecture_id, "sha256": digest, "layout_read_as": parsed.engine, "engine_named": named,
+        "named_by_user": bool(engine), "origin": origin, "no_recording": True})
+    append(connection, "TRANSCRIPT_IMPORTED", "Transcript", transcript_id,
+           {"lecture_id": lecture_id, "engine": named, "by": "attach"})
+    changed = refresh_policy(connection, lecture_id)
+    return {"transcript_id": transcript_id, "state": "attached", "lecture_id": lecture_id, "engine": named,
+            "segments": len(parsed.segments), "in_use_changed": bool(changed)}
+
+
 def set_title(connection: sqlite3.Connection, lecture_id: str, title: str) -> dict:
     """Name a lecture (empty = back to its number). Caller commits."""
     if connection.execute("SELECT 1 FROM Lecture WHERE id = ?", (lecture_id,)).fetchone() is None:
