@@ -612,7 +612,34 @@ class Library:
             etl_sync.save_token(token)
         with self._open() as connection, connection:
             imported = calendar_events.import_etl(connection, self.root / "_lecturehub" / "etl" / "assignments.json")
-        return {**result, "added": imported["added"], "updated": imported["updated"]}
+        board = {}
+        if result["state"] == "synced":  # announcements and file lists ride along; their failure never fails the deadlines
+            from lecturehub.index import etl_files
+
+            try:
+                board = {"board": etl_files.refresh(self.root, (token or "").strip() or etl_sync.load_token())}
+            except Exception as exc:  # noqa: BLE001 - shown next to the deadline result
+                board = {"board_error": f"공지·파일 목록은 가져오지 못했습니다({type(exc).__name__})"}
+        return {**result, **board, "added": imported["added"], "updated": imported["updated"]}
+
+    @_safe
+    def etl_board(self) -> dict:
+        """eTL announcements and the course files that are not in the course folder yet (index/etl_files.py)."""
+        from lecturehub.index import etl_files
+
+        return etl_files.board(self.root)
+
+    @_safe
+    def etl_file_take(self, file_id: int, beside: bool = False, allow_big: bool = False) -> dict:
+        from lecturehub.index import etl_files
+
+        return etl_files.take(self.root, int(file_id), beside=bool(beside), allow_big=bool(allow_big))
+
+    @_safe
+    def etl_file_keep(self, file_id: int) -> dict:
+        from lecturehub.index import etl_files
+
+        return etl_files.keep(self.root, int(file_id))
 
     @_safe
     def etl_disconnect(self) -> dict:
@@ -707,7 +734,14 @@ class Library:
         if not self.path.is_file():
             return {"ok": False, "error": "no library"}
         try:
-            etl_sync.sync(self.root)  # at most every few hours; failures are kept in etl\sync.json
+            synced = etl_sync.sync(self.root)  # at most every few hours; failures are kept in etl\sync.json
+            if synced.get("state") == "synced":  # announcements and file lists with it (lists only, nothing is fetched)
+                from lecturehub.index import etl_files
+
+                try:
+                    etl_files.refresh(self.root, etl_sync.load_token())
+                except Exception:  # noqa: BLE001, S110 - the deadlines above are what must not fail
+                    pass
             with self._open() as connection, connection:
                 etl = calendar_events.import_etl(connection, self.root / "_lecturehub" / "etl" / "assignments.json")
                 spoken = calendar_events.scan_transcripts(connection)

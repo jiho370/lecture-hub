@@ -1,0 +1,126 @@
+"""eTL announcements and course files next to what the PC already has (2026-10-11). Synthetic data only."""
+import os
+import urllib.error
+
+import pytest
+
+from lecturehub.index import etl_files, etl_sync
+
+BASE = etl_sync.BASE
+
+
+@pytest.fixture
+def semester(tmp_path):
+    root = tmp_path / "26-2"
+    (root / "합성수리" / "강의자료").mkdir(parents=True)
+    (root / "_lecturehub").mkdir()
+    (root / "시간표.csv").write_text("폴더,과목,요일,시작,끝\n합성수리,합성 수리학,화,10:00,11:50\n닫힌과목,닫힌 과목,수,10:00,11:50\n",
+                                   encoding="utf-8")
+    downloads = tmp_path / "Downloads"
+    downloads.mkdir()
+    return root, downloads
+
+
+def canvas(files):
+    def fetch(url, token):
+        assert token == "합성토큰"
+        if url.startswith(f"{BASE}/api/v1/courses?"):
+            return [{"id": 1, "name": "2026-2 합성 수리학 (001)"}, {"id": 2, "name": "2026-2 닫힌 과목 (001)"},
+                    {"id": 3, "name": "2026-2 시간표에 없는 과목 (001)"}, {"id": 4, "name": "2025-2 합성 수리학 (001)"}], None
+        if "/announcements?" in url:
+            if "course_2" in url:
+                return [], None
+            return [{"id": 9, "title": "퀴즈 안내", "posted_at": "2026-10-09T00:57:00Z", "html_url": "u",
+                     "message": "<p>16일 수업은 <b>퀴즈</b>가 있습니다.</p><p>16시 15분부터</p>",
+                     "attachments": [{"display_name": "안내.pdf"}]}], None
+        if url.startswith(f"{BASE}/api/v1/courses/2/files"):
+            raise urllib.error.HTTPError(url, 403, "forbidden", None, None)
+        if url.startswith(f"{BASE}/api/v1/courses/1/files"):
+            return files, None
+        raise AssertionError(url)
+    return fetch
+
+
+def listed(file_id, name, size, updated="2026-09-29T01:00:00Z"):
+    return {"id": file_id, "display_name": name, "size": size, "updated_at": updated, "url": f"https://files.test/{file_id}"}
+
+
+def test_lists_are_fetched_and_each_file_is_told_apart(semester):
+    root, downloads = semester
+    course = root / "합성수리"
+    (course / "강의자료" / "Week 1.pdf").write_bytes(b"a" * 10)            # same size: have
+    (course / "강의자료" / "Week 2 (필기).pdf").write_bytes(b"b" * 20)     # another name, same size: have
+    noted = course / "강의자료" / "Week 3.pdf"
+    noted.write_bytes(b"c" * 35)                                            # my copy, written on after the upload
+    stale = course / "강의자료" / "Week 4.pdf"
+    stale.write_bytes(b"d" * 40)                                            # eTL was updated after my copy
+    os.utime(stale, (1_780_000_000, 1_780_000_000))                         # 2026-05-28
+    (downloads / "Week 5 (1).pdf").write_bytes(b"e" * 50)                  # downloaded by hand, never filed
+    (downloads / "Week 6.pdf").write_bytes(b"x" * 7)                       # same name, another size: not it
+    files = [listed(1, "Week 1.pdf", 10), listed(2, "Week 2.pdf", 20), listed(3, "Week 3.pdf", 30),
+             listed(4, "Week 4.pdf", 44), listed(5, "Week 5.pdf", 50), listed(6, "Week 6.pdf", 60),
+             listed(7, "GIS 자료.zip", etl_files.BIG + 1)]
+    made = etl_files.refresh(root, "합성토큰", canvas(files))
+    assert made == {"announcements": 1, "files": 7, "closed": ["닫힌과목"]}
+    note = etl_files.announcements(root)[0]
+    assert note["course"] == "합성수리" and note["posted"] == "2026-10-09T09:57" and note["attachments"] == ["안내.pdf"]
+    assert note["text"] == "16일 수업은 퀴즈가 있습니다.\n16시 15분부터"
+
+    rows = {r["id"]: r for r in etl_files.compare(root, look_in=[downloads])}
+    assert [rows[i]["state"] for i in range(1, 8)] == ["have", "have", "changed", "changed", "local", "missing", "missing"]
+    assert rows[3]["newer"] == "mine" and "필기" in rows[3]["hint"] and rows[3]["mine_size"] == 35
+    assert rows[4]["newer"] == "etl" and "바뀐" in rows[4]["hint"]
+    assert rows[7]["big"] and not rows[6]["big"]
+    board = etl_files.board(root)
+    assert board["total"] == 7 and board["have"] == 2 and board["closed"] == ["닫힌과목"]
+
+
+def test_a_file_is_moved_from_downloads_or_fetched_and_never_written_over(semester):
+    root, downloads = semester
+    course = root / "합성수리"
+    mine = course / "강의자료" / "Week 3.pdf"
+    mine.write_bytes(b"c" * 35)
+    waiting = downloads / "Week 5 (1).pdf"
+    waiting.write_bytes(b"e" * 50)
+    files = [listed(3, "Week 3.pdf", 30), listed(5, "Week 5.pdf", 50), listed(6, "과제 안내.hwp", 60),
+             listed(7, "GIS 자료.zip", etl_files.BIG + 1), listed(8, "잘린 파일.pdf", 80)]
+    etl_files.refresh(root, "합성토큰", canvas(files))
+    calls = []
+
+    def download(url, target):
+        calls.append(url)
+        target.write_bytes(b"z" * (60 if url.endswith("/6") else 30 if url.endswith("/3") else 5))
+
+    moved = etl_files.take(root, 5, download=download, look_in=[downloads])
+    assert moved["state"] == "moved" and not waiting.exists() and calls == []
+    assert (course / "강의자료" / "Week 5.pdf").read_bytes() == b"e" * 50
+
+    fetched = etl_files.take(root, 6, download=download, look_in=[downloads])
+    assert fetched["state"] == "downloaded" and calls == ["https://files.test/6"]
+    assert (course / "과제" / "과제 안내.hwp").stat().st_size == 60          # filed by its name
+
+    with pytest.raises(ValueError, match="이미"):                            # a changed file is never replaced
+        etl_files.take(root, 3, download=download, look_in=[downloads])
+    beside = etl_files.take(root, 3, beside=True, download=download, look_in=[downloads])
+    assert beside["name"] == "Week 3 (eTL 9.29).pdf" and mine.read_bytes() == b"c" * 35
+
+    with pytest.raises(ValueError, match="큰 파일"):
+        etl_files.take(root, 7, download=download, look_in=[downloads])
+    with pytest.raises(ValueError, match="크기"):                            # a short download is not filed
+        etl_files.take(root, 8, download=download, look_in=[downloads])
+    assert not list(course.rglob("잘린 파일.pdf")) and not list((root / "_lecturehub" / "etl" / "tmp").glob("*"))
+    with pytest.raises(ValueError):
+        etl_files.take(root, 5, download=download, look_in=[downloads])      # already there now
+    assert len(etl_files._read(root / "_lecturehub" / "etl" / "placed.json", [])) == 3
+
+
+def test_keeping_my_copy_is_remembered_until_etl_changes_again(semester):
+    root, downloads = semester
+    (root / "합성수리" / "강의자료" / "Week 3.pdf").write_bytes(b"c" * 35)
+    etl_files.refresh(root, "합성토큰", canvas([listed(3, "Week 3.pdf", 30)]))
+    assert etl_files.keep(root, 3) == {"state": "kept"}
+    assert etl_files.compare(root, look_in=[downloads])[0]["state"] == "kept" and etl_files.board(root)["files"] == []
+    etl_files.refresh(root, "합성토큰", canvas([listed(3, "Week 3.pdf", 31, "2026-10-20T01:00:00Z")]))
+    assert etl_files.compare(root, look_in=[downloads])[0]["state"] == "changed"   # a new upload asks again
+    with pytest.raises(ValueError):
+        etl_files.keep(root, 999)

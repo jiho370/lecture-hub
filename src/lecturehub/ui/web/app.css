@@ -579,3 +579,15 @@ body.html-full .html-float > button.float-trash:hover{color:var(--danger,#c0392b
 .frow .link,.hfoot .link{color:var(--accent);cursor:pointer;white-space:nowrap}
 .hlist .hfoot{display:flex;justify-content:space-between;gap:12px;margin-top:14px;padding-top:10px;border-top:1px solid var(--line-2);font-size:12.5px}
 .menu{z-index:60}  /* above a panel: a menu opened from inside it */
+
+/* eTL announcements and course files in the calendar side (2026-10-11) */
+.ann{padding:7px 6px;border-bottom:1px solid var(--line-2);font-size:13px;cursor:pointer}
+.ann .ah{display:flex;gap:8px;align-items:baseline}
+.ann .ah .num{color:var(--faint);flex:none}
+.ann .ah b{flex:none}
+.ann .at{margin-top:6px;white-space:pre-wrap;color:var(--ink-2,inherit);line-height:1.6;cursor:text}
+.ef{padding:8px 6px;border-bottom:1px solid var(--line-2);font-size:13px}
+.ef small{color:var(--faint);margin-left:6px}
+.ef.changed small{color:var(--warn,#a15c00)}
+.ef .eacts{display:flex;gap:14px;margin-top:4px}
+.ef .eacts .link{color:var(--accent);cursor:pointer}

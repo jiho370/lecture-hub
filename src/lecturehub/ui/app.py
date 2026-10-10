@@ -453,6 +453,17 @@ class Api:
     def etl_disconnect(self):
         return self._library.etl_disconnect()
 
+    def etl_board(self):
+        return self._library.etl_board()
+
+    def etl_file_take(self, file_id, beside=False, allow_big=False):
+        if self._busy():  # a download next to a recording: wait (AGENTS §2.7)
+            return {"ok": False, "error": "녹음 중에는 받지 않습니다. 녹음이 끝난 뒤 다시 누르세요."}
+        return self._library.etl_file_take(file_id, beside, allow_big)
+
+    def etl_file_keep(self, file_id):
+        return self._library.etl_file_keep(file_id)
+
     def assignment_prepare(self, event_id):
         if self._busy():  # reading PDFs/HWP is kept away from a running recording (AGENTS §2.7)
             return {"ok": False, "error": "녹음 중에는 과제 자료를 모으지 않습니다. 녹음이 끝난 뒤 눌러 주세요."}

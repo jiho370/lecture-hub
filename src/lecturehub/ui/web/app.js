@@ -261,9 +261,9 @@
   /* ---------- start screen: this month's calendar + today's to-do (user 2026-09-29: "C안처럼") ---------- */
   async function renderHome() {
     const now = new Date(), H = ui.home || (ui.home = { year: now.getFullYear(), month: now.getMonth() + 1 });
-    const r = await api.calendar(H.year, H.month);
+    const [r, board] = await Promise.all([api.calendar(H.year, H.month), api.etl_board()]);
     if (ui.view !== "home") return;
-    ui.homeData = r;
+    ui.homeData = r; ui.homeBoard = board.ok ? board : null;
     $("homeTitle").textContent = `${H.year}년 ${H.month}월`;
     if (!r.ok) { $("homeGrid").innerHTML = `<div class="hint">달력을 열 수 없습니다: ${esc(r.error)}</div>`; renderTodo(null); return; }
     const first = new Date(H.year, H.month - 1, 1), days = new Date(H.year, H.month, 0).getDate(), lead = (first.getDay() + 6) % 7;
@@ -295,10 +295,19 @@
       (e.kind === "assignment" ? `<span class="hw-acts"><button class="mini" data-hw="${e.id}" title="과제 파일·작성요령·관련 수업 노트를 모아 Claude Code로 과제를 시작합니다">과제 준비</button><button class="mini" data-hwopen="${e.id}" title="모아 둔 과제 폴더 열기">폴더</button></span>` : "") + `</div>`).join("");
     const holds = side ? side.holds : 0, cands = r ? r.candidates.length : 0;
     const checks = (holds ? `<div class="td" data-inbox="1"><span class="dd">${holds}건</span><span class="what">확인함 — 앱이 확신하지 못한 것</span></div>` : "") +
-      (cands ? `<div class="td" data-cands="1"><span class="dd">${cands}건</span><span class="what">달력 후보 — 수업 중 언급된 날짜</span></div>` : "");
+      (cands ? `<div class="td" data-cands="1"><span class="dd">${cands}건</span><span class="what">달력 후보 — 수업 중 언급된 날짜</span></div>` : "") + etlTodo();
     $("todo").innerHTML = `<div class="sl">오늘 수업</div>${classes || `<div class="none">오늘은 수업이 없습니다</div>`}` +
       `<div class="sl">마감·시험 (3주 안)</div>${due || `<div class="none">3주 안에 잡힌 일정이 없습니다</div>`}` +
       (checks ? `<div class="sl">확인할 것</div>${checks}` : "");
+  }
+
+  /* eTL on the home list: announcements of the last 7 days and course files not in the course folder yet */
+  function etlTodo() {
+    const b = ui.homeBoard; if (!b) return "";
+    const since = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10);
+    const fresh = b.announcements.filter((a) => a.posted.slice(0, 10) >= since);
+    return (fresh.length ? `<div class="td" data-cands="1"><span class="dd">${fresh.length}건</span><span class="what">eTL 새 공지<small>${esc(fresh.slice(0, 2).map((a) => a.course + " · " + a.title).join(" / "))}</small></span></div>` : "") +
+      (b.files.length ? `<div class="td" data-cands="1"><span class="dd">${b.files.length}개</span><span class="what">eTL 자료 — 과목 폴더에 없는 파일<small>${b.files.filter((f) => f.state === "changed").length ? "크기가 달라 정할 것 포함" : "받기·옮기기"}</small></span></div>` : "");
   }
 
   function goHome() {
@@ -1313,8 +1322,8 @@
     const key = (e) => { if (e.key === "Escape") close(); };
     document.addEventListener("keydown", key);
     const load = async () => {
-      const [r, etl] = await Promise.all([api.calendar(state.year, state.month), api.etl_status()]);
-      state.data = r; state.etl = etl.ok ? etl : null;
+      const [r, etl, board] = await Promise.all([api.calendar(state.year, state.month), api.etl_status(), api.etl_board()]);
+      state.data = r; state.etl = etl.ok ? etl : null; state.board = board.ok ? board : null;
       if (pick && r.ok) {  // opened from the start screen: that day's form or that event
         const ev = pick.id && [...r.events, ...r.upcoming, ...r.candidates].find((x) => x.id === pick.id);
         state.editing = ev ? { ...ev } : pick.day ? { kind: "exam", date: pick.day } : null;
@@ -1330,11 +1339,42 @@
       const when = e.ok_at ? `${ago(e.ok_at)} 가져옴 · ${e.count}건` : "아직 가져오지 않음";
       return `<div class="etl">eTL 과제: ${when}${e.error && (!e.ok_at || e.error_at > e.ok_at) ? ` · <span class="warn">${esc(e.error)}</span>` : ""} · <span class="link" data-c="etl-sync">지금 가져오기</span> · <span class="link" data-c="etl-connect">토큰 바꾸기</span></div>`;
     };
+    const size = (n) => n >= 1073741824 ? (n / 1073741824).toFixed(2) + "GB" : n >= 1048576 ? Math.round(n / 1048576) + "MB" : Math.max(1, Math.round(n / 1024)) + "KB";
+    const etlBoard = () => {
+      const b = state.board, e = state.etl;
+      if (!b || !e || !e.connected) return "";
+      const open = state.openAnn || (state.openAnn = new Set());
+      const notes = b.announcements.slice(0, state.allAnn ? 30 : 5).map((a) =>
+        `<div class="ann${open.has(a.id) ? " open" : ""}" data-ann="${esc(a.id)}"><div class="ah"><span class="num">${esc(mdText(a.posted.slice(0, 10)))}</span><b>${esc(a.course)}</b><span>${esc(a.title)}</span></div>` +
+        (open.has(a.id) ? `<div class="at">${esc(a.text)}${a.attachments.length ? `<div class="nsub">첨부: ${esc(a.attachments.join(", "))}</div>` : ""}</div>` : "") + `</div>`).join("");
+      const what = { changed: "크기가 다름", local: "다운로드 폴더에 있음", missing: "없음" };
+      const files = b.files.map((f) => {
+        const acts = f.state === "changed"
+          ? `<span class="link" data-etlf="beside" data-id="${f.id}">eTL 판도 옆에 받기</span><span class="link" data-etlf="keep" data-id="${f.id}">내 것만 두기</span>`
+          : `<span class="link" data-etlf="${f.big ? "big" : "take"}" data-id="${f.id}">${f.state === "local" ? "과목 폴더로 옮기기" : "받기"}</span>`;
+        const detail = f.state === "changed"
+          ? `내 파일 ${size(f.mine_size)} · ${esc(f.mine_changed.replace("T", " "))} ↔ eTL ${size(f.size)} · ${esc(f.updated.replace("T", " "))}<br>${esc(f.hint)}`
+          : `${size(f.size)} · eTL ${esc(f.updated.slice(0, 10))}${f.big ? " · 큰 파일" : ""}`;
+        return `<div class="ef ${f.state}"><div><b>${esc(f.course)}</b> ${esc(f.name)} <small>${what[f.state]}</small></div><div class="nsub">${detail}</div><div class="eacts">${acts}</div></div>`;
+      }).join("");
+      return `<div class="sl">eTL 공지${b.announcements.length > 5 && !state.allAnn ? ` <span class="link" data-c="ann-all">전체 ${b.announcements.length}건</span>` : ""}</div>${notes || `<div class="hint">가져온 공지가 없습니다.</div>`}` +
+        `<div class="sl">eTL 자료 — 과목 폴더에 없는 것 ${b.files.length}개 <small>(있는 것 ${b.have} / 전체 ${b.total})</small></div>${files || `<div class="hint">${b.total ? "eTL에 올라온 파일이 모두 과목 폴더에 있습니다." : "아직 파일 목록을 가져오지 않았습니다. [지금 가져오기]를 누르세요."}</div>`}` +
+        (b.closed.length ? `<div class="nsub">파일 목록을 열어 두지 않은 과목: ${esc(b.closed.join(", "))}</div>` : "");
+    };
+    const etlFile = async (t) => {
+      const id = +t.dataset.id, how = t.dataset.etlf;
+      if (how === "keep") { const r = await api.etl_file_keep(id); if (!r.ok) toast(r.error); return load(); }
+      if (how === "big" && !(await dialog({ title: "큰 파일입니다 — 받을까요?", body: "용량이 커서 시간이 걸립니다. 과목 폴더에 그대로 저장합니다.", ok: "받기" }))) return;
+      toast("eTL 파일을 넣는 중…");
+      const r = await api.etl_file_take(id, how === "beside", how === "big");
+      toast(r.ok ? `${r.state === "moved" ? "다운로드 폴더에서 옮겼습니다" : "받았습니다"} · ${r.name}` : r.error);
+      load();
+    };
     const etlSync = async (token) => {
       toast("eTL에서 과제를 가져오는 중…");
       const r = await api.etl_sync(true, token || null);
       if (!r.ok) { toast(r.error); load(); return; }
-      toast(`eTL 과제 ${r.count}건 확인 · 새로 ${r.added}건, 날짜 바뀜 ${r.updated}건` + (r.unmatched && r.unmatched.length ? ` · 시간표에 없는 과목: ${r.unmatched.join(", ")}` : ""));
+      toast(`eTL 과제 ${r.count}건 확인 · 새로 ${r.added}건, 날짜 바뀜 ${r.updated}건` + (r.board ? ` · 공지 ${r.board.announcements}건 · 파일 ${r.board.files}개` : r.board_error ? ` · ${r.board_error}` : "") + (r.unmatched && r.unmatched.length ? ` · 시간표에 없는 과목: ${r.unmatched.join(", ")}` : ""));
       load();
     };
     const draw = () => {
@@ -1371,7 +1411,7 @@
       }).join("");
       scrim.querySelector("#calSide").innerHTML = (state.editing ? form() : "") +
         `<div class="sl">다가오는 일정</div>${up}` + (cand ? `<div class="sl">확인 필요 — 수업 중 언급 ${r.candidates.length}건</div>${cand}` : "") +
-        etlLine() + `<div class="src">출처: 직접 입력 · eTL 과제 마감(가져오기만) · 수업 중 발언(확정 전까지 후보)</div>`;
+        etlLine() + etlBoard() + `<div class="src">출처: 직접 입력 · eTL 과제 마감·공지·자료 목록(읽기만, 받기는 누를 때만) · 수업 중 발언(확정 전까지 후보)</div>`;
     };
     const form = () => {
       const e = state.editing, r = state.data;
@@ -1389,8 +1429,11 @@
     const findEvent = (id) => { const r = state.data; return [...r.events, ...r.upcoming, ...r.candidates].find((x) => x.id === id); };
     scrim.addEventListener("click", async (e) => {
       if (e.target === scrim) { close(); return; }
-      const t = e.target.closest("[data-c],[data-hw],[data-hwopen],[data-edit],[data-confirm],[data-dismiss],[data-go],[data-day]"); if (!t) return;
+      const t = e.target.closest("[data-c],[data-hw],[data-hwopen],[data-edit],[data-confirm],[data-dismiss],[data-go],[data-day],[data-etlf],[data-ann]"); if (!t) return;
       const c = t.dataset.c;
+      if (t.dataset.etlf) return etlFile(t);
+      if (t.dataset.ann) { const o = state.openAnn; o.has(t.dataset.ann) ? o.delete(t.dataset.ann) : o.add(t.dataset.ann); return draw(); }
+      if (c === "ann-all") { state.allAnn = true; return draw(); }
       if (c === "close") return close();
       if (t.dataset.hw) return prepareAssignment(t.dataset.hw);
       if (t.dataset.hwopen) { const x = await api.assignment_open(t.dataset.hwopen); if (!x.ok) toast(x.error); return; }
