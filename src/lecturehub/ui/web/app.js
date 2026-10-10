@@ -1325,7 +1325,7 @@
             `<div class="hint">객관식·OX는 앱이 채점하고, 계산·단답·서술은 답을 본 뒤 직접 표시합니다. 틀린 문제는 두 번 연속 맞혀야 익힌 것으로 칩니다.</div>`
           : `<div class="hint">이 과목의 문제 묶음이 아직 없습니다.</div>`) + `</div>` +
         `<div class="exsec"><h5>대비 자료</h5>` + (c.files.map((f) => `<div class="frow" data-path="${esc(f.path)}"><svg><use href="#i-file"/></svg><span class="fname">${esc(f.name)}</span><span class="nsub num">${esc(f.changed)}</span></div>`).join("") ||
-          `<div class="hint">이름에 '대비'·'시험'이 든 HTML이 과목 폴더나 정리본에 없습니다.</div>`) + `</div>` +
+          `<div class="hint">이름에 '대비'·'시험'·'문제'가 든 HTML이 과목 폴더나 정리본에 없습니다.</div>`) + `</div>` +
         `<div class="exsec"><h5>수업 중 발언<small>전사에 실제로 있는 말만 — 누르면 그 대목으로 갑니다</small></h5>` + (c.cues.map((u) => `<div class="exrow cue" data-lecture="${u.lecture_id}" data-at="${u.at_ms}"><b class="num">${esc(mdText(u.date))} ${clock(u.at_ms)}</b><span class="b cue">${esc(u.kind_label)}</span><small>${esc(u.by_label)}</small><p>“${esc(u.quote)}”${u.note ? `\n${esc(u.note)}` : ""}</p></div>`).join("") ||
           `<div class="hint">전사에서 찾은 시험 관련 발언이 없습니다.</div>`) + `</div>`;
     };

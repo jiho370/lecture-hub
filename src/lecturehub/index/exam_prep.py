@@ -28,7 +28,7 @@ TYPES = ("mcq", "short", "ox", "calc", "essay")
 AUTO = ("mcq", "ox")  # the app marks these; for the others the answer is shown and the user marks it
 ORIGINS = {"claude": "Claude가 만든 문제(교수 출제 아님)", "class_example": "수업 예제", "textbook": "교재 예제"}
 MODES = ("mix", "wrong", "new", "all")
-_PREP_NAME = re.compile(r"대비|시험|고사|퀴즈|prüfung|pruefung|exam", re.IGNORECASE)
+_PREP_NAME = re.compile(r"대비|시험|고사|퀴즈|문제|기출|족보|prüfung|pruefung|exam", re.IGNORECASE)
 _CUE_LABEL = {"exam_mention": "시험 언급", "exam_exclusion": "안 낸다고 함", "emphasis": "강조", "scope_notice": "일정·범위 언급"}
 
 
