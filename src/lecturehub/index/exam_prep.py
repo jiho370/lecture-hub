@@ -26,8 +26,11 @@ from lecturehub.core.ids import new_ulid
 BANK_VERSION = 1
 TYPES = ("mcq", "short", "ox", "calc", "essay")
 AUTO = ("mcq", "ox")  # the app marks these; for the others the answer is shown and the user marks it
-ORIGINS = {"claude": "Claude가 만든 문제(교수 출제 아님)", "class_example": "수업 예제", "textbook": "교재 예제"}
-MODES = ("mix", "wrong", "new", "all")
+ORIGINS = {"claude": "Claude가 만든 문제(교수 출제 아님)", "class_example": "수업 예제", "textbook": "교재 예제",
+           "past_exam": "기출 문제", "past_exam_variant": "기출 변형(Claude가 숫자·조건을 바꿈)"}
+# the user's rule of 2026-10-11: assume an exam comes out nearly like the past ones — those questions come first
+_ORIGIN_RANK = {"past_exam": 0, "past_exam_variant": 1}
+MODES = ("mix", "wrong", "new", "past", "all")
 _PREP_NAME = re.compile(r"대비|시험|고사|퀴즈|문제|기출|족보|prüfung|pruefung|exam", re.IGNORECASE)
 _CUE_LABEL = {"exam_mention": "시험 언급", "exam_exclusion": "안 낸다고 함", "emphasis": "강조", "scope_notice": "일정·범위 언급"}
 
@@ -315,9 +318,11 @@ def items(connection: sqlite3.Connection, course_id: str, *, mode: str = "mix", 
         found = [i for i in found if i["state"] in ("wrong", "reviewing")]
     elif mode == "new":
         found = [i for i in found if i["state"] == "new"]
-    if mode in ("mix", "wrong"):
+    elif mode == "past":
+        found = [i for i in found if i["origin"] in _ORIGIN_RANK]
+    if mode in ("mix", "wrong", "new", "past"):
         rank = {"wrong": 0, "new": 1, "reviewing": 2, "mastered": 3}
-        found.sort(key=lambda i: (rank[i["state"]], i["last_at"] or 0))
+        found.sort(key=lambda i: (rank[i["state"]], _ORIGIN_RANK.get(i["origin"], 2), i["last_at"] or 0))
     return found[:max(1, int(limit))]
 
 
@@ -354,7 +359,9 @@ def stats(connection: sqlite3.Connection, course_id: str) -> dict:
         t["total"] += 1
         t["wrong"] += i["state"] in ("wrong", "reviewing")
         t["done"] += i["state"] != "new"
-    return {"total": len(found), **count, "topics": list(topics.values())}
+    past = [i for i in found if i["origin"] in _ORIGIN_RANK]
+    return {"total": len(found), **count, "topics": list(topics.values()),
+            "past": len(past), "past_left": sum(i["state"] != "mastered" for i in past)}
 
 
 # ------------------------------------------------------------------ the board

@@ -153,3 +153,20 @@ def test_cues_picked_by_an_ai_are_kept_only_when_the_transcript_holds_the_words(
     assert exam_prep.import_new(connection, root)["cues"] == []  # the same file is not read again
     cues = exam_prep.board(connection, root, date(2026, 10, 11))["courses"][0]["cues"]
     assert [(c["by_label"], c["note"]) for c in cues] == [("AI가 전사에서 고른 것", "퀴즈 범위"), ("AI가 전사에서 고른 것", "")]
+
+
+def test_past_exam_questions_come_first_and_have_their_own_round(library):
+    connection, root = library
+    items = json.loads(_bank(root).read_text(encoding="utf-8"))["items"]
+    items += [{"type": "calc", "question": "2023 중간 3번(합성)", "answer": "1", "origin": "past_exam", "sources": ["2023 중간 3번"]},
+              {"type": "calc", "question": "2023 중간 3번의 숫자를 바꾼 것(합성)", "answer": "2", "origin": "past_exam_variant"}]
+    exam_prep.import_bank(connection, root, _bank(root, "기출.json", bank="기출", items=items))
+    mixed = exam_prep.items(connection, "ac")
+    assert [i["origin"] for i in mixed[:2]] == ["past_exam", "past_exam_variant"] and len(mixed) == 5
+    assert mixed[0]["origin_label"] == "기출 문제"
+    assert [i["origin"] for i in exam_prep.items(connection, "ac", mode="past")] == ["past_exam", "past_exam_variant"]
+    exam_prep.answer(connection, mixed[0]["id"], "1", correct=True)
+    exam_prep.answer(connection, mixed[2]["id"], "X")  # an ordinary one goes wrong: mistakes still come before unseen past ones
+    assert [i["origin"] for i in exam_prep.items(connection, "ac")][:2] == ["claude", "past_exam_variant"]
+    found = exam_prep.stats(connection, "ac")
+    assert (found["past"], found["past_left"]) == (2, 1)

@@ -633,3 +633,4 @@ body.html-full .html-float > button.float-trash:hover{color:var(--danger,#c0392b
 .qsrc{font-size:12px;color:var(--faint);margin-top:8px}
 .qdone{text-align:center;padding:60px 0} .qdone b{font-size:17px} .qdone .exacts{justify-content:center;margin-top:18px}
 .qhead .grow{flex:1}
+.qmeta .b.past{background:var(--rec-soft);color:var(--rec);font-weight:600}

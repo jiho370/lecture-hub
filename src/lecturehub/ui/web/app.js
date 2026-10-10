@@ -1320,9 +1320,9 @@
         `<div class="exsec"><h5>문제 풀기</h5>` + (q.total
           ? `<div class="exstat"><span>전체 <b class="num">${q.total}</b></span><span>안 푼 것 <b class="num">${q.new}</b></span><span class="${redo ? "bad" : ""}">틀린 것 <b class="num">${redo}</b></span><span>익힌 것 <b class="num">${q.mastered}</b></span></div>
              <div class="meter"><i style="width:${Math.round(100 * q.mastered / q.total)}%"></i></div>
-             <div class="exacts"><button class="ghost primary" data-quiz="mix">이어서 풀기</button><button class="ghost" data-quiz="wrong"${redo ? "" : " disabled"}>틀린 것만 ${redo}</button><button class="ghost" data-quiz="new"${q.new ? "" : " disabled"}>안 푼 것만 ${q.new}</button></div>` +
+             <div class="exacts"><button class="ghost primary" data-quiz="mix">이어서 풀기</button>${q.past ? `<button class="ghost" data-quiz="past">기출만 ${q.past_left}/${q.past}</button>` : ""}<button class="ghost" data-quiz="wrong"${redo ? "" : " disabled"}>틀린 것만 ${redo}</button><button class="ghost" data-quiz="new"${q.new ? "" : " disabled"}>안 푼 것만 ${q.new}</button></div>` +
             (q.topics.length > 1 ? `<div class="extopics">${q.topics.map((t) => `<button class="extopic" data-quiz="mix" data-topic="${esc(t.topic)}">${esc(t.topic || "단원 없음")} <small class="num">${t.done}/${t.total}${t.wrong ? ` · 틀림 ${t.wrong}` : ""}</small></button>`).join("")}</div>` : "") +
-            `<div class="hint">객관식·OX는 앱이 채점하고, 계산·단답·서술은 답을 본 뒤 직접 표시합니다. 틀린 문제는 두 번 연속 맞혀야 익힌 것으로 칩니다.</div>`
+            `<div class="hint">${q.past ? "기출 문제가 먼저 나옵니다. " : ""}객관식·OX는 앱이 채점하고, 계산·단답·서술은 답을 본 뒤 직접 표시합니다. 틀린 문제는 두 번 연속 맞혀야 익힌 것으로 칩니다.</div>`
           : `<div class="hint">이 과목의 문제 묶음이 아직 없습니다.</div>`) + `</div>` +
         `<div class="exsec"><h5>대비 자료</h5>` + (c.files.map((f) => `<div class="frow" data-path="${esc(f.path)}"><svg><use href="#i-file"/></svg><span class="fname">${esc(f.name)}</span><span class="nsub num">${esc(f.changed)}</span></div>`).join("") ||
           `<div class="hint">이름에 '대비'·'시험'·'문제'가 든 HTML이 과목 폴더나 정리본에 없습니다.</div>`) + `</div>` +
@@ -1363,7 +1363,7 @@
         (done ? `<div class="exacts"><button class="ghost primary" data-next="1">${Q.at + 1 >= Q.items.length ? "결과 보기" : "다음"} ↵</button></div>`
           : `<div class="exacts"><button class="ghost primary" data-mark="1">맞았음</button><button class="ghost" data-mark="0">틀렸음</button></div>`) : "";
       box.innerHTML = `<div class="quiz"><div class="qhead"><span class="link" data-back="1">← ${esc(S.course)}</span><span class="grow"></span><span class="num">${Q.at + 1} / ${Q.items.length}</span></div>` +
-        `<div class="qmeta"><span class="b ${it.origin === "claude" ? "cue" : "ok"}">${esc(it.origin_label)}</span>${it.topic ? `<span class="b">${esc(it.topic)}</span>` : ""}<span class="b">${esc({ mcq: "객관식", ox: "OX", short: "단답", calc: "계산", essay: "서술" }[it.type])}</span>${stateLabel ? `<span class="b">${stateLabel}</span>` : ""}</div>` +
+        `<div class="qmeta"><span class="b ${it.origin === "claude" ? "cue" : it.origin.startsWith("past_exam") ? "past" : "ok"}">${esc(it.origin_label)}</span>${it.topic ? `<span class="b">${esc(it.topic)}</span>` : ""}<span class="b">${esc({ mcq: "객관식", ox: "OX", short: "단답", calc: "계산", essay: "서술" }[it.type])}</span>${stateLabel ? `<span class="b">${stateLabel}</span>` : ""}</div>` +
         `<div class="qtext">${esc(it.question)}</div>${input}${reveal}</div>`;
       box.scrollTop = 0;
       const ta = box.querySelector("#qInput"); if (ta && !Q.shown && !done) ta.focus();
