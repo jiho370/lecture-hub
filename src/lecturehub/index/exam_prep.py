@@ -29,7 +29,6 @@ AUTO = ("mcq", "ox")  # the app marks these; for the others the answer is shown 
 ORIGINS = {"claude": "Claude가 만든 문제(교수 출제 아님)", "class_example": "수업 예제", "textbook": "교재 예제"}
 MODES = ("mix", "wrong", "new", "all")
 _PREP_NAME = re.compile(r"대비|시험|고사|퀴즈|prüfung|pruefung|exam", re.IGNORECASE)
-_CUE_KINDS = ("exam_mention", "exam_exclusion", "emphasis", "scope_notice")
 _CUE_LABEL = {"exam_mention": "시험 언급", "exam_exclusion": "안 낸다고 함", "emphasis": "강조", "scope_notice": "일정·범위 언급"}
 
 
@@ -163,12 +162,19 @@ def import_bank(connection: sqlite3.Connection, root: Path, path: str | Path) ->
 
 
 def import_new(connection: sqlite3.Connection, root: Path) -> dict:
-    """Every bank file under ``_lecturehub\\quiz`` that is not in yet. A bad file is reported, never half read."""
-    done, errors = [], []
+    """Every bank file (and ``*.cues.json``) under ``_lecturehub\\quiz`` that is not in yet. A bad file is
+    reported, never half read."""
+    done, errors, cues = [], [], []
     folder = bank_dir(root)
     for path in sorted(folder.rglob("*.json")) if folder.is_dir() else []:
         connection.execute("SAVEPOINT bank")
         try:
+            if path.name.endswith(".cues.json"):
+                result = import_cues(connection, root, path)
+                connection.execute("RELEASE bank")
+                if result["state"] == "imported":
+                    cues.append({**result, "file": path.name})
+                continue
             result = import_bank(connection, root, path)
             connection.execute("RELEASE bank")
             if result["state"] == "imported":
@@ -177,7 +183,101 @@ def import_new(connection: sqlite3.Connection, root: Path) -> dict:
             connection.execute("ROLLBACK TO bank")
             connection.execute("RELEASE bank")
             errors.append({"file": path.name, "error": str(exc)})
-    return {"imported": done, "errors": errors}
+    return {"imported": done, "errors": errors, "cues": cues}
+
+
+# ------------------------------------------------------------------ what was said in class, picked by an AI
+
+CUE_KINDS = ("exam_mention", "exam_exclusion", "emphasis", "scope_notice")
+CUE_WINDOW_MS = 240_000  # the quote must be found in a transcript within four minutes of the stated time
+CUE_MATCH = 0.6          # share of the quote's letter pairs that the transcript must hold
+
+
+def _letters(text: str) -> str:
+    return re.sub(r"[^0-9a-z가-힣]", "", text.casefold())
+
+
+def _heard(quote: str, heard: str) -> float:
+    """How much of the quote is in the transcript text: the share of its letter pairs (engines spell differently)."""
+    q, h = _letters(quote), _letters(heard)
+    pairs = {q[i:i + 2] for i in range(len(q) - 1)}
+    return sum(p in h for p in pairs) / len(pairs) if pairs else 0.0
+
+
+def _clock(value) -> int:
+    """'23:20', '1:02:03' or milliseconds → milliseconds."""
+    if isinstance(value, int | float):
+        return int(value)
+    parts = [int(p) for p in str(value).strip().split(":")]
+    if not 2 <= len(parts) <= 3 or any(p < 0 for p in parts):
+        raise ValueError(f"시각 형식 오류: {value}")
+    seconds = parts[-1] + 60 * parts[-2] + (3600 * parts[0] if len(parts) == 3 else 0)
+    return seconds * 1000
+
+
+def import_cues(connection: sqlite3.Connection, root: Path, path: str | Path) -> dict:
+    """Statements about the exam that an AI picked while reading the transcripts (a ``*.cues.json`` file). Caller commits.
+
+    A cue is kept only when its words are found in a transcript of that lecture near the stated time — a
+    quote nobody can find in the recording's own transcript is not shown as something the teacher said.
+    Rows are ExamCue with decided_by 'ai'; the same lecture, time and quote is never added twice."""
+    root, source = Path(root).resolve(), Path(path).resolve()
+    if not source.is_file() or not source.is_relative_to(root):
+        raise ValueError("학기 폴더 안의 파일만 가져옵니다.")
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    if connection.execute("SELECT 1 FROM Event WHERE type = 'EXAM_CUES_IMPORTED' AND payload_json LIKE ?",
+                          (f'%"sha256":"{digest}"%',)).fetchone():
+        return {"state": "already", "added": 0, "skipped": []}
+    try:
+        data = json.loads(source.read_text(encoding="utf-8-sig"))
+    except ValueError as exc:
+        raise ValueError(f"발언 파일을 읽지 못했습니다(JSON 형식 오류): {exc}") from exc
+    if not isinstance(data, dict) or data.get("version") != BANK_VERSION or not isinstance(data.get("cues"), list):
+        raise ValueError(f"발언 파일에는 version {BANK_VERSION}과 cues 목록이 필요합니다")
+    course = connection.execute("SELECT id FROM Course WHERE folder_name = ?", (str(data.get("course") or ""),)).fetchone()
+    if course is None:
+        raise ValueError(f"없는 과목입니다: {data.get('course')}")
+    added, skipped = 0, []
+    for number, cue in enumerate(data["cues"], 1):
+        try:
+            kind, quote, day = cue.get("kind"), str(cue.get("quote") or "").strip(), str(cue.get("date") or "")
+            if kind not in CUE_KINDS or len(_letters(quote)) < 6:
+                raise ValueError(f"kind는 {', '.join(CUE_KINDS)} 중 하나이고 quote는 여섯 글자 이상입니다")
+            at_ms = _clock(cue.get("at"))
+        except (ValueError, TypeError, AttributeError) as exc:
+            skipped.append({"n": number, "why": str(exc)})
+            continue
+        best = None  # (share, lecture, transcripts that hold it, segment start)
+        for (lecture_id,) in connection.execute("SELECT id FROM Lecture WHERE course_id = ? AND date = ?", (course[0], day)):
+            agree, top = 0, (0.0, at_ms)
+            for (transcript_id,) in connection.execute("SELECT id FROM Transcript WHERE lecture_id = ?", (lecture_id,)):
+                rows = connection.execute(
+                    "SELECT start_ms, text FROM TranscriptSegment WHERE transcript_id = ? ORDER BY seq", (transcript_id,)).fetchall()
+                near = [(start, text) for index, (start, text) in enumerate(rows)
+                        if (start or 0) <= at_ms + CUE_WINDOW_MS
+                        and (rows[index + 1][0] if index + 1 < len(rows) else 10 ** 12) >= at_ms - CUE_WINDOW_MS]
+                share = max(((_heard(quote, text), start or 0) for start, text in near), default=(0.0, at_ms))
+                agree += share[0] >= CUE_MATCH
+                top = max(top, share)
+            if best is None or (agree, top[0]) > (best[2], best[0]):
+                best = (top[0], lecture_id, agree, top[1])
+        if best is None:
+            skipped.append({"n": number, "why": f"{day}에 이 과목의 회차가 없습니다"})
+            continue
+        if not best[2]:
+            skipped.append({"n": number, "why": f"전사에서 이 말을 찾지 못했습니다(가장 비슷한 대목 {round(best[0] * 100)}%)"})
+            continue
+        if connection.execute("SELECT 1 FROM ExamCue WHERE lecture_id = ? AND quote = ?", (best[1], quote)).fetchone():
+            continue
+        connection.execute(
+            "INSERT INTO ExamCue (id, lecture_id, at_ms, kind, quote, context_before, context_after, material_page, "
+            "engines_agree, source, confidence_class, decided_by) VALUES (?,?,?,?,?,?,'',NULL,?,?,?,'ai')",
+            (new_ulid(), best[1], at_ms, kind, quote, str(cue.get("note") or "").strip(), best[2], f"ai_note:{source.name}",
+             "medium" if best[2] > 1 else "low"))
+        added += 1
+    EventStore(connection).append("EXAM_CUES_IMPORTED", "Course", course[0], {
+        "file": source.name, "sha256": digest, "added": added, "skipped": skipped, "decided_by": "ai"})
+    return {"state": "imported", "course": data["course"], "added": added, "skipped": skipped}
 
 
 # ------------------------------------------------------------------ practice
@@ -285,11 +385,13 @@ def board(connection: sqlite3.Connection, root: Path, today: date) -> dict:
     for course_id, folder in connection.execute("SELECT id, folder_name FROM Course ORDER BY rowid").fetchall():
         exams = [{**e, "d_day": (date.fromisoformat(e["date"]) - today).days} for e in upcoming if e["course_id"] == course_id]
         cues = [{"id": cue_id, "lecture_id": lecture_id, "date": day, "at_ms": at_ms, "kind": kind,
-                 "kind_label": _CUE_LABEL[kind], "quote": quote, "decided_by": decided_by, "confidence": confidence}
-                for cue_id, lecture_id, day, at_ms, kind, quote, decided_by, confidence in connection.execute(
-                    "SELECT x.id, x.lecture_id, l.date, x.at_ms, x.kind, x.quote, x.decided_by, x.confidence_class "
-                    f"FROM ExamCue x JOIN Lecture l ON l.id = x.lecture_id WHERE l.course_id = ? AND x.kind IN ({','.join('?' * len(_CUE_KINDS))}) "
-                    "ORDER BY l.date DESC, x.at_ms", (course_id, *_CUE_KINDS))]
+                 "kind_label": _CUE_LABEL[kind], "quote": quote, "decided_by": decided_by, "confidence": confidence,
+                 "note": note, "by_label": {"ai": "AI가 전사에서 고른 것", "rule": "규칙으로 찾은 것", "user": "직접 표시"}[decided_by]}
+                for cue_id, lecture_id, day, at_ms, kind, quote, decided_by, confidence, note in connection.execute(
+                    "SELECT x.id, x.lecture_id, l.date, x.at_ms, x.kind, x.quote, x.decided_by, x.confidence_class, "
+                    "CASE WHEN x.decided_by = 'ai' THEN x.context_before ELSE '' END "
+                    f"FROM ExamCue x JOIN Lecture l ON l.id = x.lecture_id WHERE l.course_id = ? AND x.kind IN ({','.join('?' * len(CUE_KINDS))}) "
+                    "ORDER BY l.date DESC, x.at_ms", (course_id, *CUE_KINDS))]
         files, quiz = prep_files(root, folder), stats(connection, course_id)
         candidates = [{**c, "d_day": (date.fromisoformat(c["date"]) - today).days} for c in heard if c["course_id"] == course_id]
         if not (course_id in scheduled or exams or candidates or cues or files or quiz["total"]):

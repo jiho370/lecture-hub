@@ -43,6 +43,18 @@ def register(app: typer.Typer) -> None:
             _fail(exc)
         typer.echo(json.dumps(result, ensure_ascii=False))
 
+    @quiz_app.command("cues")
+    def cues(file: Path, root: RootOption = Path(".")) -> None:
+        """수업 중 발언 파일(*.cues.json)을 읽어 들인다. 전사에서 찾지 못한 발언은 넣지 않고 알려 준다. JSON 한 줄."""
+        from . import exam_prep
+
+        try:
+            with _library(root) as connection, connection:
+                result = exam_prep.import_cues(connection, root, file)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            _fail(exc)
+        typer.echo(json.dumps(result, ensure_ascii=False))
+
     @quiz_app.command("stats")
     def stats(root: RootOption = Path(".")) -> None:
         """과목별 문제 수와 풀이 상태. JSON 한 줄."""

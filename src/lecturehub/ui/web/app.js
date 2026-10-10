@@ -1326,7 +1326,7 @@
           : `<div class="hint">이 과목의 문제 묶음이 아직 없습니다.</div>`) + `</div>` +
         `<div class="exsec"><h5>대비 자료</h5>` + (c.files.map((f) => `<div class="frow" data-path="${esc(f.path)}"><svg><use href="#i-file"/></svg><span class="fname">${esc(f.name)}</span><span class="nsub num">${esc(f.changed)}</span></div>`).join("") ||
           `<div class="hint">이름에 '대비'·'시험'이 든 HTML이 과목 폴더나 정리본에 없습니다.</div>`) + `</div>` +
-        `<div class="exsec"><h5>수업 중 발언<small>전사에서 규칙으로 찾은 것 — 누르면 그 대목으로 갑니다</small></h5>` + (c.cues.map((u) => `<div class="exrow cue" data-lecture="${u.lecture_id}" data-at="${u.at_ms}"><b class="num">${esc(mdText(u.date))} ${clock(u.at_ms)}</b><span class="b cue">${esc(u.kind_label)}</span><p>${esc(u.quote)}</p></div>`).join("") ||
+        `<div class="exsec"><h5>수업 중 발언<small>전사에 실제로 있는 말만 — 누르면 그 대목으로 갑니다</small></h5>` + (c.cues.map((u) => `<div class="exrow cue" data-lecture="${u.lecture_id}" data-at="${u.at_ms}"><b class="num">${esc(mdText(u.date))} ${clock(u.at_ms)}</b><span class="b cue">${esc(u.kind_label)}</span><small>${esc(u.by_label)}</small><p>“${esc(u.quote)}”${u.note ? `\n${esc(u.note)}` : ""}</p></div>`).join("") ||
           `<div class="hint">전사에서 찾은 시험 관련 발언이 없습니다.</div>`) + `</div>`;
     };
     const load = async () => {
@@ -1336,7 +1336,8 @@
       if (!S.course || !course()) S.course = (r.courses[0] || {}).folder || null;
       renderCourses(); renderCourse();
       const bad = (r.banks && r.banks.errors) || [], got = (r.banks && r.banks.imported) || [];
-      if (got.length) toast(`문제 묶음 ${got.length}개를 읽어 들였습니다`);
+      const said = ((r.banks && r.banks.cues) || []).reduce((n, c) => n + c.added, 0);
+      if (got.length || said) toast([got.length ? `문제 묶음 ${got.length}개` : "", said ? `수업 중 발언 ${said}건` : ""].filter(Boolean).join(" · ") + "을 읽어 들였습니다");
       else if (bad.length) toast(`읽지 못한 문제 파일: ${bad[0].file} — ${bad[0].error}`);
     };
     /* practice */

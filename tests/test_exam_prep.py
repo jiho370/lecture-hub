@@ -121,3 +121,35 @@ def test_board_shows_dates_heard_dates_cues_prep_files_and_practice(library):
     assert [(c["id"], c["date"], c["kind_label"]) for c in course["cues"]] == [("c1", "2026-09-18", "일정·범위 언급")]
     assert [f["name"] for f in course["files"]] == ["회계원리_중간고사_대비"]
     assert (course["quiz"]["total"], course["quiz"]["new"]) == (3, 3)
+
+
+def test_cues_picked_by_an_ai_are_kept_only_when_the_transcript_holds_the_words(library):
+    connection, root = library
+    connection.execute("INSERT INTO Lecture VALUES ('L1','ac','2026-09-18',1,NULL,NULL)")
+    for transcript, engine in (("T1", "gemini_transcribe"), ("T2", "whisper")):
+        connection.execute("INSERT INTO Transcript (id,lecture_id,media_id,engine,engine_version,role,role_decided_by,chunk_plan_id,"
+                           "status,source_file,sha256) VALUES (?,'L1',NULL,?,NULL,'timeline','policy',NULL,'done',?,?)",
+                           (transcript, engine, transcript, transcript))
+    rows = [("T1", 0, 1_380_000, "그래서 일 이 삼 단원만 퀴즈예요. 사 오는 아니에요(합성)."), ("T1", 1, 1_460_000, "다음 얘기(합성)"),
+            ("T2", 0, 1_385_000, "그래서 1 2 3단원만 퀴즈에요 4 5는 아니에요(합성)"), ("T2", 1, 3_000_000, "수정분개가 제일 중요합니다(합성)")]
+    connection.executemany("INSERT INTO TranscriptSegment (transcript_id,seq,start_ms,end_ms,speaker,text,chunk_index) "
+                           "VALUES (?,?,?,NULL,NULL,?,0)", rows)
+    path = root / "_lecturehub" / "quiz" / "회계원리" / "중간.cues.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"version": 1, "course": "회계원리", "cues": [
+        {"date": "2026-09-18", "at": "23:20", "kind": "scope_notice", "quote": "1 2 3단원만 퀴즈예요. 4 5는 아니에요(합성)", "note": "퀴즈 범위"},
+        {"date": "2026-09-18", "at": "50:10", "kind": "emphasis", "quote": "수정분개가 제일 중요합니다(합성)"},
+        {"date": "2026-09-18", "at": "10:00", "kind": "exam_mention", "quote": "이 문제는 시험에 그대로 냅니다(합성 — 전사에 없는 말)"},
+        {"date": "2026-09-18", "at": "23:20", "kind": "emphasis", "quote": "수정분개가 제일 중요합니다(합성)"},
+        {"date": "2026-09-19", "at": "01:00", "kind": "emphasis", "quote": "수업이 없는 날의 말(합성)"},
+        {"date": "2026-09-18", "at": "1:2:3:4", "kind": "emphasis", "quote": "시각이 잘못된 줄(합성)"}]}, ensure_ascii=False), encoding="utf-8")
+    result = exam_prep.import_new(connection, root)
+    assert result["errors"] == [] and [c["added"] for c in result["cues"]] == [2]
+    assert [s["n"] for s in result["cues"][0]["skipped"]] == [3, 4, 5, 6]  # 4 is the second quote at a time it was not said
+    kept = connection.execute("SELECT at_ms, kind, engines_agree, confidence_class, decided_by, context_before FROM ExamCue "
+                              "ORDER BY at_ms").fetchall()
+    assert [tuple(r) for r in kept] == [(1_400_000, "scope_notice", 2, "medium", "ai", "퀴즈 범위"),
+                                        (3_010_000, "emphasis", 1, "low", "ai", "")]
+    assert exam_prep.import_new(connection, root)["cues"] == []  # the same file is not read again
+    cues = exam_prep.board(connection, root, date(2026, 10, 11))["courses"][0]["cues"]
+    assert [(c["by_label"], c["note"]) for c in cues] == [("AI가 전사에서 고른 것", "퀴즈 범위"), ("AI가 전사에서 고른 것", "")]
