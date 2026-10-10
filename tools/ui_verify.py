@@ -5,6 +5,7 @@
   kill    force-kill the UI process while recording → engine keeps going → reopen → stop
   lecture / s2 / s3  S1 lecture view, S2 record→link→transcribe, S3 material pick and override
   imports  a recording made outside the app: drop on the window / received-files list → lecture (P-024)
+  exam     the exam screen: dates, what was said in class, prep files, practice with wrong-only rounds (P-031)
 
 Drives the real pywebview window over the WebView2 DevTools port (no screen control).
 Usage: .venv\\Scripts\\python.exe tools\\ui_verify.py visual|real|kill [--scratch DIR]
@@ -25,7 +26,9 @@ from cdp import Page
 
 REPO = Path(__file__).resolve().parents[1]
 DOCS = REPO / "docs" / "ui"
-PYTHONW = REPO / ".venv" / "Scripts" / "pythonw.exe"
+# a worktree has no .venv of its own: LH_VERIFY_VENV names one, and the worktree's src goes first on the path
+VENV = Path(os.environ.get("LH_VERIFY_VENV") or REPO / ".venv")
+PYTHONW = VENV / "Scripts" / "pythonw.exe"
 MOCKUP = Path(r"C:\dev\_plan\docs\lecture-hub\ui\mockup_main.html")
 FONT = REPO / "src" / "lecturehub" / "ui" / "web" / "fonts" / "PretendardVariable.woff2"
 EDGE = Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
@@ -38,7 +41,7 @@ def log(*args):
 
 
 def launch_app(env_extra: dict) -> subprocess.Popen:
-    env = {**os.environ, "LECTUREHUB_UI_CDP_PORT": str(APP_PORT), **env_extra}
+    env = {**os.environ, "LECTUREHUB_UI_CDP_PORT": str(APP_PORT), "PYTHONPATH": str(REPO / "src"), **env_extra}
     if env.get("LECTUREHUB_UI_FAKE_ENGINE"):  # a synthetic run never sends anything to Google
         env["LECTUREHUB_FAKE_GEMINI"] = "1"
     return subprocess.Popen([str(PYTHONW), "-m", "lecturehub.ui.app"], env=env, cwd=str(REPO))
@@ -364,8 +367,9 @@ def s2_root(scratch: Path) -> tuple[Path, Path]:
         "\ufeff폴더,과목,요일,시작,종료\n"
         f"수리학,수리학 및 실험(합성),{day},{start},{end}\n저수지,지역수자원(합성),{day},{later_s},{later_e}\n",
         encoding="utf-8")
-    subprocess.run([str(REPO / ".venv" / "Scripts" / "python.exe"), "-m", "lecturehub", "index", str(root)],
-                   check=True, capture_output=True, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    subprocess.run([str(VENV / "Scripts" / "python.exe"), "-m", "lecturehub", "index", str(root)],
+                   check=True, capture_output=True,
+                   env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONPATH": str(REPO / "src")})
     (root / "_lecturehub" / "synthetic_root").write_text("synthetic S2 verification library", encoding="utf-8")
     (root / "_lecturehub" / "consent.json").write_text(json.dumps({"gemini_transcribe": {"수리학": {
         "granted_at": 0, "granted_by": "verification_fixture", "authority": "confirmed_by_user",
@@ -797,9 +801,124 @@ def notelink(scratch: Path) -> None:
         app.terminate()
 
 
+def exam(scratch: Path) -> None:
+    """The exam screen on a synthetic library: a confirmed quiz date, a date heard in class, one cue, one prep
+    file and a bank of four questions. Answers one wrong, then does the wrong-only round."""
+    from datetime import datetime, timedelta
+
+    root, config = s2_root(scratch)
+    sys.path.insert(0, str(REPO / "src"))
+    from contextlib import closing
+
+    from lecturehub.core import db
+    from lecturehub.core.paths import database_path
+    from lecturehub.index import calendar_events
+
+    today = datetime.now().astimezone().date()
+    notes = root / "수리학" / "정리본"
+    notes.mkdir(parents=True, exist_ok=True)
+    (notes / "수리학_중간고사_대비 (합성).html").write_text("<!doctype html><meta charset=utf-8><p>합성</p>", encoding="utf-8")
+    bank = root / "_lecturehub" / "quiz" / "수리학" / "합성.json"
+    bank.parent.mkdir(parents=True, exist_ok=True)
+    bank.write_text(json.dumps({"version": 1, "course": "수리학", "bank": "중간고사 대비(합성)", "generator": "synthetic", "items": [
+        {"type": "ox", "question": "정수압은 깊이에 비례한다(합성).", "answer": "O", "topic": "정수압", "explanation": "p = γh (합성)",
+         "sources": ["합성 2강 p.3"]},
+        {"type": "mcq", "question": "베르누이 식에 없는 항은(합성)?", "choices": ["압력수두", "속도수두", "위치수두", "온도수두"],
+         "answer": "온도수두", "topic": "베르누이", "origin": "class_example"},
+        {"type": "calc", "question": "γ = 9.81 kN/m³, h = 2 m일 때 압력은(합성)?", "answer": "19.62 kPa", "topic": "정수압",
+         "explanation": "p = γh = 9.81 × 2 = 19.62 kPa"},
+        {"type": "essay", "question": "동수경사선과 에너지경사선의 차이를 쓰시오(합성).", "answer": "속도수두만큼 차이(합성)",
+         "topic": "베르누이", "origin": "textbook"}]}, ensure_ascii=False), encoding="utf-8")
+    with closing(db.connect(database_path(root))) as connection, connection:
+        course = connection.execute("SELECT id FROM Course WHERE folder_name='수리학'").fetchone()[0]
+        calendar_events.add(connection, kind="quiz", title="퀴즈 1(합성)", day=(today + timedelta(days=5)).isoformat(),
+                            course_id=course, start="16:15", note="범위: 1~3장(합성)")
+        calendar_events.add(connection, kind="exam", title="시험 — 수업 중 언급(합성)", day=(today + timedelta(days=19)).isoformat(),
+                            course_id=course, source="transcript", source_ref="synthetic#1", status="candidate",
+                            date_text="합성")
+        connection.execute("INSERT INTO Lecture (id, course_id, date, session_index, title, lecture_type) "
+                           "VALUES ('LEXAM', ?, ?, 1, NULL, NULL)", (course, (today - timedelta(days=7)).isoformat()))
+        connection.execute("INSERT INTO ExamCue (id, lecture_id, at_ms, kind, quote, context_before, context_after, material_page, "
+                           "engines_agree, source, confidence_class, decided_by) VALUES ('CEXAM','LEXAM',754000,'exam_mention',"
+                           "'이건 그릴 수 있어야 합니다(합성)','','',NULL,1,'synthetic','low','rule')")
+    app = launch_app({"LECTUREHUB_UI_FAKE_ENGINE": "1", "LECTUREHUB_RECORDER_CONFIG": str(config),
+                      "LECTUREHUB_UI_SIZE": "1280x760"})
+    text = "document.querySelector('.exam-panel').innerText"
+    stat = "[...document.querySelectorAll('.exstat b')].map((b) => +b.innerText)"
+    try:
+        page = app_page()
+        page.viewport(W, H)
+        wait_probe(page)
+        chip = page.eval("document.getElementById('examChip').innerText")
+        log("top chip:", chip)
+        assert "D-5" in chip, chip
+        click(page, "#examBtn")
+        page.wait_for("!!document.querySelector('.exam-panel .exstat')", 30)
+        shown = page.eval(text)
+        for needle in ("퀴즈 1(합성)", "D-5", "16:15", "범위: 1~3장(합성)", "수업 중 들린 날짜", "수리학_중간고사_대비 (합성)",
+                       "이건 그릴 수 있어야 합니다(합성)", "12:34", "저수지", "일정 미정"):
+            assert needle in shown, (needle, shown)
+        assert page.eval(stat) == [4, 4, 0, 0], page.eval(stat)
+        page.screenshot(DOCS / "exam_board_light.png")
+        click(page, ".exam-panel [data-quiz='mix']")
+        page.wait_for("!!document.querySelector('.quiz .qtext')", 10)
+        seen = []
+        for _ in range(4):
+            question = page.eval("document.querySelector('.quiz .qtext').innerText")
+            seen.append(question)
+            if "정수압은" in question:      # OX: answered wrong on purpose
+                click(page, ".quiz [data-ox='X']")
+                page.wait_for("!!document.querySelector('.qans.wrong')", 10)
+                assert "p = γh (합성)" in page.eval(text) and "합성 2강 p.3" in page.eval(text)
+                page.screenshot(DOCS / "exam_quiz_wrong_light.png")
+            elif "베르누이 식에" in question:  # multiple choice: right
+                assert "수업 예제" in page.eval(text)
+                page.eval("[...document.querySelectorAll('.quiz [data-pick]')].find((b) => b.innerText.includes('온도수두')).click()")
+                page.wait_for("!!document.querySelector('.qans.right')", 10)
+            else:                            # shown the answer, marked by the user
+                assert not page.eval("!!document.querySelector('.qans')")
+                page.eval("document.getElementById('qInput').value = '합성 답'; 1")
+                click(page, ".quiz [data-show]")
+                page.wait_for("!!document.querySelector('.qans')", 10)
+                click(page, ".quiz [data-mark='1']")
+                page.wait_for("!!document.querySelector('.qans.right')", 10)
+            click(page, ".quiz [data-next]")
+            time.sleep(0.3)
+        assert len(set(seen)) == 4, seen
+        done = page.eval(text)
+        log("round 1:", done.splitlines()[-4:])
+        assert "4문제 중 3문제 맞았습니다" in done, done
+        click(page, ".quiz [data-quiz='wrong']")  # only the one that went wrong comes back
+        page.wait_for("!!document.querySelector('.quiz .qtext')", 10)
+        again = page.eval(text)
+        assert "1 / 1" in again and "정수압은" in again and "지난번에 틀림" in again, again
+        click(page, ".quiz [data-ox='O']")
+        page.wait_for("!!document.querySelector('.qans.right')", 10)
+        click(page, ".quiz [data-next]")
+        time.sleep(0.3)
+        click(page, ".quiz [data-back]")
+        page.wait_for("!!document.querySelector('.exam-panel .exstat')", 10)
+        log("after both rounds (전체, 안 푼 것, 틀린 것, 익힌 것):", page.eval(stat))
+        assert page.eval(stat) == [4, 0, 1, 3], page.eval(stat)  # right once after a mistake: still to be reviewed
+        shoot_both(page, "exam_board_after")
+        # the cue leads to its lecture
+        click(page, ".exam-panel .exrow.cue")
+        page.wait_for("!document.querySelector('.exam-panel')", 10)
+        time.sleep(0.5)
+        log("after the cue:", page.eval("({view: !!document.querySelector('#title').innerText, title: document.querySelector('#title').innerText})"))
+        page.close()
+    finally:
+        app.terminate()
+    with closing(db.connect(database_path(root))) as connection:
+        attempts = connection.execute("SELECT correct, review_state FROM QuizAttempt ORDER BY at, rowid").fetchall()
+        log("attempts:", [tuple(a) for a in attempts])
+        assert len(attempts) == 5 and [tuple(a) for a in attempts].count((0, "wrong")) == 1
+        assert tuple(attempts[-1]) == (1, "reviewing")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("scenario", choices=["visual", "real", "kill", "compose", "lecture", "s2", "s3", "extras", "imports", "notelink"])
+    parser.add_argument("scenario", choices=["visual", "real", "kill", "compose", "lecture", "s2", "s3", "extras", "imports", "notelink", "exam"])
     parser.add_argument("--scratch", default=tempfile.mkdtemp(prefix="lh-ui-"))
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
@@ -807,7 +926,8 @@ def main() -> None:
     {"visual": lambda: visual(Path(args.scratch)), "real": real, "kill": kill, "compose": compose,
      "lecture": lambda: lecture(Path(args.scratch)), "s2": lambda: s2(Path(args.scratch)),
      "s3": lambda: s3(Path(args.scratch)), "extras": lambda: extras(Path(args.scratch)),
-     "imports": lambda: imports(Path(args.scratch)), "notelink": lambda: notelink(Path(args.scratch))}[args.scenario]()
+     "imports": lambda: imports(Path(args.scratch)), "notelink": lambda: notelink(Path(args.scratch)),
+     "exam": lambda: exam(Path(args.scratch))}[args.scenario]()
 
 
 if __name__ == "__main__":

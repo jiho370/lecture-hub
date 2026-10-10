@@ -1287,6 +1287,133 @@
     $("examChip").hidden = !x;
     if (x) { $("examChip").textContent = `${x.course ? x.course + " " : ""}${x.kind_label} ${dday(x.d_day)}`; $("examChip").title = `${x.title} · ${x.date}${x.note ? "\n" + x.note : ""}`; }
   }
+  /* ---------- exam prep (user 2026-10-11): per course its dates, what was said in class, prep files, practice ---------- */
+  const WD = ["일", "월", "화", "수", "목", "금", "토"];
+  const dayText = (iso) => { const d = new Date(iso + "T00:00:00"); return `${d.getMonth() + 1}/${d.getDate()}(${WD[d.getDay()]})`; };
+  function openExam(folder) {
+    if (document.querySelector(".exam-panel")) return;
+    const scrim = document.createElement("div");
+    scrim.className = "scrim";
+    scrim.innerHTML = `<div class="exam-panel"><div class="hhead"><b>시험 대비</b><span class="nsub">달력에서 확정한 일정만 날짜로 셉니다. 수업 중 들린 날짜는 확인 전까지 후보입니다.</span><button class="ibtn" data-close="1" title="닫기">✕</button></div><div class="exam-body"><div class="exam-courses" id="exCourses"></div><div class="exam-main" id="exMain"></div></div></div>`;
+    document.body.appendChild(scrim);
+    const S = { data: null, course: folder || null, quiz: null };
+    const close = () => { scrim.remove(); document.removeEventListener("keydown", key); loadExamChip(); };
+    const course = () => S.data.courses.find((c) => c.folder === S.course);
+    const when = (e) => `${dayText(e.date)}${e.start_ms !== null && e.start_ms !== undefined ? " " + hhmm(e.start_ms) : ""}`;
+    const renderCourses = () => {
+      scrim.querySelector("#exCourses").innerHTML = S.data.courses.map((c) => {
+        const x = c.exams[0], q = c.quiz;
+        return `<button class="exc${c.folder === S.course ? " on" : ""}" data-course="${esc(c.folder)}"><b>${esc(c.folder)}</b>` +
+          (x ? `<span class="exd${x.d_day <= 7 ? " near" : ""}">${esc(x.kind_label)} ${dday(x.d_day)}</span>` : `<span class="exd none">일정 미정</span>`) +
+          `<small>${q.total ? `문제 ${q.total} · 틀린 것 ${q.wrong + q.reviewing}` : "문제 없음"}${c.files.length ? ` · 자료 ${c.files.length}` : ""}</small></button>`;
+      }).join("") || `<div class="hint">과목이 없습니다.</div>`;
+    };
+    const renderCourse = () => {
+      const c = course(), box = scrim.querySelector("#exMain");
+      if (!c) { box.innerHTML = `<div class="hint">왼쪽에서 과목을 고르세요.</div>`; return; }
+      const q = c.quiz, redo = q.wrong + q.reviewing;
+      box.innerHTML =
+        `<div class="exsec"><h5>시험 일정<span class="link" data-add="1">+ 일정 추가</span></h5>` +
+        (c.exams.map((e) => `<div class="exrow" data-event="${e.id}"><b class="num">${esc(when(e))}</b><span>${esc(e.title)}</span><span class="exd${e.d_day <= 7 ? " near" : ""}">${dday(e.d_day)}</span>${e.source === "etl" ? `<small>eTL</small>` : ""}${e.note ? `<p>${esc(e.note)}</p>` : ""}</div>`).join("") ||
+          `<div class="hint">확정된 시험·퀴즈 일정이 없습니다. 날짜를 알면 [+ 일정 추가]로 넣어 주세요.</div>`) +
+        c.candidates.map((e) => `<div class="exrow cand" data-event="${e.id}"><b class="num">${esc(dayText(e.date))}</b><span>수업 중 들린 날짜 — 확인 필요</span><span class="link">달력에서 확정·무시</span>${e.evidence && e.evidence.quote ? `<p>“${esc(e.evidence.quote)}”</p>` : ""}</div>`).join("") + `</div>` +
+        `<div class="exsec"><h5>문제 풀기</h5>` + (q.total
+          ? `<div class="exstat"><span>전체 <b class="num">${q.total}</b></span><span>안 푼 것 <b class="num">${q.new}</b></span><span class="${redo ? "bad" : ""}">틀린 것 <b class="num">${redo}</b></span><span>익힌 것 <b class="num">${q.mastered}</b></span></div>
+             <div class="meter"><i style="width:${Math.round(100 * q.mastered / q.total)}%"></i></div>
+             <div class="exacts"><button class="ghost primary" data-quiz="mix">이어서 풀기</button><button class="ghost" data-quiz="wrong"${redo ? "" : " disabled"}>틀린 것만 ${redo}</button><button class="ghost" data-quiz="new"${q.new ? "" : " disabled"}>안 푼 것만 ${q.new}</button></div>` +
+            (q.topics.length > 1 ? `<div class="extopics">${q.topics.map((t) => `<button class="extopic" data-quiz="mix" data-topic="${esc(t.topic)}">${esc(t.topic || "단원 없음")} <small class="num">${t.done}/${t.total}${t.wrong ? ` · 틀림 ${t.wrong}` : ""}</small></button>`).join("")}</div>` : "") +
+            `<div class="hint">객관식·OX는 앱이 채점하고, 계산·단답·서술은 답을 본 뒤 직접 표시합니다. 틀린 문제는 두 번 연속 맞혀야 익힌 것으로 칩니다.</div>`
+          : `<div class="hint">이 과목의 문제 묶음이 아직 없습니다.</div>`) + `</div>` +
+        `<div class="exsec"><h5>대비 자료</h5>` + (c.files.map((f) => `<div class="frow" data-path="${esc(f.path)}"><svg><use href="#i-file"/></svg><span class="fname">${esc(f.name)}</span><span class="nsub num">${esc(f.changed)}</span></div>`).join("") ||
+          `<div class="hint">이름에 '대비'·'시험'이 든 HTML이 과목 폴더나 정리본에 없습니다.</div>`) + `</div>` +
+        `<div class="exsec"><h5>수업 중 발언<small>전사에서 규칙으로 찾은 것 — 누르면 그 대목으로 갑니다</small></h5>` + (c.cues.map((u) => `<div class="exrow cue" data-lecture="${u.lecture_id}" data-at="${u.at_ms}"><b class="num">${esc(mdText(u.date))} ${clock(u.at_ms)}</b><span class="b cue">${esc(u.kind_label)}</span><p>${esc(u.quote)}</p></div>`).join("") ||
+          `<div class="hint">전사에서 찾은 시험 관련 발언이 없습니다.</div>`) + `</div>`;
+    };
+    const load = async () => {
+      const r = await api.exam_board();
+      if (!r.ok) { scrim.querySelector("#exMain").innerHTML = `<div class="hint">${esc(r.error)}</div>`; return; }
+      S.data = r;
+      if (!S.course || !course()) S.course = (r.courses[0] || {}).folder || null;
+      renderCourses(); renderCourse();
+      const bad = (r.banks && r.banks.errors) || [], got = (r.banks && r.banks.imported) || [];
+      if (got.length) toast(`문제 묶음 ${got.length}개를 읽어 들였습니다`);
+      else if (bad.length) toast(`읽지 못한 문제 파일: ${bad[0].file} — ${bad[0].error}`);
+    };
+    /* practice */
+    const renderQuiz = () => {
+      const Q = S.quiz, box = scrim.querySelector("#exMain");
+      if (Q.at >= Q.items.length) {
+        const right = Q.log.filter((x) => x).length;
+        box.innerHTML = `<div class="quiz"><div class="qhead"><span class="link" data-back="1">← ${esc(S.course)}</span></div><div class="qdone"><b>${Q.items.length ? `${Q.items.length}문제 중 ${right}문제 맞았습니다` : "풀 문제가 없습니다"}</b>` +
+          `<div class="exacts">${Q.log.some((x) => !x) ? `<button class="ghost primary" data-quiz="wrong">틀린 것 다시</button>` : ""}<button class="ghost" data-quiz="mix">더 풀기</button><button class="ghost" data-back="1">돌아가기</button></div></div></div>`;
+        return;
+      }
+      const it = Q.items[Q.at], done = Q.result;
+      const stateLabel = { new: "", wrong: "지난번에 틀림", reviewing: "다시 익히는 중", mastered: "익힌 문제" }[it.state] || "";
+      const mark = (c) => (done ? (c === it.answer ? " right" : c === Q.given ? " wrong" : "") : "");
+      let input = "";
+      if (it.type === "mcq") input = it.choices.map((c, i) => `<button class="opt${mark(c)}" data-pick="${i}"${done ? " disabled" : ""}><span class="k">${i + 1}</span>${esc(c)}</button>`).join("");
+      else if (it.type === "ox") input = `<div class="oxrow">${["O", "X"].map((c) => `<button class="opt ox${mark(c)}" data-ox="${c}"${done ? " disabled" : ""}>${c}</button>`).join("")}</div>`;
+      else input = `<textarea class="qinput" id="qInput" rows="${it.type === "essay" ? 6 : 2}" placeholder="${it.type === "calc" ? "계산한 값을 적어 두고 답과 비교하세요(비워 둬도 됩니다)" : "답을 적어 두고 비교하세요(비워 둬도 됩니다)"}"${done || Q.shown ? " readonly" : ""}>${esc(Q.given || "")}</textarea>` +
+        (Q.shown || done ? "" : `<div class="exacts"><button class="ghost primary" data-show="1">답 보기</button></div>`);
+      const reveal = Q.shown || done ? `<div class="qans${done ? (done.correct ? " right" : " wrong") : ""}">${done ? `<b>${done.correct ? "맞았습니다" : "틀렸습니다"}</b>` : ""}<div class="qa"><small>답</small><div>${esc(it.answer)}</div></div>` +
+        (it.explanation ? `<div class="qa"><small>풀이</small><div>${esc(it.explanation)}</div></div>` : "") +
+        (it.sources.length ? `<div class="qsrc">출처: ${esc(it.sources.join(" · "))}</div>` : "") + `</div>` +
+        (done ? `<div class="exacts"><button class="ghost primary" data-next="1">${Q.at + 1 >= Q.items.length ? "결과 보기" : "다음"} ↵</button></div>`
+          : `<div class="exacts"><button class="ghost primary" data-mark="1">맞았음</button><button class="ghost" data-mark="0">틀렸음</button></div>`) : "";
+      box.innerHTML = `<div class="quiz"><div class="qhead"><span class="link" data-back="1">← ${esc(S.course)}</span><span class="grow"></span><span class="num">${Q.at + 1} / ${Q.items.length}</span></div>` +
+        `<div class="qmeta"><span class="b ${it.origin === "claude" ? "cue" : "ok"}">${esc(it.origin_label)}</span>${it.topic ? `<span class="b">${esc(it.topic)}</span>` : ""}<span class="b">${esc({ mcq: "객관식", ox: "OX", short: "단답", calc: "계산", essay: "서술" }[it.type])}</span>${stateLabel ? `<span class="b">${stateLabel}</span>` : ""}</div>` +
+        `<div class="qtext">${esc(it.question)}</div>${input}${reveal}</div>`;
+      box.scrollTop = 0;
+      const ta = box.querySelector("#qInput"); if (ta && !Q.shown && !done) ta.focus();
+    };
+    const startQuiz = async (mode, topic) => {
+      const c = course(), r = await api.quiz_items(c.id, mode, topic || "", 20);
+      if (!r.ok) { toast(r.error); return; }
+      S.quiz = { items: r.items, at: 0, log: [], given: "", shown: false, result: null, mode, topic: topic || "", busy: false };
+      renderQuiz();
+    };
+    const submit = async (given, correct) => {
+      const Q = S.quiz, it = Q.items[Q.at];
+      if (Q.busy || Q.result) return;
+      Q.busy = true;
+      const r = await api.quiz_answer(it.id, given, correct === undefined ? null : correct);
+      Q.busy = false;
+      if (!r.ok) { toast(r.error); return; }
+      Q.given = given; Q.result = r; Q.log.push(r.correct); renderQuiz();
+    };
+    const next = () => { const Q = S.quiz; Q.at += 1; Q.given = ""; Q.shown = false; Q.result = null; renderQuiz(); };
+    const key = (e) => {
+      if (document.querySelector(".dialog") || document.querySelector(".cal-scrim")) return;
+      if (e.key === "Escape") { if (S.quiz) { S.quiz = null; load(); } else close(); return; }
+      const Q = S.quiz; if (!Q || Q.at >= Q.items.length) return;
+      const it = Q.items[Q.at], typing = e.target && e.target.tagName === "TEXTAREA";
+      if (Q.result) { if (e.key === "Enter") { e.preventDefault(); next(); } return; }
+      if (typing) { if (e.key === "Enter" && (e.ctrlKey || it.type !== "essay") && !e.shiftKey && !Q.shown) { e.preventDefault(); Q.given = e.target.value; Q.shown = true; renderQuiz(); } return; }
+      if (it.type === "mcq" && /^[1-9]$/.test(e.key) && it.choices[+e.key - 1] !== undefined) submit(it.choices[+e.key - 1]);
+      else if (it.type === "ox" && /^[oOxX]$/.test(e.key)) submit(e.key.toUpperCase());
+    };
+    document.addEventListener("keydown", key);
+    scrim.addEventListener("click", async (e) => {
+      if (e.target === scrim || e.target.closest("[data-close]")) { close(); return; }
+      const t = e.target.closest("[data-course],[data-add],[data-event],[data-quiz],[data-path],[data-lecture],[data-back],[data-pick],[data-ox],[data-show],[data-mark],[data-next]");
+      if (!t || t.disabled) return;
+      const d = t.dataset, Q = S.quiz;
+      if (d.course) { S.course = d.course; S.quiz = null; renderCourses(); renderCourse(); }
+      else if (d.add) { const n = new Date(); close(); openCalendar(n.getFullYear(), n.getMonth() + 1, { day: S.data.today, course_id: (course() || {}).id }); }
+      else if (d.event) { const ev = [...course().exams, ...course().candidates].find((x) => x.id === d.event); close(); openCalendar(+ev.date.slice(0, 4), +ev.date.slice(5, 7), { id: ev.id }); }
+      else if (d.quiz) startQuiz(d.quiz, d.topic !== undefined ? d.topic : (Q ? Q.topic : ""));
+      else if (d.path) { const r = await api.open_path(d.path); if (!r.ok) toast(r.error); }
+      else if (d.lecture) { close(); openLecture(d.lecture, +d.at, null); }
+      else if (d.back) { S.quiz = null; load(); }
+      else if (d.pick) submit(Q.items[Q.at].choices[+d.pick]);
+      else if (d.ox) submit(d.ox);
+      else if (d.show) { Q.given = (scrim.querySelector("#qInput") || {}).value || ""; Q.shown = true; renderQuiz(); }
+      else if (d.mark) submit(Q.given, d.mark === "1");
+      else if (d.next) next();
+    });
+    load();
+  }
   /* assignment helper (user request 2026-09-29): gather files + notes, then a Claude Code session does the writing */
   async function prepareAssignment(id) {
     toast("과제 자료를 모으는 중…");
@@ -1326,7 +1453,7 @@
       state.data = r; state.etl = etl.ok ? etl : null; state.board = board.ok ? board : null;
       if (pick && r.ok) {  // opened from the start screen: that day's form or that event
         const ev = pick.id && [...r.events, ...r.upcoming, ...r.candidates].find((x) => x.id === pick.id);
-        state.editing = ev ? { ...ev } : pick.day ? { kind: "exam", date: pick.day } : null;
+        state.editing = ev ? { ...ev } : pick.day ? { kind: "exam", date: pick.day, course_id: pick.course_id || null } : null;
         pick = null;
       }
       draw();
@@ -1814,6 +1941,7 @@
     $("searchBtn").onclick = openSearch;
     $("inboxBtn").onclick = openInbox;
     $("sessionsBtn").onclick = openSessions;
+    $("examBtn").onclick = () => openExam();
     $("importBtn").onclick = () => openImport();
     bindDrop();
     $("homePrev").onclick = () => { const d = new Date(ui.home.year, ui.home.month - 2, 1); ui.home = { year: d.getFullYear(), month: d.getMonth() + 1 }; renderHome(); };
@@ -1855,7 +1983,7 @@
     $("htmlFrame").addEventListener("load", noteFrameLoaded);
     $("htmlOpen").onclick = async () => { const n = ui.htmlPages && ui.htmlPages[+$("htmlSel").value || 0]; if (n) { const r = await api.open_path(n.path); if (!r.ok) toast(r.error); } };
     $("roomBtn").onclick = () => openRoom();
-    $("examChip").onclick = goHome;
+    $("examChip").onclick = () => openExam();
     $("pickPrev").onclick = () => turnPage(-1); $("pickNext").onclick = () => turnPage(1);
     $("pickOpen").onclick = openMaterial;
     $("pickMore").onclick = (e) => { e.stopPropagation(); materialMenu($("pickMore")); };

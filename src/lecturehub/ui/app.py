@@ -444,6 +444,16 @@ class Api:
     def calendar_status(self, event_id, status):
         return self._library.calendar_status(event_id, status)
 
+    # exam prep: board per course, practice questions (index/exam_prep.py)
+    def exam_board(self):
+        return self._library.exam_board(_now().date())
+
+    def quiz_items(self, course_id, mode="mix", topic="", limit=20):
+        return self._library.quiz_items(course_id, mode, topic, limit)
+
+    def quiz_answer(self, item_id, given, correct=None):
+        return self._library.quiz_answer(item_id, given, correct)
+
     def etl_status(self):
         return self._library.etl_status()
 

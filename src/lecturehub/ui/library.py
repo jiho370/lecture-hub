@@ -726,6 +726,31 @@ class Library:
             calendar_events.set_status(connection, event_id, status, "앱에서 사용자가 선택")
         return {}
 
+    # ---------- exam prep (user request 2026-10-11): dates, what was said in class, prep files, practice
+    @_safe
+    def exam_board(self, today: date) -> dict:
+        """The exam screen. New question files under _lecturehub/quiz are read in on the way."""
+        from lecturehub.index import exam_prep
+
+        with self._open() as connection, connection:
+            banks = exam_prep.import_new(connection, self.root)
+            return {**exam_prep.board(connection, self.root, today), "banks": banks}
+
+    @_safe
+    def quiz_items(self, course_id: str, mode: str = "mix", topic: str = "", limit: int = 20) -> dict:
+        from lecturehub.index import exam_prep
+
+        with self._open() as connection:
+            return {"items": exam_prep.items(connection, course_id, mode=mode, topic=topic or "", limit=int(limit)),
+                    "stats": exam_prep.stats(connection, course_id)}
+
+    @_safe
+    def quiz_answer(self, item_id: str, given: str, correct: bool | None = None) -> dict:
+        from lecturehub.index import exam_prep
+
+        with self._open() as connection, connection:
+            return exam_prep.answer(connection, item_id, str(given or ""), None if correct is None else bool(correct))
+
     def calendar_refresh(self) -> dict:
         """App start (not while recording): fetch eTL deadlines (when connected), import them and find new
         spoken dates. Errors are returned."""
