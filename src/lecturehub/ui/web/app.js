@@ -307,7 +307,7 @@
     const since = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10);
     const fresh = b.announcements.filter((a) => a.posted.slice(0, 10) >= since);
     return (fresh.length ? `<div class="td" data-cands="1"><span class="dd">${fresh.length}건</span><span class="what">eTL 새 공지<small>${esc(fresh.slice(0, 2).map((a) => a.course + " · " + a.title).join(" / "))}</small></span></div>` : "") +
-      (b.files.length ? `<div class="td" data-cands="1"><span class="dd">${b.files.length}개</span><span class="what">eTL 자료 — 과목 폴더에 없는 파일<small>${b.files.filter((f) => f.state === "changed").length ? "크기가 달라 정할 것 포함" : "받기·옮기기"}</small></span></div>` : "");
+      (b.files.length ? `<div class="td" data-cands="1"><span class="dd">${b.files.length}개</span><span class="what">eTL 자료 — 과목 폴더에 없는 파일<small>${b.files.some((f) => f.case === "etl" || f.case === "both") ? "eTL에서 바뀐 자료 있음" : b.files.some((f) => f.state === "changed") ? "내가 고친 파일 확인" : "받기·옮기기"}</small></span></div>` : "");
   }
 
   function goHome() {
@@ -1348,14 +1348,15 @@
         `<div class="ann${open.has(a.id) ? " open" : ""}" data-ann="${esc(a.id)}"><div class="ah"><span class="num">${esc(mdText(a.posted.slice(0, 10)))}</span><b>${esc(a.course)}</b><span>${esc(a.title)}</span></div>` +
         (open.has(a.id) ? `<div class="at">${esc(a.text)}${a.attachments.length ? `<div class="nsub">첨부: ${esc(a.attachments.join(", "))}</div>` : ""}</div>` : "") + `</div>`).join("");
       const what = { changed: "크기가 다름", local: "다운로드 폴더에 있음", missing: "없음" };
+      const who = { mine: "내가 고침", etl: "eTL이 바뀜", both: "둘 다 바뀜", unknown: "크기가 다름" };
       const files = b.files.map((f) => {
-        const acts = f.state === "changed"
-          ? `<span class="link" data-etlf="beside" data-id="${f.id}">eTL 판도 옆에 받기</span><span class="link" data-etlf="keep" data-id="${f.id}">내 것만 두기</span>`
+        const get = `<span class="link" data-etlf="beside" data-id="${f.id}">eTL 판도 옆에 받기</span>`, stay = `<span class="link" data-etlf="keep" data-id="${f.id}">내 것만 두기</span>`;
+        const acts = f.state === "changed" ? (f.case === "mine" ? stay + get : get + stay)  // the likely answer first
           : `<span class="link" data-etlf="${f.big ? "big" : "take"}" data-id="${f.id}">${f.state === "local" ? "과목 폴더로 옮기기" : "받기"}</span>`;
         const detail = f.state === "changed"
-          ? `내 파일 ${size(f.mine_size)} · ${esc(f.mine_changed.replace("T", " "))} ↔ eTL ${size(f.size)} · ${esc(f.updated.replace("T", " "))}<br>${esc(f.hint)}`
+          ? `<b>${esc(f.hint)}</b><br>내 파일 ${size(f.mine_size)} · 받은 때 ${esc(f.mine_created.replace("T", " "))} · 고친 때 ${esc(f.mine_changed.replace("T", " "))}<br>eTL 파일 ${size(f.size)} · 올라온 때 ${esc(f.updated.replace("T", " "))}`
           : `${size(f.size)} · eTL ${esc(f.updated.slice(0, 10))}${f.big ? " · 큰 파일" : ""}`;
-        return `<div class="ef ${f.state}"><div><b>${esc(f.course)}</b> ${esc(f.name)} <small>${what[f.state]}</small></div><div class="nsub">${detail}</div><div class="eacts">${acts}</div></div>`;
+        return `<div class="ef ${f.state}"><div><b>${esc(f.course)}</b> ${esc(f.name)} <small>${f.state === "changed" ? who[f.case] : what[f.state]}</small></div><div class="nsub">${detail}</div><div class="eacts">${acts}</div></div>`;
       }).join("");
       return `<div class="sl">eTL 공지${b.announcements.length > 5 && !state.allAnn ? ` <span class="link" data-c="ann-all">전체 ${b.announcements.length}건</span>` : ""}</div>${notes || `<div class="hint">가져온 공지가 없습니다.</div>`}` +
         `<div class="sl">eTL 자료 — 과목 폴더에 없는 것 ${b.files.length}개 <small>(있는 것 ${b.have} / 전체 ${b.total})</small></div>${files || `<div class="hint">${b.total ? "eTL에 올라온 파일이 모두 과목 폴더에 있습니다." : "아직 파일 목록을 가져오지 않았습니다. [지금 가져오기]를 누르세요."}</div>`}` +

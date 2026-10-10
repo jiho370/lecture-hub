@@ -7,8 +7,10 @@ eTL file, what this PC has —
 
 - ``have``     the course folder holds it (same size; the name may differ),
 - ``local``    it sits in Downloads or 카카오톡 받은 파일 (same size, same name) → it is moved, not fetched again,
-- ``changed``  the course folder holds a file of that name with another size → the user decides: the size and
-               the two dates say whether eTL was updated or the user's own copy was written on (notes),
+- ``changed``  the course folder holds a file of that name with another size → the user decides. Which side
+               changed is read from three times (``_which``): when my file was made on this PC (= downloaded),
+               when it was last written, and when eTL's file was put up. A file this module placed itself is
+               judged from what was written down then (eTL's size and date, the bytes' hash) instead,
 - ``missing``  nowhere → fetched when the user asks.
 
 ``take`` puts one file into the course folder (D-067: new files only, never over an existing one, size checked).
@@ -136,8 +138,48 @@ def _key(name: str) -> tuple[str, str]:
     return _COPY.sub("", path.stem).strip().lower(), path.suffix.lower()
 
 
-def _stamp(path: Path) -> str:
-    return datetime.fromtimestamp(path.stat().st_mtime, etl_sync.KST).strftime("%Y-%m-%dT%H:%M")
+def _stamp(seconds: float) -> str:
+    return datetime.fromtimestamp(seconds, etl_sync.KST).strftime("%Y-%m-%dT%H:%M")
+
+
+def _sha256(path: Path) -> str:
+    import hashlib
+
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+HINTS = {
+    "mine": "내가 고친 파일입니다(받은 뒤에 저장했고, eTL 파일은 그 전부터 그대로입니다). 필기·수정본으로 보입니다",
+    "etl": "eTL 자료가 바뀌었습니다(내가 받은 뒤에 새로 올라왔고, 내 파일은 받은 그대로입니다)",
+    "both": "둘 다 바뀌었습니다: 내가 받은 뒤에 eTL에 새 판이 올라왔고, 내 파일도 받은 뒤에 고쳤습니다",
+    "unknown": "어느 쪽이 바뀌었는지 시각만으로는 알 수 없습니다(복사해 온 파일이거나 받은 때가 남아 있지 않음)",
+}
+
+
+def _which(item: dict, own: Path, placed: dict | None) -> dict:
+    """Who changed: {"case": mine | etl | both | unknown, "certain": bool, ...}.
+
+    With a record of the day this module placed the file: eTL changed when its size or date is no longer
+    the recorded one, mine changed when its bytes no longer hash to the recorded value. Without one, three
+    times decide — Windows keeps the time a file was made on this PC (a download makes it), so "written
+    after it was made" is my edit and "put up on eTL after it was made" is a new version there."""
+    stat = own.stat()
+    times = {"mine_created": _stamp(stat.st_ctime), "mine_changed": _stamp(stat.st_mtime)}
+    if placed and placed.get("sha256"):
+        etl_changed = (placed.get("etl_size"), placed.get("etl_updated")) != (item["size"], item["updated"])
+        mine_edited = _sha256(own) != placed["sha256"]
+        certain = True
+    else:
+        uploaded = datetime.fromisoformat(item["updated"]).replace(tzinfo=etl_sync.KST).timestamp() if item["updated"] else None
+        copied = stat.st_mtime < stat.st_ctime - 120  # made here later than it was last written: a copy, download time lost
+        etl_changed = bool(uploaded and not copied and uploaded > stat.st_ctime + 60)
+        mine_edited = stat.st_mtime > stat.st_ctime + 120
+        certain = False
+        if copied or uploaded is None:
+            return {**times, "case": "unknown", "certain": False, "hint": HINTS["unknown"]}
+    case = "both" if etl_changed and mine_edited else "etl" if etl_changed else "mine" if mine_edited else "unknown"
+    return {**times, "case": case, "certain": certain, "hint": HINTS[case] + ("" if certain else " — 파일 시각으로 본 추정")}
 
 
 def compare(root: Path, *, look_in: list[Path] | None = None) -> list[dict]:
@@ -145,6 +187,7 @@ def compare(root: Path, *, look_in: list[Path] | None = None) -> list[dict]:
     root = Path(root)
     listed = _read(_dir(root) / "files.json", {}).get("files", [])
     decided = _read(_dir(root) / "decisions.json", {})
+    placed = {entry["path"]: entry for entry in _read(_dir(root) / "placed.json", [])}  # the latest record of a path
     look_in = places() if look_in is None else look_in
     outside = [p for place in look_in if place.is_dir() for p in place.iterdir() if p.is_file()]
     inside: dict[str, list[Path]] = {}
@@ -166,11 +209,8 @@ def compare(root: Path, *, look_in: list[Path] | None = None) -> list[dict]:
             if decided.get(str(item["id"]), {}).get("keep_against") == item["size"]:
                 rows.append({**row, "state": "kept", "path": str(own)})
                 continue
-            newer = "etl" if item["updated"] and item["updated"] > _stamp(own) else "mine"
             rows.append({**row, "state": "changed", "path": str(own), "mine_size": own.stat().st_size,
-                         "mine_changed": _stamp(own), "newer": newer,
-                         "hint": "eTL에 올라온 파일이 내 파일보다 나중 것입니다(자료가 바뀐 것으로 보임)" if newer == "etl"
-                         else "내 파일이 eTL 파일보다 나중에 바뀌었습니다(필기·저장한 파일로 보임)"})
+                         **_which(item, own, placed.get(str(own)))})
             continue
         waiting = [p for p in outside if p.stat().st_size == item["size"] and _key(p.name) == key]
         if waiting:
@@ -235,7 +275,9 @@ def take(root: Path, file_id: int, *, beside: bool = False, allow_big: bool = Fa
         how = "downloaded"
     log = _read(_dir(root) / "placed.json", [])
     log.append({"at": time.time(), "id": row["id"], "course": row["course"], "path": str(target), "how": how,
-                "size": row["size"], "beside": bool(beside)})
+                "size": row["size"], "beside": bool(beside),
+                # what eTL had and what was put here, so a later difference can be told apart for certain
+                "etl_size": row["size"], "etl_updated": row["updated"], "sha256": _sha256(target)})
     etl_sync._write(_dir(root) / "placed.json", log)
     return {"state": how, "path": str(target), "name": target.name}
 
