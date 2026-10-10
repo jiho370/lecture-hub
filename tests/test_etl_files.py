@@ -171,3 +171,22 @@ def test_names_and_addresses_from_etl_are_not_trusted(semester):
     handler = etl_files._HttpsOnly()
     with pytest.raises(urllib.error.HTTPError):
         handler.redirect_request(None, None, 302, "Found", {}, "http://files.example.test/x")
+
+
+def test_a_pdf_downloaded_again_over_the_same_name_is_not_read_as_a_new_upload(semester):
+    """Measured 2026-10-11: the file's "made" time was older than its content, so eTL looked changed."""
+    import pymupdf
+
+    root, downloads = semester
+    mine = root / "합성수리" / "강의자료" / "통합.pdf"
+    with pymupdf.open() as document:
+        document.new_page()
+        document.set_metadata({"creationDate": "D:20990101095555+09'00'"})   # the content was made long after the file
+        document.save(mine)
+    made = mine.stat().st_ctime
+    os.utime(mine, (made + 3600, made + 3600))                               # and I wrote on it later
+    assert etl_files._pdf_made(mine) and etl_files._pdf_made(root / "시간표.csv") is None
+    for uploaded, case in (("2099-01-01T00:56:28Z", "mine"),                 # eTL 09:56:28 KST: 33 s after the PDF was made
+                           ("2099-01-03T00:00:00Z", "both")):                # two days later: a real new version
+        etl_files.refresh(root, "합성토큰", canvas([listed(1, "통합.pdf", mine.stat().st_size + 5, uploaded)]))
+        assert etl_files.compare(root, look_in=[downloads])[0]["case"] == case

@@ -26,7 +26,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -150,6 +150,30 @@ def _sha256(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def _pdf_made(path: Path) -> float | None:
+    """When the PDF's content was made, by its own record (CreationDate). None for other files or unreadable ones."""
+    if path.suffix.lower() != ".pdf":
+        return None
+    try:
+        import pymupdf
+
+        with pymupdf.open(path) as document:
+            stamp = (document.metadata or {}).get("creationDate") or ""
+        found = re.match(r"D:(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(?:([+\-Z])(\d{2})'?(\d{2})?)?", stamp)
+        if not found:
+            return None
+        year, month, day, hour, minute, second = (int(found[i]) for i in range(1, 7))
+        zone = etl_sync.KST  # a stamp without a zone was written on this PC's clock
+        if found[7] == "Z":
+            zone = timezone.utc
+        elif found[7] in ("+", "-"):
+            offset = timedelta(hours=int(found[8]), minutes=int(found[9] or 0))
+            zone = timezone(offset if found[7] == "+" else -offset)
+        return datetime(year, month, day, hour, minute, second, tzinfo=zone).timestamp()
+    except Exception:  # noqa: BLE001 - a damaged PDF simply gives no extra evidence
+        return None
+
+
 HINTS = {
     "mine": "내가 고친 파일입니다(받은 뒤에 저장했고, eTL 파일은 그 전부터 그대로입니다). 필기·수정본으로 보입니다",
     "etl": "eTL 자료가 바뀌었습니다(내가 받은 뒤에 새로 올라왔고, 내 파일은 받은 그대로입니다)",
@@ -174,7 +198,15 @@ def _which(item: dict, own: Path, placed: dict | None) -> dict:
     else:
         uploaded = datetime.fromisoformat(item["updated"]).replace(tzinfo=etl_sync.KST).timestamp() if item["updated"] else None
         copied = stat.st_mtime < stat.st_ctime - 120  # made here later than it was last written: a copy, download time lost
-        etl_changed = bool(uploaded and not copied and uploaded > stat.st_ctime + 60)
+        # A second download over the same name keeps the first file's "made" time (Windows), so that time can be
+        # older than the content. A PDF says when its content was made: if that is later, the content came later
+        # too — and a document made a few minutes before eTL's upload time is that upload (measured 2026-10-11:
+        # "made" 14:02, PDF made 14:55:55, eTL 14:56:28 — the same slides, wrongly read as a new version).
+        received, margin = stat.st_ctime, 60
+        written = _pdf_made(own)
+        if written and written > received + 60:
+            received, margin = written, 600
+        etl_changed = bool(uploaded and not copied and uploaded > received + margin)
         mine_edited = stat.st_mtime > stat.st_ctime + 120
         certain = False
         if copied or uploaded is None:
