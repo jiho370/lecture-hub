@@ -51,28 +51,38 @@ def test_lists_are_fetched_and_each_file_is_told_apart(semester):
     (course / "강의자료" / "Week 1.pdf").write_bytes(b"a" * 10)            # same size: have
     (course / "강의자료" / "Week 2 (필기).pdf").write_bytes(b"b" * 20)     # another name, same size: have
     noted = course / "강의자료" / "Week 3.pdf"
-    noted.write_bytes(b"c" * 35)                                            # my copy, written on after the upload
+    noted.write_bytes(b"c" * 35)                                            # made now (the test's "download")
+    os.utime(noted, (noted.stat().st_ctime + 3600, noted.stat().st_ctime + 3600))   # and written on an hour later
     stale = course / "강의자료" / "Week 4.pdf"
-    stale.write_bytes(b"d" * 40)                                            # eTL was updated after my copy
-    os.utime(stale, (1_780_000_000, 1_780_000_000))                         # 2026-05-28
+    stale.write_bytes(b"d" * 40)                                            # untouched since it was made
+    both = course / "강의자료" / "Week 8.pdf"
+    both.write_bytes(b"h" * 85)
+    os.utime(both, (both.stat().st_ctime + 3600, both.stat().st_ctime + 3600))
+    carried = course / "강의자료" / "Week 9.pdf"                            # copied here: written long before it was made
+    carried.write_bytes(b"i" * 95)
+    os.utime(carried, (1_780_000_000, 1_780_000_000))
     (downloads / "Week 5 (1).pdf").write_bytes(b"e" * 50)                  # downloaded by hand, never filed
     (downloads / "Week 6.pdf").write_bytes(b"x" * 7)                       # same name, another size: not it
     files = [listed(1, "Week 1.pdf", 10), listed(2, "Week 2.pdf", 20), listed(3, "Week 3.pdf", 30),
              listed(4, "Week 4.pdf", 44), listed(5, "Week 5.pdf", 50), listed(6, "Week 6.pdf", 60),
-             listed(7, "GIS 자료.zip", etl_files.BIG + 1)]
+             listed(7, "GIS 자료.zip", etl_files.BIG + 1),
+             listed(8, "Week 8.pdf", 80, "2099-01-01T00:00:00Z"), listed(9, "Week 9.pdf", 90)]
+    files[3]["updated_at"] = "2099-01-01T00:00:00Z"                         # eTL put up a new Week 4 after my download
     made = etl_files.refresh(root, "합성토큰", canvas(files))
-    assert made == {"announcements": 1, "files": 7, "closed": ["닫힌과목"]}
+    assert made == {"announcements": 1, "files": 9, "closed": ["닫힌과목"]}
     note = etl_files.announcements(root)[0]
     assert note["course"] == "합성수리" and note["posted"] == "2026-10-09T09:57" and note["attachments"] == ["안내.pdf"]
     assert note["text"] == "16일 수업은 퀴즈가 있습니다.\n16시 15분부터"
 
     rows = {r["id"]: r for r in etl_files.compare(root, look_in=[downloads])}
     assert [rows[i]["state"] for i in range(1, 8)] == ["have", "have", "changed", "changed", "local", "missing", "missing"]
-    assert rows[3]["newer"] == "mine" and "필기" in rows[3]["hint"] and rows[3]["mine_size"] == 35
-    assert rows[4]["newer"] == "etl" and "바뀐" in rows[4]["hint"]
+    # who changed, read from when my file was made, when it was written and when eTL's was put up
+    assert [rows[i]["case"] for i in (3, 4, 8, 9)] == ["mine", "etl", "both", "unknown"]
+    assert "내가 고친" in rows[3]["hint"] and rows[3]["mine_size"] == 35 and not rows[3]["certain"]
+    assert "eTL 자료가 바뀌었습니다" in rows[4]["hint"] and "둘 다" in rows[8]["hint"] and "알 수 없습니다" in rows[9]["hint"]
     assert rows[7]["big"] and not rows[6]["big"]
     board = etl_files.board(root)
-    assert board["total"] == 7 and board["have"] == 2 and board["closed"] == ["닫힌과목"]
+    assert board["total"] == 9 and board["have"] == 2 and board["closed"] == ["닫힌과목"]
 
 
 def test_a_file_is_moved_from_downloads_or_fetched_and_never_written_over(semester):
@@ -112,6 +122,15 @@ def test_a_file_is_moved_from_downloads_or_fetched_and_never_written_over(semest
     with pytest.raises(ValueError):
         etl_files.take(root, 5, download=download, look_in=[downloads])      # already there now
     assert len(etl_files._read(root / "_lecturehub" / "etl" / "placed.json", [])) == 3
+
+    # a file this module placed is judged from the record, not from clock times
+    placed = course / "과제" / "과제 안내.hwp"
+    placed.write_bytes(b"z" * 59 + b"!!")                                    # I typed into it
+    row = next(r for r in etl_files.compare(root, look_in=[downloads]) if r["id"] == 6)
+    assert (row["state"], row["case"], row["certain"]) == ("changed", "mine", True)
+    etl_files.refresh(root, "합성토큰", canvas([listed(6, "과제 안내.hwp", 64, "2026-10-20T01:00:00Z")]))
+    row = next(r for r in etl_files.compare(root, look_in=[downloads]) if r["id"] == 6)
+    assert (row["case"], row["certain"]) == ("both", True)
 
 
 def test_keeping_my_copy_is_remembered_until_etl_changes_again(semester):
