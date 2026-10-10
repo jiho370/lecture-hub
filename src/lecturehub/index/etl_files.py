@@ -23,6 +23,7 @@ import shutil
 import time
 import unicodedata
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from datetime import datetime
@@ -220,11 +221,41 @@ def compare(root: Path, *, look_in: list[Path] | None = None) -> list[dict]:
     return rows
 
 
+class _HttpsOnly(urllib.request.HTTPRedirectHandler):
+    """eTL hands the file over through a redirect to its file store: followed only while it stays https."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urllib.parse.urlsplit(newurl).scheme != "https":
+            raise urllib.error.HTTPError(newurl, code, "eTL이 https가 아닌 주소로 넘겼습니다", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _checked_url(url: str) -> str:
+    """What eTL listed is input from outside: only an https address on the eTL host itself is asked for."""
+    parts = urllib.parse.urlsplit(str(url))
+    if parts.scheme != "https" or parts.hostname != urllib.parse.urlsplit(etl_sync.BASE).hostname:
+        raise ValueError("eTL 주소가 아닌 내려받기 주소라 받지 않습니다.")
+    return str(url)
+
+
 def _download(url: str, target: Path) -> None:
     """The file's own eTL link (it carries its one-time check), so the token is not sent to the file host."""
-    request = urllib.request.Request(url, headers={"User-Agent": "LectureHub"})
-    with urllib.request.urlopen(request, timeout=60) as response, target.open("wb") as out:
+    request = urllib.request.Request(_checked_url(url), headers={"User-Agent": "LectureHub"})
+    opener = urllib.request.build_opener(_HttpsOnly)
+    with opener.open(request, timeout=60) as response, target.open("wb") as out:
         shutil.copyfileobj(response, out, 1024 * 1024)
+
+
+_BAD_NAME = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+
+
+def _safe_name(name: str) -> str:
+    """A file name as eTL shows it is input from outside: it must be a plain name, never a path."""
+    name = str(name)
+    if (not name.strip() or name in (".", "..") or _BAD_NAME.search(name) or name != name.strip()
+            or name.endswith(".") or Path(name).name != name):
+        raise ValueError(f"파일 이름으로 쓸 수 없는 이름이라 넣지 않습니다: {name!r}")
+    return name
 
 
 def _destination(root: Path, row: dict, beside: bool) -> Path:
@@ -233,8 +264,12 @@ def _destination(root: Path, row: dict, beside: bool) -> Path:
         own = Path(row["path"])
         day = f"{int(row['updated'][5:7])}.{int(row['updated'][8:10])}" if row.get("updated") else "새 판"
         return own.with_name(f"{_COPY.sub('', own.stem)} (eTL {day}){own.suffix}")
-    category = organize.guess(row["name"])
-    return (organize.folder_for(folder, category) if category else folder) / row["name"]
+    name = _safe_name(row["name"])
+    category = organize.guess(name)
+    target = (organize.folder_for(folder, category) if category else folder) / name
+    if not target.resolve().is_relative_to(folder.resolve()):
+        raise ValueError("과목 폴더 밖으로 나가는 경로라 넣지 않습니다.")
+    return target
 
 
 def take(root: Path, file_id: int, *, beside: bool = False, allow_big: bool = False,
@@ -263,6 +298,7 @@ def take(root: Path, file_id: int, *, beside: bool = False, allow_big: bool = Fa
         url = next((f.get("url") for f in _read(_dir(root) / "files.json", {}).get("files", []) if f["id"] == row["id"]), None)
         if not url:
             raise ValueError("이 파일의 내려받기 주소가 없습니다. [지금 가져오기]를 다시 눌러 주세요.")
+        _checked_url(url)  # also when a test or another caller brings its own download function
         part = _dir(root) / "tmp" / f"{row['id']}.part"
         part.parent.mkdir(parents=True, exist_ok=True)
         try:

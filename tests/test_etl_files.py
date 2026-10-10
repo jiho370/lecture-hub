@@ -42,7 +42,7 @@ def canvas(files):
 
 
 def listed(file_id, name, size, updated="2026-09-29T01:00:00Z"):
-    return {"id": file_id, "display_name": name, "size": size, "updated_at": updated, "url": f"https://files.test/{file_id}"}
+    return {"id": file_id, "display_name": name, "size": size, "updated_at": updated, "url": f"https://myetl.snu.ac.kr/files/{file_id}"}
 
 
 def test_lists_are_fetched_and_each_file_is_told_apart(semester):
@@ -106,7 +106,7 @@ def test_a_file_is_moved_from_downloads_or_fetched_and_never_written_over(semest
     assert (course / "강의자료" / "Week 5.pdf").read_bytes() == b"e" * 50
 
     fetched = etl_files.take(root, 6, download=download, look_in=[downloads])
-    assert fetched["state"] == "downloaded" and calls == ["https://files.test/6"]
+    assert fetched["state"] == "downloaded" and calls == ["https://myetl.snu.ac.kr/files/6"]
     assert (course / "과제" / "과제 안내.hwp").stat().st_size == 60          # filed by its name
 
     with pytest.raises(ValueError, match="이미"):                            # a changed file is never replaced
@@ -143,3 +143,31 @@ def test_keeping_my_copy_is_remembered_until_etl_changes_again(semester):
     assert etl_files.compare(root, look_in=[downloads])[0]["state"] == "changed"   # a new upload asks again
     with pytest.raises(ValueError):
         etl_files.keep(root, 999)
+
+
+def test_names_and_addresses_from_etl_are_not_trusted(semester):
+    root, downloads = semester
+    files = [listed(1, "..\\..\\밖으로.pdf", 10), listed(2, "하위/폴더.pdf", 10), listed(3, "..", 10),
+             listed(4, "CON:.pdf", 10), listed(5, "정상.pdf", 10), listed(6, "http.pdf", 10), listed(7, "남의 서버.pdf", 10),
+             listed(8, "파일.pdf", 10)]
+    files[4]["url"] = "file:///C:/Windows/win.ini"
+    files[5]["url"] = "http://myetl.snu.ac.kr/files/6"
+    files[6]["url"] = "https://example.test/files/7"
+    etl_files.refresh(root, "합성토큰", canvas(files))
+    calls = []
+
+    def download(url, target):
+        calls.append(url)
+        target.write_bytes(b"z" * 10)
+
+    for file_id in range(1, 8):
+        with pytest.raises(ValueError):
+            etl_files.take(root, file_id, download=download, look_in=[downloads])
+    assert calls == [] and [p.name for p in root.parent.rglob("*.pdf")] == []
+    assert not (root / "_lecturehub" / "etl" / "placed.json").exists()
+    assert etl_files.take(root, 8, download=download, look_in=[downloads])["state"] == "downloaded"
+    with pytest.raises(ValueError):
+        etl_files._download("file:///C:/Windows/win.ini", root / "x")
+    handler = etl_files._HttpsOnly()
+    with pytest.raises(urllib.error.HTTPError):
+        handler.redirect_request(None, None, 302, "Found", {}, "http://files.example.test/x")
