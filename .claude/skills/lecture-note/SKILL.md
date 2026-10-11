@@ -12,11 +12,15 @@ argument-hint: "<회차 id> (앱 버튼이 넣어 준다)"
 앱(파이썬)은 **모으기와 연결**만 한다. 읽고 쓰는 일은 이 세션이 한다.
 
 ```
-PY   = C:\dev\lecture-hub\.venv\Scripts\python.exe   (앱에서 열렸으면 그 저장소의 .venv)
+PY   = .\.venv\Scripts\python.exe      ← **이 세션이 열린 저장소**의 .venv (앱 버튼으로 열렸으면 C:\dev\lecture-hub-stable)
 ROOT = C:\Users\JH\Documents\대학\26-2
 %PY% -m lecturehub lecture note-pack <회차 id> --root "%ROOT%"      → JSON 한 줄
 %PY% -m lecturehub lecture attach-note <회차 id> "<파일>" --root "%ROOT%"
+%PY% -m lecturehub quiz cues "<발언 파일>" --root "%ROOT%"            (7단계)
 ```
+다른 저장소 폴더(예: `C:\dev\lecture-hub`)의 파이썬을 쓰지 않는다 — 그 폴더는 다른 브랜치일 수 있어 `note-pack` 명령이 없을 수 있다.
+`note-pack`이 "No such command"로 실패하면 지금 폴더를 확인하고(`cd`), 그래도 없으면 멈추고 그렇게 말한다.
+**녹음 중에는 시작하지 않는다**(PDF 렌더가 무겁다, AGENTS §2.7): `%ROOT%\_lecturehub\recordings\*\.recording.lock`이 있고 `stop.json`이 없는 폴더가 있으면 끝난 뒤에 한다.
 
 ## 지킬 것 (먼저)
 1. **26-2 폴더는 읽기 전용**이다. 쓰는 것은 묶음의 `target`(과목 폴더의 `정리본\` 안 새 HTML) 하나뿐. 전사·녹음·슬라이드·기존 노트는 고치지 않는다.
@@ -43,5 +47,13 @@ ROOT = C:\Users\JH\Documents\대학\26-2
    - **시험·퀴즈·과제·발표·휴강·일정·"중요하다"** 언급은 따로 모아 맨 위 상자에(말한 시각 포함).
 6. **확인한다**: 태그 짝, 목차 링크와 절 id, 그림 수와 데이터 길이. 가능하면 브라우저로 열어 데스크톱·좁은 폭 화면을 본다.
 7. `attach-note`로 회차에 연결한다(이미 연결된 파일을 고쳤으면 다시 실행해 해시를 갱신).
+   시험·퀴즈·"중요하다"·범위 언급을 모았으면 묶음의 `cues_file`에 아래 형식으로도 써 두고 `quiz cues`로 넣는다 — 앱의 [시험] 화면
+   "수업 중 발언"에 들어간다. **전사에 있는 말 그대로**(quote) 적는다: 앱이 그 회차 전사의 그 시각 ±4분에서 그 말을 찾지 못하면 넣지 않는다.
+   ```json
+   {"version": 1, "course": "<묶음의 course>", "cues": [
+     {"date": "<묶음의 date>", "at": "42:35", "kind": "emphasis", "quote": "여기서 집중 되게 중요", "note": "기말 충당금은 35,000만 추가"}]}
+   ```
+   kind: `exam_mention`(시험·퀴즈에 나온다) · `exam_exclusion`(안 나온다·안 다룬다) · `emphasis`(중요·꼭 알아야) · `scope_notice`(범위·일정).
+   언급이 없으면 파일을 만들지 않는다.
 8. **보고**: 파일 경로와 크기, 다룬 자료(파일·쪽), 일정·시험 언급 목록, 확정 못 한 곳, 확인한 것과 확인 못 한 것.
    앱 화면은 회차를 다시 열면 노트가 보인다.

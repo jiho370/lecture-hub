@@ -66,5 +66,7 @@ def pack(connection: sqlite3.Connection, root: Path, lecture_id: str) -> dict:
         "style_from": str(existing[-1]) if existing else None,  # the newest note of this course
         "attached_notes": attached,                               # non-empty: revise that file in place
         "target": attached[0] if attached else str(target),
+        # statements about the exam picked while writing go here, then `lecturehub quiz cues` (exam screen, P-032)
+        "cues_file": str(root / "_lecturehub" / "quiz" / course_dir.name / f"{detail['date']}_{detail['label']}.cues.json".replace(" ", "_")),
         "ready": bool(transcripts),
     }

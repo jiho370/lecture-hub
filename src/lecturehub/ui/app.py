@@ -489,6 +489,8 @@ class Api:
         return self._library.assignment_claude(event_id)
 
     def note_claude(self, lecture_id):
+        if self._busy():  # the note session renders slides: not next to a recording (AGENTS §2.7)
+            return {"ok": False, "error": "녹음 중에는 정리본을 만들지 않습니다. 녹음이 끝난 뒤 다시 누르세요."}
         return self._library.note_claude(lecture_id)
     # 그스룸 (P-019): Claude in Chrome 외부 어댑터(D-003)로 예약·반납. 네트워크 작업이라 녹음 중에도 허용
     def room(self):

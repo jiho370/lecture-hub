@@ -136,6 +136,7 @@ def test_the_note_pack_gathers_transcripts_slides_and_where_the_note_goes(librar
     assert made["notes_folder"] == str(root / "AI강의" / "정리본") and made["style_from"] == str(older)
     assert made["target"].startswith(str(root / "AI강의" / "정리본")) and made["target"].endswith("_강의노트.html")
     assert made["attached_notes"] == []
+    assert made["cues_file"].endswith(".cues.json") and "quiz" in made["cues_file"]
     note_attach.attach(connection, root, "a1", older)
     again = note_pack.pack(connection, root, "a1")
     assert again["attached_notes"] == [str(older)] and again["target"] == str(older)   # revise that file in place
@@ -161,3 +162,12 @@ def test_the_note_button_opens_claude_code_with_the_lecture(library):
     made = Library(root).note_claude("a1", launcher=lambda command, repo: opened.append(command))
     assert made["ok"] and made["transcripts"] == 1 and not made["revise"]
     assert len(opened) == 1 and opened[0][-1] == "/lecture-note a1"
+
+    from lecturehub.ui.app import Api
+
+    class Recording:
+        def state(self):
+            return {"phase": "recording"}
+
+    busy = Api(Recording(), library=Library(root)).note_claude("a1")
+    assert busy["ok"] is False and "녹음 중" in busy["error"] and len(opened) == 1   # nothing is opened next to a recording
