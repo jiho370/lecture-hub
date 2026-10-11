@@ -39,8 +39,9 @@ ROOT = C:\Users\JH\Documents\대학\26-2
 ### 2. 브라우저 준비
 - `tabs_context_mcp`(createIfEmpty) → 그 탭에서 `https://playground.microsoft.ai/chat?model=mai-transcribe-2` 열기, 3초 대기.
 - JS로 확인(한 번에): `document.visibilityState`, `window.outerWidth`, `Log in` 버튼 유무.
-  - `visibilityState`가 `hidden`이면 멈추고 부탁한다. `outerWidth == 0`이면 **창이 최소화**된 것 → "작업표시줄에서 그 Chrome 창을 복원해 주세요".
-    그 밖이면 "Claude 탭 그룹 창을 앞으로". 숨은 탭에 넣으면 "Couldn't read this audio"가 나거나 **칩 없이 조용히 실패**한다(L-004, L-005).
+  - `visibilityState`가 `hidden`이면 **먼저 스스로 되살린다**: `%PY% -m lecturehub mai window` (최소화된 MAI 창을 포커스를 뺏지 않고
+    다른 창 뒤에 다시 띄운다, L-013) → 2초 뒤 다시 확인. 그래도 `hidden`이면 멈추고 부탁한다: `outerWidth == 0`이면 **창이 최소화**된 것 →
+    "작업표시줄에서 그 Chrome 창을 복원해 주세요". 그 밖이면 "Claude 탭 그룹 창을 앞으로". 숨은 탭에 넣으면 "Couldn't read this audio"가 나거나 **칩 없이 조용히 실패**한다(L-004, L-005).
   - 이 PC는 Chrome 정책 `WindowOcclusionEnabled=0`(HKCU, 사용자가 2026-09-29 설정)이라 **다른 창에 가려져도 `visible`**이다. 최소화는 여전히 안 된다.
   - `Log in`이 보이면 사용자에게 로그인을 부탁한다(비밀번호 입력 금지). Chrome을 재시작하면 로그인이 풀린다.
   - 설치한 **MAI 앱 창(PWA)은 쓰지 않는다** — Claude in Chrome은 자기 탭 그룹 밖을 다룰 수 없다. 앱 창이 탭 그룹 창을 덮으면 숨김이 될 수 있다.

@@ -499,6 +499,16 @@ def mai_status(job_id: str, root: RootOption = DEFAULT_ROOT):
         typer.echo(line)
 
 
+@mai_app.command("window")
+def mai_window():
+    """MAI playground가 떠 있는 Chrome 창이 최소화돼 있으면 포커스를 뺏지 않고 다시 띄운다(다른 창 뒤에). JSON 한 줄."""
+    import json
+
+    from .mai_window import restore
+
+    typer.echo(json.dumps(restore(), ensure_ascii=False))
+
+
 @mai_app.command("reject")
 def mai_reject(job_id: str, chunk: Annotated[int, typer.Option(help="조각 번호(1부터)")],
                message: Annotated[str, typer.Option(help="화면에 뜬 거절 문구")] = "service refused this request",

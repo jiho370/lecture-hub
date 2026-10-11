@@ -112,3 +112,52 @@ def test_clova_text_with_the_time_before_the_speaker_is_read_as_clova():
     assert [(s.start_ms, s.speaker) for s in segments] == [(11_000, "참석자 1"), (45_000, "참석자 2"), (3_723_000, "참석자 1")]
     assert "10:30 참석자 1 명만 오세요" in segments[1].text  # words after the speaker: speech, not a new block
     assert detect_engine("00:11 참석자 1\n한 번뿐\n".encode()) == "unknown"
+
+
+def test_the_note_pack_gathers_transcripts_slides_and_where_the_note_goes(library):
+    from lecturehub.index import note_pack
+
+    root, connection = library
+    slides = root / "AI강의" / "강의자료"
+    slides.mkdir()
+    (slides / "1강.pdf").write_bytes(b"%PDF synthetic")
+    connection.execute("UPDATE Course SET folder_name = 'AI강의 영상' WHERE id = 'ai'")   # "<과목> …" shares the course folder
+    empty = note_pack.pack(connection, root, "a1")
+    assert not empty["ready"] and empty["transcripts"] == []
+    text = root / "전사본" / "합성과목" / "26.9.29 합성.txt"
+    text.parent.mkdir(parents=True)
+    text.write_bytes("00:01 \r\n합성 수로를 설명합니다.\r\n\r\n00:42 \r\n가상 물의 흐름입니다.\r\n".encode())
+    note_attach.attach_transcript(connection, root, "a1", text, engine="clova")
+    older = root / "AI강의" / "정리본" / "AI강의_00.html"
+    older.write_text("<p>합성</p>", encoding="utf-8")
+    made = note_pack.pack(connection, root, "a1")
+    assert made["ready"] and [t["engine"] for t in made["transcripts"]] == ["클로바"] and made["transcripts"][0]["in_use"]
+    assert made["materials_in_course_folder"] == [str(slides / "1강.pdf")]
+    assert made["notes_folder"] == str(root / "AI강의" / "정리본") and made["style_from"] == str(older)
+    assert made["target"].startswith(str(root / "AI강의" / "정리본")) and made["target"].endswith("_강의노트.html")
+    assert made["attached_notes"] == []
+    note_attach.attach(connection, root, "a1", older)
+    again = note_pack.pack(connection, root, "a1")
+    assert again["attached_notes"] == [str(older)] and again["target"] == str(older)   # revise that file in place
+
+
+def test_restoring_the_mai_window_finds_nothing_when_there_is_none():
+    from lecturehub.transcription import mai_window
+
+    assert mai_window.restore("이런 제목의 창은 없음 9f3c") == []
+
+
+def test_the_note_button_opens_claude_code_with_the_lecture(library):
+    from lecturehub.ui.library import Library
+
+    root, connection = library
+    text = root / "전사본" / "합성과목" / "26.9.29 합성.txt"
+    text.parent.mkdir(parents=True)
+    text.write_bytes("00:01 \r\n합성 수로를 설명합니다.\r\n\r\n00:42 \r\n가상 물의 흐름입니다.\r\n".encode())
+    opened = []
+    assert Library(root).note_claude("a1", launcher=lambda command, repo: opened.append(command))["ok"] is False  # no transcript yet
+    note_attach.attach_transcript(connection, root, "a1", text, engine="clova")
+    connection.commit()
+    made = Library(root).note_claude("a1", launcher=lambda command, repo: opened.append(command))
+    assert made["ok"] and made["transcripts"] == 1 and not made["revise"]
+    assert len(opened) == 1 and opened[0][-1] == "/lecture-note a1"

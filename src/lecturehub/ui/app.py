@@ -487,6 +487,9 @@ class Api:
 
     def assignment_claude(self, event_id):
         return self._library.assignment_claude(event_id)
+
+    def note_claude(self, lecture_id):
+        return self._library.note_claude(lecture_id)
     # 그스룸 (P-019): Claude in Chrome 외부 어댑터(D-003)로 예약·반납. 네트워크 작업이라 녹음 중에도 허용
     def room(self):
         return self._room.state() if self._room else {"ok": False, "error": "그스룸 기능을 불러오지 못했습니다"}

@@ -555,7 +555,11 @@
       if (document.querySelector('.seg[data-group="c"] button.on')?.dataset.t === "c-html") selectTab("c", "c-slide");
     }
     const fileNotes = L.notes.map((n) => `<div class="item" data-open="${esc(n.path)}"><svg><use href="#i-file"/></svg>${esc(n.path.split("\\").pop())}<span class="meta">${n.exists ? esc(n.kind) : "파일 없음"}</span></div>`).join("");
-    const noteHtml = renderNote(L) + (fileNotes ? `<div class="nfiles"><div class="nlabel">노트 파일</div>${fileNotes}</div>` : "");
+    // the organized note (slides as the frame, transcripts for what was said) is written by Claude Code (/lecture-note)
+    const hasText = L.transcripts.some((t) => t.segments), hasNote = L.notes.some((n) => n.exists && /\.html?$/i.test(n.path));
+    const claudeRow = hasText ? `<div class="nhead"><div><b>강의 정리본</b><div class="nsub">강의자료(슬라이드)를 뼈대로, 전사 ${L.transcripts.filter((t) => t.segments).length}개를 대조해 Claude가 HTML로 만듭니다. 새 창(Claude Code)이 열립니다.</div></div>` +
+      `<button class="ghost" data-note="claude">${hasNote ? "정리본 고치기" : "정리본 만들기"}</button></div>` : "";
+    const noteHtml = claudeRow + renderNote(L) + (fileNotes ? `<div class="nfiles"><div class="nlabel">노트 파일</div>${fileNotes}</div>` : "");
     $("noteList").innerHTML = noteHtml; $("noteList").style.display = noteHtml ? "" : "none"; $("noteEmpty").style.display = noteHtml ? "none" : "";
     const fileHtml = L.materials.map((m) => `<div class="item" data-open="${esc(m.path)}"><svg><use href="#i-file"/></svg>${esc(m.title)}<span class="meta num">${m.page_from ? `${m.page_from}–${m.page_to}쪽` : ""}${m.decided_by === "user" ? "" : " · 추정"}</span></div>`).join("")
       + L.recordings.map((r) => `<div class="item" data-open="${esc(r.path)}"><svg><use href="#i-wave"/></svg>${esc(r.path.split("\\").pop())}<span class="meta num">${r.duration_ms ? clock(r.duration_ms) : ""}${r.exists ? "" : " · 파일 없음"}</span><span class="link drop" data-trim="${r.id}" title="앞뒤 필요 없는 부분을 잘라 냅니다(원본은 그대로 보관)">자르기</span><span class="link drop" data-join="${r.id}" title="같은 날 같은 과목의 다른 녹음과 하나로 이어 붙입니다(원본은 그대로)">이어 붙이기</span><span class="link drop" data-move="${r.id}" title="다른 회차나 수업 외 항목으로 옮깁니다">옮기기</span><span class="link drop" data-discard="${r.id}" title="휴지통으로 보내고 앱에서 숨깁니다">버리기</span></div>`).join("");
@@ -597,6 +601,11 @@
   }
   async function noteAction(el) {
     const L = ui.lecture, act = el.dataset.note;
+    if (act === "claude") {
+      const r = await api.note_claude(L.id);
+      toast(r.ok ? `Claude Code 창을 열었습니다 · 끝나면 이 회차를 다시 열어 보세요${r.revise ? " (있는 정리본을 고칩니다)" : ""}` : r.error);
+      return;
+    }
     if (act === "make" || act === "regen") {
       const r = await api.make_note(L.id, act === "regen" ? el.dataset.key : null);
       if (!r.ok) { toast(r.error); return; }

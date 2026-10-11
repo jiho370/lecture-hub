@@ -104,6 +104,20 @@ def register(app: typer.Typer) -> None:
             _fail(exc)
         typer.echo(json.dumps({"applied": apply, "lectures": found}, ensure_ascii=False))
 
+    @lecture_app.command("note-pack")
+    def note_pack(lecture_id: str, root: RootOption = Path(".")) -> None:
+        """정리본을 쓸 때 필요한 것(전사 파일들, 강의자료, 노트 폴더, 형식 기준, 넣을 자리)을 모아 JSON 한 줄로 낸다."""
+        import json
+
+        from . import note_pack as packing
+
+        try:
+            with _library(root) as connection:
+                result = packing.pack(connection, Path(root), lecture_id)
+        except (OSError, ValueError, TypeError, sqlite3.Error) as exc:
+            _fail(exc)
+        typer.echo(json.dumps(result, ensure_ascii=False))
+
     @lecture_app.command("attach-note")
     def attach_note(lecture_id: str, file: Path, root: RootOption = Path(".")) -> None:
         """정리된 HTML 노트 파일을 회차에 연결한다(파일은 그대로 둔다). 회차 화면에서 바로 열린다. JSON 한 줄."""

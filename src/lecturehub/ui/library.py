@@ -719,6 +719,29 @@ class Library:
         return {"ref": ref, "repo": str(repo)}
 
     @_safe
+    def note_claude(self, lecture_id: str, launcher=None) -> dict:
+        """[정리본 만들기]: open a console with Claude Code running /lecture-note for this lecture (index/note_pack.py)."""
+        import shutil
+        import subprocess
+
+        from lecturehub.index import note_pack
+
+        with self._open() as connection:
+            found = note_pack.pack(connection, self.root, lecture_id)
+        if not found["ready"]:
+            raise ValueError("전사가 아직 없습니다. 전사를 먼저 만든 뒤 눌러 주세요.")
+        repo = Path(__file__).resolve().parents[3]  # src/lecturehub/ui/library.py → repository
+        claude = shutil.which("claude") or str(Path.home() / ".local" / "bin" / "claude.exe")
+        command = ["cmd", "/c", "start", "Lecture Hub 정리본", "cmd", "/k", claude, f"/lecture-note {lecture_id}"]
+        if launcher:
+            launcher(command, repo)
+        else:
+            if not Path(claude).is_file():
+                raise ValueError("Claude Code(claude)를 찾지 못했습니다. 터미널에서 claude를 설치했는지 확인하세요.")
+            subprocess.Popen(command, cwd=str(repo), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return {"target": found["target"], "revise": bool(found["attached_notes"]), "transcripts": len(found["transcripts"])}
+
+    @_safe
     def calendar_status(self, event_id: str, status: str) -> dict:
         from lecturehub.index import calendar_events
 
