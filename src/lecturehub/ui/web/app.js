@@ -17,18 +17,19 @@
   /* ---------- dialog (replaces window.confirm, same visual language as the mockup) ---------- */
   // tone "danger": the safe button (cancel) has the focus and Enter never confirms (user 2026-09-29: a pair discard
   // taken by an extra Enter lost the lecture's transcript)
-  function dialog({ title, body, ok = "확인", cancel = "취소", tone = "primary" }) {
+  /* resolves true (ok), false (cancel, Esc, outside) or "extra" (a third button, only when `extra` is given) */
+  function dialog({ title, body, ok = "확인", cancel = "취소", tone = "primary", extra = "" }) {
     return new Promise((resolve) => {
       const scrim = document.createElement("div");
       scrim.className = "scrim";
       scrim.innerHTML = `<div class="dialog" role="dialog"><h4>${esc(title)}</h4><p>${esc(body)}</p>
-        <div class="acts"><button data-r="0">${esc(cancel)}</button><button class="${tone}" data-r="1">${esc(ok)}</button></div></div>`;
+        <div class="acts">${extra ? `<button class="ghost" data-r="x">${esc(extra)}</button>` : ""}<button data-r="0">${esc(cancel)}</button><button class="${tone}" data-r="1">${esc(ok)}</button></div></div>`;
       const done = (r) => { scrim.remove(); document.removeEventListener("keydown", key); resolve(r); };
       const key = (e) => {
         if (e.key === "Escape") done(false);
         if (e.key === "Enter") { e.preventDefault(); done(tone === "danger" ? document.activeElement === scrim.querySelector(".acts ." + tone) : true); }
       };
-      scrim.addEventListener("click", (e) => { const b = e.target.closest("button[data-r]"); if (b) done(b.dataset.r === "1"); else if (e.target === scrim) done(false); });
+      scrim.addEventListener("click", (e) => { const b = e.target.closest("button[data-r]"); if (b) done(b.dataset.r === "x" ? "extra" : b.dataset.r === "1"); else if (e.target === scrim) done(false); });
       document.addEventListener("keydown", key);
       document.body.appendChild(scrim);
       scrim.querySelector(tone === "danger" ? '.acts [data-r="0"]' : ".acts ." + tone).focus();
@@ -327,7 +328,9 @@
     const s = st.status || {}, sum = st.summary;
     if (st.phase === "starting") return `<span><i class="dot wait"></i>녹음 엔진 시작 중…</span>`;
     if (st.phase === "recording") {
-      if (s.paused) return `<span class="warn"><i class="dot wait"></i>일시정지 중 — 지금 소리는 저장하지 않습니다</span><span class="num faint">${esc(shortDevice(s.device))}</span>`;
+      if (s.paused) return `<span class="warn"><i class="dot wait"></i>일시정지 중 — 지금 소리는 저장하지 않습니다 · <span class="link" data-act="resume">다시 녹음</span></span><span class="num faint">${esc(shortDevice(s.device))}</span>`;
+      // PC sound is recorded only while something plays: no samples arrive in silence, so the timer stands still too
+      if (s.mode === "loopback" && (s.rms === null || s.rms === undefined)) return `<span class="warn"><i class="dot wait"></i>PC에서 소리가 나지 않는 중 — PC 소리는 날 때만 저장되고, 녹음 시간도 그때만 갑니다</span><span class="num faint">${esc(shortDevice(s.device))}</span>`;
       if (s.quiet) return `<span class="warn"><i class="dot warn"></i>소리 매우 작음 (30초 이상)</span><span class="num faint">${db(s.rms)} · ${esc(shortDevice(s.device))}</span>`;
       if (s.dropped_samples || s.capture_status_count) return `<span class="warn"><i class="dot warn"></i>캡처 누락 ${s.dropped_samples || 0} · 경고 ${s.capture_status_count || 0}</span><span class="num faint">${db(s.rms)}</span>`;
       const pc = st.pc && st.pc.status ? ` · PC 소리 ${db(st.pc.status.rms)}` : st.pc && st.pc.state === "error" ? " · PC 소리 녹음 안 됨" : "";
@@ -1843,6 +1846,14 @@
 
   async function onRec() {
     const st = ui.state || {};
+    if (st.phase === "recording" && st.status && st.status.paused) {
+      // paused: the big button is where the eye goes, so it must offer the way back. Before 2026-10-11 it only asked
+      // "녹음을 끝낼까요?" with [계속 녹음] as its cancel — pressing that left the pause on, and the user read it as broken.
+      const r = await dialog({ title: "일시정지 중입니다", body: `${fmt(st.status.elapsed_ms)}까지 녹음하고 멈춰 둔 상태입니다.\n멈춘 동안의 소리는 저장하지 않습니다.`, ok: "다시 녹음", cancel: "그대로 두기", extra: "녹음 끝내기" });
+      if (r === true) { const x = await api.pause(false); toast(x.ok ? "다시 녹음합니다" : "다시 녹음하지 못했습니다 — 일시정지 버튼을 눌러 보세요"); }
+      else if (r === "extra") await api.stop();
+      return;
+    }
     if (st.phase === "recording") {
       const ok = await dialog({ title: "녹음을 끝낼까요?", body: `${fmt(st.status && st.status.elapsed_ms)} 녹음했습니다.\n끝내면 파일을 저장하고 병합합니다.`, ok: "녹음 끝내기", cancel: "계속 녹음", tone: "danger" });
       if (ok) await api.stop();
@@ -1999,7 +2010,7 @@
       if (st.phase !== "recording") return;
       const paused = !(st.status && st.status.paused);
       const r = await api.pause(paused);
-      if (r.ok) toast(paused ? "일시정지 — 다시 누르면 이어서 녹음합니다(멈춘 동안은 저장 안 함)" : "다시 녹음합니다");
+      toast(!r.ok ? (paused ? "일시정지하지 못했습니다" : "다시 녹음하지 못했습니다") : paused ? "일시정지 — 이 버튼이나 녹음 버튼을 누르면 이어서 녹음합니다(멈춘 동안은 저장 안 함)" : "다시 녹음합니다");
     };
     $("overCard").addEventListener("click", async (e) => {
       const b = e.target.closest("[data-over]");
@@ -2058,6 +2069,7 @@
       if (a.dataset.act === "short-discard") api.short_answer("discard");
       if (a.dataset.act === "short-keep") api.short_answer("keep");
       if (a.dataset.act === "confirm-pending") { e.stopPropagation(); confirmPendingMenu(a); }
+      if (a.dataset.act === "resume") api.pause(false).then((x) => toast(x.ok ? "다시 녹음합니다" : "다시 녹음하지 못했습니다"));
     });
     $("lecDiscard").onclick = () => ui.lecture && discardLecture(ui.lecture.id);
     $("htmlDiscard").onclick = () => ui.lecture && discardLecture(ui.lecture.id);
