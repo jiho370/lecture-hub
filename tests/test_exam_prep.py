@@ -155,6 +155,42 @@ def test_cues_picked_by_an_ai_are_kept_only_when_the_transcript_holds_the_words(
     assert [(c["by_label"], c["note"]) for c in cues] == [("AI가 전사에서 고른 것", "퀴즈 범위"), ("AI가 전사에서 고른 것", "")]
 
 
+
+def test_a_newer_cues_file_updates_the_note_of_a_cue_already_kept(library):
+    connection, root = library
+    connection.execute("INSERT INTO Lecture VALUES ('L1','ac','2026-09-18',1,NULL,NULL)")
+    connection.execute("INSERT INTO Transcript (id,lecture_id,media_id,engine,engine_version,role,role_decided_by,chunk_plan_id,"
+                       "status,source_file,sha256) VALUES ('T1','L1',NULL,'whisper',NULL,'timeline','policy',NULL,'done','T1','T1')")
+    connection.executemany("INSERT INTO TranscriptSegment (transcript_id,seq,start_ms,end_ms,speaker,text,chunk_index) "
+                           "VALUES ('T1',?,?,NULL,NULL,?,0)",
+                           [(0, 600_000, "혼합벽은 꼭 나옵니다(합성)"), (1, 1_200_000, "원통 관 문제를 자주 냅니다(합성)"),
+                            (2, 2_400_000, "혼합벽은 꼭 나옵니다(합성)")])
+    connection.execute("INSERT INTO ExamCue VALUES ('r1','L1',1200000,'emphasis','원통 관 문제를 자주 냅니다(합성)','','',NULL,1,'t',"
+                       "'low','user')")
+    path = root / "_lecturehub" / "quiz" / "회계원리" / "중간.cues.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    def write(*cues):
+        path.write_text(json.dumps({"version": 1, "course": "회계원리", "cues": [
+            {"date": "2026-09-18", "at": at, "kind": kind, "quote": quote, "note": note} for at, kind, quote, note in cues]},
+            ensure_ascii=False), encoding="utf-8")
+        return exam_prep.import_cues(connection, root, path)
+
+    first = write(("10:00", "emphasis", "혼합벽은 꼭 나옵니다(합성)", "옛 메모"),
+                  ("20:00", "exam_mention", "원통 관 문제를 자주 냅니다(합성)", "AI 메모"))
+    assert (first["added"], first["updated"]) == (1, 0)   # the cue the user decided is not added twice
+    again = write(("10:00", "exam_mention", "혼합벽은 꼭 나옵니다(합성)", "새 메모 — 혼합벽 53~54쪽"),
+                  ("20:00", "exam_mention", "원통 관 문제를 자주 냅니다(합성)", "AI 메모"),
+                  ("40:00", "exam_mention", "혼합벽은 꼭 나옵니다(합성)", "두 번째로 한 말"))
+    assert (again["added"], again["updated"], again["skipped"]) == (1, 1, [])
+    rows = connection.execute("SELECT id, at_ms, kind, context_before, decided_by FROM ExamCue ORDER BY at_ms, id").fetchall()
+    assert [tuple(r)[1:] for r in rows] == [(600_000, "exam_mention", "새 메모 — 혼합벽 53~54쪽", "ai"),
+                                            (1_200_000, "emphasis", "", "user"),
+                                            (2_400_000, "exam_mention", "두 번째로 한 말", "ai")]
+    assert write(("10:00", "exam_mention", "혼합벽은 꼭 나옵니다(합성)", "새 메모 — 혼합벽 53~54쪽"),
+                 ("40:00", "exam_mention", "혼합벽은 꼭 나옵니다(합성)", "두 번째로 한 말"),
+                 ("20:00", "emphasis", "원통 관 문제를 자주 냅니다(합성)", "x"))["updated"] == 0   # nothing changed
+
 def test_past_exam_questions_come_first_and_have_their_own_round(library):
     connection, root = library
     items = json.loads(_bank(root).read_text(encoding="utf-8"))["items"]

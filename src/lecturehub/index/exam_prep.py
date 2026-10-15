@@ -223,14 +223,16 @@ def import_cues(connection: sqlite3.Connection, root: Path, path: str | Path) ->
 
     A cue is kept only when its words are found in a transcript of that lecture near the stated time — a
     quote nobody can find in the recording's own transcript is not shown as something the teacher said.
-    Rows are ExamCue with decided_by 'ai'; the same lecture, time and quote is never added twice."""
+    Rows are ExamCue with decided_by 'ai'. A quote already kept for that lecture is not added again: a newer
+    file updates its note, kind and time (an edited file is the corrected one), and a cue someone else decided
+    (decided_by other than 'ai') is left as it is. The same quote twice in one file is two mentions."""
     root, source = Path(root).resolve(), Path(path).resolve()
     if not source.is_file() or not source.is_relative_to(root):
         raise ValueError("학기 폴더 안의 파일만 가져옵니다.")
     digest = hashlib.sha256(source.read_bytes()).hexdigest()
     if connection.execute("SELECT 1 FROM Event WHERE type = 'EXAM_CUES_IMPORTED' AND payload_json LIKE ?",
                           (f'%"sha256":"{digest}"%',)).fetchone():
-        return {"state": "already", "added": 0, "skipped": []}
+        return {"state": "already", "added": 0, "updated": 0, "skipped": []}
     try:
         data = json.loads(source.read_text(encoding="utf-8-sig"))
     except ValueError as exc:
@@ -240,7 +242,7 @@ def import_cues(connection: sqlite3.Connection, root: Path, path: str | Path) ->
     course = connection.execute("SELECT id FROM Course WHERE folder_name = ?", (str(data.get("course") or ""),)).fetchone()
     if course is None:
         raise ValueError(f"없는 과목입니다: {data.get('course')}")
-    added, skipped = 0, []
+    added, updated, skipped, touched = 0, 0, [], set()
     for number, cue in enumerate(data["cues"], 1):
         try:
             kind, quote, day = cue.get("kind"), str(cue.get("quote") or "").strip(), str(cue.get("date") or "")
@@ -270,17 +272,29 @@ def import_cues(connection: sqlite3.Connection, root: Path, path: str | Path) ->
         if not best[2]:
             skipped.append({"n": number, "why": f"전사에서 이 말을 찾지 못했습니다(가장 비슷한 대목 {round(best[0] * 100)}%)"})
             continue
-        if connection.execute("SELECT 1 FROM ExamCue WHERE lecture_id = ? AND quote = ?", (best[1], quote)).fetchone():
+        note, confidence = str(cue.get("note") or "").strip(), "medium" if best[2] > 1 else "low"
+        same = [r for r in connection.execute("SELECT id, at_ms, kind, context_before, decided_by FROM ExamCue "
+                                              "WHERE lecture_id = ? AND quote = ?", (best[1], quote)) if r[0] not in touched]
+        if same:
+            row = min(same, key=lambda r: abs((r[1] or 0) - at_ms))  # the earlier import of this mention
+            touched.add(row[0])
+            if row[4] != "ai" or (row[1], row[2], row[3]) == (at_ms, kind, note):
+                continue
+            connection.execute("UPDATE ExamCue SET at_ms = ?, kind = ?, context_before = ?, engines_agree = ?, source = ?, "
+                               "confidence_class = ? WHERE id = ?",
+                               (at_ms, kind, note, best[2], f"ai_note:{source.name}", confidence, row[0]))
+            updated += 1
             continue
+        cue_id = new_ulid()
         connection.execute(
             "INSERT INTO ExamCue (id, lecture_id, at_ms, kind, quote, context_before, context_after, material_page, "
             "engines_agree, source, confidence_class, decided_by) VALUES (?,?,?,?,?,?,'',NULL,?,?,?,'ai')",
-            (new_ulid(), best[1], at_ms, kind, quote, str(cue.get("note") or "").strip(), best[2], f"ai_note:{source.name}",
-             "medium" if best[2] > 1 else "low"))
+            (cue_id, best[1], at_ms, kind, quote, note, best[2], f"ai_note:{source.name}", confidence))
+        touched.add(cue_id)
         added += 1
     EventStore(connection).append("EXAM_CUES_IMPORTED", "Course", course[0], {
-        "file": source.name, "sha256": digest, "added": added, "skipped": skipped, "decided_by": "ai"})
-    return {"state": "imported", "course": data["course"], "added": added, "skipped": skipped}
+        "file": source.name, "sha256": digest, "added": added, "updated": updated, "skipped": skipped, "decided_by": "ai"})
+    return {"state": "imported", "course": data["course"], "added": added, "updated": updated, "skipped": skipped}
 
 
 # ------------------------------------------------------------------ practice
