@@ -94,4 +94,12 @@ def pack(connection: sqlite3.Connection, root: Path, lecture_id: str) -> dict:
         # statements about the exam picked while writing go here, then `lecturehub quiz cues` (exam screen, P-032)
         "cues_file": str(root / "_lecturehub" / "quiz" / course_dir.name / f"{detail['date']}_{detail['label']}.cues.json".replace(" ", "_")),
         "ready": bool(transcripts),
+        "recording_now": _recording_now(root),  # true: do not start (slides are rendered; AGENTS §2.7)
     }
+
+
+def _recording_now(root: Path) -> bool:
+    """A recording session that has its lock and no stop report yet."""
+    folder = root / "_lecturehub" / "recordings"
+    return folder.is_dir() and any((p / ".recording.lock").exists() and not (p / "stop.json").exists()
+                                   for p in folder.iterdir() if p.is_dir())

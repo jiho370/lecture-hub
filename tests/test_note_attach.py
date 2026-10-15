@@ -138,6 +138,12 @@ def test_the_note_pack_gathers_transcripts_slides_and_where_the_note_goes(librar
     assert made["target"].startswith(str(root / "AI강의" / "정리본")) and made["target"].endswith("_강의노트.html")
     assert made["attached_notes"] == []
     assert made["cues_file"].endswith(".cues.json") and "quiz" in made["cues_file"]
+    assert made["recording_now"] is False
+    session = root / "_lecturehub" / "recordings" / "20260929_100000_mic"
+    session.mkdir(parents=True)
+    (session / ".recording.lock").write_text("1", encoding="utf-8")
+    assert note_pack.pack(connection, root, "a1")["recording_now"] is True
+    (session / "stop.json").write_text("{}", encoding="utf-8")
     note_attach.attach(connection, root, "a1", older)
     again = note_pack.pack(connection, root, "a1")
     assert again["attached_notes"] == [str(older)] and again["target"] == str(older)   # revise that file in place

@@ -20,7 +20,7 @@ ROOT = C:\Users\JH\Documents\대학\26-2
 ```
 다른 저장소 폴더(예: `C:\dev\lecture-hub`)의 파이썬을 쓰지 않는다 — 그 폴더는 다른 브랜치일 수 있어 `note-pack` 명령이 없을 수 있다.
 `note-pack`이 "No such command"로 실패하면 지금 폴더를 확인하고(`cd`), 그래도 없으면 멈추고 그렇게 말한다.
-**녹음 중에는 시작하지 않는다**(PDF 렌더가 무겁다, AGENTS §2.7): `%ROOT%\_lecturehub\recordings\*\.recording.lock`이 있고 `stop.json`이 없는 폴더가 있으면 끝난 뒤에 한다.
+**녹음 중에는 시작하지 않는다**(PDF 렌더가 무겁다, AGENTS §2.7): `note-pack`의 `recording_now`가 true면 멈추고 녹음이 끝난 뒤에 한다(쓰기 직전에 한 번 더 본다).
 
 ## 지킬 것 (먼저)
 1. **26-2 폴더는 읽기 전용**이다. 쓰는 것은 묶음의 `target`(과목 폴더의 `정리본\` 안 새 HTML)과, 7단계의 `cues_file`(`_lecturehub` 안) 둘뿐. 전사·녹음·슬라이드·기존 노트는 고치지 않는다.
@@ -38,6 +38,8 @@ ROOT = C:\Users\JH\Documents\대학\26-2
 3. **전사를 모두 읽고 나란히 대조**한다(`transcripts`: 엔진마다 한 파일, `in_use`가 사용본, `qa`에 경고).
    - PC 소리 녹음(`recordings[].mode`)은 소리가 날 때만 저장된다. 전사 시각은 녹음 안의 시각이라고 노트에 한 번 밝힌다.
    - 수업이 끝난 뒤의 무음·반복 환각·사담은 넣지 않고 "몇 분 이후는 수업 뒤 녹음" 한 줄만.
+   - 엔진마다 시각이 어긋나면(예: 한 전사의 첫 문단이 03:11인데 다른 전사의 00:00과 같은 말) **사용본(`in_use`)의 시각**을 쓰고, 사용본에 없는 구간만 다른 전사의 시각을 쓴다.
+   - 중요한 말에서 녹음이 끊겼거나 모든 전사가 뭉갰으면 "추정"으로 표시하고 보고에 적는다. 그 구간만 잘라 다른 엔진으로 다시 전사하는 것은 사용자가 원할 때만 한다.
    - **한 엔진만 같은 말을 되풀이하는 구간**(수업 중간에도 생긴다: 2026-10-15 Google이 32분 뒤 16~31분 내용을 다시 냄)은 그 엔진을 빼고 다른 전사로 쓴다. 한 전사에만 있는 말은 그렇다고 적는다.
 4. **강의자료를 찾는다**: `materials_linked`(앱이 이 회차에 연결한 자료와 쪽)를 먼저 보고, 없거나 맞지 않으면
    `materials_in_course_folder`에서 전사 내용으로 장·쪽을 직접 찾는다. PDF는 PyMuPDF로 텍스트를 뽑고 다룬 쪽을 이미지로 렌더해 넣는다(base64 내장).
@@ -52,7 +54,9 @@ ROOT = C:\Users\JH\Documents\대학\26-2
    - 용어·숫자가 전사끼리 갈리면 슬라이드로 판정하고, 안 되면 규칙 3대로.
    - **시험·퀴즈·과제·발표·휴강·일정·"중요하다"** 언급은 따로 모아 맨 위 상자에(말한 시각 포함).
 6. **확인한다**: 태그 짝, 목차 링크와 절 id, 그림 수와 데이터 길이. 화면은 헤드리스 Edge로 찍는다:
-   `"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --headless --disable-gpu --window-size=1000,2400 --screenshot=<png> "file:///<노트 경로>"`.
+   `"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --headless --disable-gpu --window-size=1000,2400 --screenshot=<png> "file:///<노트 경로>"`
+   (또는 `%LOCALAPPDATA%\ms-playwright\chromium_headless_shell-*\…\chrome-headless-shell.exe`가 있으면 같은 인자로 — 더 좁은 폭도 그린다).
+   내장 브라우저는 `file://`을 열지 못한다.
    Edge는 504px보다 좁게 그리지 못하므로 좁은 폭은 `<iframe style="width:390px">`에 노트를 넣은 HTML을 scratchpad에 만들어 찍는다. Playwright가 없으면 이 방법으로 대신한다.
 7. `attach-note`로 회차에 연결한다(이미 연결된 파일을 고쳤으면 다시 실행해 해시를 갱신).
    시험·퀴즈·"중요하다"·범위 언급을 모았으면 묶음의 `cues_file`에 아래 형식으로도 써 두고 `quiz cues`로 넣는다 — 앱의 [시험] 화면
@@ -62,7 +66,9 @@ ROOT = C:\Users\JH\Documents\대학\26-2
    {"version": 1, "course": "<묶음의 course>", "cues": [
      {"date": "<묶음의 date>", "at": "42:35", "kind": "emphasis", "quote": "여기서 집중 되게 중요", "note": "기말 충당금은 35,000만 추가"}]}
    ```
-   kind: `exam_mention`(시험·퀴즈에 나온다) · `exam_exclusion`(안 나온다·안 다룬다) · `emphasis`(중요·꼭 알아야) · `scope_notice`(범위·일정).
+   kind: `exam_mention`(시험·퀴즈에 나온다) · `exam_exclusion`(**시험에** 안 낸다·범위에서 뺀다 — 앱이 "안 낸다고 함"으로 보인다) ·
+   `emphasis`(중요·꼭 알아야, 그리고 "외울 필요 없다, 유도할 줄 알면 된다" 같은 공부 방법) · `scope_notice`(범위·일정·다음 시간 진도).
+   `at`은 "42:35", "1:04:51", "01:04:51" 모두 된다.
    언급이 없으면 파일을 만들지 않는다.
 8. **보고**: 파일 경로와 크기, 다룬 자료(파일·쪽), 일정·시험 언급 목록, 확정 못 한 곳, 확인한 것과 확인 못 한 것.
    앱 화면은 회차를 다시 열면 노트가 보인다.
