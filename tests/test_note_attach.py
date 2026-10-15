@@ -1,5 +1,6 @@
 """A finished HTML note attached to a lecture by hand, and a lecture the user named (2026-10-02)."""
 from contextlib import closing
+from pathlib import Path
 
 import pytest
 
@@ -128,7 +129,7 @@ def test_the_note_pack_gathers_transcripts_slides_and_where_the_note_goes(librar
     text.parent.mkdir(parents=True)
     text.write_bytes("00:01 \r\n합성 수로를 설명합니다.\r\n\r\n00:42 \r\n가상 물의 흐름입니다.\r\n".encode())
     note_attach.attach_transcript(connection, root, "a1", text, engine="clova")
-    older = root / "AI강의" / "정리본" / "AI강의_00.html"
+    older = root / "AI강의" / "정리본" / "AI강의_01강_강의노트.html"
     older.write_text("<p>합성</p>", encoding="utf-8")
     made = note_pack.pack(connection, root, "a1")
     assert made["ready"] and [t["engine"] for t in made["transcripts"]] == ["클로바"] and made["transcripts"][0]["in_use"]
@@ -171,3 +172,25 @@ def test_the_note_button_opens_claude_code_with_the_lecture(library):
 
     busy = Api(Recording(), library=Library(root)).note_claude("a1")
     assert busy["ok"] is False and "녹음 중" in busy["error"] and len(opened) == 1   # nothing is opened next to a recording
+
+
+def test_the_style_and_name_follow_the_course_notes_not_the_exam_pages(library):
+    import os
+    import time
+
+    from lecturehub.index import note_pack
+
+    root, connection = library
+    notes = root / "AI강의" / "정리본"
+    (notes / "생환공_1008_실습노트.html").write_text("<p>합성</p>", encoding="utf-8")
+    later = notes / "생환공_중간고사_대비.html"
+    later.write_text("<p>합성</p>", encoding="utf-8")
+    os.utime(later, (time.time() + 60, time.time() + 60))   # newer, but not a lecture note
+    connection.execute("UPDATE Course SET folder_name = 'AI강의' WHERE id = 'ai'")
+    made = note_pack.pack(connection, root, "a3")           # 2026-10-02
+    assert made["style_from"].endswith("생환공_1008_실습노트.html")
+    assert made["target"].endswith("생환공_1002_실습노트.html")
+    for style, name in (("26.10.12_독일어_강의노트", "26.10.2_독일어_강의노트"), ("9.28_농촌수자원계획_강의노트", "10.2_농촌수자원계획_강의노트"),
+                        ("수리학_0929_강의노트", "수리학_1002_강의노트"), ("26-09-04 회계원리 제1장", "26-10-02 회계원리 제1장")):
+        assert note_pack._named_like(Path(style + ".html"), "x", "2026-10-02", "3강") == name
+    assert note_pack._named_like(None, "수리학", "2026-10-02", "3강") == "수리학_1002_강의노트"

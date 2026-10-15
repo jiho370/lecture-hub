@@ -7,6 +7,7 @@ the finished file comes back through ``lecture attach-note``.
 """
 from __future__ import annotations
 
+import re
 import sqlite3
 from pathlib import Path
 
@@ -14,6 +15,31 @@ from . import lectures, organize
 from .scanner import MATERIAL_EXTENSIONS
 
 HTML = (".html", ".htm")
+# Notes of one lecture, not the course-wide pages (exam prep, past-exam analysis, summaries) that sit next to them.
+NOTE_WORDS = ("노트", "강의정리")
+NOT_NOTES = ("대비", "기출", "요약", "시험", "명심")
+_DATES = (  # the date styles of this semester's note names, longest first
+    (re.compile(r"(?<!\d)(\d{2})\.(\d{1,2})\.(\d{1,2})(?!\d)"), lambda y, m, d: f"{y % 100:02d}.{m}.{d}"),
+    (re.compile(r"(?<!\d)(\d{2})-(\d{2})-(\d{2})(?!\d)"), lambda y, m, d: f"{y % 100:02d}-{m:02d}-{d:02d}"),
+    (re.compile(r"(?<![\d.])(\d{1,2})\.(\d{1,2})(?![\d.])"), lambda y, m, d: f"{m}.{d}"),
+    (re.compile(r"(?<!\d)(0[1-9]|1[0-2])(\d{2})(?!\d)"), lambda y, m, d: f"{m:02d}{d:02d}"),
+)
+
+
+def _is_note(path: Path) -> bool:
+    return any(w in path.stem for w in NOTE_WORDS) and not any(w in path.stem for w in NOT_NOTES)
+
+
+def _named_like(style: Path | None, course: str, date: str, label: str) -> str:
+    """This lecture's file name in the same style as the course's latest note: its date written the same way
+    (생환공_1008_실습노트 → 생환공_1015_실습노트, 26.10.12_독일어 → 26.10.14_독일어). The writer may still change
+    a topic word or 강의/실습 to fit. Without a style: <course>_<MMDD>_강의노트."""
+    year, month, day = int(date[:4]), int(date[5:7]), int(date[8:10])
+    if style is not None:
+        for pattern, write in _DATES:
+            if pattern.search(style.stem):
+                return pattern.sub(write(year, month, day), style.stem, count=1)
+    return f"{course}_{month:02d}{day:02d}_강의노트".replace(" ", "_")
 
 
 def _course_dir(root: Path, course: str) -> Path:
@@ -34,11 +60,10 @@ def pack(connection: sqlite3.Connection, root: Path, lecture_id: str) -> dict:
     detail = lectures.lecture_detail(connection, lecture_id)
     course_dir = _course_dir(root, detail["course"])
     notes_dir = organize.folder_for(course_dir, "정리본") if course_dir.is_dir() else course_dir / "정리본"
-    existing = sorted((p for p in notes_dir.glob("*") if p.suffix.lower() in HTML), key=lambda p: p.stat().st_mtime) \
-        if notes_dir.is_dir() else []
+    existing = sorted((p for p in notes_dir.glob("*") if p.suffix.lower() in HTML and _is_note(p)),
+                      key=lambda p: p.stat().st_mtime) if notes_dir.is_dir() else []
     attached = [n["path"] for n in detail.get("notes", []) if n.get("exists") and str(n["path"]).lower().endswith(HTML)]
-    month, day = int(detail["date"][5:7]), int(detail["date"][8:10])
-    stem = f"{course_dir.name}_{month:02d}{day:02d}_{detail['label']}_강의노트".replace(" ", "_")
+    stem = _named_like(existing[-1] if existing else None, course_dir.name, detail["date"], detail["label"])
     target, n = notes_dir / f"{stem}.html", 1
     while target.exists() and str(target) not in attached:
         n += 1
@@ -63,7 +88,7 @@ def pack(connection: sqlite3.Connection, root: Path, lecture_id: str) -> dict:
                              for m in detail.get("materials", [])],
         "materials_in_course_folder": slides,
         "notes_folder": str(notes_dir),
-        "style_from": str(existing[-1]) if existing else None,  # the newest note of this course
+        "style_from": str(existing[-1]) if existing else None,  # the newest lecture note of this course (not exam pages)
         "attached_notes": attached,                               # non-empty: revise that file in place
         "target": attached[0] if attached else str(target),
         # statements about the exam picked while writing go here, then `lecturehub quiz cues` (exam screen, P-032)
