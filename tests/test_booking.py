@@ -482,26 +482,95 @@ def test_GSR_014_monitor_room_list_is_the_same_in_python_and_the_core():
     assert tuple(re.findall(r"'(G\d+)'", listed)) == store.MONITOR_ROOMS
 
 
-def test_GSR_014_fourth_floor_monitor_rooms_are_tried_before_the_others(tmp_path):
+def run_core(tmp_path, body):
+    """gsr_core.js를 node에서 불러 body(JS)를 실행하고 console.log한 JSON을 돌려준다. 네트워크·창 없음."""
     if not shutil.which("node"):
         pytest.skip("node가 없습니다")
     script = tmp_path / "order.js"
     script.write_text("""
 const fs = require('fs');
 globalThis.window = globalThis;
-const rooms = ['G402','G405','G407','G411','G413','G416','G417','G431','G425'].map((n, i) => ({SEATNO: String(i), NAME: n,
-  OPENTIME: '0900', CLOSETIME: '2300', ABLETIME: '2026-10-19 10:00'}));
-const second = [{SEATNO: '9', NAME: 'G204', OPENTIME: '0900', CLOSETIME: '2300', ABLETIME: '2026-10-19 10:00'}];
-globalThis.fetch = async (url, opt) => ({ status: 200, text: async () => JSON.stringify(
-  { successYN: 'Y', BookingTimeList: /roomNo=141/.test(opt.body) ? rooms : second }) });
+globalThis.fetch = async () => { throw new Error('network is not available in this test'); };
 eval(fs.readFileSync(process.argv[2], 'utf8'));
-GSR.getRooms('20261019').then((r) => console.log(JSON.stringify(r.map((x) => x.name))));
-""", encoding="utf-8")
+// room(name, ableSlots, floor): able = 'HHMM' list of free 30-minute slots
+const room = (name, free, floor = 4) => ({ name, seat: name, open: '0900', close: '2300', sec: { floor },
+  able: new Set(free.map((s) => s.replace(':', ''))) });
+const free = (from, to) => { const out = []; for (let m = from * 60; m < to * 60; m += 30)
+  out.push(String(Math.floor(m / 60)).padStart(2, '0') + String(m % 60).padStart(2, '0')); return out; };
+const names = (rooms) => rooms.map((r) => r.name);
+""" + body, encoding="utf-8")
     out = subprocess.run(["node", str(script), str(claude_cli.CORE_JS)], capture_output=True, text=True, encoding="utf-8",
                          check=False)
     assert out.returncode == 0, out.stderr
-    # monitor rooms by closeness to the middle of the corridor, then the others the same way, then the 2nd floor; G431 is open-seating
-    assert json.loads(out.stdout) == ["G413", "G411", "G407", "G405", "G416", "G417", "G425", "G402", "G204"]
+    return json.loads(out.stdout)
+
+
+# 4층 6인실 목록(그날 사이트가 준 방): 404 = 번호가 가장 작은 끝 방, 430 = 가장 큰 끝 방. 모니터 방 = 405·413. 복도 가운데 = 416.5
+FLOOR4 = "const all = ['G404','G405','G410','G413','G416','G420','G430'];"
+
+
+def test_GSR_014_order_is_floor_then_slack_then_monitor_then_the_middle_with_the_end_rooms_last(tmp_path):
+    out = run_core(tmp_path, FLOOR4 + """
+const open = (n, to) => room(n, free(10, to));            // free from 10:00 to `to`; a 3-hour booking at 10:00 ends 13:00
+const rooms = (slackOf) => all.map((n) => open(n, slackOf.includes(n) ? 15 : 13));
+const order = (slackOf) => names(GSR.orderRooms(rooms(slackOf), '1000', 180));
+console.log(JSON.stringify({
+  noSlackAnywhere: order([]),
+  slackOnMiddle: order(['G416']),
+  slackOnAMonitorRoom: order(['G405']),
+  slackOnAnEndRoomOnly: order(['G404']),
+  everyoneHasSlack: order(all),
+}));
+""")
+    # nobody has slack: monitor rooms (closest to the middle first), the rest by distance, the two end rooms last
+    assert out["noSlackAnywhere"] == ["G413", "G405", "G416", "G420", "G410", "G404", "G430"]
+    # a room that stays free afterwards comes first, whatever its monitor
+    assert out["slackOnMiddle"] == ["G416", "G413", "G405", "G420", "G410", "G404", "G430"]
+    assert out["slackOnAMonitorRoom"] == ["G405", "G413", "G416", "G420", "G410", "G404", "G430"]
+    # the exception: an end room is the last choice even when it is the only one with slack
+    assert out["slackOnAnEndRoomOnly"] == ["G413", "G405", "G416", "G420", "G410", "G404", "G430"]
+    assert out["everyoneHasSlack"] == ["G413", "G405", "G416", "G420", "G410", "G404", "G430"]
+
+
+def test_GSR_014_the_end_rooms_come_from_the_whole_list_not_from_the_rooms_that_fit(tmp_path):
+    out = run_core(tmp_path, FLOOR4 + """
+const rooms = all.map((n) => room(n, n === 'G404' ? [] : free(10, 13)));   // G404 is taken at 10:00 but is still the first end
+const fit = GSR.orderRooms(rooms, '1000', 180, rooms);
+console.log(JSON.stringify({ fit: names(fit), }));
+""")
+    assert out["fit"] == ["G413", "G405", "G416", "G420", "G410", "G430"]     # G430 stays last; it is an end even if G404 is gone
+
+
+def test_GSR_014_fourth_floor_beats_second_floor_and_second_floor_keeps_its_name_order(tmp_path):
+    out = run_core(tmp_path, FLOOR4 + """
+const second = ['G211', 'G204', 'G205'].map((n) => room(n, free(10, 16), 2));
+const fourth = all.filter((n) => n === 'G430' || n === 'G404').map((n) => room(n, free(10, 16)));   // only end rooms on the 4th floor
+const mixed = [...second, ...fourth, ...all.filter((n) => !['G430', 'G404'].includes(n)).map((n) => room(n, []))];
+console.log(JSON.stringify({ order: names(GSR.orderRooms(mixed, '1000', 180)) }));
+""")
+    # the 4th floor wins even with only its end rooms left; the 2nd floor follows (slack for all, no monitor info, name order)
+    assert out["order"] == ["G404", "G430", "G204", "G205", "G211"]
+
+
+def test_GSR_014_no_slack_at_closing_time_and_a_short_corridor_has_no_end_rooms(tmp_path):
+    out = run_core(tmp_path, """
+const late = room('G416', free(20, 23));
+const two = ['G410', 'G420'].map((n) => room(n, free(10, 13)));
+console.log(JSON.stringify({ lateFits: names(GSR.orderRooms([late], '2000', 180)), two: names(GSR.orderRooms(two, '1000', 180)) }));
+""")
+    assert out["lateFits"] == ["G416"]
+    assert out["two"] == ["G420", "G410"]  # with two rooms nobody is an "end": middle first
+
+
+def test_GSR_014_when_a_booking_is_shortened_the_same_order_breaks_ties_without_looking_at_slack(tmp_path):
+    out = run_core(tmp_path, FLOOR4 + """
+const mk = (n, from, to) => room(n, free(from, to));
+// shortened booking: the longest free run wins elsewhere in the code; ties are broken by this order (slack is not looked at)
+const rooms = all.map((n) => mk(n, 10, n === 'G404' ? 13 : 12));
+const ranked = names(GSR.rankRooms(rooms, '1000', null, rooms));
+console.log(JSON.stringify({ ranked }));
+""")
+    assert out["ranked"] == ["G413", "G405", "G416", "G420", "G410", "G404", "G430"]
 
 
 def test_GSR_014_state_tells_which_bookings_are_in_a_monitor_room(root):
