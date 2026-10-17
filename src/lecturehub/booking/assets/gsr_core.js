@@ -3,7 +3,8 @@
 // 사이트가 수동 예약 때 부르는 요청 순서를 그대로 따른다:
 //   getRoomList → roomForm → getUserCheck(동반자별) → setRoomBooking
 // 반납은 예약취소와 같은 API(setCancelBooking)라서 목록을 새로 받아 사용중(3)·반납 가능일 때만 보낸다.
-// 호출: JSON.stringify(await GSR.act({action: 'list' | 'book' | 'return', ...}))
+// 예약 취소(예약완료만)도 같은 API라서 cancelBookings가 상태를 새로 확인한 뒤에만 보낸다.
+// 호출: JSON.stringify(await GSR.act({action: 'list' | 'book' | 'return' | 'cancel', ...}))
 (() => {
   const CFG = {
     companions: [            // 신청인(로그인 계정)은 자동으로 맨 앞에 들어간다
@@ -158,10 +159,44 @@
     return { ok: true, ...base, id: hit ? hit.id : null, members: members.map((m) => m[0]) };
   }
 
+  // 6·9·12시간: 한 번에 3시간까지라 3시간 블록을 이어서 예약한다. 전체가 비는 한 방이 먼저, 없으면 블록마다 빈 방(앞 블록과 같은 방 우선).
+  // 모든 블록에 3시간 빈 방이 있을 때만 시작하고, 사이트가 중간 블록을 거절하면 거기서 멈춘다(앞 블록은 남는다 → partial).
+  async function runChain(pool, rooms, date, start, useDesc, hours) {
+    const starts = [];
+    for (let m = toMin(start); m < toMin(start) + hours * 60; m += CFG.dur) starts.push(toHHMM(m));
+    const end = toHHMM(toMin(start) + hours * 60);
+    const whole = pool.find((r) => fits(r, start, hours * 60));
+    const plan = [];
+    for (const s of starts) {
+      const prev = plan.length ? plan[plan.length - 1] : null;
+      const r = whole || (prev && fits(prev, s, CFG.dur) ? prev : pool.find((x) => fits(x, s, CFG.dur)));
+      if (!r) {
+        return { ok: false, date, start, end, hours,
+          why: `${s.slice(0, 2)}:${s.slice(2)}부터 3시간 빈 방이 없습니다 (${hours}시간 연속 불가, 예약하지 않음)`,
+          alternatives: alternatives(rooms, start, CFG.dur) };
+      }
+      plan.push(r);
+    }
+    const blocks = [];
+    for (let i = 0; i < starts.length; i++) {
+      let res;
+      try { res = await book(plan[i], date, starts[i], useDesc); }
+      catch (e) { res = { ok: false, why: e.message }; }
+      if (!res.ok) {
+        return { ok: false, partial: blocks.length > 0, date, start, end, hours, blocks,
+          room: [...new Set(blocks.map((b) => b[0]))].join('·'),
+          why: `${i + 1}번째 블록(${starts[i].slice(0, 2)}:${starts[i].slice(2)}) 실패: ${res.why}` };
+      }
+      blocks.push([res.room, res.start, res.end, res.id]);
+    }
+    return { ok: true, date, start, end, hours, blocks, room: [...new Set(blocks.map((b) => b[0]))].join('·') };
+  }
+
   // 조건(날짜·시작, 선택: 방)에 맞는 3시간 빈 방 중 중간에 가까운 방을 예약. 없으면 가장 길게 비는 방을 그 길이만큼
-  async function run({ date, start, useDesc = '과제', room: want } = {}) {
+  async function run({ date, start, useDesc = '과제', room: want, hours = 3 } = {}) {
     const rooms = await getRooms(date);
     const pool = rooms.filter((r) => !want || r.name === want);
+    if (hours > 3) return runChain(pool, rooms, date, start, useDesc, hours);
     const cand = pool.filter((r) => fits(r, start, CFG.dur)); // 목록이 4층 → 2층 순이라 앞이 우선
     if (!cand.length) {
       // 3시간이 안 되면 같은 시작 시각에서 가장 길게 이어지는 방. 4층에서 먼저 찾고, 없을 때만 2층(동률이면 앞선 방 = 복도 가운데에 가까운 방)
@@ -193,6 +228,25 @@
     return j.successYN === 'Y' ? { ok: true, id: b.id, room: b.seat } : { ok: false, id: b.id, room: b.seat, why: j.msg || '반납 실패' };
   }
 
+  // 예약 취소: 예약완료(2)인 예약만. 사용중(3)은 반납(returnBooking)이고 그 밖의 상태는 건드리지 않는다. 한 건이 막히면 거기서 멈춘다.
+  // cancelled 행: [방, 'YYYY-MM-DD HH:MM', 끝 'HH:MM', id]
+  async function cancelBookings(ids) {
+    const list = await myList();
+    const cancelled = [];
+    for (const id of ids.map(String)) {
+      const b = list.find((x) => x.id === id);
+      if (!b) return { ok: false, cancelled, id, why: `예약 ${id}를 찾지 못했습니다` };
+      if (b.status !== 2) {
+        return { ok: false, skipped: cancelled.length === 0, cancelled, id: b.id, room: b.seat,
+          why: `취소하지 않음 (상태: ${b.statusName})${b.status === 3 ? ' — 사용중이면 반납을 쓰세요' : ''}` };
+      }
+      const j = await post('/json/setCancelBooking', { bseqno: b.id });
+      if (j.successYN !== 'Y') return { ok: false, cancelled, id: b.id, room: b.seat, why: j.msg || '취소 실패' };
+      cancelled.push([b.seat, b.start.slice(0, 16), b.end.slice(11, 16), b.id]);
+    }
+    return { ok: true, cancelled, room: [...new Set(cancelled.map((c) => c[0]))].join('·') };
+  }
+
   // Claude의 JS 도구는 긴 결과를 자르므로(약 1.5천 자) 최근 예약만 짧은 행으로: [id, 방, 시작, 끝, 상태, 반납가능, 상태이름]
   function compact(list, limit = 10) {
     const since = new Date(Date.now() - 3 * 86400000);
@@ -209,6 +263,11 @@
       if (req.action === 'list') out.ok = true;
       else if (req.action === 'book') out = { ...out, ...(await run(req)) };
       else if (req.action === 'return') out = { ...out, ...(await returnBooking(req.id)) };
+      else if (req.action === 'cancel') {
+        const ids = (req.ids || (req.id ? [req.id] : [])).map(String).filter((s) => /^\d+$/.test(s));
+        if (!ids.length) throw new Error('취소할 예약 번호가 없습니다');
+        out = { ...out, ...(await cancelBookings(ids)) };
+      }
       else throw new Error(`알 수 없는 작업: ${req.action}`);
     } catch (e) {
       out.ok = false;
@@ -220,5 +279,5 @@
     return out;
   }
 
-  window.GSR = { CFG, getRooms, fits, alternatives, myList, book, run, returnBooking, act };
+  window.GSR = { CFG, getRooms, fits, alternatives, myList, book, run, returnBooking, cancelBookings, act };
 })();

@@ -53,7 +53,7 @@ def make(root, result=None, now=None, courses=()):
 # ---------------------------------------------------------------- files (AGENTS rule 1)
 def test_GSR_001_rules_are_validated_and_saved_under_lecturehub(root):
     saved = store.save_settings(root, [{"weekday": "화", "start": "15:00", "use": "과제"}], auto_return=False)
-    assert saved["rules"][0] == {"weekday": "화", "start": "15:00", "use": "과제", "enabled": True, "memo": ""}
+    assert saved["rules"][0] == {"weekday": "화", "start": "15:00", "use": "과제", "hours": 3, "enabled": True, "memo": ""}
     assert (root / "_lecturehub" / "gsr" / "rules.json").is_file()
     assert store.load_settings(root) == {"rules": saved["rules"], "auto_return": False}
     assert sorted(p.name for p in root.iterdir()) == ["_lecturehub"]  # nothing outside _lecturehub
@@ -136,16 +136,172 @@ def test_GSR_004_real_claude_is_never_found_under_pytest(monkeypatch):
 def test_GSR_004_run_passes_chrome_flags(monkeypatch):
     seen = {}
 
-    def fake_run(args, **kwargs):
-        seen["args"], seen["kwargs"] = args, kwargs
-        return subprocess.CompletedProcess(args, 0, cli_json('RESULT: {"ok":true,"bookings":[]}'), "")
+    class FakeProc:
+        returncode = 0
+
+        def __init__(self, args, **kwargs):
+            seen["args"], seen["kwargs"] = args, kwargs
+
+        def communicate(self, timeout=None):
+            seen["poll"] = timeout
+            return cli_json('RESULT: {"ok":true,"bookings":[]}'), ""
 
     monkeypatch.setattr(claude_cli, "find_claude", lambda: "claude.exe")
-    monkeypatch.setattr(claude_cli.subprocess, "run", fake_run)
+    monkeypatch.setattr(claude_cli.subprocess, "Popen", FakeProc)
     assert claude_cli.run({"action": "list"})["ok"]
     args = seen["args"]
     assert args[:2] == ["claude.exe", "-p"] and "--chrome" in args and "mcp__claude-in-chrome" in args
-    assert seen["kwargs"]["timeout"] == claude_cli.TIMEOUT_S
+    assert seen["kwargs"]["stdin"] == subprocess.DEVNULL and seen["poll"] is not None
+
+
+class Hanging:
+    """A Claude that never finishes by itself; killing it ends communicate()."""
+    returncode = None
+    pid = 4242
+
+    def __init__(self, *args, **kwargs):
+        self.killed = False
+
+    def communicate(self, timeout=None):
+        if self.killed:
+            return "", ""
+        raise subprocess.TimeoutExpired("claude", timeout or 0)
+
+
+def test_GSR_012_run_ends_the_claude_process_tree_when_stopped(monkeypatch):
+    import threading
+
+    procs = []
+
+    def popen(*args, **kwargs):
+        procs.append(Hanging())
+        return procs[-1]
+
+    monkeypatch.setattr(claude_cli, "find_claude", lambda: "claude.exe")
+    monkeypatch.setattr(claude_cli.subprocess, "Popen", popen)
+    monkeypatch.setattr(claude_cli, "_kill_tree", lambda proc: setattr(proc, "killed", True))
+    stop = threading.Event()
+    stop.set()  # the user pressed 중지 while Claude was working
+    result = claude_cli.run({"action": "book", "date": "20261019", "start": "1000"}, stop=stop)
+    assert result["stopped"] is True and result["ok"] is False and "중지" in result["error"]
+    assert procs[0].killed
+
+
+def test_GSR_012_run_without_stop_still_times_out(monkeypatch):
+    monkeypatch.setattr(claude_cli, "find_claude", lambda: "claude.exe")
+    monkeypatch.setattr(claude_cli.subprocess, "Popen", lambda *a, **k: Hanging())
+    monkeypatch.setattr(claude_cli, "_kill_tree", lambda proc: setattr(proc, "killed", True))
+    assert "끝내지 못했습니다" in claude_cli.run({"action": "list"}, timeout=-1)["error"]
+
+
+def test_GSR_012_stop_job_marks_the_running_job_and_the_result_is_stopped(root):
+    def runner(action):  # stands in for claude_cli.run: returns once the service asked to stop
+        svc.stop_job()
+        return {"ok": False, "stopped": True, "error": "사용자가 중지했습니다"}
+
+    svc = RoomService(root, list, lambda: at(10), runner, start_thread=lambda fn: fn())
+    assert svc.stop_job() == {"ok": False, "error": "중지할 그스룸 작업이 없습니다"}
+    assert svc.book("2026-09-30", "10:00")["ok"]
+    job = svc.state()["job"]
+    assert job["state"] == "stopped" and job["result"]["stopped"] is True
+    entry = store.read_log(root)[-1]
+    assert entry["kind"] == "book" and entry["ok"] is False and entry["stopped"] is True
+    assert svc._stop.is_set()
+    svc._runner = lambda action: {"ok": True}
+    assert svc.refresh()["ok"] and not svc._stop.is_set()  # the next job starts clean
+
+
+def test_GSR_012_stop_while_a_thread_is_running_sets_the_flag(root):
+    started = []
+    svc = RoomService(root, list, lambda: at(10), lambda action: {"ok": True}, start_thread=started.append)  # never runs
+    assert svc.refresh()["ok"]
+    assert svc.stop_job()["ok"] and svc.state()["job"]["stopping"] is True
+    assert svc.refresh()["error"].startswith("Claude가 다른")  # still one job at a time until it really ends
+
+
+# ---------------------------------------------------------------- cancel
+def test_GSR_013_core_cancels_only_reserved_bookings_after_reading_the_live_list():
+    core = claude_cli.CORE_JS.read_text(encoding="utf-8")
+    begin = core.index("async function cancelBookings")
+    body = core[begin:core.index("setCancelBooking", begin)]
+    assert "await myList()" in body and "b.status !== 2" in body   # 사용중·반납·그 밖의 상태는 보내지 않는다
+    assert "cancelBookings(ids)" in core and "req.action === 'cancel'" in core
+    if shutil.which("node"):
+        assert subprocess.run(["node", "--check", str(claude_cli.CORE_JS)], capture_output=True, check=False).returncode == 0
+
+
+def test_GSR_013_cancel_runs_one_claude_job_for_the_ids_and_logs_the_cancelled_rows(root):
+    store.save_status(root, [booking("11", "2026-10-01 10:00:00", "2026-10-01 13:00:00"),
+                             booking("12", "2026-10-01 13:00:00", "2026-10-01 16:00:00")], "app", at(9))
+    done = [["G415", "2026-10-01 10:00", "13:00", "11"], ["G415", "2026-10-01 13:00", "16:00", "12"]]
+    svc, runner = make(root, {"ok": True, "cancelled": done, "room": "G415", "bookings": []}, now=at(9))
+    assert svc.cancel("11,12")["ok"]
+    assert runner.calls == [{"action": "cancel", "ids": ["11", "12"]}]
+    entry = store.read_log(root)[-1]
+    assert entry["kind"] == "cancel" and entry["ok"] and entry["cancelled"] == done
+    assert store.return_attempted(root, "11") and store.return_attempted(root, "12")   # nothing left to return
+    assert not store.return_attempted(root, "13")
+
+
+def test_GSR_013_cancel_input_and_known_state_are_checked_before_claude_runs(root):
+    store.save_status(root, [booking("21", "2026-09-29 17:00:00", "2026-09-29 20:00:00", status=3, returnable=True)], "app", at(17, 50))
+    svc, runner = make(root)
+    for bad in ("", "abc", "1,1", ["1"] * 9, None):
+        assert svc.cancel(bad)["ok"] is False
+    in_use = svc.cancel("21")
+    assert in_use["ok"] is False and "사용중" in in_use["error"] and "반납" in in_use["error"]
+    assert runner.calls == []
+
+
+def test_GSR_013_state_marks_cancellable_bookings_and_chains_of_blocks(root):
+    store.save_status(root, [
+        booking("31", "2026-09-30 10:00:00", "2026-09-30 13:00:00", seat="G416"),
+        booking("32", "2026-09-30 13:00:00", "2026-09-30 16:00:00", seat="G416"),
+        booking("33", "2026-09-30 16:00:00", "2026-09-30 19:00:00", seat="G417"),
+        booking("34", "2026-10-01 10:00:00", "2026-10-01 13:00:00"),
+        booking("35", "2026-09-29 18:00:00", "2026-09-29 20:00:00", status=3, returnable=True)], "app", at(17, 50))
+    svc, _ = make(root, now=at(17, 50))
+    active = {v["id"]: v for v in svc.state()["active"]}
+    assert all(active[i]["can_cancel"] for i in ("31", "32", "33", "34")) and not active["35"]["can_cancel"]
+    assert active["31"]["chain"] == {"ids": ["31", "32", "33"], "when": "9/30(수) 10:00~19:00", "seat": "G416·G417"}
+    assert active["32"]["chain"] is None and active["34"]["chain"] is None
+
+
+def test_GSR_013_a_booking_the_user_cancelled_is_not_booked_again_by_the_rule(root):
+    store.save_settings(root, [{"weekday": "목", "start": "10:00", "use": "과제"}], True)
+    svc, _ = make(root, {"ok": True, "cancelled": [["G415", "2026-10-01 10:00", "13:00", "41"]], "bookings": []}, now=at(9))
+    assert svc.rules_for(date(2026, 10, 1))["existing"] == []
+    assert svc.cancel("41")["ok"]
+    existing = svc.rules_for(date(2026, 10, 1))["existing"]    # the scheduled task stops when this is not empty
+    assert [e["id"] for e in existing] == ["41"] and "다시 잡지 않음" in existing[0]["statusName"]
+    assert svc.rules_for(date(2026, 10, 2))["existing"] == []
+
+
+def test_GSR_013_api_and_cli_reach_cancel_and_stop(root, monkeypatch):
+    svc, runner = make(root, {"ok": True, "cancelled": [["G415", "2026-10-01 10:00", "13:00", "51"]], "bookings": []})
+    class FakeBackend:
+        recording = False
+
+    api = Api(FakeBackend(), room=svc)
+    assert api.room_cancel(["51"])["ok"] and runner.calls == [{"action": "cancel", "ids": ["51"]}]
+    assert api.room_stop()["ok"] is False                      # nothing is running (the fake finished at once)
+    from typer.testing import CliRunner
+
+    from lecturehub.booking import cli as gsr_cli
+
+    class Fake(RoomService):
+        def __init__(self, root_):
+            super().__init__(root_, list, lambda: at(9), runner, start_thread=lambda fn: fn())
+
+    monkeypatch.setattr(gsr_cli, "_service", lambda r: Fake(r))
+    import typer
+
+    app = typer.Typer()
+    gsr_cli.register(app)
+    out = CliRunner().invoke(app, ["gsr", "run", "cancel", "--id", "51,52", "--root", str(root)])
+    assert out.exit_code == 0 and json.loads(out.stdout.strip().splitlines()[-1])["ok"] is True
+    assert runner.calls[-1] == {"action": "cancel", "ids": ["51", "52"]}
+
 
 
 # ---------------------------------------------------------------- free-slot suggestions
@@ -186,6 +342,24 @@ def test_GSR_006_book_input_is_checked_before_claude_runs(root):
     assert "지난 시각" in svc.book("2026-09-29", "15:00")["error"]
     assert "용도" in svc.book("2026-09-30", "15:00", "놀기")["error"]
     assert runner.calls == []
+
+
+def test_GSR_011_long_booking_is_sent_as_chained_three_hour_blocks(root):
+    result = {"ok": True, "action": "book", "room": "G416", "date": "20260930", "start": "0900", "end": "1500",
+              "hours": 6, "blocks": [["G416", "0900", "1200", "1"], ["G416", "1200", "1500", "2"]], "bookings": []}
+    svc, runner = make(root, result)
+    assert svc.book("2026-09-30", "09:00", "과제", hours=6) == {"ok": True}
+    assert runner.calls == [{"action": "book", "date": "20260930", "start": "0900", "useDesc": "과제", "hours": 6}]
+    assert store.read_log(root)[-1]["hours"] == 6 and svc.state()["hours"] == [3, 6, 9, 12]
+    assert "23:00" in svc.book("2026-09-30", "18:00", hours=6)["error"]
+    assert "시간 중 하나" in svc.book("2026-09-30", "09:00", hours=5)["error"]
+    assert len(runner.calls) == 1
+    saved = store.save_settings(root, [{"weekday": "수", "start": "09:00", "hours": 12}, {"weekday": "목", "start": "13:00"}], True)
+    assert [r["hours"] for r in saved["rules"]] == [12, 3]
+    with pytest.raises(ValueError, match="23:00"):
+        store.clean_rule({"weekday": "수", "start": "15:00", "hours": 9})
+    core = claude_cli.CORE_JS.read_text(encoding="utf-8")
+    assert "runChain" in core and "예약하지 않음" in core  # 모든 블록에 빈 방이 있을 때만 시작한다
 
 
 def test_GSR_006_one_claude_job_at_a_time(root):
@@ -268,7 +442,7 @@ def test_GSR_010_cli_run_prints_one_json_line(root, monkeypatch):
     from lecturehub.cli import _register_all, app
 
     tomorrow = (datetime.now().astimezone() + timedelta(days=1)).date()  # the CLI uses the real clock: a fixed date expires
-    monkeypatch.setattr(claude_cli, "run", lambda action: {"ok": True, "action": action["action"],
+    monkeypatch.setattr(claude_cli, "run", lambda action, **kw: {"ok": True, "action": action["action"],
                                                            "bookings": [booking("9", f"{tomorrow} 09:00:00", f"{tomorrow} 12:00:00")]})
     _register_all()
     result = CliRunner().invoke(app, ["gsr", "run", "list", "--root", str(root), "--by", "task"])

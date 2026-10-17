@@ -499,11 +499,17 @@ class Api:
     def room_refresh(self):
         return self._room.refresh() if self._room else self.room()
 
-    def room_book(self, day, start, use="과제", room=None):
-        return self._room.book(str(day), str(start), str(use), room) if self._room else self.room()
+    def room_book(self, day, start, use="과제", room=None, hours=3):
+        return self._room.book(str(day), str(start), str(use), room, hours=hours) if self._room else self.room()
 
     def room_return(self, booking_id):
         return self._room.return_now(str(booking_id)) if self._room else self.room()
+
+    def room_cancel(self, ids):
+        return self._room.cancel(ids) if self._room else self.room()
+
+    def room_stop(self):
+        return self._room.stop_job() if self._room else self.room()
 
     def room_rules(self, rules, auto_return=True):
         return self._room.save_rules(rules or [], bool(auto_return)) if self._room else self.room()

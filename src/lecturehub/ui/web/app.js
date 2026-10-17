@@ -1610,12 +1610,12 @@
   function openRoom(only) {
     document.querySelectorAll(".room-scrim").forEach((s) => s.remove());
     const rulesOnly = only === "rules";  // 사이드바 정기 예약 버튼: 규칙·다음 시도·정기 예약 기록만
-    const st = { data: null, day: null, start: "15:00", use: "과제", rules: [], auto: true, dirty: false, lastJob: null, alts: null, notice: null };
+    const st = { data: null, day: null, start: "15:00", hours: 3, use: "과제", rules: [], auto: true, dirty: false, lastJob: null, alts: null, notice: null };
     const scrim = document.createElement("div");
     scrim.className = "scrim cal-scrim room-scrim";
     scrim.innerHTML = rulesOnly
-      ? `<div class="cal-panel room-panel room-rules"><div class="cal-head"><b>그스룸 정기 예약</b><small class="room-sub">매주 같은 요일·시각에 3시간 자동 예약</small><span class="grow"></span><button class="ghost" data-c="full">그스룸 창</button><button class="ibtn" data-c="close" title="닫기">✕</button></div><div class="room-job" id="roomJob" hidden></div><div class="room-main room-rules-body" id="roomMain"></div></div>`
-      : `<div class="cal-panel room-panel"><div class="cal-head"><b>그스룸 예약</b><small class="room-sub">관정관 4층 6인실 · 항상 3시간 · 신청인+동반 3명</small><span class="grow"></span><button class="ghost" data-c="rules">정기 예약</button><button class="ghost" data-c="refresh">예약 목록 확인</button><button class="ibtn" data-c="close" title="닫기">✕</button></div><div class="room-job" id="roomJob" hidden></div><div class="cal-body"><div class="room-main" id="roomMain"></div><div class="cal-side" id="roomSide"></div></div></div>`;
+      ? `<div class="cal-panel room-panel room-rules"><div class="cal-head"><b>그스룸 정기 예약</b><small class="room-sub">매주 같은 요일·시각에 자동 예약 (3~12시간)</small><span class="grow"></span><button class="ghost" data-c="full">그스룸 창</button><button class="ibtn" data-c="close" title="닫기">✕</button></div><div class="room-job" id="roomJob" hidden></div><div class="room-main room-rules-body" id="roomMain"></div></div>`
+      : `<div class="cal-panel room-panel"><div class="cal-head"><b>그스룸 예약</b><small class="room-sub">관정관 4층 6인실 · 3시간 블록(이어서 12시간까지) · 신청인+동반 3명</small><span class="grow"></span><button class="ghost" data-c="rules">정기 예약</button><button class="ghost" data-c="refresh">예약 목록 확인</button><button class="ibtn" data-c="close" title="닫기">✕</button></div><div class="room-job" id="roomJob" hidden></div><div class="cal-body"><div class="room-main" id="roomMain"></div><div class="cal-side" id="roomSide"></div></div></div>`;
     document.body.appendChild(scrim);
     const main = scrim.querySelector("#roomMain"), side = scrim.querySelector("#roomSide"), banner = scrim.querySelector("#roomJob");
     let timer = null;
@@ -1623,10 +1623,10 @@
     const key = (e) => { if (e.key === "Escape") close(); };
     document.addEventListener("keydown", key);
     const hm = (t) => (t && t.length === 4 ? `${t.slice(0, 2)}:${t.slice(2)}` : t || "");
-    const plus3h = (t) => { const m = +t.slice(0, 2) * 60 + +t.slice(3, 5) + 180; return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; };
+    const plus3h = (t, h = 3) => { const m = +t.slice(0, 2) * 60 + +t.slice(3, 5) + h * 60; return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; };
     const dayLabel = (iso) => { const d = (st.data.days || []).find((x) => x.date === iso); return d ? d.label : mdText(iso); };
     const stamp = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
-    const KIND = { book: "예약", return: "반납", list: "확인" };
+    const KIND = { book: "예약", return: "반납", cancel: "예약 취소", list: "확인" };
     const BY = { app: "앱", "app-auto": "앱 자동반납", task: "Claude 예약 작업" };
     const WD = "월화수목금토일", wd = (d) => WD[(d.getDay() + 6) % 7];
     const md = (d) => `${d.getMonth() + 1}/${d.getDate()}(${wd(d)})`;
@@ -1661,40 +1661,52 @@
     const finished = (job) => {
       const res = job.result || {};
       let text;
+      if (job.state === "stopped") {
+        const what = { book: "예약", cancel: "취소", return: "반납" }[job.action];
+        text = `중지했습니다.${what ? ` 사이트에 ${what} 요청이 이미 나갔다면 처리됐을 수 있으니 [예약 목록 확인]으로 확인하세요.` : ""} Chrome에 예약 탭이 남아 있으면 닫아 주세요.`;
+        st.notice = { tone: "stop", text }; return;
+      }
       if (res.login_required) text = "SNU 로그인이 풀려 있고 자동 로그인도 되지 않았습니다. Chrome에서 로그인한 뒤 다시 누르세요.";
-      else if (job.action === "book") text = res.ok ? `${res.room} 예약했습니다 — ${dayLabel(`${res.date.slice(0, 4)}-${res.date.slice(4, 6)}-${res.date.slice(6)}`)} ${hm(res.start)}~${hm(res.end)}${res.shortened ? ` (3시간 빈 방이 없어 ${res.minutes}분만 잡음)` : ""}` : `예약하지 못했습니다: ${res.why || res.error || "이유 미상"}`;
+      else if (job.action === "book") text = res.ok ? `${res.room} 예약했습니다 — ${dayLabel(`${res.date.slice(0, 4)}-${res.date.slice(4, 6)}-${res.date.slice(6)}`)} ${hm(res.start)}~${hm(res.end)}${res.shortened ? ` (3시간 빈 방이 없어 ${res.minutes}분만 잡음)` : ""}` : `예약하지 못했습니다: ${res.why || res.error || "이유 미상"}${res.partial ? ` — 앞 ${res.blocks.length}블록(${res.blocks.map((b) => `${b[0]} ${hm(b[1])}~${hm(b[2])}`).join(", ")})은 예약됨` : ""}`;
+      else if (job.action === "cancel") text = res.ok ? `${(res.cancelled || []).map((c) => `${c[0]} ${c[1].slice(11)}~${c[2]}`).join(", ")} 예약을 취소했습니다` : `취소하지 않았습니다: ${res.why || res.error || "이유 미상"}${(res.cancelled || []).length ? ` — 앞 ${res.cancelled.length}건(${res.cancelled.map((c) => `${c[0]} ${c[1].slice(11)}~${c[2]}`).join(", ")})은 취소됨` : ""}`;
       else if (job.action === "return") text = res.ok ? `${res.room || ""} 반납했습니다` : `반납하지 않았습니다: ${res.why || res.error || "이유 미상"}`;
       else text = res.ok ? "예약 목록을 새로 받았습니다" : `확인하지 못했습니다: ${res.error || "이유 미상"}`;
       st.notice = { tone: res.ok ? "ok" : "bad", text };
       if (job.action === "book") st.alts = res.ok && !res.shortened ? null : res.alternatives || null;
     };
     const row = (b, dis) => `<div class="room-bk${b.active ? "" : " past"}"><i class="dot ${b.tone === "done" ? "" : b.tone}"></i><div class="grow"><b>${esc(b.seat)}</b> ${esc(b.when)}<small>${esc(b.status_name)}${b.auto_at ? " · " + esc(b.auto_at) : ""}</small></div>` +
-      (b.can_return ? `<button class="ghost" data-ret="${esc(b.id)}" data-seat="${esc(b.seat)}"${dis}>반납</button>` : "") + `</div>`;
+      (b.can_return ? `<button class="ghost" data-ret="${esc(b.id)}" data-seat="${esc(b.seat)}"${dis}>반납</button>` : "") +
+      (b.chain ? `<button class="ghost" data-cancel="${esc(b.chain.ids.join(","))}" data-seat="${esc(b.chain.seat)}" data-when="${esc(b.chain.when)}" data-n="${b.chain.ids.length}"${dis}>이어진 ${b.chain.ids.length}건 취소</button>` : "") +
+      (b.can_cancel ? `<button class="ghost" data-cancel="${esc(b.id)}" data-seat="${esc(b.seat)}" data-when="${esc(b.when)}" data-n="1"${dis}>${b.chain ? "이 블록만 취소" : "예약 취소"}</button>` : "") + `</div>`;
     const draw = () => {
       const r = st.data;
       if (!r || !r.ok) { main.innerHTML = `<div class="hint">그스룸을 열 수 없습니다: ${esc(r && r.error)}</div>`; if (side) side.innerHTML = ""; return; }
       const job = r.job || {}, running = job.state === "running", dis = running ? " disabled" : "";
-      if (running) { banner.hidden = false; banner.className = "room-job run"; banner.innerHTML = `<i class="dot rec"></i>Claude가 Chrome에서 ‘${esc(job.label)}’ 하는 중… 1분쯤 걸립니다. 이 창을 닫아도 계속됩니다.`; }
+      if (running) {
+        banner.hidden = false; banner.className = "room-job run";
+        banner.innerHTML = `<i class="dot rec"></i><span class="grow">${job.stopping ? "중지하는 중…" : `Claude가 Chrome에서 ‘${esc(job.label)}’ 하는 중… 1분쯤 걸립니다. 이 창을 닫아도 계속됩니다.`}</span><button class="ghost" data-c="stop"${job.stopping ? " disabled" : ""} title="Claude를 멈춥니다. 사이트에 요청이 이미 나갔다면 되돌려지지 않습니다">중지</button>`;
+      }
       else if (st.notice) { banner.hidden = false; banner.className = "room-job " + st.notice.tone; banner.textContent = st.notice.text; }
       else banner.hidden = true;
       scrim.querySelectorAll('[data-c="refresh"]').forEach((b) => { b.disabled = running; });
       const opt = (list, cur) => list.map((v) => `<option${v === cur ? " selected" : ""}>${esc(v)}</option>`).join("");
-      const logRow = (e) => `<div class="room-log${e.ok || e.skipped ? "" : " bad"}"><span class="t">${esc(stamp(e.ts))}</span>${esc(KIND[e.kind] || e.kind)}${e.room ? " " + esc(e.room) : ""}${e.ok ? " ✓" : ""}${e.detail ? " — " + esc(e.detail) : ""}<small>${esc(BY[e.by] || e.by || "")}</small></div>`;
+      const hopt = (cur) => (r.hours || [3]).map((h) => `<option value="${h}"${h === (+cur || 3) ? " selected" : ""}>${h}시간</option>`).join("");
+      const logRow = (e) => `<div class="room-log${e.ok || e.skipped || e.stopped ? "" : " bad"}"><span class="t">${esc(stamp(e.ts))}</span>${esc(KIND[e.kind] || e.kind)}${e.room ? " " + esc(e.room) : ""}${e.ok ? " ✓" : ""}${e.detail ? " — " + esc(e.detail) : ""}<small>${esc(BY[e.by] || e.by || "")}</small></div>`;
       const ruleRows = (wide) => st.rules.map((x, i) => `<div class="room-rule"><input type="checkbox" title="켜기/끄기" data-ri="${i}" data-rk="enabled"${x.enabled ? " checked" : ""}>` +
         `<select data-ri="${i}" data-rk="weekday">${opt(r.weekdays, x.weekday)}</select><select data-ri="${i}" data-rk="start">${opt(r.starts, x.start)}</select>` +
-        (wide ? `<span class="room-end">~ ${plus3h(x.start)}</span>` : "") +
+        `<select data-ri="${i}" data-rk="hours" title="길이">${hopt(x.hours)}</select>` + (wide ? `<span class="room-end">~ ${plus3h(x.start, x.hours || 3)}</span>` : "") +
         `<select data-ri="${i}" data-rk="use">${opt(r.uses, x.use)}</select><button class="ibtn" data-rdel="${i}" title="규칙 지우기">✕</button></div>`).join("") || `<div class="hint">규칙이 없습니다. [+ 규칙]으로 추가하세요.</div>`;
       const ruleActs = `<div class="acts"><button class="ghost" data-c="radd">+ 규칙</button><span class="grow"></span>${st.dirty ? `<span class="hint">저장하지 않은 변경</span>` : ""}<button class="primary" data-c="rsave"${st.dirty ? "" : " disabled"}>저장</button></div>`;
       if (rulesOnly) {
         const plan = (st.dirty ? r.rules : st.rules).map((x) => {
-          if (!x.enabled) return `<div class="room-next off"><b>${esc(x.weekday)} ${esc(x.start)}~${plus3h(x.start)}</b><small>꺼짐</small></div>`;
+          if (!x.enabled) return `<div class="room-next off"><b>${esc(x.weekday)} ${esc(x.start)}~${plus3h(x.start, x.hours || 3)}</b><small>꺼짐</small></div>`;
           const n = nextTry(x);
-          return n ? `<div class="room-next"><b>${md(n.day)} ${esc(x.start)}~${plus3h(x.start)}</b> ${esc(x.use)}<small>${md(n.at)} ${String(n.at.getHours()).padStart(2, "0")}:05에 예약 시도 (실패하면 그날 09:05에 한 번 더)</small></div>` : "";
+          return n ? `<div class="room-next"><b>${md(n.day)} ${esc(x.start)}~${plus3h(x.start, x.hours || 3)}</b> ${esc(x.use)}<small>${md(n.at)} ${String(n.at.getHours()).padStart(2, "0")}:05에 예약 시도 (실패하면 그날 09:05에 한 번 더)</small></div>` : "";
         }).join("") || `<div class="hint">켜진 규칙이 없습니다.</div>`;
         const books = r.log.filter((e) => e.kind === "book");
         main.innerHTML = `<div class="sl">규칙</div>${ruleRows(true)}${ruleActs}
           <div class="sl">다음 예약 시도${st.dirty ? " <small>(저장된 규칙 기준)</small>" : ""}</div>${plan}
-          <div class="hint">Claude 데스크톱 예약 작업이 매일 00:05·09:05에 3일 뒤 날짜를 봅니다. Claude 앱이 켜져 있어야 하고, 그날 이미 예약이 있으면 건너뜁니다(하루 3시간). 예약되면 끝나기 5분 전 자동반납도 걸어 둡니다.</div>
+          <div class="hint">Claude 데스크톱 예약 작업이 매일 00:05·09:05에 3일 뒤 날짜를 봅니다. Claude 앱이 켜져 있어야 하고, 그날 이미 예약이 있으면 건너뜁니다. 6시간부터는 3시간 블록을 이어서 잡고, 블록마다 끝나기 5분 전 자동반납을 걸어 둡니다.</div>
           <div class="sl">예약 기록</div>${books.map(logRow).join("") || `<div class="hint">아직 예약 기록이 없습니다.</div>`}`;
         return;
       }
@@ -1704,13 +1716,13 @@
       const alts = st.alts && st.alts.length ? `<div class="sl">3시간 가능한 다른 시각 — 누르면 바로 예약</div><div class="chips">${st.alts.map((a) => `<button class="chipbtn" data-alt-room="${esc(a.room)}" data-alt-start="${hm(a.start)}"${dis}>${esc(a.room)} · ${hm(a.start)}~${hm(a.end)}</button>`).join("")}</div>` : "";
       const seen = r.updated_at ? `마지막 확인 ${stamp(r.updated_at)}${r.updated_by ? " · " + (BY[r.updated_by] || r.updated_by) : ""}` : "아직 확인 안 함 — 위 [예약 목록 확인]";
       main.innerHTML = `<div class="sl">날짜 (3일 뒤까지)</div><div class="chips">${days}</div>
-        <div class="room-form"><label>시작<select id="rStart">${opt(r.starts, st.start)}</select></label><span class="room-end">~ ${plus3h(st.start)}</span><label>용도<select id="rUse">${opt(r.uses, st.use)}</select></label><button class="primary" data-c="book"${dis}>3시간 예약</button></div>
-        <div class="hint">복도 가운데(416~417)에 가까운 빈 방부터 잡습니다.</div>
+        <div class="room-form"><label>시작<select id="rStart">${opt(r.starts, st.start)}</select></label><label>길이<select id="rHours">${hopt(st.hours)}</select></label><span class="room-end">~ ${plus3h(st.start, st.hours)}</span><label>용도<select id="rUse">${opt(r.uses, st.use)}</select></label><button class="primary" data-c="book"${dis}>${st.hours}시간 예약</button></div>
+        <div class="hint">복도 가운데(416~417)에 가까운 빈 방부터 잡습니다. 6시간부터는 3시간 블록을 이어서 예약합니다(같은 방 우선, 모든 블록에 빈 방이 있을 때만).</div>
         <div class="sl">시간표 공강 추천 — 누르면 위에 채워짐</div><div class="chips">${sug}</div>${alts}
         <div class="sl">내 예약 <small>${esc(seen)}</small></div>${r.active.map((b) => row(b, dis)).join("") || `<div class="hint">다가오는 예약이 없습니다.</div>`}
         ${r.past.length ? `<div class="sl">지난 예약</div>${r.past.map((b) => row(b, dis)).join("")}` : ""}`;
       const log = r.log.map(logRow).join("") || `<div class="hint">기록이 없습니다.</div>`;
-      side.innerHTML = `<div class="sl">정기 예약</div><div class="hint">매일 00:05·09:05에 Claude 예약 작업이 3일 뒤 요일에 맞는 규칙을 3시간 예약합니다(Claude 앱이 켜져 있어야 함).</div>${ruleRows(false)}
+      side.innerHTML = `<div class="sl">정기 예약</div><div class="hint">매일 00:05·09:05에 Claude 예약 작업이 3일 뒤 요일에 맞는 규칙을 예약합니다(Claude 앱이 켜져 있어야 함).</div>${ruleRows(false)}
         ${ruleActs}
         <label class="room-auto"><input type="checkbox" id="rAuto"${st.auto ? " checked" : ""}>앱이 켜져 있으면 끝나기 ${r.auto_lead_min}분 전에 자동반납 (사용중일 때만)</label>
         <div class="sl">최근 기록</div>${log}
@@ -1724,13 +1736,14 @@
     scrim.addEventListener("change", (e) => {
       const t = e.target;
       if (t.id === "rStart") { st.start = t.value; draw(); return; }
+      if (t.id === "rHours") { st.hours = +t.value; draw(); return; }
       if (t.id === "rUse") { st.use = t.value; return; }
       if (t.id === "rAuto") { st.auto = t.checked; st.dirty = true; draw(); return; }
-      if (t.dataset.ri !== undefined) { st.rules[+t.dataset.ri][t.dataset.rk] = t.type === "checkbox" ? t.checked : t.value; st.dirty = true; draw(); }
+      if (t.dataset.ri !== undefined) { st.rules[+t.dataset.ri][t.dataset.rk] = t.type === "checkbox" ? t.checked : t.dataset.rk === "hours" ? +t.value : t.value; st.dirty = true; draw(); }
     });
     scrim.addEventListener("click", async (e) => {
       if (e.target === scrim) { close(); return; }
-      const t = e.target.closest("[data-c],[data-day],[data-sday],[data-alt-room],[data-ret],[data-rdel]"); if (!t || t.disabled) return;
+      const t = e.target.closest("[data-c],[data-day],[data-sday],[data-alt-room],[data-ret],[data-cancel],[data-rdel]"); if (!t || t.disabled) return;
       const c = t.dataset.c;
       if (c === "close") return close();
       if (c === "rules" || c === "full") {
@@ -1738,8 +1751,13 @@
         close(); return openRoom(c === "rules" ? "rules" : undefined);
       }
       if (c === "refresh") return start(api.room_refresh());
-      if (c === "book") return start(api.room_book(st.day, st.start, st.use));
-      if (c === "radd") { st.rules.push({ weekday: "월", start: "15:00", use: "과제", enabled: true }); st.dirty = true; return draw(); }
+      if (c === "stop") {
+        const r = await api.room_stop();
+        if (!r.ok) toast(r.error || "중지하지 못했습니다");
+        return load();
+      }
+      if (c === "book") return start(api.room_book(st.day, st.start, st.use, null, st.hours));
+      if (c === "radd") { st.rules.push({ weekday: "월", start: "15:00", use: "과제", hours: 3, enabled: true }); st.dirty = true; return draw(); }
       if (c === "rsave") {
         const r = await api.room_rules(st.rules, st.auto);
         if (!r.ok) { toast(r.error || "저장하지 못했습니다"); return; }
@@ -1751,6 +1769,14 @@
       if (t.dataset.ret) {
         const ok = await dialog({ title: `${t.dataset.seat} 반납`, body: "지금 반납하면 이 예약이 끝납니다. 방에서 나왔을 때만 누르세요.", ok: "반납", tone: "danger" });
         if (ok) start(api.room_return(t.dataset.ret));
+        return;
+      }
+      if (t.dataset.cancel) {
+        const n = +t.dataset.n || 1;
+        const ok = await dialog({ title: n > 1 ? `이어진 ${n}건 예약 취소` : `${t.dataset.seat} 예약 취소`,
+          body: `${t.dataset.seat} ${t.dataset.when} 예약${n > 1 ? ` ${n}건을 모두` : "을"} 취소합니다. 취소하면 방이 다른 사람에게 열리고, 되돌리려면 새로 예약해야 하는데 그때는 빈 방이 없을 수 있습니다.`,
+          ok: "예약 취소", tone: "danger" });
+        if (ok) start(api.room_cancel(t.dataset.cancel.split(",")));
         return;
       }
       if (t.dataset.rdel !== undefined) { st.rules.splice(+t.dataset.rdel, 1); st.dirty = true; draw(); }
