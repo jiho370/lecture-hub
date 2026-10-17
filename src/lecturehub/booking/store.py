@@ -132,7 +132,15 @@ def read_log(root: Path, limit: int | None = None) -> list[dict]:
     return out[-limit:] if limit else out
 
 
+def cancelled_rows(entry: dict) -> list[list]:
+    """cancel 기록이 담은 취소된 예약 행 [방, 'YYYY-MM-DD HH:MM', 끝, id]."""
+    rows = entry.get("cancelled") if entry.get("kind") == "cancel" else None
+    return [r for r in rows if isinstance(r, list) and len(r) >= 4] if isinstance(rows, list) else []
+
+
 def return_attempted(root: Path, booking_id: str) -> bool:
-    """누가(앱·Claude 예약 작업) 이미 이 예약의 반납을 시도했나 — 두 쪽이 같은 반납을 두 번 돌리지 않게."""
-    return any(e.get("kind") == "return" and str(e.get("id")) == str(booking_id)
-               and (e.get("ok") or e.get("skipped")) for e in read_log(root))
+    """누가(앱·Claude 예약 작업) 이미 이 예약의 반납을 시도했나 — 두 쪽이 같은 반납을 두 번 돌리지 않게.
+    취소한 예약도 같다(반납할 것이 없다)."""
+    wanted = str(booking_id)
+    return any((e.get("kind") == "return" and str(e.get("id")) == wanted and (e.get("ok") or e.get("skipped")))
+               or any(str(r[3]) == wanted for r in cancelled_rows(e)) for e in read_log(root))

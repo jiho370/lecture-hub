@@ -35,7 +35,8 @@ class RoomService:
     def __init__(self, root: Path, courses=list, clock=lambda: datetime.now().astimezone(),
                  runner=None, start_thread=None):
         self.root, self._courses, self.clock = Path(root), courses, clock
-        self._runner = runner or (lambda action: claude_cli.run(action))  # looked up per call (tests patch it)
+        self._stop = threading.Event()  # set by stop_job(); the real runner ends Claude when it sees it
+        self._runner = runner or (lambda action: claude_cli.run(action, stop=self._stop))  # looked up per call (tests patch it)
         self._start = start_thread or (lambda fn: threading.Thread(target=fn, daemon=True).start())
         self._lock = threading.Lock()
         self._job: dict = {"state": "idle"}
@@ -51,6 +52,7 @@ class RoomService:
         past = sorted((v for v in views if not v["active"]), key=lambda v: v["start"], reverse=True)[:6]
         days = [now.date() + timedelta(days=i) for i in range(BOOK_DAYS)]
         booked = {v["day"] for v in active}
+        self._chains(active)
         classes: dict[int, list[tuple[str, str]]] = defaultdict(list)
         for course in self._courses() or []:
             for weekday, start, end in getattr(course, "slots", []):
@@ -70,6 +72,20 @@ class RoomService:
             "auto_lead_min": AUTO_LEAD_MIN,
         }
 
+    @staticmethod
+    def _chains(active: list[dict]) -> None:
+        """이어진 예약완료 블록(앞 끝 = 뒤 시작)의 첫 줄에 ``chain``(번호·시간대)을 달아 한 번에 취소할 수 있게 한다."""
+        run: list[dict] = []
+        for view in active + [None]:
+            if view is not None and view["can_cancel"] and run and run[-1]["end"] == view["start"]:
+                run.append(view)
+                continue
+            if len(run) > 1:
+                run[0]["chain"] = {"ids": [v["id"] for v in run], "when": f"{run[0]['when'].split(' ')[0]} "
+                                   f"{run[0]['when'].split(' ')[1].split('~')[0]}~{run[-1]['when'].split('~')[1]}",
+                                   "seat": "·".join(dict.fromkeys(v["seat"] for v in run))}
+            run = [view] if view is not None and view["can_cancel"] else []
+
     def _view(self, b: dict, now: datetime, auto: bool) -> dict:
         start, end = _parse(b.get("start"), now.tzinfo), _parse(b.get("end"), now.tzinfo)
         status = b.get("status")
@@ -78,7 +94,8 @@ class RoomService:
                 "tone": STATUS_TONE.get(status, "done"), "start": b.get("start") or "", "active": active,
                 "day": start.date().isoformat() if start else "",
                 "when": f"{_label(start.date())} {start:%H:%M}~{end:%H:%M}" if start and end else "",
-                "can_return": status == 3 and bool(b.get("returnable")) and active, "auto_at": None}
+                "can_return": status == 3 and bool(b.get("returnable")) and active, "auto_at": None,
+                "end": b.get("end") or "", "can_cancel": status == 2 and active, "chain": None}
         if active and auto and end:
             done = store.return_attempted(self.root, view["id"])
             view["auto_at"] = "반납 시도함" if done else f"{end - timedelta(minutes=AUTO_LEAD_MIN):%H:%M} 자동반납"
@@ -123,6 +140,30 @@ class RoomService:
             return {"ok": True, "skipped": True, "why": "이미 반납을 시도한 예약입니다(로그)"}
         return self._begin("반납", {"action": "return", "id": str(booking_id)}, by)
 
+    def cancel(self, ids, by: str = "app") -> dict:
+        """예약완료인 예약을 취소한다(사용중이면 반납). 한 번의 Claude 실행으로 여러 건(이어진 블록)을 취소할 수 있다."""
+        if isinstance(ids, (str, int)):
+            ids = str(ids).split(",")
+        ids = [str(i).strip() for i in (ids or []) if str(i).strip()]
+        if not ids or len(ids) > 8 or not all(i.isdigit() for i in ids) or len(set(ids)) != len(ids):
+            return {"ok": False, "error": "취소할 예약 번호가 이상합니다"}
+        known = {str(b.get("id")): b for b in store.load_status(self.root)["bookings"]}
+        for i in ids:  # the core checks again against the live list; this only spares a minute of Claude
+            if i in known and known[i].get("status") != 2:
+                return {"ok": False, "error": f"{known[i].get('seat')} 예약은 {known[i].get('statusName')} 상태라 취소할 수 없습니다"
+                                              + (" (사용중이면 반납을 쓰세요)" if known[i].get("status") == 3 else "")}
+        label = "예약 취소" if len(ids) == 1 else f"이어진 예약 {len(ids)}건 취소"
+        return self._begin(label, {"action": "cancel", "ids": ids}, by)
+
+    def stop_job(self) -> dict:
+        """돌고 있는 Claude 작업을 중지한다. 사이트에 요청이 이미 나갔다면 되돌려지지 않으므로 결과에 목록 확인을 안내한다."""
+        with self._lock:
+            if self._job.get("state") != "running":
+                return {"ok": False, "error": "중지할 그스룸 작업이 없습니다"}
+            self._stop.set()
+            self._job = {**self._job, "stopping": True}
+        return {"ok": True}
+
     def due_returns(self, lead_min: int = 5) -> list[dict]:
         """반납 작업을 걸어야 할 예약: 예약완료·사용중이고, 끝나기 lead_min+1분 전보다 뒤에 끝나며, 아직 반납 시도가 없는 것."""
         now = self.clock()
@@ -141,6 +182,13 @@ class RoomService:
         rules = [r for r in store.load_settings(self.root)["rules"] if r.get("enabled") and r.get("weekday") == weekday]
         existing = [b for b in store.load_status(self.root)["bookings"]
                     if b.get("status") in ACTIVE and str(b.get("start", "")).startswith(day.isoformat())]
+        for entry in store.read_log(self.root):  # a booking the user cancelled by hand must not be booked again by the rule
+            if entry.get("by") == "task":
+                continue
+            for seat, start, _end, booking_id in store.cancelled_rows(entry):
+                if str(start).startswith(day.isoformat()):
+                    existing.append({"id": str(booking_id), "seat": seat, "start": f"{start}:00", "status": 0,
+                                     "statusName": "사용자가 취소함 — 정기 예약은 다시 잡지 않음"})
         return {"date": day.isoformat(), "weekday": weekday, "rules": rules, "existing": existing}
 
     def save_rules(self, rules: list[dict], auto_return: bool) -> dict:
@@ -178,6 +226,7 @@ class RoomService:
         with self._lock:
             if self._job.get("state") == "running":
                 return {"ok": False, "error": "Claude가 다른 그스룸 작업을 하는 중입니다. 끝나면 다시 누르세요"}
+            self._stop.clear()
             self._job = {"state": "running", "label": label, "action": action["action"],
                          "started_at": self.clock().isoformat(timespec="seconds")}
 
@@ -188,7 +237,8 @@ class RoomService:
                 result = {"ok": False, "error": str(exc)}
             self._record(action, result, by)
             with self._lock:
-                self._job = {"state": "done" if result.get("ok") else "failed", "label": label,
+                self._job = {"state": "done" if result.get("ok") else "stopped" if result.get("stopped") else "failed",
+                             "label": label,
                              "action": action["action"], "result": result,
                              "finished_at": self.clock().isoformat(timespec="seconds")}
 
@@ -201,10 +251,12 @@ class RoomService:
             store.save_status(self.root, result["bookings"], by, now)
         entry = {"ts": now.isoformat(timespec="seconds"), "by": by, "kind": action["action"],
                  "ok": bool(result.get("ok"))}
-        for key in ("id", "room", "date", "start", "end", "hours", "partial", "skipped"):
+        for key in ("id", "room", "date", "start", "end", "hours", "partial", "skipped", "stopped", "cancelled"):
             value = result.get(key, action.get(key))
-            if value not in (None, ""):
+            if value not in (None, "", []):
                 entry[key] = value
+        if action.get("ids") and "cancelled" not in entry:
+            entry["ids"] = action["ids"]
         detail = result.get("why") or result.get("error")
         if detail:
             entry["detail"] = detail

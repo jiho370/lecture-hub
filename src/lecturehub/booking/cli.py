@@ -1,6 +1,6 @@
 """그스룸 CLI(P-019) — Claude 데스크톱 예약 작업(자동반납·정기 예약)이 앱과 같은 코드·같은 기록 형식을 쓰게 한다.
 
-    lecturehub gsr run list|book|return ...   Claude in Chrome으로 실행(1분 안팎), status/log 기록, 결과 JSON 한 줄
+    lecturehub gsr run list|book|return|cancel ...   Claude in Chrome으로 실행(1분 안팎), status/log 기록, 결과 JSON 한 줄
     lecturehub gsr due                        반납 작업을 걸어야 할 예약(status.json 기준)
     lecturehub gsr rules-for [--date]         정기 예약 규칙 중 그날(기본 3일 뒤) 해당하는 것
 """
@@ -32,14 +32,14 @@ def register(app: typer.Typer) -> None:
 
     @gsr.command("run")
     def run_command(
-        action: Annotated[str, typer.Argument(help="list | book | return")],
+        action: Annotated[str, typer.Argument(help="list | book | return | cancel")],
         root: Root = DEFAULT_ROOT,
         day: Annotated[str, typer.Option("--date", help="book: YYYY-MM-DD")] = "",
         start: Annotated[str, typer.Option("--start", help="book: HH:MM")] = "",
         hours: Annotated[int, typer.Option("--hours", help="book: 3·6·9·12 (6부터는 3시간 블록을 이어서 예약)")] = 3,
         use: Annotated[str, typer.Option("--use", help="book: 용도")] = "과제",
         room: Annotated[str, typer.Option("--room", help="book: 방 지정(예: G415)")] = "",
-        booking_id: Annotated[str, typer.Option("--id", help="return: 예약 번호")] = "",
+        booking_id: Annotated[str, typer.Option("--id", help="return: 예약 번호 · cancel: 예약완료인 예약 번호(쉼표로 여러 개)")] = "",
         by: Annotated[str, typer.Option("--by", help="기록에 남길 실행 주체(task = Claude 예약 작업)")] = "cli",
         skip_if_done: Annotated[bool, typer.Option("--skip-if-done",
                                                    help="return: 이미 반납을 시도했으면 Claude를 부르지 않는다")] = False,
@@ -55,8 +55,10 @@ def register(app: typer.Typer) -> None:
             if started.get("skipped"):
                 _echo(started)
                 return
+        elif action == "cancel":
+            started = service.cancel(booking_id, by)
         else:
-            raise typer.BadParameter("list | book | return 중 하나")
+            raise typer.BadParameter("list | book | return | cancel 중 하나")
         if not started.get("ok"):
             _echo(started)
             raise typer.Exit(1)

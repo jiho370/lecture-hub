@@ -9,6 +9,7 @@ import json
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 CORE_JS = Path(__file__).resolve().parent / "assets" / "gsr_core.js"
@@ -94,8 +95,28 @@ def expand_bookings(rows: list) -> list[dict]:
     return out
 
 
-def run(action: dict, *, timeout: int = TIMEOUT_S) -> dict:
-    """Claude를 한 번 실행한다(1분 안팎). 네트워크 작업이라 녹음 중에도 낮은 우선순위로 돌린다."""
+def _kill_tree(proc) -> None:
+    """claude.exe와 그 아래(node·MCP 도우미)까지 끝낸다. 자식만 끝내면 Chrome 쪽 작업이 이어질 수 있다."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, check=False,
+                       creationflags=CREATE_NO_WINDOW)
+    else:
+        proc.kill()
+
+
+def _stopped(proc) -> None:
+    _kill_tree(proc)
+    try:
+        proc.communicate(timeout=5)
+    except (subprocess.TimeoutExpired, OSError, ValueError):
+        pass
+
+
+def run(action: dict, *, timeout: int = TIMEOUT_S, stop=None) -> dict:
+    """Claude를 한 번 실행한다(1분 안팎). 네트워크 작업이라 녹음 중에도 낮은 우선순위로 돌린다.
+
+    ``stop``(threading.Event)이 서면 Claude 프로세스 트리를 끝내고 ``stopped: True``를 돌려준다. 이미 사이트에 요청이
+    나간 뒤라면 그 요청은 되돌려지지 않으므로, 부른 쪽이 목록을 다시 확인하게 한다."""
     exe = find_claude()
     if not exe:
         return {"ok": False, "error": "Claude Code(claude.exe)를 찾지 못했습니다. LECTUREHUB_CLAUDE_EXE로 경로를 지정하세요"}
@@ -106,13 +127,23 @@ def run(action: dict, *, timeout: int = TIMEOUT_S) -> dict:
         args += ["--model", model]
     flags = CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY if os.name == "nt" else 0
     try:
-        proc = subprocess.run(args, capture_output=True, encoding="utf-8", errors="replace", timeout=timeout, check=False,
-                              cwd=str(CORE_JS.parent), creationflags=flags, stdin=subprocess.DEVNULL)
-    except subprocess.TimeoutExpired:
-        return {"ok": False, "error": f"Claude가 {timeout // 60}분 안에 끝내지 못했습니다"}
+        proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", errors="replace",
+                                cwd=str(CORE_JS.parent), creationflags=flags, stdin=subprocess.DEVNULL)
     except OSError as exc:
         return {"ok": False, "error": f"Claude를 실행하지 못했습니다: {exc}"}
-    result = parse_output(proc.stdout)
-    if not result.get("ok") and proc.returncode and not proc.stdout.strip():
-        result["error"] = (proc.stderr or "").strip()[-200:] or result.get("error")
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            stdout, stderr = proc.communicate(timeout=0.5)
+            break
+        except subprocess.TimeoutExpired:
+            if stop is not None and stop.is_set():
+                _stopped(proc)
+                return {"ok": False, "stopped": True, "error": "사용자가 중지했습니다"}
+            if time.monotonic() > deadline:
+                _stopped(proc)
+                return {"ok": False, "error": f"Claude가 {timeout // 60}분 안에 끝내지 못했습니다"}
+    result = parse_output(stdout)
+    if not result.get("ok") and proc.returncode and not (stdout or "").strip():
+        result["error"] = (stderr or "").strip()[-200:] or result.get("error")
     return result

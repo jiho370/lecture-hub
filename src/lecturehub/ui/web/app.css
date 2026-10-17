@@ -395,7 +395,8 @@ body.html-full .html-float > button:hover{background:var(--chip);color:var(--ink
 /* 그스룸 예약 (P-019) — 달력 창 틀(.cal-panel/.cal-head/.cal-body/.cal-side)을 그대로 쓰고 안쪽만 추가 */
 .room-sub{color:var(--faint);font-size:12px;margin-left:4px}
 .room-job{padding:8px 16px;font-size:13px;border-bottom:1px solid var(--line-2);display:flex;gap:8px;align-items:center}
-.room-job.run{background:var(--warn-soft);color:var(--warn)}
+.room-job.run,.room-job.stop{background:var(--warn-soft);color:var(--warn)}
+.room-job .grow{flex:1;min-width:0}
 .room-job.ok{background:var(--accent-soft);color:var(--accent)}
 .room-job.bad{background:var(--rec-soft);color:var(--rec)}
 .room-main{overflow:auto;padding:12px 16px;display:flex;flex-direction:column;gap:8px;min-width:0}

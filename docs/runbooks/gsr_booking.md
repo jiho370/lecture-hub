@@ -10,7 +10,7 @@
 | 사이트에 넣는 코어 | `src/lecturehub/booking/assets/gsr_core.js` | `GSR.act({action:'list'|'book'|'return'})` 한 번 + 최신 예약 목록(짧은 행) |
 | Claude 실행 | `booking/claude_cli.py` | 1분 안팎, `RESULT: {json}` 한 줄을 읽는다. pytest 안에서는 실제 claude를 찾지 않는다 |
 | 앱 화면 | 사이드바 문 아이콘 → `openRoom()` (app.js) → `Api.room*` → `booking/service.py` | 앱이 켜져 있으면 끝나기 7분 전 자동반납 |
-| CLI | `lecturehub gsr run list/book/return`, `gsr due`, `gsr rules-for` | Claude 데스크톱 예약 작업이 부른다 |
+| CLI | `lecturehub gsr run list/book/return/cancel`, `gsr due`, `gsr rules-for` | Claude 데스크톱 예약 작업이 부른다 |
 | 파일 | `26-2\_lecturehub\gsr\rules.json` · `status.json` · `log.jsonl` | 규칙·마지막 목록·기록(추가만). DB 없음 |
 
 ## Claude 데스크톱 예약 작업 (Claude 앱이 켜져 있어야 돈다)
@@ -23,6 +23,14 @@
 
 명령은 **stable**의 venv로 부른다: `C:\dev\lecture-hub-stable\.venv\Scripts\python.exe -m lecturehub gsr ...`
 (main 작업 트리는 다른 세션이 파일을 고치는 중일 수 있어, 새벽 작업이 반쯤 고친 코드를 불러올 수 있다. 코어 JS도 stable 것을 쓴다.)
+
+## 예약 취소와 중지 (2026-10-17)
+- **예약 취소**: 앱 그스룸 창의 [예약 취소](예약완료 상태만). 이어서 잡은 블록(앞 끝 = 뒤 시작)은 첫 줄에 [이어진 N건 취소](Claude 한 번으로 모두)와 [이 블록만 취소]가 같이 나온다. CLI: `lecturehub gsr run cancel --id 111,222 --by task`.
+  코어 `cancelBookings`는 목록을 새로 받아 **예약완료(2)일 때만** `setCancelBooking`을 보낸다(사용중이면 반납을 쓰라고 안내, 그 밖은 건드리지 않음). 한 건이 막히면 거기서 멈추고 `cancelled`에 앞 건을 돌려준다.
+  취소한 예약은 로그(`kind: cancel`, `cancelled` 행)에 남고, ① 그 예약의 자동반납(앱 7분 전·데스크톱 5분 전)은 건너뛰며 ② `gsr rules-for`는 사용자가 취소한 날을 `existing`에 `status 0`으로 넣어 정기 예약이 같은 날을 다시 잡지 않게 한다.
+  **실제 사이트에서 예약완료 상태 취소는 아직 안 돌려 봄**(반납과 같은 API라는 점에 근거). 첫 취소는 결과 메시지와 [예약 목록 확인]으로 본다.
+- **중지**: Claude가 돌고 있는 동안 배너의 [중지]. `claude_cli.run(stop=Event)`가 `taskkill /T`로 claude와 그 아래(node·MCP 도우미)를 끝낸다. 작업은 `stopped`로 남고 로그에 `stopped: true`.
+  **이미 사이트에 요청이 나간 뒤면 되돌려지지 않는다**(Claude가 보낸 `setRoomBooking`·`setCancelBooking`은 페이지에서 계속 돈다). 화면이 [예약 목록 확인]을 안내한다. 연속 예약 중간에 멈추면 앞 블록은 남을 수 있다(`partial`과 같음). 열려 있던 예약 탭은 직접 닫는다.
 
 ## 안전 규칙
 - 반납은 **예약취소와 같은 API**(`/json/setCancelBooking`)다. 코어의 `returnBooking`만 쓰고, 상태가 사용중(3)이고 반납 가능일 때만 보낸다. 직접 호출 금지.
