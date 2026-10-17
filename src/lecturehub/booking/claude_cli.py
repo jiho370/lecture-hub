@@ -51,8 +51,8 @@ def build_prompt(action: dict, core: Path = CORE_JS) -> str:
 금지: 페이지 함수(seatBooking, cancleBooking, returnBooking) 호출 금지 — 확인 창이 떠서 브라우저가 멈춘다. /json/setCancelBooking 직접 호출 금지 — 예약취소와 같은 API다. 5단계는 한 번만 실행하고 실패해도 다시 실행하지 않는다. 비밀번호를 입력하지 않는다."""
 
 
-def parse_output(stdout: str) -> dict:
-    """``claude -p --output-format json`` 출력에서 RESULT 줄을 꺼낸다."""
+def parse_envelope(stdout: str) -> dict:
+    """``claude -p --output-format json`` 출력의 바깥 JSON: ``{ok, text, cost_usd}`` 또는 ``{ok: False, error}``."""
     data = None
     for line in reversed([ln for ln in (stdout or "").splitlines() if ln.strip()]):
         try:
@@ -66,6 +66,15 @@ def parse_output(stdout: str) -> dict:
     text = str(data.get("result") or "")
     if data.get("is_error"):
         return {"ok": False, "error": "Claude 실행 오류: " + text[-200:], "cost_usd": cost}
+    return {"ok": True, "text": text, "cost_usd": cost}
+
+
+def parse_output(stdout: str) -> dict:
+    """``claude -p --output-format json`` 출력에서 RESULT 줄을 꺼낸다."""
+    envelope = parse_envelope(stdout)
+    if not envelope["ok"]:
+        return envelope
+    cost, text = envelope["cost_usd"], envelope["text"]
     at = text.rfind("RESULT:")
     brace = text.find("{", at) if at >= 0 else -1
     if brace < 0:
@@ -112,6 +121,30 @@ def _stopped(proc) -> None:
         pass
 
 
+def execute(args: list[str], *, timeout: int, stop=None):
+    """claude를 창 없이 낮은 우선순위로 실행한다. ``(stdout, stderr, returncode)`` 또는 오류 dict.
+
+    ``stop``(threading.Event)이 서면 프로세스 트리를 끝내고 ``stopped: True``를 돌려준다."""
+    flags = CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY if os.name == "nt" else 0
+    try:
+        proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", errors="replace",
+                                cwd=str(CORE_JS.parent), creationflags=flags, stdin=subprocess.DEVNULL)
+    except OSError as exc:
+        return {"ok": False, "error": f"Claude를 실행하지 못했습니다: {exc}"}
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            stdout, stderr = proc.communicate(timeout=0.5)
+            return stdout, stderr, proc.returncode
+        except subprocess.TimeoutExpired:
+            if stop is not None and stop.is_set():
+                _stopped(proc)
+                return {"ok": False, "stopped": True, "error": "사용자가 중지했습니다"}
+            if time.monotonic() > deadline:
+                _stopped(proc)
+                return {"ok": False, "error": f"Claude가 {max(timeout, 0) // 60 or 1}분 안에 끝내지 못했습니다"}
+
+
 def run(action: dict, *, timeout: int = TIMEOUT_S, stop=None) -> dict:
     """Claude를 한 번 실행한다(1분 안팎). 네트워크 작업이라 녹음 중에도 낮은 우선순위로 돌린다.
 
@@ -125,25 +158,11 @@ def run(action: dict, *, timeout: int = TIMEOUT_S, stop=None) -> dict:
     model = os.environ.get("LECTUREHUB_GSR_MODEL")
     if model:
         args += ["--model", model]
-    flags = CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY if os.name == "nt" else 0
-    try:
-        proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", errors="replace",
-                                cwd=str(CORE_JS.parent), creationflags=flags, stdin=subprocess.DEVNULL)
-    except OSError as exc:
-        return {"ok": False, "error": f"Claude를 실행하지 못했습니다: {exc}"}
-    deadline = time.monotonic() + timeout
-    while True:
-        try:
-            stdout, stderr = proc.communicate(timeout=0.5)
-            break
-        except subprocess.TimeoutExpired:
-            if stop is not None and stop.is_set():
-                _stopped(proc)
-                return {"ok": False, "stopped": True, "error": "사용자가 중지했습니다"}
-            if time.monotonic() > deadline:
-                _stopped(proc)
-                return {"ok": False, "error": f"Claude가 {timeout // 60}분 안에 끝내지 못했습니다"}
+    out = execute(args, timeout=timeout, stop=stop)
+    if isinstance(out, dict):
+        return out
+    stdout, stderr, code = out
     result = parse_output(stdout)
-    if not result.get("ok") and proc.returncode and not (stdout or "").strip():
+    if not result.get("ok") and code and not (stdout or "").strip():
         result["error"] = (stderr or "").strip()[-200:] or result.get("error")
     return result

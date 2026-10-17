@@ -32,6 +32,14 @@
 - **중지**: Claude가 돌고 있는 동안 배너의 [중지]. `claude_cli.run(stop=Event)`가 `taskkill /T`로 claude와 그 아래(node·MCP 도우미)를 끝낸다. 작업은 `stopped`로 남고 로그에 `stopped: true`.
   **이미 사이트에 요청이 나간 뒤면 되돌려지지 않는다**(Claude가 보낸 `setRoomBooking`·`setCancelBooking`은 페이지에서 계속 돈다). 화면이 [예약 목록 확인]을 안내한다. 연속 예약 중간에 멈추면 앞 블록은 남을 수 있다(`partial`과 같음). 열려 있던 예약 탭은 직접 닫는다.
 
+## 말로 지시 · 모니터 방 우선 (2026-10-17)
+- **말로 지시**: 그스룸 창 위쪽 입력칸에 "내일 2시부터 6시간 예약", "수요일 거 취소"처럼 쓴다. `booking/chat.py`가 `claude -p --tools ""`(도구·Chrome 없음, 창 없음, BelowNormal, 모델 sonnet — `LECTUREHUB_GSR_CHAT_MODEL`로 바꿈)로 문장을 `{intent, date, start, hours, use, room, ids}` 하나로 해석한다. 해석에 수 초.
+  **해석 결과를 믿지 않는다**: 날짜·시각·길이는 `service.book`의 기존 검사를, 취소·반납 번호는 지금 목록(예약완료/사용중)을 다시 통과해야 하고, 사용자에게 보이는 요약도 코드가 만든다. 용도·방 이름이 이상하면 버린다.
+  예약·목록 확인은 바로 시작하고(돌아가는 동안 [중지]), **취소·반납은 말 아래 [예약 취소]/[반납] 버튼을 한 번 더 눌러야** 한다. 모르거나 빠진 것이 있으면 되묻는다(직전 대화 4줄을 다음 해석에 넣는다). 기록에는 `kind: chat`.
+  실제 사이트 조작은 지금까지와 같은 Claude in Chrome 실행이다 — 해석 단계는 Chrome을 건드리지 않는다.
+- **모니터 방 우선**: 4층 6인실에서 TV 모니터가 있는 G405·G407·G411·G413을 먼저 본다(그 안에서는 복도 가운데에 가까운 순, 다음 모니터 없는 4층 방, 그다음 2층). `store.MONITOR_ROOMS` = `gsr_core.js`의 `CFG.monitorRooms`(테스트가 같은지 비교).
+  **근거는 사용자가 예전에 쓰던 스크립트(`26-2\그스룸예약\gsr.js`의 `tvRooms`)뿐이고 사이트 방 정보로 확인하지 못했다.** 2층 방의 모니터는 모른다(순서를 바꾸지 않음). 앱의 예약 줄에 [모니터] 표시, 예약 결과에 "모니터 있음/없는 방". 틀리면 두 곳의 목록만 고친다.
+
 ## 안전 규칙
 - 반납은 **예약취소와 같은 API**(`/json/setCancelBooking`)다. 코어의 `returnBooking`만 쓰고, 상태가 사용중(3)이고 반납 가능일 때만 보낸다. 직접 호출 금지.
 - 페이지 함수(`seatBooking`·`cancleBooking`·`returnBooking`)는 confirm 창을 띄워 브라우저를 멈추게 하므로 부르지 않는다.

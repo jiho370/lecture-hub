@@ -508,6 +508,12 @@ class Api:
     def room_cancel(self, ids):
         return self._room.cancel(ids) if self._room else self.room()
 
+    def room_chat(self, text):
+        return self._room.chat(str(text or "")) if self._room else self.room()
+
+    def room_chat_confirm(self, intent, ids):
+        return self._room.confirm(str(intent), ids or []) if self._room else self.room()
+
     def room_stop(self):
         return self._room.stop_job() if self._room else self.room()
 

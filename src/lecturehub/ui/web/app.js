@@ -1610,12 +1610,12 @@
   function openRoom(only) {
     document.querySelectorAll(".room-scrim").forEach((s) => s.remove());
     const rulesOnly = only === "rules";  // 사이드바 정기 예약 버튼: 규칙·다음 시도·정기 예약 기록만
-    const st = { data: null, day: null, start: "15:00", hours: 3, use: "과제", rules: [], auto: true, dirty: false, lastJob: null, alts: null, notice: null };
+    const st = { data: null, day: null, start: "15:00", hours: 3, use: "과제", rules: [], auto: true, dirty: false, lastJob: null, alts: null, notice: null, chat: [], thinking: false };
     const scrim = document.createElement("div");
     scrim.className = "scrim cal-scrim room-scrim";
     scrim.innerHTML = rulesOnly
       ? `<div class="cal-panel room-panel room-rules"><div class="cal-head"><b>그스룸 정기 예약</b><small class="room-sub">매주 같은 요일·시각에 자동 예약 (3~12시간)</small><span class="grow"></span><button class="ghost" data-c="full">그스룸 창</button><button class="ibtn" data-c="close" title="닫기">✕</button></div><div class="room-job" id="roomJob" hidden></div><div class="room-main room-rules-body" id="roomMain"></div></div>`
-      : `<div class="cal-panel room-panel"><div class="cal-head"><b>그스룸 예약</b><small class="room-sub">관정관 4층 6인실 · 3시간 블록(이어서 12시간까지) · 신청인+동반 3명</small><span class="grow"></span><button class="ghost" data-c="rules">정기 예약</button><button class="ghost" data-c="refresh">예약 목록 확인</button><button class="ibtn" data-c="close" title="닫기">✕</button></div><div class="room-job" id="roomJob" hidden></div><div class="cal-body"><div class="room-main" id="roomMain"></div><div class="cal-side" id="roomSide"></div></div></div>`;
+      : `<div class="cal-panel room-panel"><div class="cal-head"><b>그스룸 예약</b><small class="room-sub">관정관 4층 6인실 · 3시간 블록(이어서 12시간까지) · 신청인+동반 3명</small><span class="grow"></span><button class="ghost" data-c="rules">정기 예약</button><button class="ghost" data-c="refresh">예약 목록 확인</button><button class="ibtn" data-c="close" title="닫기">✕</button></div><div class="room-job" id="roomJob" hidden></div><div class="room-chat"><div class="room-chat-log" id="roomChatLog" hidden></div><div class="room-chat-in"><input id="rChat" autocomplete="off" maxlength="300" placeholder="말로 지시하세요 — 내일 2시부터 6시간 예약 · 수요일 거 취소"><button class="primary" data-c="chat" id="rChatGo">보내기</button></div></div><div class="cal-body"><div class="room-main" id="roomMain"></div><div class="cal-side" id="roomSide"></div></div></div>`;
     document.body.appendChild(scrim);
     const main = scrim.querySelector("#roomMain"), side = scrim.querySelector("#roomSide"), banner = scrim.querySelector("#roomJob");
     let timer = null;
@@ -1626,7 +1626,7 @@
     const plus3h = (t, h = 3) => { const m = +t.slice(0, 2) * 60 + +t.slice(3, 5) + h * 60; return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; };
     const dayLabel = (iso) => { const d = (st.data.days || []).find((x) => x.date === iso); return d ? d.label : mdText(iso); };
     const stamp = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
-    const KIND = { book: "예약", return: "반납", cancel: "예약 취소", list: "확인" };
+    const KIND = { book: "예약", return: "반납", cancel: "예약 취소", list: "확인", chat: "말로 지시" };
     const BY = { app: "앱", "app-auto": "앱 자동반납", task: "Claude 예약 작업" };
     const WD = "월화수목금토일", wd = (d) => WD[(d.getDay() + 6) % 7];
     const md = (d) => `${d.getMonth() + 1}/${d.getDate()}(${wd(d)})`;
@@ -1642,6 +1642,25 @@
         }
       }
       return null;
+    };
+    const chatLog = scrim.querySelector("#roomChatLog"), chatIn = scrim.querySelector("#rChat");
+    const drawChat = () => {
+      if (!chatLog) return;
+      chatLog.hidden = !st.chat.length;
+      chatLog.innerHTML = st.chat.slice(-5).map((m, i, all) => `<div class="rc ${m.who}">${esc(m.text)}${m.confirm && i === all.length - 1 ? `<span class="rc-acts"><button class="primary" data-chat-do="1"${st.thinking ? " disabled" : ""}>${m.confirm.intent === "cancel" ? "예약 취소" : "반납"}</button><button class="ghost" data-chat-no="1">그만두기</button></span>` : ""}</div>`).join("");
+      chatLog.scrollTop = chatLog.scrollHeight;
+    };
+    const sendChat = async () => {
+      const text = (chatIn.value || "").trim();
+      if (!text || st.thinking) return;
+      chatIn.value = ""; st.thinking = true;
+      st.chat.push({ who: "me", text }, { who: "bot", text: "해석하는 중… (몇 초)" }); drawChat();
+      const r = await api.room_chat(text);
+      st.thinking = false; st.chat.pop();
+      if (!r.ok) st.chat.push({ who: "bot", text: r.error || "해석하지 못했습니다" });
+      else st.chat.push({ who: "bot", text: r.say || "", confirm: r.confirm || null });
+      drawChat();
+      if (r.ok && r.started) { st.notice = null; st.lastJob = "running"; load(); }
     };
     const load = async () => {
       clearTimeout(timer);
@@ -1667,14 +1686,14 @@
         st.notice = { tone: "stop", text }; return;
       }
       if (res.login_required) text = "SNU 로그인이 풀려 있고 자동 로그인도 되지 않았습니다. Chrome에서 로그인한 뒤 다시 누르세요.";
-      else if (job.action === "book") text = res.ok ? `${res.room} 예약했습니다 — ${dayLabel(`${res.date.slice(0, 4)}-${res.date.slice(4, 6)}-${res.date.slice(6)}`)} ${hm(res.start)}~${hm(res.end)}${res.shortened ? ` (3시간 빈 방이 없어 ${res.minutes}분만 잡음)` : ""}` : `예약하지 못했습니다: ${res.why || res.error || "이유 미상"}${res.partial ? ` — 앞 ${res.blocks.length}블록(${res.blocks.map((b) => `${b[0]} ${hm(b[1])}~${hm(b[2])}`).join(", ")})은 예약됨` : ""}`;
+      else if (job.action === "book") text = res.ok ? `${res.room}${String(res.room).split("·").every((n) => (st.data.monitor_rooms || []).includes(n)) ? "(모니터 있음)" : " (모니터 없는 방)"} 예약했습니다 — ${dayLabel(`${res.date.slice(0, 4)}-${res.date.slice(4, 6)}-${res.date.slice(6)}`)} ${hm(res.start)}~${hm(res.end)}${res.shortened ? ` (3시간 빈 방이 없어 ${res.minutes}분만 잡음)` : ""}` : `예약하지 못했습니다: ${res.why || res.error || "이유 미상"}${res.partial ? ` — 앞 ${res.blocks.length}블록(${res.blocks.map((b) => `${b[0]} ${hm(b[1])}~${hm(b[2])}`).join(", ")})은 예약됨` : ""}`;
       else if (job.action === "cancel") text = res.ok ? `${(res.cancelled || []).map((c) => `${c[0]} ${c[1].slice(11)}~${c[2]}`).join(", ")} 예약을 취소했습니다` : `취소하지 않았습니다: ${res.why || res.error || "이유 미상"}${(res.cancelled || []).length ? ` — 앞 ${res.cancelled.length}건(${res.cancelled.map((c) => `${c[0]} ${c[1].slice(11)}~${c[2]}`).join(", ")})은 취소됨` : ""}`;
       else if (job.action === "return") text = res.ok ? `${res.room || ""} 반납했습니다` : `반납하지 않았습니다: ${res.why || res.error || "이유 미상"}`;
       else text = res.ok ? "예약 목록을 새로 받았습니다" : `확인하지 못했습니다: ${res.error || "이유 미상"}`;
       st.notice = { tone: res.ok ? "ok" : "bad", text };
       if (job.action === "book") st.alts = res.ok && !res.shortened ? null : res.alternatives || null;
     };
-    const row = (b, dis) => `<div class="room-bk${b.active ? "" : " past"}"><i class="dot ${b.tone === "done" ? "" : b.tone}"></i><div class="grow"><b>${esc(b.seat)}</b> ${esc(b.when)}<small>${esc(b.status_name)}${b.auto_at ? " · " + esc(b.auto_at) : ""}</small></div>` +
+    const row = (b, dis) => `<div class="room-bk${b.active ? "" : " past"}"><i class="dot ${b.tone === "done" ? "" : b.tone}"></i><div class="grow"><b>${esc(b.seat)}</b>${b.monitor ? ` <span class="tag">모니터</span>` : ""} ${esc(b.when)}<small>${esc(b.status_name)}${b.auto_at ? " · " + esc(b.auto_at) : ""}</small></div>` +
       (b.can_return ? `<button class="ghost" data-ret="${esc(b.id)}" data-seat="${esc(b.seat)}"${dis}>반납</button>` : "") +
       (b.chain ? `<button class="ghost" data-cancel="${esc(b.chain.ids.join(","))}" data-seat="${esc(b.chain.seat)}" data-when="${esc(b.chain.when)}" data-n="${b.chain.ids.length}"${dis}>이어진 ${b.chain.ids.length}건 취소</button>` : "") +
       (b.can_cancel ? `<button class="ghost" data-cancel="${esc(b.id)}" data-seat="${esc(b.seat)}" data-when="${esc(b.when)}" data-n="1"${dis}>${b.chain ? "이 블록만 취소" : "예약 취소"}</button>` : "") + `</div>`;
@@ -1733,6 +1752,7 @@
       if (!r.ok) { toast(r.error || "시작하지 못했습니다"); return; }
       st.notice = null; st.lastJob = "running"; load();
     };
+    scrim.addEventListener("keydown", (e) => { if (e.target.id === "rChat" && e.key === "Enter" && !e.isComposing) { e.preventDefault(); sendChat(); } });
     scrim.addEventListener("change", (e) => {
       const t = e.target;
       if (t.id === "rStart") { st.start = t.value; draw(); return; }
@@ -1743,7 +1763,7 @@
     });
     scrim.addEventListener("click", async (e) => {
       if (e.target === scrim) { close(); return; }
-      const t = e.target.closest("[data-c],[data-day],[data-sday],[data-alt-room],[data-ret],[data-cancel],[data-rdel]"); if (!t || t.disabled) return;
+      const t = e.target.closest("[data-c],[data-day],[data-sday],[data-alt-room],[data-ret],[data-cancel],[data-rdel],[data-chat-do],[data-chat-no]"); if (!t || t.disabled) return;
       const c = t.dataset.c;
       if (c === "close") return close();
       if (c === "rules" || c === "full") {
@@ -1751,6 +1771,7 @@
         close(); return openRoom(c === "rules" ? "rules" : undefined);
       }
       if (c === "refresh") return start(api.room_refresh());
+      if (c === "chat") return sendChat();
       if (c === "stop") {
         const r = await api.room_stop();
         if (!r.ok) toast(r.error || "중지하지 못했습니다");
@@ -1770,6 +1791,21 @@
         const ok = await dialog({ title: `${t.dataset.seat} 반납`, body: "지금 반납하면 이 예약이 끝납니다. 방에서 나왔을 때만 누르세요.", ok: "반납", tone: "danger" });
         if (ok) start(api.room_return(t.dataset.ret));
         return;
+      }
+      if (t.dataset.chatNo) {
+        const m = st.chat[st.chat.length - 1];
+        if (m) m.confirm = null;
+        st.chat.push({ who: "bot", text: "그만뒀습니다." });
+        return drawChat();
+      }
+      if (t.dataset.chatDo) {
+        const m = st.chat[st.chat.length - 1];
+        if (!m || !m.confirm) return;
+        const go = m.confirm; m.confirm = null; drawChat();
+        const r = await api.room_chat_confirm(go.intent, go.ids);
+        if (!r.ok) { st.chat.push({ who: "bot", text: r.error || "실행하지 못했습니다" }); return drawChat(); }
+        st.chat.push({ who: "bot", text: go.intent === "cancel" ? "취소를 시작합니다. 1분쯤 걸립니다." : "반납을 시작합니다." }); drawChat();
+        st.notice = null; st.lastJob = "running"; return load();
       }
       if (t.dataset.cancel) {
         const n = +t.dataset.n || 1;

@@ -12,6 +12,7 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from . import chat as chat_module
 from . import claude_cli, slots, store
 
 AUTO_LEAD_MIN = 7
@@ -33,11 +34,13 @@ def _label(day: date) -> str:
 
 class RoomService:
     def __init__(self, root: Path, courses=list, clock=lambda: datetime.now().astimezone(),
-                 runner=None, start_thread=None):
+                 runner=None, start_thread=None, interpreter=None):
         self.root, self._courses, self.clock = Path(root), courses, clock
         self._stop = threading.Event()  # set by stop_job(); the real runner ends Claude when it sees it
         self._runner = runner or (lambda action: claude_cli.run(action, stop=self._stop))  # looked up per call (tests patch it)
         self._start = start_thread or (lambda fn: threading.Thread(target=fn, daemon=True).start())
+        self._interpreter = interpreter or (lambda *args: chat_module.interpret(*args))  # looked up per call (tests patch it)
+        self._talk: list[tuple[str, str]] = []  # the last few chat lines, so a question can be answered in the next one
         self._lock = threading.Lock()
         self._job: dict = {"state": "idle"}
         self._attempted: set[str] = set()
@@ -69,7 +72,7 @@ class RoomService:
             "uses": list(store.USES), "hours": list(store.HOURS), "weekdays": list(store.WEEKDAYS),
             "suggest": slots.suggestions(days, classes, now, {date.fromisoformat(d) for d in booked}),
             "log": list(reversed(store.read_log(self.root, 12))),
-            "auto_lead_min": AUTO_LEAD_MIN,
+            "auto_lead_min": AUTO_LEAD_MIN, "monitor_rooms": list(store.MONITOR_ROOMS),
         }
 
     @staticmethod
@@ -95,7 +98,8 @@ class RoomService:
                 "day": start.date().isoformat() if start else "",
                 "when": f"{_label(start.date())} {start:%H:%M}~{end:%H:%M}" if start and end else "",
                 "can_return": status == 3 and bool(b.get("returnable")) and active, "auto_at": None,
-                "end": b.get("end") or "", "can_cancel": status == 2 and active, "chain": None}
+                "end": b.get("end") or "", "can_cancel": status == 2 and active, "chain": None,
+                "monitor": b.get("seat") in store.MONITOR_ROOMS}
         if active and auto and end:
             done = store.return_attempted(self.root, view["id"])
             view["auto_at"] = "반납 시도함" if done else f"{end - timedelta(minutes=AUTO_LEAD_MIN):%H:%M} 자동반납"
@@ -154,6 +158,75 @@ class RoomService:
                                               + (" (사용중이면 반납을 쓰세요)" if known[i].get("status") == 3 else "")}
         label = "예약 취소" if len(ids) == 1 else f"이어진 예약 {len(ids)}건 취소"
         return self._begin(label, {"action": "cancel", "ids": ids}, by)
+
+    # ---------------------------------------------------------------- chat (the user tells the screen what to do)
+    def chat(self, text: str, by: str = "chat") -> dict:
+        """한 문장 지시를 해석해 실행한다. 예약·목록 확인은 바로, 취소·반납은 ``confirm``을 돌려줘 사용자가 한 번 더 누르게 한다.
+
+        ``ok`` False는 해석 자체가 안 된 경우(Claude 없음·실패), 그 밖의 말은 ``say``에 담아 ``ok`` True로 돌려준다."""
+        text = " ".join(str(text or "").split())[:300]
+        if not text:
+            return {"ok": False, "error": "지시를 입력하세요"}
+        state = self.state()
+        got = self._interpreter(text, self.clock(), state["active"], state["days"], list(self._talk))
+        if not got.get("ok"):
+            return {"ok": False, "error": got.get("error") or "지시를 해석하지 못했습니다"}
+        reply = self._apply_plan(got.get("plan") or {}, state, by)
+        self._talk = (self._talk + [("me", text), ("bot", reply.get("say", ""))])[-6:]
+        store.append_log(self.root, {"ts": self.clock().isoformat(timespec="seconds"), "by": by, "kind": "chat", "ok": True,
+                                     "detail": text[:80], "intent": reply.get("intent")})
+        return reply
+
+    def confirm(self, intent: str, ids, by: str = "chat") -> dict:
+        """chat이 묻고 사용자가 확인한 취소·반납을 실행한다(번호는 지금 목록으로 다시 확인)."""
+        ids = [str(i) for i in ids or []]
+        active = {v["id"]: v for v in self.state()["active"]}
+        if intent == "cancel":
+            if not ids or any(i not in active or not active[i]["can_cancel"] for i in ids):
+                return {"ok": False, "error": "취소할 수 있는 예약이 아닙니다. 목록을 다시 확인하세요"}
+            return self.cancel(ids, by)
+        if intent == "return":
+            if len(ids) != 1 or ids[0] not in active or not active[ids[0]]["can_return"]:
+                return {"ok": False, "error": "지금 반납할 수 있는 예약이 아닙니다"}
+            return self.return_now(ids[0], by)
+        return {"ok": False, "error": "알 수 없는 작업입니다"}
+
+    def _apply_plan(self, plan: dict, state: dict, by: str) -> dict:
+        intent = plan.get("intent")
+        active = {v["id"]: v for v in state["active"]}
+        ask = str(plan.get("say") or "").strip()[:200]
+        if intent == "list":
+            started = self.refresh(by)
+            return {"ok": True, "intent": "list", "started": bool(started.get("ok")),
+                    "say": "예약 목록을 확인합니다." if started.get("ok") else started.get("error", "")}
+        if intent == "book":
+            try:
+                target = date.fromisoformat(str(plan.get("date")))
+                hours = store.clean_hours(plan.get("hours"))
+            except ValueError as exc:
+                return {"ok": True, "intent": "clarify", "say": ask or str(exc) or "날짜와 시간을 다시 말해 주세요."}
+            start = str(plan.get("start") or "")
+            use = plan.get("use") if plan.get("use") in store.USES else "과제"
+            room = str(plan.get("room") or "")
+            room = room if len(room) == 4 and room[0] == "G" and room[1:].isdigit() else None
+            started = self.book(target.isoformat(), start, use, room, by, hours)
+            if not started.get("ok"):
+                return {"ok": True, "intent": "book", "started": False, "say": started.get("error", "예약을 시작하지 못했습니다")}
+            end = slots.hm(slots.to_min(start) + hours * 60)
+            return {"ok": True, "intent": "book", "started": True,
+                    "say": f"{_label(target)} {start}~{end} {hours}시간 예약을 시작합니다{f' ({room})' if room else ''}. 1분쯤 걸립니다."}
+        if intent in ("cancel", "return"):
+            ids = [str(i) for i in plan.get("ids") or []]
+            usable = [i for i in ids if i in active and active[i]["can_cancel" if intent == "cancel" else "can_return"]]
+            if not ids or len(usable) != len(ids) or (intent == "return" and len(ids) != 1):
+                what = "취소할 수 있는(예약완료)" if intent == "cancel" else "반납할 수 있는(사용중)"
+                return {"ok": True, "intent": "clarify", "say": f"{what} 예약을 찾지 못했습니다. 날짜와 시간으로 다시 말해 주세요."}
+            rows = ", ".join(f"{active[i]['seat']} {active[i]['when']}" for i in ids)
+            verb = "취소할까요? 방이 다른 사람에게 열립니다." if intent == "cancel" else "반납할까요? 지금 반납하면 예약이 끝납니다."
+            return {"ok": True, "intent": intent, "started": False, "say": f"{rows} 예약을 {verb}",
+                    "confirm": {"intent": intent, "ids": ids}}
+        return {"ok": True, "intent": "clarify", "started": False,
+                "say": ask or "무슨 말씀인지 잘 모르겠어요. 날짜·시각·길이를 같이 말해 주세요(예: 내일 2시부터 6시간)."}
 
     def stop_job(self) -> dict:
         """돌고 있는 Claude 작업을 중지한다. 사이트에 요청이 이미 나갔다면 되돌려지지 않으므로 결과에 목록 확인을 안내한다."""

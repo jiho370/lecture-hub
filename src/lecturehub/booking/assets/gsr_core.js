@@ -18,6 +18,7 @@
       { roomNo: '121', sectorNo: '12103', sectorName: '6인실', floor: 2 },   // 2층 G204/205/206/211 (최소 4명)
     ],
     center: 416.5,           // 복도 중간(416~417)에 가까운 방부터
+    monitorRooms: ['G405', 'G407', 'G411', 'G413'],  // TV 모니터가 있는 4층 방(사용자 예전 스크립트 기준): 4층에서는 이 방들을 먼저
     exclude: ['G431'],       // 개방형(예약 없이 선착순)
     dur: 180,                // 기본 3시간(사용자 결정). 3시간 빈 방이 없으면 같은 시작에서 가장 긴 시간으로 줄여 예약
     minDur: 30,
@@ -51,9 +52,10 @@
     catch (e) { throw new Error('서버 응답을 읽지 못했습니다 (로그인 만료 가능성)'); }
   }
 
-  // 4층 방을 먼저(복도 가운데에 가까운 순), 그다음 2층 방. 2층 조회가 실패해도 4층만으로 진행한다.
+  // 4층 방을 먼저(모니터가 있는 방 → 복도 가운데에 가까운 순), 그다음 2층 방. 2층 조회가 실패해도 4층만으로 진행한다.
   async function getRooms(date) {
     const rank = (n) => Math.abs(Number(n.replace(/\D/g, '')) - CFG.center);
+    const noMonitor = (r) => (CFG.monitorRooms.includes(r.name) ? 0 : 1);
     const all = [];
     for (const sec of CFG.sectors) {
       let j;
@@ -70,7 +72,7 @@
           seat: r.SEATNO, name: r.NAME, open: r.OPENTIME, close: r.CLOSETIME, sec,
           able: new Set((r.ABLETIME || '').split(',').filter(Boolean).map((s) => s.slice(11, 16).replace(':', ''))),
         }))
-        .sort((a, b) => (sec.floor === 4 ? rank(a.name) - rank(b.name) : 0) || a.name.localeCompare(b.name)));
+        .sort((a, b) => (sec.floor === 4 ? noMonitor(a) - noMonitor(b) || rank(a.name) - rank(b.name) : 0) || a.name.localeCompare(b.name)));
     }
     return all;
   }
