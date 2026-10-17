@@ -57,8 +57,8 @@ def test_GSR_001_rules_are_validated_and_saved_under_lecturehub(root):
     assert (root / "_lecturehub" / "gsr" / "rules.json").is_file()
     assert store.load_settings(root) == {"rules": saved["rules"], "auto_return": False}
     assert sorted(p.name for p in root.iterdir()) == ["_lecturehub"]  # nothing outside _lecturehub
-    for bad in ({"weekday": "화요일", "start": "15:00"}, {"weekday": "화", "start": "20:30"},
-                {"weekday": "화", "start": "15:10"}, {"weekday": "화", "start": "08:30"},
+    for bad in ({"weekday": "화요일", "start": "15:00"}, {"weekday": "화", "start": "05:30"},
+                {"weekday": "화", "start": "15:10"}, {"weekday": "화", "start": "24:00"},
                 {"weekday": "화", "start": "15:00", "use": "놀기"}):
         with pytest.raises(ValueError):
             store.clean_rule(bad)
@@ -338,7 +338,7 @@ def test_GSR_006_book_runs_claude_and_records_status_and_log(root):
 def test_GSR_006_book_input_is_checked_before_claude_runs(root):
     svc, runner = make(root)
     assert "3일 뒤" in svc.book("2026-10-03", "15:00")["error"]
-    assert "30분 단위" in svc.book("2026-09-30", "20:30")["error"]
+    assert "30분 단위" in svc.book("2026-09-30", "15:10")["error"]
     assert "지난 시각" in svc.book("2026-09-29", "15:00")["error"]
     assert "용도" in svc.book("2026-09-30", "15:00", "놀기")["error"]
     assert runner.calls == []
@@ -350,14 +350,14 @@ def test_GSR_011_long_booking_is_sent_as_chained_three_hour_blocks(root):
     svc, runner = make(root, result)
     assert svc.book("2026-09-30", "09:00", "과제", hours=6) == {"ok": True}
     assert runner.calls == [{"action": "book", "date": "20260930", "start": "0900", "useDesc": "과제", "hours": 6}]
-    assert store.read_log(root)[-1]["hours"] == 6 and svc.state()["hours"] == [3, 6, 9, 12]
-    assert "23:00" in svc.book("2026-09-30", "18:00", hours=6)["error"]
-    assert "시간 중 하나" in svc.book("2026-09-30", "09:00", hours=5)["error"]
+    assert store.read_log(root)[-1]["hours"] == 6 and svc.state()["hours"][:3] == [0.5, 1, 1.5] and svc.state()["hours"][-1] == 12
+    assert "24:00" in svc.book("2026-09-30", "19:00", hours=6)["error"]
+    assert "30분 단위" in svc.book("2026-09-30", "09:00", hours=5.25)["error"]
     assert len(runner.calls) == 1
     saved = store.save_settings(root, [{"weekday": "수", "start": "09:00", "hours": 12}, {"weekday": "목", "start": "13:00"}], True)
     assert [r["hours"] for r in saved["rules"]] == [12, 3]
-    with pytest.raises(ValueError, match="23:00"):
-        store.clean_rule({"weekday": "수", "start": "15:00", "hours": 9})
+    with pytest.raises(ValueError, match="24:00"):
+        store.clean_rule({"weekday": "수", "start": "16:00", "hours": 9})
     core = claude_cli.CORE_JS.read_text(encoding="utf-8")
     assert "runChain" in core and "예약하지 않음" in core  # 모든 블록에 빈 방이 있을 때만 시작한다
 
@@ -410,7 +410,7 @@ def test_GSR_008_state_lists_days_starts_and_suggestions(root):
     svc, _ = make(root, now=at(8, 0), courses=courses)
     state = svc.state()
     assert [d["label"] for d in state["days"]] == ["9/29(화)", "9/30(수)", "10/1(목)", "10/2(금)"]
-    assert state["starts"][0] == "09:00" and state["starts"][-1] == "20:00"
+    assert state["starts"][0] == "06:00" and state["starts"][-1] == "23:30"   # until the site's own hours are read
     assert state["suggest"][0] == {"date": "2026-09-29", "start": "12:00", "end": "15:00", "gap": "12:00~23:00"}
 
 
@@ -482,7 +482,7 @@ def test_GSR_014_monitor_room_list_is_the_same_in_python_and_the_core():
     assert tuple(re.findall(r"'(G\d+)'", listed)) == store.MONITOR_ROOMS
 
 
-def run_core(tmp_path, body):
+def run_core(tmp_path, body, raw_fetch=False):
     """gsr_core.js를 node에서 불러 body(JS)를 실행하고 console.log한 JSON을 돌려준다. 네트워크·창 없음."""
     if not shutil.which("node"):
         pytest.skip("node가 없습니다")
@@ -491,7 +491,7 @@ def run_core(tmp_path, body):
 const fs = require('fs');
 globalThis.window = globalThis;
 globalThis.fetch = async () => { throw new Error('network is not available in this test'); };
-eval(fs.readFileSync(process.argv[2], 'utf8'));
+""" + ("" if raw_fetch else "eval(fs.readFileSync(process.argv[2], 'utf8'));") + """
 // room(name, ableSlots, floor): able = 'HHMM' list of free 30-minute slots
 const room = (name, free, floor = 4) => ({ name, seat: name, open: '0900', close: '2300', sec: { floor },
   able: new Set(free.map((s) => s.replace(':', ''))) });
@@ -505,7 +505,7 @@ const names = (rooms) => rooms.map((r) => r.name);
     return json.loads(out.stdout)
 
 
-# 4층 6인실 목록(그날 사이트가 준 방): 404 = 번호가 가장 작은 끝 방, 430 = 가장 큰 끝 방. 모니터 방 = 405·413. 복도 가운데 = 416.5
+# 4층 6인실 목록 예: 양끝 방 = G404·G405(사용자 지정), 모니터 방 = G405·G413, 복도 가운데 = 416.5
 FLOOR4 = "const all = ['G404','G405','G410','G413','G416','G420','G430'];"
 
 
@@ -517,60 +517,156 @@ const order = (slackOf) => names(GSR.orderRooms(rooms(slackOf), '1000', 180));
 console.log(JSON.stringify({
   noSlackAnywhere: order([]),
   slackOnMiddle: order(['G416']),
-  slackOnAMonitorRoom: order(['G405']),
+  slackOnFarRoom: order(['G430']),
   slackOnAnEndRoomOnly: order(['G404']),
   everyoneHasSlack: order(all),
 }));
 """)
-    # nobody has slack: monitor rooms (closest to the middle first), the rest by distance, the two end rooms last
-    assert out["noSlackAnywhere"] == ["G413", "G405", "G416", "G420", "G410", "G404", "G430"]
-    # a room that stays free afterwards comes first, whatever its monitor
-    assert out["slackOnMiddle"] == ["G416", "G413", "G405", "G420", "G410", "G404", "G430"]
-    assert out["slackOnAMonitorRoom"] == ["G405", "G413", "G416", "G420", "G410", "G404", "G430"]
-    # the exception: an end room is the last choice even when it is the only one with slack
-    assert out["slackOnAnEndRoomOnly"] == ["G413", "G405", "G416", "G420", "G410", "G404", "G430"]
-    assert out["everyoneHasSlack"] == ["G413", "G405", "G416", "G420", "G410", "G404", "G430"]
+    # nobody has slack: the monitor room outside the ends first, the rest by distance to the middle, then the end rooms
+    # (G405 is a monitor room but also an end room: the end rule comes first, so it follows every other room)
+    base = ["G413", "G416", "G420", "G410", "G430", "G405", "G404"]
+    assert out["noSlackAnywhere"] == base and out["everyoneHasSlack"] == base
+    assert out["slackOnMiddle"] == ["G416", "G413", "G420", "G410", "G430", "G405", "G404"]   # a room that stays free afterwards wins
+    assert out["slackOnFarRoom"] == ["G430", "G413", "G416", "G420", "G410", "G405", "G404"]
+    # the exception: an end room is the last choice even when it is the only one with slack (slack still orders the two ends)
+    assert out["slackOnAnEndRoomOnly"] == ["G413", "G416", "G420", "G410", "G430", "G404", "G405"]
 
 
-def test_GSR_014_the_end_rooms_come_from_the_whole_list_not_from_the_rooms_that_fit(tmp_path):
-    out = run_core(tmp_path, FLOOR4 + """
-const rooms = all.map((n) => room(n, n === 'G404' ? [] : free(10, 13)));   // G404 is taken at 10:00 but is still the first end
-const fit = GSR.orderRooms(rooms, '1000', 180, rooms);
-console.log(JSON.stringify({ fit: names(fit), }));
+def test_GSR_014_the_end_rooms_are_fixed_names_not_the_lowest_and_highest_of_the_day(tmp_path):
+    out = run_core(tmp_path, """
+const rooms = ['G402', 'G404', 'G405', 'G416', 'G432'].map((n) => room(n, free(10, 13)));   // G402 and G432 exist: they are not ends
+console.log(JSON.stringify({ order: names(GSR.orderRooms(rooms, '1000', 180)) }));
 """)
-    assert out["fit"] == ["G413", "G405", "G416", "G420", "G410", "G430"]     # G430 stays last; it is an end even if G404 is gone
+    assert out["order"] == ["G416", "G402", "G432", "G405", "G404"]   # G405 (monitor) is ahead of G404 only because both are ends
 
 
 def test_GSR_014_fourth_floor_beats_second_floor_and_second_floor_keeps_its_name_order(tmp_path):
     out = run_core(tmp_path, FLOOR4 + """
 const second = ['G211', 'G204', 'G205'].map((n) => room(n, free(10, 16), 2));
-const fourth = all.filter((n) => n === 'G430' || n === 'G404').map((n) => room(n, free(10, 16)));   // only end rooms on the 4th floor
-const mixed = [...second, ...fourth, ...all.filter((n) => !['G430', 'G404'].includes(n)).map((n) => room(n, []))];
+const ends = ['G404', 'G405'].map((n) => room(n, free(10, 16)));   // only the end rooms are free on the 4th floor
+const mixed = [...second, ...ends, ...all.filter((n) => !['G404', 'G405'].includes(n)).map((n) => room(n, []))];
 console.log(JSON.stringify({ order: names(GSR.orderRooms(mixed, '1000', 180)) }));
 """)
     # the 4th floor wins even with only its end rooms left; the 2nd floor follows (slack for all, no monitor info, name order)
-    assert out["order"] == ["G404", "G430", "G204", "G205", "G211"]
+    assert out["order"] == ["G405", "G404", "G204", "G205", "G211"]
 
 
-def test_GSR_014_no_slack_at_closing_time_and_a_short_corridor_has_no_end_rooms(tmp_path):
+def test_GSR_014_no_slack_at_closing_time_and_the_middle_decides_among_equals(tmp_path):
     out = run_core(tmp_path, """
 const late = room('G416', free(20, 23));
 const two = ['G410', 'G420'].map((n) => room(n, free(10, 13)));
 console.log(JSON.stringify({ lateFits: names(GSR.orderRooms([late], '2000', 180)), two: names(GSR.orderRooms(two, '1000', 180)) }));
 """)
-    assert out["lateFits"] == ["G416"]
-    assert out["two"] == ["G420", "G410"]  # with two rooms nobody is an "end": middle first
+    assert out["lateFits"] == ["G416"] and out["two"] == ["G420", "G410"]
 
 
 def test_GSR_014_when_a_booking_is_shortened_the_same_order_breaks_ties_without_looking_at_slack(tmp_path):
     out = run_core(tmp_path, FLOOR4 + """
-const mk = (n, from, to) => room(n, free(from, to));
 // shortened booking: the longest free run wins elsewhere in the code; ties are broken by this order (slack is not looked at)
-const rooms = all.map((n) => mk(n, 10, n === 'G404' ? 13 : 12));
-const ranked = names(GSR.rankRooms(rooms, '1000', null, rooms));
-console.log(JSON.stringify({ ranked }));
+const rooms = all.map((n) => room(n, free(10, n === 'G404' ? 13 : 12)));
+console.log(JSON.stringify({ ranked: names(GSR.rankRooms(rooms, '1000', null)) }));
 """)
-    assert out["ranked"] == ["G413", "G405", "G416", "G420", "G410", "G404", "G430"]
+    assert out["ranked"] == ["G413", "G416", "G420", "G410", "G430", "G405", "G404"]
+
+
+# ---------------------------------------------------------------- any length, any start the site allows (2026-10-17)
+BOOKING_STUBS = """
+const sent = [];
+const freeAt = (from, to) => { const out = []; for (let m = from * 60; m < to * 60; m += 30)
+  out.push('2026-10-19 ' + String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0')); return out; };
+const listing = (names, from, to) => names.map((n, i) => ({ SEATNO: String(i), NAME: n, OPENTIME: '0900', CLOSETIME: '2300', ABLETIME: freeAt(from, to).join(',') }));
+globalThis.DOMParser = class { parseFromString() { return {
+  getElementById: () => ({ querySelectorAll: () => [{ name: 'roomNo', value: '141' }, { name: 'memberCnt', value: '0' }, { name: 'unitCnt', value: '0' }] }),
+  querySelector: (q) => ({ value: q === '.phoneNum' ? '010' : 'a@b.c' }) }; } };
+let rooms4 = [];
+globalThis.fetch = async (url, opt) => {
+  const body = Object.fromEntries(new URLSearchParams(opt.body));
+  const reply = (o) => ({ status: 200, text: async () => (typeof o === 'string' ? o : JSON.stringify(o)) });
+  if (url.endsWith('/getRoomList')) return reply({ successYN: 'Y', BookingTimeList: body.roomNo === '141' ? rooms4 : [] });
+  if (url.endsWith('/roomForm')) return reply('tmpUserNames="나"; tmpSchoolNos="2020"');
+  if (url.endsWith('/getUserCheck')) return reply({ successYN: 'Y', useCheckInfo: { NAME: body.pUserName, SCHOOLNO: body.pSchoolNo } });
+  if (url.endsWith('/setRoomBooking')) { sent.push({ time: body.bookTime, unit: body.unitCnt }); return reply({ successYN: 'Y' }); }
+  if (url.endsWith('/getMyBookingList')) return reply({ successYN: 'Y', bookingList: [] });
+  throw new Error('unexpected ' + url);
+};
+eval(fs.readFileSync(process.argv[2], 'utf8'));
+"""
+
+
+def test_GSR_016_any_length_in_half_hours_is_sent_to_the_site_with_the_right_unit_count(tmp_path):
+    out = run_core(tmp_path, BOOKING_STUBS + """
+rooms4 = listing(['G416'], 9, 23);
+(async () => {
+  const one = await GSR.run({ date: '20261019', start: '1000', hours: 1.5 });
+  const late = await GSR.run({ date: '20261019', start: '2100', hours: 2 });
+  const bad = await GSR.run({ date: '20261019', start: '1000', hours: 0.25 }).catch((e) => ({ error: e.message }));
+  console.log(JSON.stringify({ one: [one.ok, one.start, one.end], late: [late.ok, late.start, late.end], bad, sent }));
+})();
+""", raw_fetch=True)
+    assert out["one"] == [True, "1000", "1130"] and out["late"] == [True, "2100", "2300"]   # a start the old 9~20 list could not give
+    assert out["sent"] == [{"time": "1000-1130", "unit": "3"}, {"time": "2100-2300", "unit": "4"}]
+    assert "30분 단위" in out["bad"]["error"] and len(out["sent"]) == 2
+
+
+def test_GSR_016_a_long_booking_ends_with_a_shorter_block_and_a_missing_block_stops_before_booking(tmp_path):
+    out = run_core(tmp_path, BOOKING_STUBS + """
+rooms4 = listing(['G416'], 9, 23);
+(async () => {
+  const chain = await GSR.run({ date: '20261019', start: '1000', hours: 4.5 });
+  const first = sent.splice(0).map((s) => s.time + '/' + s.unit);
+  rooms4 = listing(['G416'], 9, 14).concat(listing(['G417'], 9, 12).map((r) => ({ ...r, SEATNO: '7' })));   // nothing is free from 13:00 on a 3-hour block
+  const none = await GSR.run({ date: '20261019', start: '1000', hours: 6 });
+  console.log(JSON.stringify({ chain: [chain.ok, chain.hours, chain.end, chain.blocks.length], first, none: [none.ok, none.why], booked: sent.length }));
+})();
+""", raw_fetch=True)
+    assert out["chain"] == [True, 4.5, "1430", 2] and out["first"] == ["1000-1300/6", "1300-1430/3"]   # 3 h + 1.5 h
+    assert out["none"][0] is False and "빈 방이 없습니다" in out["none"][1] and out["booked"] == 0         # nothing booked when a block is missing
+
+
+def test_GSR_016_a_shortened_booking_names_the_requested_length(tmp_path):
+    out = run_core(tmp_path, BOOKING_STUBS + """
+rooms4 = listing(['G416'], 9, 11);        // only 2 hours are free from 09:00
+(async () => {
+  const r = await GSR.run({ date: '20261019', start: '0900', hours: 3 });
+  console.log(JSON.stringify({ ok: r.ok, shortened: r.shortened, minutes: r.minutes, requested: r.requested, sent }));
+})();
+""", raw_fetch=True)
+    assert out["shortened"] is True and out["minutes"] == 120 and out["requested"] == 180
+    assert out["sent"] == [{"time": "0900-1100", "unit": "4"}]
+
+
+def test_GSR_016_core_reports_the_sites_hours_and_the_service_learns_them(root):
+    core = claude_cli.CORE_JS.read_text(encoding="utf-8")
+    assert "site_hours" in core and "seenHours" in core
+    assert store.clean_site_hours(["0900", "2300"]) == {"open": "09:00", "close": "23:00"}
+    for bad in (None, ["0900"], ["2300", "0900"], ["09", "23"], "x", ["0900", "2500"]):
+        assert store.clean_site_hours(bad) is None
+    result = {"ok": True, "action": "list", "site_hours": ["0900", "2300"], "bookings": []}
+    svc, runner = make(root, result, now=at(8, 0))
+    assert svc.state()["site_hours"] is None and svc.state()["starts"][0] == "06:00"
+    assert svc.refresh()["ok"]
+    state = svc.state()
+    assert state["site_hours"] == {"open": "09:00", "close": "23:00"} and state["starts"][0] == "09:00" and state["starts"][-1] == "22:30"
+    assert "09:00~22:30" in svc.book("2026-09-29", "08:00")["error"]
+    assert "23:00을 넘습니다" in svc.book("2026-09-30", "22:30", hours=1)["error"]
+    assert svc.book("2026-09-30", "22:00", hours=1)["ok"] and runner.calls[-1]["hours"] == 1
+    store.save_status(root, [], "app", at(9))                 # a later list without hours keeps what was learned
+    assert store.load_status(root)["site_hours"] == {"open": "09:00", "close": "23:00"}
+    with pytest.raises(ValueError, match="09:00~22:30"):
+        store.clean_rule({"weekday": "월", "start": "08:00"}, 9 * 60, 23 * 60)
+
+
+def test_GSR_016_lengths_are_half_hour_steps_up_to_twelve_hours(root):
+    assert [store.clean_hours(v) for v in (None, "", 3, "2", 1.5, "0.5", 12)] == [3, 3, 3, 2, 1.5, 0.5, 12]
+    for bad in (0, 0.25, 12.5, 13, "x", -1):
+        with pytest.raises(ValueError):
+            store.clean_hours(bad)
+    assert [store.hours_text(h) for h in (0.5, 1, 1.5, 3, 4.5)] == ["30분", "1시간", "1시간 30분", "3시간", "4시간 30분"]
+    svc, runner = make(root, now=at(8, 0))
+    assert svc.book("2026-09-29", "15:00", hours=1.5)["ok"]
+    assert runner.calls[-1] == {"action": "book", "date": "20260929", "start": "1500", "useDesc": "과제", "hours": 1.5}
+    assert svc.state()["job"]["label"].endswith("1시간 30분 예약")
+    assert svc.book("2026-09-29", "15:30")["ok"] and "hours" not in runner.calls[-1]       # three hours stays the default
 
 
 def test_GSR_014_state_tells_which_bookings_are_in_a_monitor_room(root):
@@ -656,7 +752,7 @@ def test_GSR_015_a_wrong_plan_is_answered_with_the_services_own_check(root):
     reply = svc.chat("다음 주 월요일 2시")
     assert reply["ok"] and reply["started"] is False and "3일 뒤까지" in reply["say"] and runner.calls == []
     svc, runner, _ = chat_service(root, {"intent": "book", "date": "2026-09-30", "start": "20:00", "hours": 6})
-    assert "23:00을 넘습니다" in svc.chat("저녁 8시부터 6시간")["say"] and runner.calls == []
+    assert "24:00을 넘습니다" in svc.chat("저녁 8시부터 6시간")["say"] and runner.calls == []
 
 
 def test_GSR_015_cancel_and_return_wait_for_a_second_click(root):

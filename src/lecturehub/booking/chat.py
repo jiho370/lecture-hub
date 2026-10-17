@@ -28,17 +28,17 @@ def build_prompt(text: str, now: datetime, active: list[dict], days: list[dict],
 
 오늘: {now:%Y-%m-%d}({WEEKDAY[now.weekday()]}) {now:%H:%M}
 예약할 수 있는 날: {day_list} (오늘부터 3일 뒤까지)
-시작 09:00~20:00 30분 단위, 길이 {"·".join(str(h) for h in store.HOURS)}시간(끝이 23:00을 넘지 않게), 용도 {"·".join(store.USES)}
+시작은 30분 단위, 길이는 30분 단위로 0.5~12시간(사이트는 한 번에 3시간까지라 길면 앱이 이어서 예약한다. 1·1.5·2시간처럼 짧게도 된다), 용도 {"·".join(store.USES)}
 내 예약:
 {rows}
 직전 대화:
 {talk}
 
 출력 형식(키는 이대로):
-{{"intent": "book|cancel|return|list|clarify", "date": "YYYY-MM-DD", "start": "HH:MM", "hours": 3, "use": "과제", "room": null, "ids": [], "say": "한국어 한 줄"}}
+{{"intent": "book|cancel|return|list|clarify", "date": "YYYY-MM-DD", "start": "HH:MM", "hours": 3, "use": "과제", "room": null, "ids": [], "say": "한국어 한 줄"}}  (hours는 숫자: 0.5, 1, 1.5, 2 …)
 
 규칙:
-- book: date·start가 있어야 한다. 길이를 말하지 않으면 hours 3. 끝 시각을 말하면(2시부터 8시까지) hours = 끝 − 시작. "2시"처럼 오전·오후가 없으면 운영 시간(09:00~23:00) 안에 들어오는 쪽(보통 오후)으로 읽는다. 용도를 말하지 않으면 "과제". 방을 말하지 않으면 room은 null.
+- book: date·start가 있어야 한다. 길이를 말하지 않으면 hours 3. 끝 시각을 말하면(2시부터 8시까지) hours = 끝 − 시작(30분 단위). "2시"처럼 오전·오후가 없으면 도서관 운영 시간 안에 들어오는 쪽(보통 오후)으로 읽는다. 용도를 말하지 않으면 "과제". 방을 말하지 않으면 room은 null.
 - cancel: 사용자가 가리킨 예약을 "내 예약"에서 찾아 그 id를 ids에 넣는다. 이어서 잡은 블록(앞 끝 = 뒤 시작)을 통째로 가리키면 그 id를 모두 넣는다. 상태가 예약완료인 것만. 가리키는 예약이 없거나 둘 이상으로 모호하면 clarify.
 - return: 사용중인 예약 하나의 id를 ids에 넣는다.
 - list: 예약 목록을 확인해 달라는 말.

@@ -50,6 +50,7 @@ class RoomService:
         now = self.clock()
         settings = store.load_settings(self.root)
         status = store.load_status(self.root)
+        open_min, close_min = store.site_bounds(self.root)
         views = [self._view(b, now, settings["auto_return"]) for b in status["bookings"]]
         active = sorted((v for v in views if v["active"]), key=lambda v: v["start"])
         past = sorted((v for v in views if not v["active"]), key=lambda v: v["start"], reverse=True)[:6]
@@ -68,7 +69,8 @@ class RoomService:
             "active": active, "past": past,
             "rules": settings["rules"], "auto_return": settings["auto_return"],
             "days": [{"date": d.isoformat(), "label": _label(d)} for d in days],
-            "starts": [slots.hm(m) for m in range(slots.OPEN_MIN, slots.CLOSE_MIN - slots.DUR_MIN + 1, 30)],
+            "starts": [slots.hm(m) for m in range(open_min, close_min - store.STEP_MIN + 1, store.STEP_MIN)],
+            "site_hours": status["site_hours"],
             "uses": list(store.USES), "hours": list(store.HOURS), "weekdays": list(store.WEEKDAYS),
             "suggest": slots.suggestions(days, classes, now, {date.fromisoformat(d) for d in booked}),
             "log": list(reversed(store.read_log(self.root, 12))),
@@ -110,8 +112,9 @@ class RoomService:
         return self._begin("예약 목록 확인", {"action": "list"}, by)
 
     def book(self, day: str, start: str, use: str = "과제", room: str | None = None, by: str = "app",
-             hours: int = 3) -> dict:
+             hours=3) -> dict:
         now = self.clock()
+        open_min, close_min = store.site_bounds(self.root)
         try:
             hours = store.clean_hours(hours)
         except ValueError as exc:
@@ -122,20 +125,20 @@ class RoomService:
             return {"ok": False, "error": "날짜를 고르세요"}
         if not 0 <= (target - now.date()).days < BOOK_DAYS:
             return {"ok": False, "error": "오늘부터 3일 뒤까지만 예약할 수 있습니다"}
-        if not store.valid_start(start):
-            return {"ok": False, "error": f"시작은 {store.FIRST_START}~{store.LAST_START}, 30분 단위입니다"}
+        if not store.valid_start(start, open_min, close_min):
+            return {"ok": False, "error": store.start_error(open_min, close_min)}
         if target == now.date() and slots.to_min(start) < now.hour * 60 + now.minute:
             return {"ok": False, "error": "이미 지난 시각입니다"}
-        if not store.fits_day(start, hours):
-            return {"ok": False, "error": f"{start}부터 {hours}시간은 23:00을 넘습니다"}
+        if not store.fits_day(start, hours, close_min):
+            return {"ok": False, "error": f"{start}부터 {store.hours_text(hours)}은 {slots.hm(close_min)}을 넘습니다"}
         if use not in store.USES:
             return {"ok": False, "error": "용도를 고르세요"}
         action = {"action": "book", "date": target.strftime("%Y%m%d"), "start": start.replace(":", ""), "useDesc": use}
         if room:
             action["room"] = str(room)
-        if hours > 3:
+        if hours != 3:
             action["hours"] = hours
-        return self._begin(f"{_label(target)} {start} {hours}시간 예약", action, by)
+        return self._begin(f"{_label(target)} {start} {store.hours_text(hours)} 예약", action, by)
 
     def return_now(self, booking_id: str, by: str = "app", skip_if_done: bool = False) -> dict:
         if not str(booking_id).isdigit():
@@ -212,9 +215,9 @@ class RoomService:
             started = self.book(target.isoformat(), start, use, room, by, hours)
             if not started.get("ok"):
                 return {"ok": True, "intent": "book", "started": False, "say": started.get("error", "예약을 시작하지 못했습니다")}
-            end = slots.hm(slots.to_min(start) + hours * 60)
+            end = slots.hm(slots.to_min(start) + int(round(hours * 60)))
             return {"ok": True, "intent": "book", "started": True,
-                    "say": f"{_label(target)} {start}~{end} {hours}시간 예약을 시작합니다{f' ({room})' if room else ''}. 1분쯤 걸립니다."}
+                    "say": f"{_label(target)} {start}~{end} {store.hours_text(hours)} 예약을 시작합니다{f' ({room})' if room else ''}. 1분쯤 걸립니다."}
         if intent in ("cancel", "return"):
             ids = [str(i) for i in plan.get("ids") or []]
             usable = [i for i in ids if i in active and active[i]["can_cancel" if intent == "cancel" else "can_return"]]
@@ -321,7 +324,7 @@ class RoomService:
     def _record(self, action: dict, result: dict, by: str) -> None:
         now = self.clock()
         if isinstance(result.get("bookings"), list):
-            store.save_status(self.root, result["bookings"], by, now)
+            store.save_status(self.root, result["bookings"], by, now, store.clean_site_hours(result.get("site_hours")))
         entry = {"ts": now.isoformat(timespec="seconds"), "by": by, "kind": action["action"],
                  "ok": bool(result.get("ok"))}
         for key in ("id", "room", "date", "start", "end", "hours", "partial", "skipped", "stopped", "cancelled"):

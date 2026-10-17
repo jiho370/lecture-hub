@@ -4,6 +4,8 @@
 //   getRoomList → roomForm → getUserCheck(동반자별) → setRoomBooking
 // 반납은 예약취소와 같은 API(setCancelBooking)라서 목록을 새로 받아 사용중(3)·반납 가능일 때만 보낸다.
 // 예약 취소(예약완료만)도 같은 API라서 cancelBookings가 상태를 새로 확인한 뒤에만 보낸다.
+// 길이는 30분 단위로 30분~12시간(hours: 0.5·1·1.5…). 사이트는 한 번에 3시간까지라 3시간을 넘으면 블록으로 이어서 예약한다.
+// 시작·끝 시각의 한계는 사이트가 준 방 목록(OPENTIME·CLOSETIME·ABLETIME)이 정한다 — 결과의 site_hours로 앱에 알려 준다.
 // 호출: JSON.stringify(await GSR.act({action: 'list' | 'book' | 'return' | 'cancel', ...}))
 (() => {
   const CFG = {
@@ -20,13 +22,16 @@
     center: 416.5,           // 복도 중간(416~417)에 가까운 방부터
     monitorRooms: ['G405', 'G407', 'G411', 'G413'],  // TV 모니터가 있는 4층 방(사용자 예전 스크립트 기준, 사이트로 미확인)
     slackMin: 30,            // 예약이 끝난 뒤에도 이만큼(분) 이상 비어 있으면 '뒤에 여유 있음'
-    endRoomsLast: true,      // 4층 양끝 방(그날 목록에서 방 번호가 가장 작은·큰 방)은 다른 방이 있으면 뒤로
+    endRooms: ['G404', 'G405'],  // 4층 양끝 방(사용자 지정 2026-10-17): 다른 방이 있으면 뒤로 — 뒤에 여유가 있어도, 모니터 방(G405)이어도
     exclude: ['G431'],       // 개방형(예약 없이 선착순)
-    dur: 180,                // 기본 3시간(사용자 결정). 3시간 빈 방이 없으면 같은 시작에서 가장 긴 시간으로 줄여 예약
+    dur: 180,                // 기본 3시간·한 번에 최대 3시간(사이트 규정). 원하는 길이가 안 되면 같은 시작에서 가장 긴 시간으로 줄여 예약
     minDur: 30,
   };
   const BASE = '/NEW_SNU_BOOKING';
 
+  const hhmmOf = (x) => { const d = String(x || '').replace(/\D/g, ''); return d.length >= 4 ? d.slice(0, 4) : ''; };
+  const durText = (m) => (m % 60 === 0 ? `${m / 60}시간` : m < 60 ? `${m}분` : `${Math.floor(m / 60)}시간 ${m % 60}분`);
+  let seenHours = null;   // 사이트가 방 목록에 적은 운영 시각 [열기, 닫기] ('HHMM'), 마지막으로 본 값
   const toMin = (hhmm) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(2, 4));
   const toHHMM = (m) => String(Math.floor(m / 60)).padStart(2, '0') + String(m % 60).padStart(2, '0');
   const ymd = (d) => d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
@@ -74,33 +79,27 @@
         }))
         .sort((a, b) => a.name.localeCompare(b.name)));
     }
+    const opens = all.map((r) => hhmmOf(r.open)).filter(Boolean).sort(), closes = all.map((r) => hhmmOf(r.close)).filter(Boolean).sort();
+    if (opens.length && closes.length) seenHours = [opens[0], closes[closes.length - 1]];
     return all;
   }
 
   const fits = (room, start, dur) => slotsOf(start, dur).every((s) => room.able.has(s));
 
-  // ---- 방 고르는 순서(사용자 지정 2026-10-17): 4층 우선 → (양끝 방은 맨 뒤) → 뒤에 여유 있는 방 → 모니터 방 → 복도 가운데에 가까운 방.
+  // ---- 방 고르는 순서(사용자 지정 2026-10-17): 4층 우선 → (양끝 방 G404·G405는 맨 뒤) → 뒤에 여유 있는 방 → 모니터 방 → 복도 가운데에 가까운 방.
   // 순수 함수: 방 목록·시작·길이만 보고 정한다(네트워크·시계 없음). rooms = {name, able:Set, sec:{floor}}.
   const roomNo = (name) => Number(String(name).replace(/\D/g, ''));
   // 예약이 끝난 뒤에도 slackMin분 이상 이어서 비어 있나
   const hasSlack = (room, start, dur) => {
     const end = toMin(start) + dur;
     for (let m = end; m < end + CFG.slackMin; m += 30) if (!room.able.has(toHHMM(m))) return false;
-    return end < 1380;
-  };
-  // 4층 양끝: 그날 4층 목록에서 방 번호가 가장 작은·가장 큰 방(방이 셋 미만이면 없음). 후보가 아니라 전체 목록(all)으로 정한다.
-  const endRooms = (all) => {
-    const nums = all.filter((r) => r.sec.floor === 4).map((r) => roomNo(r.name));
-    if (!CFG.endRoomsLast || new Set(nums).size < 3) return new Set();
-    const lo = Math.min(...nums), hi = Math.max(...nums);
-    return new Set(all.filter((r) => r.sec.floor === 4 && [lo, hi].includes(roomNo(r.name))).map((r) => r.name));
+    return true;
   };
   // dur가 null이면 '뒤에 여유'는 보지 않는다(줄여 잡을 때의 동률 정리용)
-  function rankRooms(rooms, start, dur, all = rooms) {
-    const ends = endRooms(all);
+  function rankRooms(rooms, start, dur) {
     const key = (r) => [
       r.sec.floor === 4 ? 0 : 1,
-      ends.has(r.name) ? 1 : 0,
+      r.sec.floor === 4 && CFG.endRooms.includes(r.name) ? 1 : 0,
       dur != null && hasSlack(r, start, dur) ? 0 : 1,
       CFG.monitorRooms.includes(r.name) ? 0 : 1,
       r.sec.floor === 4 ? Math.abs(roomNo(r.name) - CFG.center) : 0,
@@ -110,7 +109,7 @@
       return a.r.name.localeCompare(b.r.name);
     }).map((x) => x.r);
   }
-  const orderRooms = (rooms, start, dur, all = rooms) => rankRooms(rooms.filter((r) => fits(r, start, dur)), start, dur, all);
+  const orderRooms = (rooms, start, dur) => rankRooms(rooms.filter((r) => fits(r, start, dur)), start, dur);
 
   // start부터 이어서 비어 있는 시간(분), 최대 maxDur
   const freeRun = (room, start, maxDur) => {
@@ -122,9 +121,11 @@
   // 원하는 시각에 방이 없을 때: 길이는 그대로 두고 가까운 시작시각 순으로 최대 limit개
   function alternatives(rooms, start, dur, limit = 6) {
     const out = [], s0 = toMin(start);
+    const opens = rooms.map((r) => toMin(hhmmOf(r.open) || '0900')), closes = rooms.map((r) => toMin(hhmmOf(r.close) || '2300'));
+    const lo = opens.length ? Math.min(...opens) : 540, hi = closes.length ? Math.max(...closes) : 1380;   // 사이트가 준 운영 시각
     for (let off = 30; off <= 840 && out.length < limit; off += 30) {
       for (const m of [s0 + off, s0 - off]) {
-        if (m < 540 || m + dur > 1380 || out.length >= limit) continue;
+        if (m < lo || m + dur > hi || out.length >= limit) continue;
         const room = orderRooms(rooms, toHHMM(m), dur)[0];
         if (room) out.push({ room: room.name, start: toHHMM(m), end: toHHMM(m + dur) });
       }
@@ -194,63 +195,68 @@
     return { ok: true, ...base, id: hit ? hit.id : null, members: members.map((m) => m[0]) };
   }
 
-  // 6·9·12시간: 한 번에 3시간까지라 3시간 블록을 이어서 예약한다. 전체가 비는 한 방이 먼저, 없으면 블록마다 빈 방(앞 블록과 같은 방 우선).
-  // 모든 블록에 3시간 빈 방이 있을 때만 시작하고, 사이트가 중간 블록을 거절하면 거기서 멈춘다(앞 블록은 남는다 → partial).
-  async function runChain(pool, rooms, date, start, useDesc, hours) {
-    const starts = [];
-    for (let m = toMin(start); m < toMin(start) + hours * 60; m += CFG.dur) starts.push(toHHMM(m));
-    const end = toHHMM(toMin(start) + hours * 60);
-    const whole = orderRooms(pool, start, hours * 60, rooms)[0];
+  // 3시간을 넘는 예약(3.5·4·6·9·12시간…): 한 번에 3시간까지라 3시간 블록을 이어서 예약하고 마지막 블록만 짧을 수 있다.
+  // 전체가 비는 한 방이 먼저, 없으면 블록마다 빈 방(앞 블록과 같은 방 우선). 모든 블록에 빈 방이 있을 때만 시작하고,
+  // 사이트가 중간 블록을 거절하면 거기서 멈춘다(앞 블록은 남는다 → partial).
+  async function runChain(pool, rooms, date, start, useDesc, total) {
+    const hours = total / 60;
+    const parts = [];   // [시작, 길이(분)]
+    for (let m = 0; m < total; m += CFG.dur) parts.push([toHHMM(toMin(start) + m), Math.min(CFG.dur, total - m)]);
+    const end = toHHMM(toMin(start) + total);
+    const whole = orderRooms(pool, start, total)[0];
     const plan = [];
-    for (const s of starts) {
+    for (const [s, d] of parts) {
       const prev = plan.length ? plan[plan.length - 1] : null;
-      const r = whole || (prev && fits(prev, s, CFG.dur) ? prev : orderRooms(pool, s, CFG.dur, rooms)[0]);
+      const r = whole || (prev && fits(prev, s, d) ? prev : orderRooms(pool, s, d)[0]);
       if (!r) {
         return { ok: false, date, start, end, hours,
-          why: `${s.slice(0, 2)}:${s.slice(2)}부터 3시간 빈 방이 없습니다 (${hours}시간 연속 불가, 예약하지 않음)`,
+          why: `${s.slice(0, 2)}:${s.slice(2)}부터 ${durText(d)} 빈 방이 없습니다 (${durText(total)} 연속 불가, 예약하지 않음)`,
           alternatives: alternatives(rooms, start, CFG.dur) };
       }
       plan.push(r);
     }
     const blocks = [];
-    for (let i = 0; i < starts.length; i++) {
+    for (let i = 0; i < parts.length; i++) {
       let res;
-      try { res = await book(plan[i], date, starts[i], useDesc); }
+      try { res = await book(plan[i], date, parts[i][0], useDesc, parts[i][1]); }
       catch (e) { res = { ok: false, why: e.message }; }
       if (!res.ok) {
         return { ok: false, partial: blocks.length > 0, date, start, end, hours, blocks,
           room: [...new Set(blocks.map((b) => b[0]))].join('·'),
-          why: `${i + 1}번째 블록(${starts[i].slice(0, 2)}:${starts[i].slice(2)}) 실패: ${res.why}` };
+          why: `${i + 1}번째 블록(${parts[i][0].slice(0, 2)}:${parts[i][0].slice(2)}) 실패: ${res.why}` };
       }
       blocks.push([res.room, res.start, res.end, res.id]);
     }
     return { ok: true, date, start, end, hours, blocks, room: [...new Set(blocks.map((b) => b[0]))].join('·') };
   }
 
-  // 조건(날짜·시작, 선택: 방)에 맞는 3시간 빈 방 중 중간에 가까운 방을 예약. 없으면 가장 길게 비는 방을 그 길이만큼
+  // 조건(날짜·시작·길이, 선택: 방)에 맞는 빈 방 중 고르는 순서(orderRooms)의 첫 방을 예약. 없으면 가장 길게 비는 방을 그 길이만큼
   async function run({ date, start, useDesc = '과제', room: want, hours = 3 } = {}) {
+    const minutes = Math.round(Number(hours) * 60);
+    if (!(minutes >= CFG.minDur && minutes <= 720 && minutes % 30 === 0)) throw new Error(`길이는 30분 단위로 30분~12시간입니다 (${hours})`);
     const rooms = await getRooms(date);
     const pool = rooms.filter((r) => !want || r.name === want);
-    if (hours > 3) return runChain(pool, rooms, date, start, useDesc, hours);
-    const cand = orderRooms(pool, start, CFG.dur, rooms); // 4층 → 양끝 방은 뒤로 → 뒤에 여유 → 모니터 → 가운데
+    if (minutes > CFG.dur) return runChain(pool, rooms, date, start, useDesc, minutes);
+    const dur = minutes;
+    const cand = orderRooms(pool, start, dur); // 4층 → 양끝 방은 뒤로 → 뒤에 여유 → 모니터 → 가운데
     if (!cand.length) {
-      // 3시간이 안 되면 같은 시작 시각에서 가장 길게 이어지는 방. 4층에서 먼저 찾고, 없을 때만 2층(동률이면 앞선 방 = 복도 가운데에 가까운 방)
+      // 원하는 길이가 안 되면 같은 시작 시각에서 가장 길게 이어지는 방. 4층에서 먼저 찾고, 없을 때만 2층(동률이면 고르는 순서의 앞 방)
       let best = null, bestDur = 0;
       for (const floor of [...new Set(CFG.sectors.map((x) => x.floor))]) {
-        for (const r of rankRooms(pool.filter((x) => x.sec.floor === floor), start, null, rooms)) {
-          const d = freeRun(r, start, CFG.dur);
+        for (const r of rankRooms(pool.filter((x) => x.sec.floor === floor), start, null)) {
+          const d = freeRun(r, start, dur);
           if (d > bestDur) { best = r; bestDur = d; }
         }
         if (best) break;
       }
       if (best && bestDur >= CFG.minDur) {
         const res = await book(best, date, start, useDesc, bestDur);
-        // 줄여 잡았으니, 3시간이 되는 다른 시작 시각도 추천으로 같이 돌려준다
-        return { ...res, shortened: true, minutes: bestDur, alternatives: alternatives(rooms, start, CFG.dur) };
+        // 줄여 잡았으니, 원하는 길이가 되는 다른 시작 시각도 추천으로 같이 돌려준다
+        return { ...res, shortened: true, minutes: bestDur, requested: dur, alternatives: alternatives(rooms, start, dur) };
       }
-      return { ok: false, date, start, why: '그 시각에 빈 방이 없습니다', alternatives: alternatives(rooms, start, CFG.dur) };
+      return { ok: false, date, start, why: '그 시각에 빈 방이 없습니다', alternatives: alternatives(rooms, start, dur) };
     }
-    return book(cand[0], date, start, useDesc);
+    return book(cand[0], date, start, useDesc, dur);
   }
 
   async function returnBooking(id) {
@@ -295,7 +301,10 @@
   async function act(req = {}) {
     let out = { ok: false, action: req.action };
     try {
-      if (req.action === 'list') out.ok = true;
+      if (req.action === 'list') {
+        out.ok = true;
+        try { await getRooms(ymd(new Date())); } catch (e) { /* 운영 시각을 못 읽어도 목록은 돌려준다 */ }
+      }
       else if (req.action === 'book') out = { ...out, ...(await run(req)) };
       else if (req.action === 'return') out = { ...out, ...(await returnBooking(req.id)) };
       else if (req.action === 'cancel') {
@@ -311,8 +320,9 @@
     }
     try { out.bookings = compact(await myList()); } catch (e) { out.bookings_error = e.message; }
     delete out.members;
+    if (seenHours) out.site_hours = seenHours;
     return out;
   }
 
-  window.GSR = { CFG, getRooms, fits, orderRooms, rankRooms, alternatives, myList, book, run, returnBooking, cancelBookings, act };
+  window.GSR = { CFG, getRooms, fits, orderRooms, rankRooms, alternatives, durText, myList, book, run, returnBooking, cancelBookings, act };
 })();
