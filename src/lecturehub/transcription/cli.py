@@ -108,7 +108,9 @@ def _deps(provider: str = "gemini_transcribe", preset: dict | None = None):
         from .fake import FakeGeminiClient
 
         return Deps(client_factory=FakeGeminiClient, confirm=_confirm, log=typer.echo)
-    return Deps(client_factory=lambda: GeminiClient(load_api_key()), confirm=_confirm, log=typer.echo)
+    language = (preset or {}).get("language") or "ko"
+    return Deps(client_factory=lambda: GeminiClient(load_api_key(), language=language), confirm=_confirm,
+                log=typer.echo)
 
 
 def _open_job(root: Path, job_id: str):
@@ -176,6 +178,8 @@ def run(
     consent_once: Annotated[bool, typer.Option("--consent-once", hidden=True,
                                                help="앱이 이 녹음에 한해 동의를 받았음(저장 안 함)")] = False,
     again: Annotated[bool, typer.Option("--again", help="같은 엔진으로 이미 전사한 녹음을 다시 보냄")] = False,
+    language: Annotated[str | None, typer.Option("--language", help="음성 언어: ko de en ja zh fr es (Whisper는 auto도). "
+                                                 "기본: 과목 기본값(_lecturehub\transcribe_languages.json) → ko")] = None,
 ):
     """원클릭 전사(Google·Whisper): 동의 → 조각 → API → QA → 병합 → _lecturehub\\out\\*.txt"""
     from .gemini import GeminiError
@@ -202,15 +206,19 @@ def run(
         if previous:  # never send the same recording twice to one engine (ad60211)
             raise ValueError(f"이 녹음은 이미 같은 엔진의 작업이 있습니다({previous['job_id']}, {previous['state']}). "
                              f"이어서 하려면 'transcribe resume {previous['job_id']}', 다시 보내려면 --again")
+        from .language import resolve as resolve_language
+
+        course_name = _course_for(audio.resolve(), course)
+        preset = {**preset, "language": resolve_language(root, course_name, language, preset["provider"])}
         deps = _deps(preset["provider"], preset)
         if busy:
             from . import audio as audio_tools
 
             deps.make_chunk = lambda s, o, a, b, p: audio_tools.make_chunk(s, o, a, b, p, threads=1)
-        job = Job.create(audio, root, preset["provider"], preset, course=_course_for(audio.resolve(), course),
+        job = Job.create(audio, root, preset["provider"], preset, course=course_name,
                          dry_run_1min=dry_run_1min, now_ms=int(deps.clock().timestamp() * 1000),
                          consent_once=consent_once, mock=mock)
-        typer.echo(f"작업 {job.id} 시작: {audio.name}")
+        typer.echo(f"작업 {job.id} 시작: {audio.name} (언어 {preset['language']})")
         state = run_job(job, deps)
     except (OSError, ValueError, RuntimeError, GeminiError) as exc:
         typer.echo(f"전사 오류: {exc}", err=True)
@@ -233,7 +241,7 @@ def resume(job_id: str, root: RootOption = DEFAULT_ROOT):
             # a live job (review L1/L2): continue from the parts already sent, then attach the master
             from .live import run_live
 
-            state = run_live(job, _deps())
+            state = run_live(job, _deps(job.state["provider"], job.state.get("preset")))
         else:
             state = run_job(job, _deps(job.state["provider"], job.state.get("preset")))
     except (OSError, ValueError, RuntimeError, GeminiError) as exc:
@@ -261,11 +269,14 @@ def live(
         typer.echo("녹음 중 전사는 사용자가 동의한 과목만 합니다.", err=True)
         raise typer.Exit(1)
     try:
+        from .language import resolve as resolve_language
+
         preset = load_preset("gemini")
+        preset = {**preset, "language": resolve_language(root, course, None, preset["provider"])}
         mock = bool(os.environ.get("LECTUREHUB_FAKE_GEMINI"))
         if mock and not is_synthetic_root(root):
             raise ValueError("모의 전사는 합성 표지가 있는 폴더에서만 쓸 수 있습니다.")
-        deps = _deps()
+        deps = _deps(preset["provider"], preset)
         job = create(root, session_dir.resolve(), course, preset, now_ms=int(deps.clock().timestamp() * 1000),
                      mock=mock)
         typer.echo(f"녹음 중 전사 {job.id} 시작: {session_dir.name}")

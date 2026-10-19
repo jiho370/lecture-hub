@@ -103,9 +103,12 @@ def classify(response: httpx.Response) -> None:
 
 class GeminiClient:
     def __init__(self, api_key: str, *, model: str = DEFAULT_MODEL, http: httpx.Client | None = None,
-                 sleep: Callable[[float], None] = time.sleep, poll_seconds: float = 2.0):
+                 sleep: Callable[[float], None] = time.sleep, poll_seconds: float = 2.0, language: str = "ko"):
+        from .language import gemini_codes
+
         self._key = api_key
         self.model = model
+        self.language_codes = gemini_codes(language)  # was always ko-KR (2026-10-19: German came back as 2 lines)
         self.http = http or httpx.Client(timeout=httpx.Timeout(900.0, connect=30.0))
         self.sleep = sleep
         self.poll_seconds = poll_seconds
@@ -153,7 +156,7 @@ class GeminiClient:
             "model": self.model,
             "input": [{"type": "audio", "uri": file["uri"], "mime_type": file["mime_type"]}],
             "generation_config": {"transcription_config": {
-                "language_codes": ["ko-KR"],
+                "language_codes": self.language_codes,
                 "mode": {"type": "verbatim", "timestamp_granularities": ["word"]},
             }},
         }

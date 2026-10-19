@@ -12,6 +12,7 @@ EMPTY_TEXT_CHARS = 20            # transcribe.ps1: < 20 chars → empty result
 COVERAGE_GAP_MS = 180_000        # last paragraph starts > 3 min before chunk end → early stop suspected
 MONOTONIC_SLACK_MS = 5_000       # a start may exceed the chunk length by encoder padding only
 MIN_CHARS_PER_MINUTE = 100       # transcribe.ps1 truncation heuristic (chunks ≥ 3 min)
+SHORT_MIN_CHARS_PER_MINUTE = 40  # 1–3 min chunks (2026-10-19: 2.5 min of German as "ko" gave 62 chars and passed)
 
 
 @dataclass(frozen=True)
@@ -37,8 +38,10 @@ def check_chunk(paragraphs: list[tuple[int, str]], duration_ms: int, *, tail_lin
     if minutes >= 3 and duration_ms - max(starts) > COVERAGE_GAP_MS:
         issues.append(QAIssue("coverage", f"마지막 문단 시작이 조각 끝보다 {(duration_ms - max(starts)) // 1000}초 앞 "
                                           "— 조기 종료 의심"))
-    if minutes >= 3 and len(text) / minutes < MIN_CHARS_PER_MINUTE:
-        issues.append(QAIssue("density", f"분당 {int(len(text) / minutes)}자 — 잘렸을 가능성"))
+    floor = MIN_CHARS_PER_MINUTE if minutes >= 3 else SHORT_MIN_CHARS_PER_MINUTE if minutes >= 1 else 0
+    if floor and len(text) / minutes < floor:
+        issues.append(QAIssue("density", f"분당 {int(len(text) / minutes)}자 — 잘렸거나, 음성 언어가 전사 언어 설정과 "
+                                         "다를 수 있음(--language)"))
     sentences = [s.strip() for s in re.split(r"(?<=[.?!])\s+|\n", text) if len(s.strip()) >= 8]
     repeated = [s for s, n in Counter(sentences[-tail_lines:]).items() if n >= 2]
     if len(repeated) >= 2:

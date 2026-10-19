@@ -102,8 +102,10 @@ class GroqWhisperClient:
 
     def transcribe(self, path: Path) -> TranscribeResult:
         path = Path(path)
-        data = {"model": self.model, "language": self.language, "response_format": "verbose_json",
+        data = {"model": self.model, "response_format": "verbose_json",
                 "temperature": "0", "timestamp_granularities[]": "segment"}
+        if self.language and self.language != "auto":  # auto: Whisper detects the language itself
+            data["language"] = self.language
         try:
             with path.open("rb") as stream:
                 response = self.http.post(API, headers={"Authorization": f"Bearer {self._key}"}, data=data,
