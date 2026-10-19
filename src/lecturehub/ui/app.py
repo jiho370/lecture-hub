@@ -157,8 +157,9 @@ class Api:
     def recording_engines(self, master, course=""):
         return self._backend.recording_engines(str(master), str(course or ""))
 
-    def engine_start(self, engine, master, course="", consent=False):
-        return self._backend.engine_start(str(engine), str(master), str(course or ""), bool(consent))
+    def engine_start(self, engine, master, course="", consent=False, language=""):
+        return self._backend.engine_start(str(engine), str(master), str(course or ""), bool(consent),
+                                          str(language or ""))
 
     # library (DB) — failures come back as {"ok": False, "error": ...}; recording is unaffected
     def sidebar(self):

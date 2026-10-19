@@ -441,9 +441,13 @@ class Backend:
         if finished - seen:  # a Whisper/MAI job finished since we last looked: register it once
             seen |= finished
             threading.Thread(target=self._register_finished_jobs, daemon=True).start()
-        return {"ok": True, "master": master, "course": course, "engines": engines}
+        from lecturehub.transcription import language as lang
 
-    def engine_start(self, engine: str, master: str, course: str = "", consent: bool = False) -> dict:
+        return {"ok": True, "master": master, "course": course, "engines": engines,
+                "language": lang.course_default(self.root, course) or lang.DEFAULT, "languages": list(lang.CHOICES)}
+
+    def engine_start(self, engine: str, master: str, course: str = "", consent: bool = False,
+                     language: str = "") -> dict:
         """[실행] for one engine. Google keeps its own path (consent dialog, duplicate guard). Whisper and MAI
         run their CLI; a blank course needs the user's yes for this recording only (never stored, D-052)."""
         engine = {"google": "gemini_transcribe", "gemini": "gemini_transcribe"}.get(engine, engine)
@@ -456,8 +460,12 @@ class Backend:
             return {"ok": False, "reason": info["why"]}
         if engine == "gemini_transcribe":
             if again:
-                return {"ok": False, "reason": "Google 전사는 이미 있습니다(한도를 아끼려고 다시 보내지 않음)"}
-            return self.transcription_start(consent, master, course)
+                # 2026-10-19: the same recording may go again only in another language (a German video sent as ko)
+                done_in = (info.get("job") or {}).get("language") or "ko"
+                if not language or language == done_in:
+                    return {"ok": False, "reason": "Google 전사는 이미 있습니다(한도를 아끼려고 같은 언어로는 다시 보내지 "
+                                                   "않음 — 언어를 바꾸면 다시 보낼 수 있음)"}
+            return self.transcription_start(consent, master, course, language=language or None, again=again)
         blank = not _named(course)
         if blank and not consent:
             from lecturehub.transcription.consent import NOTICES
@@ -467,7 +475,8 @@ class Backend:
         once = ["--consent-once"] if blank else []
         if engine == "whisper":
             args = [self.python, "-m", "lecturehub", "transcribe", "run", master, "--provider", "whisper",
-                    "--course", course or "", "--root", str(self.root), *once, *(["--again"] if again else [])]
+                    "--course", course or "", "--root", str(self.root), *once, *(["--again"] if again else []),
+                    *(["--language", language] if language else [])]
             process = spawn(args, stdout=subprocess.DEVNULL, below_normal=True)
             threading.Thread(target=self._wait_then_register, args=(process,), daemon=True).start()
             return {"ok": True, "engine": "whisper"}
@@ -1158,7 +1167,8 @@ class Backend:
             found.append(state)  # a live job counts too; if its process died it is resumed, never replaced
         return sorted(found, key=lambda s: s.get("created_at") or 0, reverse=True)
 
-    def transcription_start(self, consent: bool, master: str | None = None, course: str | None = None) -> dict:
+    def transcription_start(self, consent: bool, master: str | None = None, course: str | None = None,
+                            language: str | None = None, again: bool = False) -> dict:
         from lecturehub.transcription.consent import NOTICES, ConsentStore
 
         info = self.transcription_check(master, course)
@@ -1169,9 +1179,11 @@ class Backend:
         if live_jobs and not self._live_alive(live_jobs[0]["live"]["session_dir"]):
             self._resume_job(live_jobs[0]["job_id"])  # review L2: continue the live job, never a second full one
             return {"ok": True, "resumed": live_jobs[0]["job_id"]}
+        finished = ("done", "qa_warning")
         existing = [s for s in self._jobs_for(info["master"])
-                    if s.get("state") in ("running", "queued", "waiting_for_quota", "waiting_master", "done",
-                                          "qa_warning")]
+                    if s.get("state") in ("running", "queued", "waiting_for_quota", "waiting_master", *finished)
+                    and not (again and language and s.get("state") in finished
+                             and ((s.get("preset") or {}).get("language") or "ko") != language)]
         if existing:  # never send the same recording twice (9/29: two jobs spent the quota twice)
             return {"ok": False, "reason": f"이 녹음은 이미 전사 작업이 있습니다({existing[0]['state']})",
                     "job": existing[0].get("job_id")}
@@ -1190,6 +1202,10 @@ class Backend:
         log = logs / f"transcribe_{datetime.now().astimezone():%Y%m%d_%H%M%S}.log"
         started_at = time.time()
         handle = log.open("wb")
+        if language:
+            extra += ["--language", language]
+        if again:
+            extra += ["--again"]  # only reached for another language (the guard above)
         process = spawn([self.python, "-m", "lecturehub", "transcribe", "run", info["master"],
                          "--course", info["course"], "--root", str(self.root), *extra], stdout=handle)
         handle.close()

@@ -931,3 +931,41 @@ def test_IMPORT_012_a_file_that_needs_converting_waits_for_the_recording_to_end(
                                              {"name": "경로 없음.m4a"}]}})
     assert dropped == [("window.__lecturehubDropped && window.__lecturehubDropped("
                         f"{json.dumps(['C:/받은 파일/음성.m4a'])}, {json.dumps(['음성.m4a', '경로 없음.m4a'])})")]
+
+
+def test_TLANG_006_engine_buttons_carry_the_speech_language(semester, monkeypatch):
+    """User 2026-10-19: a German video recorded as PC sound came back as two lines — the recording's language is
+    picked on the lecture screen; Google goes again only in another language (quota guard kept)."""
+    from lecturehub.transcription import gemini, groq
+    from lecturehub.ui import backend as backend_module
+
+    class _Running:
+        pid = 1
+
+        def wait(self):
+            return 0
+
+        def poll(self):
+            return 0
+
+    app = Backend(clock=tuesday, fake_engine=True)
+    master = semester / "_lecturehub" / "recordings" / "s" / "master.mp3"
+    master.parent.mkdir(parents=True)
+    master.write_bytes(b"x")
+    (semester / "_lecturehub" / "transcribe_languages.json").write_text('{"수리학": "de"}', encoding="utf-8")
+    monkeypatch.setattr(gemini, "load_api_key", lambda: "SYNTHETIC")
+    monkeypatch.setattr(groq, "load_api_key", lambda: "gsk_SYNTHETIC")
+    spawned = []
+    monkeypatch.setattr(backend_module, "spawn", lambda args, **kw: spawned.append(args) or _Running())
+    view = app.recording_engines(str(master), "수리학")
+    assert view["language"] == "de" and "auto" in view["languages"]  # the course default is pre-selected
+    _job(semester, "jobs", "gemini_transcribe", str(master), "done", preset={"language": "ko"})
+    assert app.recording_engines(str(master), "수리학")["engines"]["gemini_transcribe"]["job"]["language"] == "ko"
+    same = app.engine_start("google", str(master), "수리학", consent=True, language="ko")
+    assert not same["ok"] and "같은 언어" in same["reason"] and spawned == []
+    other = app.engine_start("google", str(master), "수리학", consent=True, language="de")
+    assert other["ok"], other
+    args = spawned[-1]
+    assert args[args.index("--language") + 1] == "de" and "--again" in args
+    assert app.engine_start("whisper", str(master), "수리학", consent=True, language="auto")["ok"]
+    assert spawned[-1][spawned[-1].index("--language") + 1] == "auto"

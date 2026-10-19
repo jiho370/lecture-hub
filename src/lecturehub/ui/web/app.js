@@ -168,6 +168,9 @@
 
   /* per recording: which engines ran, what they are doing, and [실행]/[다시] (why a button is off in its tooltip) */
   const ENGINES = [["gemini_transcribe", "google", "Google"], ["whisper", "whisper", "Whisper"], ["mai", "mai", "MAI"]];
+  // speech language per recording (2026-10-19: a German video sent as Korean came back as two lines)
+  const LANGS = { ko: "한국어", de: "독일어", en: "영어", ja: "일본어", zh: "중국어", fr: "프랑스어", es: "스페인어", auto: "자동(Whisper)" };
+  const engLang = {};  // recording path → picked language, kept across the panel's re-renders
   async function renderLectureEngines() {
     const L = ui.view === "lecture" && ui.lecture, box = $("lvEngines");
     const recs = L ? L.recordings.filter((r) => r.exists) : [];
@@ -183,15 +186,22 @@
       const cells = ENGINES.map(([key, arg, label]) => {
         const x = r.engines[key] || {}, j = x.job, exists = !j && have.has(key);
         let st = j ? j.label || j.state : exists ? "전사본 있음" : "없음";
+        if (j && j.language && j.language !== "ko") st += ` · ${LANGS[j.language] || j.language}`;
         if (j && j.chunks_total && !["done", "qa_warning"].includes(j.state)) st += ` ${j.chunks_done}/${j.chunks_total}`;
         if (j && j.next_eligible_at) st += ` · ${hm(j.next_eligible_at)} 이후`;
         const tone = exists ? "ok" : !j ? "" : ["done", "qa_warning"].includes(j.state) ? "ok" : j.state === "failed" ? "err" : "wait";
-        const btn = exists ? (key === "gemini_transcribe" ? "" : "다시") : x.again ? (key === "gemini_transcribe" ? "" : "다시") : j && !["failed", "cancelled"].includes(j.state) ? "" : "실행";
+        const pick = engLang[rec.path] || r.language || "ko";
+        // Google goes again only in another language (quota); the backend keeps the same guard
+        const googleAgain = key === "gemini_transcribe" && x.again && pick !== "auto" && pick !== ((j && j.language) || "ko");
+        const btn = exists ? (key === "gemini_transcribe" ? "" : "다시") : x.again ? (key === "gemini_transcribe" ? (googleAgain ? "다시" : "") : "다시") : j && !["failed", "cancelled"].includes(j.state) ? "" : "실행";
         const title = x.why || (j && j.error ? `오류: ${j.error}` : "");
         const b = btn ? `<button class="mini${x.can_start ? "" : " off"}" data-eng="${arg}" data-master="${esc(rec.path)}"${x.can_start ? "" : " disabled"} title="${esc(title)}">${btn}</button>` : "";
         return `<span class="ec ${tone}" title="${esc(title)}"><b>${label}</b> ${esc(st)}${b}</span>`;
       }).join("");
-      return `<div class="er"><span class="en">${name} ${rec.duration_ms ? clock(rec.duration_ms) : ""}</span>${cells}</div>`;
+      const pick = engLang[rec.path] || r.language || "ko";
+      const opts = (r.languages || ["ko"]).map((v) => `<option value="${v}"${v === pick ? " selected" : ""}>${LANGS[v] || v}</option>`).join("");
+      const sel = `<select class="lang" data-master="${esc(rec.path)}" title="음성 언어 — 외국어 영상·강의면 바꾼 뒤 [실행]/[다시]">${opts}</select>`;
+      return `<div class="er"><span class="en">${name} ${rec.duration_ms ? clock(rec.duration_ms) : ""}</span>${sel}${cells}</div>`;
     }));
     if (!(ui.view === "lecture" && ui.lecture && ui.lecture.id === id)) return;  // moved on meanwhile
     const html = rows.join("");
@@ -201,10 +211,13 @@
   async function startEngine(button) {
     const L = ui.lecture, engine = button.dataset.eng, master = button.dataset.master;
     const label = { google: "Google", whisper: "Whisper", mai: "MAI" }[engine];
-    let r = await api.engine_start(engine, master, L.course, false);
+    const sel = button.closest(".er") && button.closest(".er").querySelector("select.lang");
+    const language = engine === "mai" ? "" : (sel ? sel.value : "");
+    if (engine === "google" && language === "auto") { toast("Google은 자동 언어를 못 씁니다 — 언어를 고르세요"); return; }
+    let r = await api.engine_start(engine, master, L.course, false, language);
     if (!r.ok && r.needs_consent) {
       if (!(await dialog({ title: `${label}로 이 녹음을 보낼까요?`, body: `${r.notice}\n과목이 정해지지 않은 녹음이라 이번에만 적용합니다(저장하지 않음).`, ok: "보내고 전사", cancel: "취소" }))) return;
-      r = await api.engine_start(engine, master, L.course, true);
+      r = await api.engine_start(engine, master, L.course, true, language);
     }
     if (!r.ok) { toast(r.reason || r.error || `${label} 전사를 시작하지 못했습니다`); return; }
     toast(engine === "mai" ? (r.hint || "MAI 조각을 만들고 Claude 창을 열었습니다") : `${label} 전사를 시작했습니다`);
@@ -2050,6 +2063,10 @@
     $("recBtn").onclick = onRec;
     $("engines").onclick = openEnginePop;
     $("lvEngines").addEventListener("click", (e) => { const b = e.target.closest("button[data-eng]"); if (b && !b.disabled) startEngine(b); });
+    $("lvEngines").addEventListener("change", (e) => {
+      const s = e.target.closest("select.lang");
+      if (s) { engLang[s.dataset.master] = s.value; $("lvEngines").dataset.h = ""; renderLectureEngines(); }
+    });
     $("rec2Btn").onclick = async () => {
       const pc = (ui.state || {}).pc || {}, name = pc.mode === "mic" ? "마이크" : "PC 소리";
       if (pc.state === "recording") {

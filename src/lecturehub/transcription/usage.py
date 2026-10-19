@@ -72,7 +72,8 @@ def job_summary(state: dict) -> dict:
     done = sum(1 for c in chunks if c.get("state") in ("done", "qa_warning"))
     out = {"job_id": state.get("job_id"), "state": state.get("state"), "label": LEVEL.get(state.get("state"), state.get("state")),
            "chunks_done": done, "chunks_total": len(chunks), "created_at": state.get("created_at"),
-           "output": state.get("output"), "error": next((c.get("error") for c in chunks if c.get("error")), None)}
+           "output": state.get("output"), "error": next((c.get("error") for c in chunks if c.get("error")), None),
+           "language": (state.get("preset") or {}).get("language") or "ko"}
     if state.get("next_eligible_at"):
         out["next_eligible_at"] = state["next_eligible_at"]
     if state.get("provider") == "mai_playground":
