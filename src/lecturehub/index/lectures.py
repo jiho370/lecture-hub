@@ -51,11 +51,13 @@ def _transcripts(connection: sqlite3.Connection, lecture_id: str) -> list[dict]:
 
 
 def policy_pick(transcripts: list[dict]) -> dict | None:
-    """Best usable transcript by engine rank; more segments breaks ties (deterministic)."""
+    """Best usable transcript by engine rank; more segments breaks ties, then the newer one (ids are ULIDs, so a
+    re-transcription with ``--again`` wins over the run it repeats). Deterministic."""
     usable = [t for t in transcripts if t["segments"] and t["engine"] in ENGINE_RANK]
     if not usable:
         return None
-    return min(usable, key=lambda t: (ENGINE_RANK[t["engine"]], -t["segments"], t["id"]))
+    best = min((ENGINE_RANK[t["engine"]], -t["segments"]) for t in usable)
+    return max((t for t in usable if (ENGINE_RANK[t["engine"]], -t["segments"]) == best), key=lambda t: t["id"])
 
 
 def _latest_row(connection: sqlite3.Connection, lecture_id: str):

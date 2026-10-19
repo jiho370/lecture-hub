@@ -129,3 +129,14 @@ def test_media_server_serves_only_registered_files_with_ranges(tmp_path):
         assert server.url_for(audio) == url  # stable token per file
     finally:
         server.close()
+
+
+def test_a_re_transcription_with_the_same_engine_and_length_wins_over_the_older_run():
+    from lecturehub.index.lectures import policy_pick
+
+    older = {"id": "01M500000000000000000000AA", "engine": "gemini_transcribe", "segments": 40}
+    newer = {"id": "01M597EZG3YBX9PE7S3KBK911T", "engine": "gemini_transcribe", "segments": 40}
+    assert policy_pick([newer, older])["id"] == newer["id"]
+    assert policy_pick([older, newer])["id"] == newer["id"]
+    longer_old = {**older, "segments": 41}
+    assert policy_pick([longer_old, newer])["id"] == older["id"]   # more segments still comes first
