@@ -916,9 +916,62 @@ def exam(scratch: Path) -> None:
         assert tuple(attempts[-1]) == (1, "reviewing")
 
 
+def notices(scratch: Path) -> None:
+    """Schedule notices heard in class (2026-10-30): a banner from the inbox, and a confirmed closure today marks
+    the class 휴강 on the home list. Synthetic library; the AI reading is the mock (LECTUREHUB_FAKE_GEMINI)."""
+    from datetime import datetime, timedelta
+
+    root, config = s2_root(scratch)
+    sys.path.insert(0, str(REPO / "src"))
+    from contextlib import closing
+
+    from lecturehub.core import db
+    from lecturehub.core.paths import database_path
+    from lecturehub.index import calendar_events
+
+    today = datetime.now().astimezone().date()
+    soon = today + timedelta(days=4)
+    with closing(db.connect(database_path(root))) as connection, connection:
+        course = connection.execute("SELECT id FROM Course WHERE folder_name='수리학'").fetchone()[0]
+        calendar_events.add(connection, kind="closure", title="휴강(합성)", day=today.isoformat(), course_id=course)
+        event = calendar_events.add(connection, kind="closure", title="학회로 휴강, 11월에 다시 수업(합성)",
+                                    day=soon.isoformat(), course_id=course, source="transcript",
+                                    source_ref="ai:LSYN:closure:x", status="candidate", date_text="그 주 금요일")
+    inbox = root / "_lecturehub" / "notices" / "inbox.json"
+    inbox.parent.mkdir(parents=True, exist_ok=True)
+    inbox.write_text(json.dumps([{
+        "key": "ai:LSYN:closure:x", "event_id": event, "course": "수리학", "course_id": course, "lecture_id": "LSYN",
+        "lecture_date": (today - timedelta(days=14)).isoformat(), "kind": "closure", "kind_label": "휴강",
+        "date": soon.isoformat(), "date_precision": "day", "date_text": "그 주 금요일",
+        "date_reasoning": "시험 주 금요일(합성)", "summary": "학회로 휴강, 11월에 다시 수업(합성)", "certainty": "medium",
+        "certainty_label": "중간", "stt_note": "'학기'는 맥락상 '학회'로 추정(합성)", "speaker": "professor",
+        "quote": "그 주 금요일도 제가 학기가 있어서(합성)", "engine": "MAI", "at_ms": 61000, "engines": ["Google", "MAI"],
+        "model": "fake", "found_at": 1, "seen": False}], ensure_ascii=False), encoding="utf-8")
+    app = launch_app({"LECTUREHUB_UI_FAKE_ENGINE": "1", "LECTUREHUB_RECORDER_CONFIG": str(config),
+                      "LECTUREHUB_UI_SIZE": "1280x760", "LECTUREHUB_UI_MASK": "0"})
+    try:
+        page = app_page()
+        page.viewport(W, H)
+        wait_probe(page)
+        page.wait_for("!document.getElementById('noticeBar').hidden", 30)
+        shown = page.eval("document.getElementById('noticeBar').innerText")
+        for needle in ("수업 중 공지 1건", "수리학", "휴강", "확신도 중간", "학회로 휴강", "그 주 금요일도 제가 학기가 있어서",
+                       "1분경", "날짜 근거", "잘못 들렸을 수 있음", "달력에서 확정"):
+            assert needle in shown, (needle, shown)
+        page.wait_for("document.getElementById('todo').innerText.includes('휴강')", 30)
+        log("todo:", page.eval("document.getElementById('todo').innerText").replace(chr(10), " | ")[:200])
+        shoot_both(page, "notices_banner")
+        click(page, "#noticeBar [data-nb-seen]")
+        page.wait_for("document.getElementById('noticeBar').hidden", 10)
+        assert json.loads(inbox.read_text(encoding="utf-8"))[0]["seen"] is True
+        log("banner gone after 확인함; inbox marked seen")
+    finally:
+        app.terminate()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("scenario", choices=["visual", "real", "kill", "compose", "lecture", "s2", "s3", "extras", "imports", "notelink", "exam"])
+    parser.add_argument("scenario", choices=["visual", "real", "kill", "compose", "lecture", "s2", "s3", "extras", "imports", "notelink", "exam", "notices"])
     parser.add_argument("--scratch", default=tempfile.mkdtemp(prefix="lh-ui-"))
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
@@ -927,7 +980,7 @@ def main() -> None:
      "lecture": lambda: lecture(Path(args.scratch)), "s2": lambda: s2(Path(args.scratch)),
      "s3": lambda: s3(Path(args.scratch)), "extras": lambda: extras(Path(args.scratch)),
      "imports": lambda: imports(Path(args.scratch)), "notelink": lambda: notelink(Path(args.scratch)),
-     "exam": lambda: exam(Path(args.scratch))}[args.scenario]()
+     "exam": lambda: exam(Path(args.scratch)), "notices": lambda: notices(Path(args.scratch))}[args.scenario]()
 
 
 if __name__ == "__main__":

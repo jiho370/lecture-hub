@@ -426,7 +426,8 @@ class Api:
             if not self._busy() and hasattr(self._library, "files_relocate"):
                 self._library.files_relocate()  # files the user moved in Explorer: follow them
             if not self._busy() and hasattr(self._library, "calendar_refresh"):
-                self._library.calendar_refresh()  # eTL deadlines + dates spoken in class (candidates only)
+                refreshed = self._library.calendar_refresh()  # eTL deadlines + notices heard in class (candidates)
+                self._announce((refreshed or {}).get("notices"))
             if not self._busy() and hasattr(self._library, "prewarm"):
                 self._library.prewarm(_now(), self._busy)
         except Exception:  # noqa: BLE001, S110 - a failed warm-up only means the preview is made later
@@ -444,6 +445,51 @@ class Api:
 
     def calendar_status(self, event_id, status):
         return self._library.calendar_status(event_id, status)
+
+    # schedule notices heard in class, read by AI from the whole transcript (user request 2026-10-30)
+    def notices(self):
+        return self._library.notices(_now().date())
+
+    def notices_seen(self, keys):
+        return self._library.notices_seen(list(keys or []))
+
+    def notices_scan(self):
+        result = self._library.notices_scan(_now().date())
+        self._announce(result)
+        return result
+
+    def _announce(self, result):
+        """New notices: Windows notification + taskbar flash + the page's banner."""
+        added = [item for item in (result or {}).get("added") or [] if not item.get("seen")]
+        if not added:
+            return
+        def line(item):
+            when = f"{item['date'][5:].replace('-', '/')}" if item.get("date") else "날짜 미정"
+            return f"{item['course']} {when} {item['kind_label']}: {item['summary']}"
+        try:
+            from .notify import toast
+
+            toast(f"수업 중 공지 {len(added)}건 — 확인해 주세요", "\n".join(line(i) for i in added[:3]),
+                  icon=str(ICON) if ICON.exists() else None)
+        except Exception:  # noqa: BLE001, S110 - the banner below still shows it
+            pass
+        try:
+            if self._main is not None:
+                self._main.evaluate_js("window.__lecturehubNotices && window.__lecturehubNotices()")
+        except Exception:  # noqa: BLE001, S110 - the page polls the inbox as well
+            pass
+
+    def _notice_loop(self, every_seconds=600):
+        """Every 10 minutes: read lectures whose transcripts changed (network only, so it runs while recording)."""
+        import time
+
+        time.sleep(30)  # after start-up (the calendar refresh reads once too)
+        while not self._quitting:
+            try:
+                self._announce(self._library.notices_scan(_now().date()))
+            except Exception:  # noqa: BLE001, S110 - tried again next round
+                pass
+            time.sleep(every_seconds)
 
     # exam prep: board per course, practice questions (index/exam_prep.py)
     def exam_board(self):
@@ -625,6 +671,7 @@ def main() -> int:
 
     threading.Thread(target=backend.resume_jobs, daemon=True).start()  # S2: carry on after a restart
     threading.Thread(target=api._prewarm, daemon=True).start()  # S3: slides converted before class
+    threading.Thread(target=api._notice_loop, daemon=True).start()  # notices heard in class, every 10 minutes
     if room is not None:
         threading.Thread(target=room.auto_loop, daemon=True).start()  # P-019: auto-return while the app is open
     port = os.environ.get("LECTUREHUB_UI_CDP_PORT")

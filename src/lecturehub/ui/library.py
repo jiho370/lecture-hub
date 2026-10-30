@@ -6,12 +6,15 @@ recorder (D-050). Connections are short-lived.
 """
 from __future__ import annotations
 
+import threading
 from contextlib import closing
 from datetime import date
 from pathlib import Path
 
 from lecturehub.core import db
 from lecturehub.core.paths import database_path
+
+_NOTICE_LOCK = threading.Lock()  # one AI reading of class notices at a time (start-up and the loop)
 
 
 def _safe(method):
@@ -792,7 +795,60 @@ class Library:
                     pass
             with self._open() as connection, connection:
                 etl = calendar_events.import_etl(connection, self.root / "_lecturehub" / "etl" / "assignments.json")
-                spoken = calendar_events.scan_transcripts(connection)
-            return {"ok": True, "etl": etl, **spoken}
+            from datetime import datetime
+
+            notices = self.notices_scan(datetime.now().astimezone().date())
+            spoken = {}
+            if not notices.get("ok"):  # no key: the old word rules still find the plain cases
+                with self._open() as connection, connection:
+                    spoken = calendar_events.scan_transcripts(connection)
+            return {"ok": True, "etl": etl, "notices": notices, **spoken}
         except Exception as exc:  # noqa: BLE001 - e.g. the calendar table does not exist yet
             return {"ok": False, "error": str(exc)}
+
+    # ---------- schedule notices heard in class, read by AI from the whole transcript (user request 2026-10-30)
+    def notices_scan(self, today: date, force: bool = False, lecture_ids: list | None = None) -> dict:
+        """Read lectures whose transcripts changed (network only, Gemini text). One reading at a time."""
+        from lecturehub.index import class_notices
+
+        lock = _NOTICE_LOCK
+        if not self.path.is_file():
+            return {"ok": False, "error": "no library"}
+        if not lock.acquire(blocking=False):
+            return {"ok": True, "busy": True, "read": 0, "added": []}
+        try:
+            with self._open() as connection, connection:
+                result = class_notices.scan(connection, self.root, today, force=bool(force),
+                                            lecture_ids=list(lecture_ids) if lecture_ids else None)
+            return {"ok": True, **result}
+        except Exception as exc:  # noqa: BLE001 - no key, consent file broken, …: shown, never raised
+            return {"ok": False, "error": str(exc)}
+        finally:
+            lock.release()
+
+    @_safe
+    def notices(self, today: date) -> dict:
+        """Inbox for the banner: unseen notices first; each says whether its calendar candidate is still open."""
+        from lecturehub.index import class_notices
+
+        items = class_notices.inbox(self.root)
+        states = {}
+        if self.path.is_file():
+            with self._open() as connection:
+                ids = [i["event_id"] for i in items if i.get("event_id")]
+                if ids:
+                    marks = ",".join("?" * len(ids))
+                    states = dict(connection.execute(
+                        f"SELECT id, status FROM CalendarEvent WHERE id IN ({marks})", tuple(ids)).fetchall())
+        for item in items:
+            item["status"] = states.get(item.get("event_id"), "none")
+            item["past"] = bool(item.get("date") and item["date"] < today.isoformat())
+        unseen = [i for i in items if not i.get("seen")]
+        return {"unseen": sorted(unseen, key=lambda i: (i.get("date") or "9999", i["found_at"])),
+                "recent": sorted(items, key=lambda i: -i["found_at"])[:30]}
+
+    @_safe
+    def notices_seen(self, keys: list) -> dict:
+        from lecturehub.index import class_notices
+
+        return {"changed": class_notices.mark_seen(self.root, [str(k) for k in keys or []])}

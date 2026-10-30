@@ -170,6 +170,18 @@ def _clock_range(note: str) -> tuple[int, int] | None:
     return (start, end) if end > start else None
 
 
+def _calendar_closures(connection: sqlite3.Connection, day: date) -> list[tuple[str | None, str | None]]:
+    """(course_id, course name) of confirmed whole-day closures on the calendar; course_id None = every course."""
+    try:
+        rows = connection.execute(
+            "SELECT e.course_id, c.folder_name FROM CalendarEvent e LEFT JOIN Course c ON c.id = e.course_id "
+            "WHERE e.kind='closure' AND e.status='confirmed' AND e.date_precision='day' AND e.date=?",
+            (day.isoformat(),)).fetchall()
+    except sqlite3.OperationalError:  # a library from before the calendar (0006)
+        return []
+    return [(row[0], row[1]) for row in rows]
+
+
 def _day(connection: sqlite3.Connection, day: date) -> tuple[list[ScheduledClass], list[str]]:
     rows = connection.execute(
         "SELECT c.id, c.folder_name, s.start, s.end FROM Schedule s "
@@ -188,6 +200,13 @@ def _day(connection: sqlite3.Connection, day: date) -> tuple[list[ScheduledClass
                  "열리면 과목을 골라 PC 소리로 녹음" for e in listed if e["maybe_online"]]
     warnings += [f"{day.isoformat()} {e['course']}: 온라인(영상) 강의로 대체 — 강의실 녹음 없음, "
                  "들을 때 PC 소리로 녹음할 수 있음" for e in listed if e["replacement"] == "online_lecture"]
+    # A closure the user confirmed on the calendar (e.g. heard in class, user request 2026-10-30) also cancels
+    # that day's regular class. Only a whole-day date counts: "10월 중순" (approx) never removes a class.
+    closed = _calendar_closures(connection, day)
+    warnings += [f"{day.isoformat()} {course or '전체 과목'} 휴강: 달력에서 확정" for _cid, course in closed]
+    if any(cid is None for cid, _course in closed):
+        return [], warnings
+    classes = [item for item in classes if item.course_id not in {cid for cid, _course in closed}]
     # An explicitly registered all-course closure takes precedence over every
     # regular or make-up class on that day, regardless of insertion order.
     if any(course_id is None and kind == "휴강" for course_id, _course, kind, _note in exceptions):

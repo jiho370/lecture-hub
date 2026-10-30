@@ -298,9 +298,12 @@
     const now = new Date(), mins = now.getHours() * 60 + now.getMinutes(), todayIso = ui.info.today_iso;
     const side = ui.side && ui.side.ok ? ui.side : null, lectures = {};
     (side ? side.groups : []).forEach((g) => g.items.forEach((it) => { if (it.date === todayIso) lectures[it.course] = it; }));
+    // closures today: confirmed on the calendar (whole day) or a registered 휴강 exception
+    const closed = (folder) => r && (r.events.some((e) => e.kind === "closure" && e.date === todayIso && e.date_precision === "day" && (!e.course || e.course === folder)) ||
+      r.exceptions.some((e) => e.date === todayIso && e.kind === "휴강" && (!e.course_id || e.course === folder)));
     const classes = ui.info.today.map((s) => {
       const L = lectures[s.folder], [h, m] = s.start.split(":").map(Number), started = mins >= h * 60 + m;
-      const st = L ? (L.reviewable ? "복습 가능" : "녹음됨") : started ? "지금·지난 수업" : "예정";
+      const st = L ? (L.reviewable ? "복습 가능" : "녹음됨") : closed(s.folder) ? "휴강" : started ? "지금·지난 수업" : "예정";
       return `<div class="td" ${L ? `data-lecture="${L.id}"` : `data-course="${esc(s.folder)}"`}><span class="when num">${esc(s.start)}</span><span class="what">${esc(s.folder)}</span><span class="st">${st}</span></div>`;
     }).join("");
     const soon = r ? r.upcoming.filter((e) => e.d_day >= 0 && e.d_day <= 21) : [];
@@ -322,6 +325,48 @@
     const fresh = b.announcements.filter((a) => a.posted.slice(0, 10) >= since);
     return (fresh.length ? `<div class="td" data-cands="1"><span class="dd">${fresh.length}건</span><span class="what">eTL 새 공지<small>${esc(fresh.slice(0, 2).map((a) => a.course + " · " + a.title).join(" / "))}</small></span></div>` : "") +
       (b.files.length ? `<div class="td" data-cands="1"><span class="dd">${b.files.length}개</span><span class="what">eTL 자료 — 과목 폴더에 없는 파일<small>${b.files.some((f) => f.case === "etl" || f.case === "both") ? "eTL에서 바뀐 자료 있음" : b.files.some((f) => f.state === "changed") ? "내가 고친 파일 확인" : "받기·옮기기"}</small></span></div>` : "");
+  }
+
+  /* schedule notices heard in class (AI reads the whole transcript, user request 2026-10-30): a banner until "확인함" */
+  async function loadNotices() {
+    if (!api || !api.notices) return;
+    const r = await api.notices();
+    if (!r || !r.ok) return;
+    // decided on the calendar already (confirmed or ignored): nothing left to tell
+    const done = r.unseen.filter((n) => n.status === "confirmed" || n.status === "cancelled").map((n) => n.key);
+    if (done.length) api.notices_seen(done);
+    ui.notices = r.unseen.filter((n) => !done.includes(n.key));
+    renderNotices();
+  }
+
+  function renderNotices() {
+    const bar = $("noticeBar"), list = ui.notices || [];
+    bar.hidden = !list.length;
+    if (!list.length) { bar.innerHTML = ""; return; }
+    const when = (n) => n.date ? `${dayText(n.date)}${n.date_precision === "approx" ? " 쯤" : ""}` : "날짜 미정";
+    const who = { professor: "교수", ta: "조교", student: "학생" };
+    const rows = list.slice(0, 4).map((n) => `<div class="nb-item" data-key="${esc(n.key)}">
+      <div class="nb-head"><b>${esc(n.course)} · ${esc(when(n))} · ${esc(n.kind_label)}</b><span class="nb-cert c-${esc(n.certainty)}">확신도 ${esc(n.certainty_label)}</span></div>
+      <div class="nb-sum">${esc(n.summary)}</div>
+      <div class="nb-quote">“${esc(n.quote)}”<small>${esc(mdText(n.lecture_date))} 수업 ${Math.floor((n.at_ms || 0) / 60000)}분경 · ${esc(n.engines.join("·"))}${who[n.speaker] ? " · " + who[n.speaker] : ""}</small></div>
+      ${n.date_reasoning ? `<div class="nb-why">날짜 근거: ${esc(n.date_reasoning)}</div>` : ""}
+      ${n.stt_note ? `<div class="nb-why">잘못 들렸을 수 있음(추정): ${esc(n.stt_note)}</div>` : ""}
+      <div class="nb-acts">${n.event_id && n.date ? `<button class="mini" data-nb-cal="${esc(n.key)}">달력에서 확정·무시</button>` : ""}<button class="mini" data-nb-seen="${esc(n.key)}">확인함</button></div></div>`).join("");
+    bar.innerHTML = `<div class="nb-top"><b>수업 중 공지 ${list.length}건</b><small>AI가 전사본 전체를 읽고 찾은 것 · 확정 전까지는 후보</small><span class="grow"></span>${list.length > 1 ? `<button class="mini" data-nb-all="1">모두 확인함</button>` : ""}</div>${rows}${list.length > 4 ? `<div class="nb-more">외 ${list.length - 4}건</div>` : ""}`;
+  }
+
+  function bindNotices() {
+    $("noticeBar").addEventListener("click", async (ev) => {
+      const t = ev.target.closest("button"); if (!t) return;
+      const list = ui.notices || [];
+      if (t.dataset.nbAll) { await api.notices_seen(list.map((n) => n.key)); ui.notices = []; renderNotices(); return; }
+      if (t.dataset.nbSeen) { await api.notices_seen([t.dataset.nbSeen]); ui.notices = list.filter((n) => n.key !== t.dataset.nbSeen); renderNotices(); return; }
+      if (t.dataset.nbCal) {
+        const n = list.find((x) => x.key === t.dataset.nbCal); if (!n) return;
+        openCalendar(+n.date.slice(0, 4), +n.date.slice(5, 7), { id: n.event_id });
+      }
+    });
+    window.__lecturehubNotices = loadNotices;  // app.py calls this when a new notice is found
   }
 
   function goHome() {
@@ -1471,7 +1516,7 @@
     scrim.className = "scrim cal-scrim";
     scrim.innerHTML = `<div class="cal-panel compact"><div class="cal-head"><b id="calTitle">일정</b><span class="grow"></span><button class="ghost" data-c="add">+ 일정 추가</button><button class="ibtn" data-c="close" title="닫기">✕</button></div><div class="cal-body"><div class="cal-grid" id="calGrid"></div><div class="cal-side" id="calSide"></div></div></div>`;
     document.body.appendChild(scrim);
-    const close = () => { scrim.remove(); document.removeEventListener("keydown", key); loadExamChip(); if (ui.view === "home") renderHome(); };
+    const close = () => { scrim.remove(); document.removeEventListener("keydown", key); loadExamChip(); loadNotices(); if (ui.view === "home") renderHome(); };
     const key = (e) => { if (e.key === "Escape") close(); };
     document.addEventListener("keydown", key);
     const load = async () => {
@@ -2312,6 +2357,8 @@
     ui.view = "home";
     bind(); renderAll();
     loadSidebar(); loadMaterial(); loadEngines(); loadExamChip();
+    bindNotices(); loadNotices();
+    setInterval(loadNotices, 120000);  // the inbox file; app.py also pushes a new notice right away
     setInterval(loadEngines, 60000);  // use by running jobs, Pacific-midnight refill, Groq's rolling hour/day
     setInterval(() => { if (ui.view === "lecture") renderLectureEngines(); }, 20000);  // job progress on the open lecture
     setInterval(() => { refreshCourse(); if (ui.view !== "lecture") loadMaterial(); }, 60000);  // the class moves on
