@@ -281,3 +281,50 @@ def test_IMPORT_010_thrown_away_import_goes_to_the_bin_as_a_folder_and_can_come_
     c.commit()
     assert (folder / source.name).is_file()
     assert {s["name"]: s["state"] for s in discard.sessions(c, root)}[folder.name] == "linked"
+
+
+# ---------------------------------------------------------------- sidecar transcript (클로바노트 가져오기, 2026-11-05)
+from pathlib import Path  # noqa: E402
+
+CLOVA_TXT = Path(__file__).parent / "fixtures" / "transcripts" / "clova.txt"
+
+
+def _commit(c, root, source, duration=75 * MIN):
+    return import_audio.commit(c, root, {"path": str(source), "course": "수리학", "date": TUESDAY, "time": "10:28"},
+                               today=TODAY, probe_media=_probe(duration))
+
+
+def test_IMPORT_011_clova_transcript_next_to_the_recording_comes_in_with_it(library):
+    root, c, phone = library
+    source = _file(phone, "클로바노트 2026-09-29 10-28.m4a")
+    text = phone / "클로바노트 2026-09-29 10-28.txt"
+    text.write_bytes(CLOVA_TXT.read_bytes())
+    before = text.read_bytes()
+    result = _commit(c, root, source)
+    c.commit()
+    sidecar = result["sidecar"]
+    assert sidecar["state"] == "attached" and sidecar["engine"] == "clova" and sidecar["segments"] == 2
+    row = c.execute("SELECT lecture_id, media_id, engine, source_file, sha256, role FROM Transcript WHERE id = ?",
+                    (sidecar["transcript_id"],)).fetchone()
+    copied = Path(result["master"]).parent / text.name
+    assert tuple(row) == (result["lecture_id"], result["media_id"], "clova", str(copied),
+                          hashlib.sha256(before).hexdigest(), "timeline")
+    assert copied.read_bytes() == before and text.read_bytes() == before  # raw transcript kept byte for byte
+    assert lectures.lecture_detail(c, result["lecture_id"])  # the lecture still reads
+    kinds = [r[0] for r in c.execute("SELECT kind FROM Evidence WHERE subject_id = ?", (sidecar["transcript_id"],))]
+    assert kinds == ["imported_sidecar"]
+
+
+def test_IMPORT_011_sidecar_is_optional_and_checked(library):
+    root, c, phone = library
+    assert _commit(c, root, _file(phone, "a.m4a", b"one"))["sidecar"] is None  # no transcript beside it
+    (phone / "b.txt").write_text("그냥 메모\n", encoding="utf-8")
+    skipped = _commit(c, root, _file(phone, "b.m4a", b"two"))["sidecar"]
+    assert skipped["state"] == "skipped" and "형식" in skipped["reason"]
+    long_text = CLOVA_TXT.read_bytes().decode("utf-8-sig").replace("참석자 2 01:04", "참석자 2 10:04")
+    (phone / "c.txt").write_text(chr(0xFEFF) + long_text, encoding="utf-8")  # reaches 10:04, audio is 1 min
+    short = import_audio.commit(c, root, {"path": str(_file(phone, "c.m4a", b"three")), "course": "수리학",
+                                          "date": "2026-09-22", "time": "10:28"}, today=TODAY,
+                                probe_media=_probe(duration=MIN))
+    assert short["sidecar"]["state"] == "skipped" and "녹음보다" in short["sidecar"]["reason"]
+    assert c.execute("SELECT count(*) FROM Transcript").fetchone()[0] == 0
