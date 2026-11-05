@@ -27,7 +27,7 @@ a11y, backend-safety, cleanup, frontend-perf, memorizer-link, paths, recsafe-dis
 - 한글·공백 경로와 BOM·CRLF·cp949 파일: 읽기 오류를 고치고 테스트를 넣었습니다. (paths)
 
 ## 아직 열려 있는 것
-- **[높음] 정리본 HTML iframe(`htmlFrame`)에 sandbox가 없습니다.** 그래서 노트 안의 스크립트가 `parent.pywebview.api`(버리기, 경로 열기, eTL 등)를 그대로 쓸 수 있습니다. 고치려면 `sandbox="allow-same-origin"`을 달고(allow-scripts 없이), `javascript:` 링크를 `preventDefault` 하면 됩니다. 다만 노트가 목차 등에 스크립트를 쓰는지 먼저 확인해야 합니다.
+- (해결, hub-opt/sec-ui 합침) 정리본 iframe sandbox + CSP, javascript: 링크 차단, 실행 파일·바로가기 열기 거부, 영구 동의는 시스템 확인 창 토큰으로만 저장. 합친 뒤 테스트 830 통과.
 - [중간] 장치가 끊기면 녹음이 그대로 끝납니다. 자동으로 다시 붙지 않습니다.
 - [중간] 원본 녹음을 지우는 일이 AGENTS에 적힌 예외 밖에서도 일어납니다. 문구와 동작을 맞춰야 합니다.
 - [낮음] `open_path`로 실행 파일(.exe 등)을 그대로 열 수 있습니다.
