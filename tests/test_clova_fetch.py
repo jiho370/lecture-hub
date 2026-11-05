@@ -180,3 +180,47 @@ def test_CLOVA_005_cli_reports_and_status(tmp_path):
     assert "Aside CLI" in json.loads(out.output.strip().splitlines()[-1])["message"]
     shown = CliRunner().invoke(app, ["clova", "status", "--root", str(root)])
     assert json.loads(shown.output)["ok"] is False
+
+
+def test_CLOVA_006_weekly_check_is_due_after_seven_days_or_a_day_after_a_failure(tmp_path):
+    from datetime import timedelta
+
+    root = tmp_path / "학기"
+    (root / "_lecturehub").mkdir(parents=True)
+    assert clova_fetch.due(root, NOW)  # never checked
+    clova_fetch._save_status(root, {"checked_at": NOW.isoformat(timespec="seconds"), "ok": True})
+    assert not clova_fetch.due(root, NOW + timedelta(days=6, hours=23))
+    assert clova_fetch.due(root, NOW + timedelta(days=7))
+    clova_fetch._save_status(root, {"checked_at": NOW.isoformat(timespec="seconds"), "ok": False,
+                                    "login_required": True})
+    assert not clova_fetch.due(root, NOW + timedelta(hours=23)) and clova_fetch.due(root, NOW + timedelta(days=1))
+
+
+def test_CLOVA_006_app_weekly_check_runs_only_when_due_and_one_at_a_time(tmp_path, monkeypatch):
+    from lecturehub.booking import aside_cli
+    from lecturehub.ui import library as library_module
+    from lecturehub.ui.app import Api
+
+    root = tmp_path / "학기"
+    (root / "_lecturehub").mkdir(parents=True)
+    db.init_db(root / "_lecturehub" / "lecturehub.sqlite")
+    calls = []
+    monkeypatch.setattr(clova_fetch, "sync", lambda c, r, **k: calls.append(k) or {"ok": True, "staged": 2,
+                                                                                    "message": "새 노트 2개"})
+    lib = library_module.Library(root)
+    monkeypatch.setattr(aside_cli, "find_aside", lambda: None)
+    assert lib.clova_sync(auto=True)["result"] is None and calls == []  # no Aside CLI: the timer stays quiet
+    monkeypatch.setattr(aside_cli, "find_aside", lambda: "aside.exe")
+    monkeypatch.setattr(clova_fetch, "due", lambda r: False)
+    assert lib.clova_sync(auto=True)["result"] is None and calls == []  # not due
+    monkeypatch.setattr(clova_fetch, "due", lambda r: True)
+    assert lib.clova_sync(auto=True)["result"]["staged"] == 2 and calls == [{"limit": 3}]
+    with library_module._CLOVA_LOCK:  # the [확인] button while the weekly check runs
+        assert lib.clova_sync()["result"]["message"] == "이미 확인하는 중입니다" and len(calls) == 1
+    told = []
+    monkeypatch.setattr("lecturehub.ui.notify.toast", lambda title, body, icon=None: told.append(title))
+    api = Api(object(), library=lib)
+    api._clova_tell({"staged": 0, "duplicate": 1})
+    api._clova_tell({"staged": 2, "message": "새 노트 2개"})
+    api._clova_tell({"ok": False, "login_required": True, "message": "로그인"})
+    assert told == ["클로바노트 새 노트 2개를 받았습니다", "클로바노트: Aside에서 네이버 로그인 필요"]

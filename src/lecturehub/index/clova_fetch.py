@@ -17,7 +17,7 @@ import re
 import shutil
 import sqlite3
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 LEDGER = Path("_lecturehub") / "clova" / "fetched.jsonl"
@@ -163,6 +163,25 @@ def _save_status(root: Path, status: dict) -> None:
     temp = path.with_suffix(".tmp")
     temp.write_text(json.dumps(status, ensure_ascii=False, indent=1), encoding="utf-8")
     os.replace(temp, path)
+
+
+EVERY = timedelta(days=7)  # weekly check while the app is open (사용자 결정 2026-11-06: 앱 안 타이머)
+RETRY = timedelta(days=1)  # after a failed or logged-out check
+
+
+def due(root: Path, now: datetime | None = None) -> bool:
+    """The app's weekly check: never checked, last good check 7+ days ago, or a failed one a day ago."""
+    now = now or datetime.now().astimezone()
+    status = load_status(root)
+    if not status or not status.get("checked_at"):
+        return True
+    try:
+        last = datetime.fromisoformat(str(status["checked_at"]))
+    except ValueError:
+        return True
+    if last.tzinfo is None:
+        last = last.astimezone()
+    return now - last >= (EVERY if status.get("ok") else RETRY)
 
 
 def sync(connection: sqlite3.Connection, root: Path, *, limit: int = 3, stop=None, execute=None,

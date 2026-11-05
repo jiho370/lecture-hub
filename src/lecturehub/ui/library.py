@@ -14,6 +14,7 @@ from pathlib import Path
 from lecturehub.core import db
 from lecturehub.core.paths import database_path
 
+_CLOVA_LOCK = threading.Lock()  # the [확인] button and the weekly check never run together
 _NOTICE_LOCK = threading.Lock()  # one AI reading of class notices at a time (start-up and the loop)
 
 
@@ -337,12 +338,21 @@ class Library:
         return clova_fetch.load_status(self.root)
 
     @_safe
-    def clova_sync(self) -> dict:
-        """[클로바노트 확인]: new notes go to Downloads (1~2 minutes, network only: allowed while recording)."""
+    def clova_sync(self, auto: bool = False) -> dict:
+        """[클로바노트 확인] or the weekly check: new notes go to Downloads (1~2 minutes, network only: allowed while
+        recording). One check at a time; the weekly one runs only when ``clova_fetch.due`` and Aside CLI is there."""
+        from lecturehub.booking import aside_cli
         from lecturehub.index import clova_fetch
 
-        with self._open() as connection:
-            result = clova_fetch.sync(connection, self.root, limit=3)
+        if auto and (not aside_cli.find_aside() or not clova_fetch.due(self.root)):
+            return {"result": None, "clova": self._clova_status()}
+        if not _CLOVA_LOCK.acquire(blocking=False):
+            return {"result": {"ok": False, "message": "이미 확인하는 중입니다"}, "clova": self._clova_status()}
+        try:
+            with self._open() as connection:
+                result = clova_fetch.sync(connection, self.root, limit=3)
+        finally:
+            _CLOVA_LOCK.release()
         return {"result": {k: result.get(k) for k in ("ok", "login_required", "message", "staged", "duplicate",
                                                        "failed")}, "clova": self._clova_status()}
 
