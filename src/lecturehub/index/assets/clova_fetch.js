@@ -15,6 +15,8 @@ if (/nid\.naver\.com/.test(await cnUrl())) {
   await cnTab.locator('#id').click();
   let cnFilled = false;
   for (let i = 0; i < 12 && !cnFilled; i++) { await sleep(250); cnFilled = await cnTab.evaluate("['id','pw'].every(i => (document.getElementById(i) || {value: ''}).value.length > 0)"); }
+  // '로그인 상태 유지'(#loginStay)를 켜 둔다 — 다음 주 확인 때 다시 로그인하지 않도록. 안 켜져도 로그인은 계속.
+  if (cnFilled) { await cnTab.evaluate("(() => { const k = document.getElementById('loginStay'); if (k && !k.checked) k.click(); return !!(k && k.checked); })()"); }
   if (cnFilled) { await cnTab.getByRole('button', {name: '로그인', exact: true}).last().click(); for (let i = 0; i < 40; i++) { await sleep(300); if (!/nid\.naver\.com/.test(await cnUrl())) break; } }
 }
 if (!/clovanote\.naver\.com\/w\//.test(await cnUrl())) {

@@ -149,6 +149,7 @@ def test_CLOVA_004_script_only_logs_in_reads_and_downloads():
     assert "클로바노트에서 노트 하나를" not in line  # full-line comments are dropped (node --check below proves the rest)
     # login: only clicks after the password manager filled both fields; never types; stops elsewhere
     assert line.index("cnFilled") < line.index("name: '로그인', exact: true")
+    assert line.index("cnFilled") < line.index("loginStay") < line.index("name: '로그인', exact: true")  # 로그인 상태 유지
     assert line.index("login_required: true") > line.index("nid\\.naver\\.com")
     assert not any(word in line for word in (".fill(", ".type(", "keyboard", "insertText", ".value ="))
     # Clova: only the download menu items; nothing that deletes, shares, edits or renames
