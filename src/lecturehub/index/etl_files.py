@@ -30,6 +30,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
+from typing import NamedTuple
 
 from . import etl_sync, organize
 
@@ -225,6 +226,40 @@ HINTS = {
 }
 
 
+class _File(NamedTuple):
+    path: Path
+    size: int
+    mtime: float
+    key: tuple[str, str]
+
+
+def _scan(folder: Path, deep: bool) -> list[_File]:
+    """Files in ``folder`` (and below it when ``deep``) with size, mtime and name key, from one scandir
+    pass: the directory listing already carries the sizes, so no stat call per file per eTL item."""
+    found: list[_File] = []
+    stack = [Path(folder)]
+    while stack:
+        here = stack.pop()
+        try:
+            with os.scandir(here) as listing:
+                entries = list(listing)
+        except OSError:
+            continue
+        subdirs = []
+        for entry in entries:
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    subdirs.append(Path(entry.path))
+                elif entry.is_file():
+                    stat = entry.stat()
+                    found.append(_File(Path(entry.path), stat.st_size, stat.st_mtime, _key(entry.name)))
+            except OSError:  # gone or unreadable since the listing
+                continue
+        if deep:
+            stack.extend(reversed(subdirs))
+    return found
+
+
 def _which(item: dict, own: Path, placed: dict | None) -> dict:
     """Who changed: {"case": mine | etl | both | unknown, "certain": bool, ...}.
 
@@ -265,32 +300,31 @@ def compare(root: Path, *, look_in: list[Path] | None = None) -> list[dict]:
     decided = _read(_dir(root) / "decisions.json", {})
     placed = {entry["path"]: entry for entry in _read(_dir(root) / "placed.json", [])}  # the latest record of a path
     look_in = places() if look_in is None else look_in
-    outside = [p for place in look_in if place.is_dir() for p in place.iterdir() if p.is_file()]
-    inside: dict[str, list[Path]] = {}
+    outside = [f for place in look_in for f in _scan(place, deep=False)]
+    inside: dict[str, list[_File]] = {}
     rows = []
     for item in listed:
-        folder = root / item["course"]
         if item["course"] not in inside:
-            inside[item["course"]] = [p for p in folder.rglob("*") if p.is_file()] if folder.is_dir() else []
+            inside[item["course"]] = _scan(root / item["course"], deep=True)
         mine = inside[item["course"]]
         key = _key(item["name"])
         row = {**{k: item[k] for k in ("id", "course", "name", "size", "updated")}, "big": item["size"] > BIG}
-        same_size = [p for p in mine if p.stat().st_size == item["size"] and p.suffix.lower() == key[1]]
-        same_name = [p for p in mine if _key(p.name) == key]
+        same_size = [f for f in mine if f.size == item["size"] and f.path.suffix.lower() == key[1]]
+        same_name = [f for f in mine if f.key == key]
         if same_size:
-            rows.append({**row, "state": "have", "path": str(same_size[0])})
+            rows.append({**row, "state": "have", "path": str(same_size[0].path)})
             continue
         if same_name:
-            own = max(same_name, key=lambda p: p.stat().st_mtime)
+            own = max(same_name, key=lambda f: f.mtime)
             if decided.get(str(item["id"]), {}).get("keep_against") == item["size"]:
-                rows.append({**row, "state": "kept", "path": str(own)})
+                rows.append({**row, "state": "kept", "path": str(own.path)})
                 continue
-            rows.append({**row, "state": "changed", "path": str(own), "mine_size": own.stat().st_size,
-                         **_which(item, own, placed.get(str(own)))})
+            rows.append({**row, "state": "changed", "path": str(own.path), "mine_size": own.size,
+                         **_which(item, own.path, placed.get(str(own.path)))})
             continue
-        waiting = [p for p in outside if p.stat().st_size == item["size"] and _key(p.name) == key]
+        waiting = [f for f in outside if f.size == item["size"] and f.key == key]
         if waiting:
-            rows.append({**row, "state": "local", "path": str(waiting[0])})
+            rows.append({**row, "state": "local", "path": str(waiting[0].path)})
         else:
             rows.append({**row, "state": "missing"})
     return rows
