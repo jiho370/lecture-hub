@@ -147,3 +147,32 @@ def test_discarded_recording_cancels_live_transcription(session):
     deps = Deps(client_factory=lambda: client, confirm=lambda text: True, sleep=lambda s: None)
     state = live.run_live(job, deps, encoder=stub_encoder, pressure=lambda s, b: None)
     assert state["state"] == "cancelled" and client.calls == []  # nothing more is sent
+
+
+def test_SEC_resume_checks_consent_before_sending_again(session, monkeypatch):
+    """Security review 2026-11-05 (L2): consent withdrawn while a live job paused → resume sends nothing."""
+    from typer.testing import CliRunner
+
+    from lecturehub.transcription import cli
+    from lecturehub.transcription.consent import ConsentStore
+
+    root, folder = session
+    for n in range(1, 4):
+        segment(folder, n, seconds=1)
+    job = live.create(root, folder, "수리학", dict(load_preset("gemini"), chunk_max_duration_s=1200), now_ms=0)
+    sent = []
+    monkeypatch.setattr(live, "run_live", lambda job, deps, **k: sent.append(job.id) or job.state)
+    monkeypatch.setattr(cli, "_deps", lambda *a, **k: Deps(client_factory=Client, confirm=lambda t: True,
+                                                           sleep=lambda s: None))
+    app = __import__("typer").Typer()
+    cli.register(app)
+    args = ["transcribe", "resume", job.id, "--root", str(root)]
+
+    result = CliRunner().invoke(app, args)  # no consent.json: never granted
+    assert sent == [] and result.exit_code == 1
+    reloaded = Job(job.dir, root)
+    assert reloaded.state["state"] == "waiting_user"
+
+    ConsentStore(root / "_lecturehub" / "consent.json").grant(job.state["provider"], "수리학", 0, "google")
+    result = CliRunner().invoke(app, args)
+    assert sent == [job.id], result.output
