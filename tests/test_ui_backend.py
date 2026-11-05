@@ -262,6 +262,48 @@ def test_S2_restart_resumes_waiting_jobs_and_registers_finished_ones(semester, m
     assert calls[0] == ("lecture", "sync-jobs") and spawned[0][3:6] == ["transcribe", "resume", "waiting"]
 
 
+def test_audit1_restart_during_recording_holds_google_and_archive_copy(semester, monkeypatch):
+    """Audit #1/#8 (11/5): app reopened while the engine keeps recording → no non-live Google resume, no archive copy;
+    resumed jobs always run below normal."""
+    from lecturehub.recorder.heartbeat import SessionLock
+
+    app = Backend(clock=tuesday, fake_engine=True)
+    jobs = semester / "_lecturehub" / "jobs"
+    for job_id, live in (("google", False), ("livejob", True)):
+        (jobs / job_id).mkdir(parents=True)
+        (jobs / job_id / "state.json").write_text(json.dumps({"job_id": job_id, "state": "waiting_for_quota",
+                                                              "next_eligible_at": 1, "live": live}), encoding="utf-8")
+    calls, spawned = [], []
+    monkeypatch.setattr(app, "_cli", lambda *args, **kw: calls.append(args) or [])
+    monkeypatch.setattr(app, "_resume_job", lambda job_id, below_normal=True: spawned.append((job_id, below_normal)))
+    session = semester / "_lecturehub" / "recordings" / "20261105_100500_mic"
+    session.mkdir(parents=True)
+    with SessionLock(session):  # started outside this app object (terminal or an earlier app run)
+        assert app.resume_jobs() == ["livejob"]
+    assert spawned == [("livejob", True)]
+    assert ("lecture", "archive-copy") not in calls and ("lecture", "wav-cleanup") not in calls
+    calls.clear(), spawned.clear()
+    assert app.resume_jobs() == ["google", "livejob"]  # recording over: both resume, gently
+    assert spawned == [("google", True), ("livejob", True)] and ("lecture", "archive-copy") in calls
+
+
+def test_audit6_busy_sees_a_recording_started_outside_the_app(semester, monkeypatch):
+    """Audit #6 (11/5): `lecturehub record` started after the app opened must still block heavy work."""
+    from lecturehub.recorder.heartbeat import SessionLock
+    from lecturehub.ui import app as app_module
+
+    api = app_module.Api(Backend(clock=tuesday, fake_engine=True), None, None)
+    assert api._busy() is False
+    session = semester / "_lecturehub" / "recordings" / "20261105_100500_mic"
+    session.mkdir(parents=True)
+    with SessionLock(session):
+        assert api._busy() is False  # cached for a few seconds (cheap on every call)
+        api._backend._outside_cache = None
+        assert api._busy() is True
+    api._backend._outside_cache = None
+    assert api._busy() is False
+
+
 def test_S2_pending_confirmation_links_then_transcribes_when_consented(semester, monkeypatch):
     app = Backend(clock=tuesday, fake_engine=True)
     monkeypatch.setattr(app, "_cli", lambda *args, **kw: {"state": "linked", "lecture_id": "L", "media_id": "M",

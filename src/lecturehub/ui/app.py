@@ -403,7 +403,11 @@ class Api:
     def _busy(self) -> bool:
         """Recording in progress: no PowerPoint conversions next to the recorder (AGENTS rule 7)."""
         state = self._backend.state()  # a second source recording on its own counts too
-        return state.get("phase") in ("starting", "recording", "stopping", "finalizing") or             (state.get("pc") or {}).get("state") in ("starting", "recording", "stopping", "finalizing")
+        if state.get("phase") in ("starting", "recording", "stopping", "finalizing") or \
+                (state.get("pc") or {}).get("state") in ("starting", "recording", "stopping", "finalizing"):
+            return True
+        outside = getattr(self._backend, "recording_anywhere", None)  # a recording started outside the app (cached)
+        return bool(outside and outside())
 
     def material_preview(self, path, page):
         result = self._library.preview(path, page, allow_convert=not self._busy())

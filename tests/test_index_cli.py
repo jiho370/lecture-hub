@@ -128,3 +128,17 @@ def test_search_cli_reports_no_media_in_text_and_json(tmp_path):
     result = runner.invoke(cli.app, ["search", "가상무음원", "--root", str(root), "--json"])
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)[0]["no_media"] is True
+
+
+def test_index_refuses_while_recording_unless_forced(tmp_path):
+    """Audit #7 (11/5): a full `index <root>` scan waits for the recording to end (AGENTS §2.7)."""
+    from lecturehub.recorder.heartbeat import SessionLock
+
+    live = tmp_path / "_lecturehub" / "recordings" / "20261105_100500_mic"
+    live.mkdir(parents=True)
+    cli._register_all()
+    with SessionLock(live):
+        refused = CliRunner().invoke(cli.app, ["index", str(tmp_path)])
+        assert refused.exit_code == 1 and "녹음 중" in refused.output
+        forced = CliRunner().invoke(cli.app, ["index", str(tmp_path), "--force"])
+    assert "녹음 중" not in forced.output

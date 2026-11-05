@@ -1174,6 +1174,25 @@ class Backend:
     def recording(self) -> bool:
         return self._state["phase"] in ("starting", "recording", "stopping") or self._companion_active()
 
+    def recording_anywhere(self, max_age: float = 5.0) -> bool:
+        """AGENTS §2.7: this app's recording, or one started outside the app (terminal ``record``/``class``,
+        or an engine left running when the app was closed). The lock-file scan is cached for ``max_age`` s."""
+        if self.recording:
+            return True
+        now = time.monotonic()
+        cached = getattr(self, "_outside_cache", None)
+        if cached is not None and now - cached[0] < max_age:
+            return cached[1]
+        try:
+            busy = find_running_session(self.out_dir) is not None
+            default = self.root / "_lecturehub" / "recordings"  # what `transcribe run` checks
+            if not busy and default != self.out_dir:
+                busy = find_running_session(default) is not None
+        except OSError:
+            busy = False
+        self._outside_cache = (now, busy)
+        return busy
+
     # ---------- after recording
     def transcription_check(self, master: str | None = None, course: str | None = None) -> dict:
         """For the recording just made, or an explicit recording (lecture screen)."""
@@ -1417,12 +1436,13 @@ class Backend:
     def resume_jobs(self) -> list[str]:
         """At app start: register finished jobs, resume jobs whose quota wait is over or that stopped midway."""
         self._register_finished_jobs()
-        try:
-            self._cli("lecture", "archive-copy")  # D-055: retry copies to 녹음본 that failed earlier
-            if not self.recording:  # WAV → Recycle Bin only when the lecture's transcript is finished
-                self._cli("lecture", "wav-cleanup")
-        except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
-            pass  # retried at the next start; the recording is unaffected
+        recording = self.recording_anywhere(max_age=0)  # the engine may have kept recording while the app was closed
+        if not recording:  # AGENTS §2.7: no big copies/hashes or deletions next to a running recorder
+            try:
+                self._cli("lecture", "archive-copy")  # D-055: retry copies to 녹음본 that failed earlier
+                self._cli("lecture", "wav-cleanup")  # WAV → Recycle Bin only when the transcript is finished
+            except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
+                pass  # retried at the next start; the recording is unaffected
         resumed = []
         jobs = self.root / "_lecturehub" / "jobs"
         now_ms = int(time.time() * 1000)
@@ -1436,7 +1456,9 @@ class Backend:
             stale = (state.get("state") in ("running", "queued", "waiting_master")
                      and time.time() - (folder / "state.json").stat().st_mtime > 600)
             if (waiting or stale) and not state.get("dry_run_1min"):
-                self._resume_job(state["job_id"], below_normal=bool(state.get("live")))
+                if recording and not state.get("live"):
+                    continue  # §2.7: Google waits until the class is over (only live jobs run during class, D-059)
+                self._resume_job(state["job_id"], below_normal=True)  # always gently: a recording may start any time
                 resumed.append(state["job_id"])
         whisper = self.root / "_lecturehub" / "jobs_whisper"  # D-061: Groq hour/day audio limits park a job
         for folder in sorted(whisper.iterdir()) if whisper.is_dir() else []:

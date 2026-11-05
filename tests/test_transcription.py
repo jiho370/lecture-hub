@@ -576,3 +576,25 @@ def test_cancelled_job_is_never_sent_again(semester):
     state = run(Job(job.dir, root), make_deps(client, clock=clock))
     assert state["state"] == "cancelled" and client.calls == ["chunk_01"]  # nothing more was sent
     assert [c["state"] for c in state["chunks"]] == ["done", "queued", "queued"]  # finished work kept
+
+
+def test_resume_refuses_google_job_while_recording(semester, monkeypatch):
+    """Audit #1 (11/5): `transcribe resume` lacked the recording check that `run` has (AGENTS §2.7)."""
+    from typer.testing import CliRunner
+
+    from lecturehub import cli
+    from lecturehub.recorder.heartbeat import SessionLock
+
+    root, source = semester
+    clock = Clock()
+    QuotaLedger(root / "_lecturehub" / "quota.json", "gemini_transcribe", 25, clock).record(24)
+    client = FakeClient()
+    job = new_job(root, source)
+    assert run(job, make_deps(client, clock=clock))["state"] == "waiting_for_quota"
+    cli._register_all()
+    live = root / "_lecturehub" / "recordings" / "20261105_100500_mic"
+    live.mkdir(parents=True)
+    with SessionLock(live):
+        result = CliRunner().invoke(cli.app, ["transcribe", "resume", job.dir.name, "--root", str(root)])
+    assert result.exit_code == 1 and "녹음 중" in result.output
+    assert client.calls == ["chunk_01"]  # nothing more was sent
