@@ -10,6 +10,7 @@ Nothing here opens or writes files.
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 import time
@@ -60,10 +61,12 @@ def order_of(title: str) -> int | None:
     return week_of(title)
 
 
-def pdf_page_count(path: str) -> int | None:
-    """Pages of a PDF read from the file itself (Material.page_count is 0 when never counted)."""
-    if not str(path).lower().endswith(".pdf"):
-        return None
+# path -> ((mtime_ns, size), page count): a pick opens each PDF once, not on every call (it took ~60 s
+# for a full course folder). A file that changes (new mtime or size) is read again.
+_PAGE_CACHE: dict[str, tuple[tuple[int, int], int | None]] = {}
+
+
+def _read_page_count(path: str) -> int | None:
     try:
         import pymupdf
     except ImportError:
@@ -73,6 +76,24 @@ def pdf_page_count(path: str) -> int | None:
             return document.page_count
     except Exception:  # noqa: BLE001 - unreadable file: page count unknown
         return None
+
+
+def pdf_page_count(path: str) -> int | None:
+    """Pages of a PDF read from the file itself (Material.page_count is 0 when never counted).
+    Cached by (path, mtime, size)."""
+    if not str(path).lower().endswith(".pdf"):
+        return None
+    try:
+        stat = os.stat(path)
+    except OSError:
+        return None
+    key, stamp = str(path), (stat.st_mtime_ns, stat.st_size)
+    hit = _PAGE_CACHE.get(key)
+    if hit is not None and hit[0] == stamp:
+        return hit[1]
+    count = _read_page_count(path)
+    _PAGE_CACHE[key] = (stamp, count)
+    return count
 
 
 def _inside(folder: str | None, path: str) -> tuple[str, ...]:

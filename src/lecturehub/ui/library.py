@@ -86,9 +86,10 @@ class Library:
             detail["bookmarks"] = _bookmarks_for(detail.get("media"), detail["recordings"])
             detail["note"] = self._note(connection, lecture_id, notes)
             # the range card goes to the recording that ran long (not always the first one of the lecture)
-            asks = [r["id"] for r in detail["recordings"] if media_range.suggest(connection, r["id"]).get("ask")]
+            suggested = {r["id"]: media_range.suggest(connection, r["id"]) for r in detail["recordings"]}
+            asks = [media_id for media_id, s in suggested.items() if s.get("ask")]
             master = asks[0] if asks else detail["recordings"][0]["id"] if detail["recordings"] else None
-            detail["range"] = ({"media_id": master, "suggest": media_range.suggest(connection, master),
+            detail["range"] = ({"media_id": master, "suggest": suggested[master],
                                 "decided": media_range.decided_range(connection, master)} if master else None)
         return {"lecture": detail}
 

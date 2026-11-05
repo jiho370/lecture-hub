@@ -295,6 +295,7 @@
   async function renderHome() {
     const now = new Date(), H = ui.home || (ui.home = { year: now.getFullYear(), month: now.getMonth() + 1 });
     const [r, board] = await Promise.all([api.calendar(H.year, H.month), api.etl_board()]);
+    showExamChip(r);  // next_exam does not depend on the month shown: no second calendar call
     if (ui.view !== "home") return;
     ui.homeData = r; ui.homeBoard = board.ok ? board : null;
     $("homeTitle").textContent = `${H.year}년 ${H.month}월`;
@@ -560,7 +561,7 @@
       toast(r.ok ? `다운로드 폴더에 저장했습니다 · ${r.name}` : r.error || "저장하지 못했습니다");
     };
     if (list.length === 1) return save(list[0].id);
-    menu(anchor, [{ label: "어느 전사본을 내려받을까요?", items: list.map((t) => ({ value: t.id, text: t.label, note: `~${Math.round((t.last_ms || 0) / 60000)}분${t.in_use ? " · 사용본" : ""}` })) }], save);
+    menu(anchor, [{ label: "어느 전사본을 내려받을까요?", items: list.map((t) => ({ value: t.id, text: t.label, note: `~${Math.floor((t.last_ms || 0) / 60000)}분${t.in_use ? " · 사용본" : ""}` })) }], save);
   }
 
   function renderLecture() {
@@ -1388,8 +1389,11 @@
   const dday = (n) => (n === 0 ? "D-day" : n > 0 ? `D-${n}` : `D+${-n}`);
   const hhmm = (ms) => (ms === null || ms === undefined ? "" : `${String(Math.floor(ms / 3600000)).padStart(2, "0")}:${String(Math.floor(ms % 3600000 / 60000)).padStart(2, "0")}`);
   async function loadExamChip() {
-    const now = new Date(), r = await api.calendar(now.getFullYear(), now.getMonth() + 1);
-    const x = r.ok && r.next_exam;
+    const now = new Date();
+    showExamChip(await api.calendar(now.getFullYear(), now.getMonth() + 1));
+  }
+  function showExamChip(r) {
+    const x = r && r.ok && r.next_exam;
     $("examChip").hidden = !x;
     if (x) { $("examChip").textContent = `${x.course ? x.course + " " : ""}${x.kind_label} ${dday(x.d_day)}`; $("examChip").title = `${x.title} · ${x.date}${x.note ? "\n" + x.note : ""}`; }
   }
@@ -1552,7 +1556,7 @@
     scrim.className = "scrim cal-scrim";
     scrim.innerHTML = `<div class="cal-panel compact"><div class="cal-head"><b id="calTitle">일정</b><span class="grow"></span><button class="ghost" data-c="add">+ 일정 추가</button><button class="ibtn" data-c="close" title="닫기">✕</button></div><div class="cal-body"><div class="cal-grid" id="calGrid"></div><div class="cal-side" id="calSide"></div></div></div>`;
     document.body.appendChild(scrim);
-    const close = () => { scrim.remove(); document.removeEventListener("keydown", key); loadExamChip(); loadNotices(); if (ui.view === "home") renderHome(); };
+    const close = () => { scrim.remove(); document.removeEventListener("keydown", key); loadNotices(); if (ui.view === "home") renderHome(); else loadExamChip(); };
     const key = (e) => { if (e.key === "Escape") close(); };
     document.addEventListener("keydown", key);
     const load = async () => {
@@ -2475,7 +2479,7 @@
     if (ui.info.mask) document.body.classList.add("masked");  // content hidden until "전사 보기" (this app run)
     ui.view = "home";
     bind(); renderAll();
-    loadSidebar(); loadMaterial(); loadEngines(); loadExamChip(); loadMemo();
+    loadSidebar(); loadMaterial(); loadEngines(); loadMemo();
     bindNotices(); loadNotices();
     setInterval(loadNotices, 120000);  // the inbox file; app.py also pushes a new notice right away
     setInterval(loadEngines, 60000);  // use by running jobs, Pacific-midnight refill, Groq's rolling hour/day
@@ -2483,7 +2487,7 @@
     setInterval(() => { refreshCourse(); if (ui.view !== "lecture") loadMaterial(); }, 60000);  // the class moves on
     await syncSelection();
     ui.state = await api.state();
-    if (["starting", "recording", "stopping", "finalizing"].includes(ui.state.phase)) { ui.view = "live"; renderAll(); } else renderHome();
+    if (["starting", "recording", "stopping", "finalizing"].includes(ui.state.phase)) { ui.view = "live"; renderAll(); loadExamChip(); } else renderHome();  // renderHome fills the exam chip too
     if (!["recording", "starting"].includes(ui.state.phase)) probe();
     poll();
     if (ui.info.config_error) toast(ui.info.config_error);
