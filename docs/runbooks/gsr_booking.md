@@ -1,7 +1,7 @@
 # 그스룸 예약 운영 (D-060, P-019)
 
 관정관 4층 그룹스터디룸 6인실을 **3시간 블록**(기본 3시간, 이어서 12시간까지), 신청인 + 동반 3명으로 예약·반납한다.
-브라우저 조작은 Claude Code CLI(`claude -p --chrome`)가 사용자 Chrome에서 한다. 앱과 CLI는 결과 파일만 다룬다.
+브라우저 조작은 기본으로 **Aside CLI(`aside repl`)가 Aside 창에서** 한다(D-069). Aside CLI가 없거나 `LECTUREHUB_GSR_BROWSER=chrome`이면 예전처럼 Claude Code CLI(`claude -p --chrome`)가 사용자 Chrome에서 한다. 앱과 CLI는 결과 파일만 다룬다.
 
 ## 구성
 
@@ -44,8 +44,8 @@
   **시작·끝 시각의 한계는 사이트가 정한다**: 코어가 방 목록의 `OPENTIME`·`CLOSETIME`을 읽어 결과의 `site_hours`로 돌려주고(`list`는 오늘 방 목록을 한 번 더 읽는다), 앱이 `status.json`의 `site_hours`에 둔다. 모르는 동안은 넓은 기본(06:00~24:00)을 쓰고, 알고 나면 시작 목록이 그 범위로 좁아진다. 한계를 넘는 시각은 사이트 빈 방 목록에 없어 "빈 방이 없습니다"로 끝난다(예약은 안 됨).
   30분 단위와 1.5시간·2시간 예약은 실제로 이미 된 적이 있다(9/29 G205 18:00~19:30, 10/17 G416 14:00~14:30 — 로그). 사이트의 최소 길이·운영 시각은 **직접 확인하지 못했다**(창이 뜨는 브라우저 실행을 피하는 중) — 첫 `list`가 운영 시각을 알려 준다.
 
-## Aside 브라우저로 돌리기 (시험, 2026-11-05)
-- `LECTUREHUB_GSR_BROWSER=aside`이면 `booking/aside_cli.py`가 `aside repl`(Aside CLI)로 같은 `gsr_core.js`를 돌린다. 없거나 `chrome`이면 지금 방식(`claude -p --chrome`). 기본은 chrome.
+## Aside 브라우저로 돌리기 (2026-11-05, D-069부터 기본)
+- 기본은 Aside: `booking/aside_cli.py`가 `aside repl`(Aside CLI)로 같은 `gsr_core.js`를 돌린다. `LECTUREHUB_GSR_BROWSER=chrome`이거나 Aside CLI를 찾지 못하면 `claude -p --chrome`.
 - AI를 거치지 않는다: REPL이 Aside 창에 탭을 열고 → 코어를 `page.evaluate`로 넣고 → `GSR.act(...)` → 탭을 닫고 `RESULT: {json}`을 찍는다. 비용 없음.
 - CLI 위치: `%LOCALAPPDATA%\Aside\CLI\current\aside.exe`(설치: Aside 설정 > Developers > Install). 다른 곳이면 `LECTUREHUB_ASIDE_EXE`.
 - 로그인: 목록 화면(`/pc/booking/floorList`)을 바로 연다 → 안 되면 `LibLogin2.jsp` → 그래도 안 되면 nsso 아이디 로그인 화면에서 아이디 칸을 **눌러** Aside 비밀번호 관리자가 채우게 하고, 두 칸이 다 채워졌을 때만 로그인 버튼을 누른다(값을 입력·읽지 않음). 추가 인증 화면이면 멈추고 `login_required`. SNU 로그인 없이 `LibLogin2.jsp`로 가면 Aside는 "안전하지 않은 양식(http)" 경고를 띄운다 — [무시하고 보내기]는 누르지 않는다(nsso 로그인 뒤에는 경고 없이 넘어감).

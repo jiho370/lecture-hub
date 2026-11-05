@@ -7,7 +7,7 @@
   - CLI 세션은 Aside에 가져온 프로필(Profile 0)의 로그인을 쓴다(구글 로그인 상태 확인).
 - `booking/aside_cli.py`: `aside repl`로 탭 열기 → `gsr_core.js`를 `page.evaluate`로 넣기 → `GSR.act(...)` → 탭 닫기 → `RESULT: {json}`. **AI 단계가 없다.** 스크립트는 stdin으로 넘긴다(코어가 커서 명령줄 길이 제한 회피). 중지·시간 초과는 기존 프로세스 트리 종료를 그대로 쓴다.
 - 로그인 자동화(사용자 요청): 목록 화면 → `LibLogin2.jsp` → nsso 아이디 칸을 **눌러** Aside 비밀번호 관리자가 채우게 하고, 두 칸이 채워졌을 때만 로그인 버튼. 값을 입력하거나 읽지 않는다(D-060과 같은 규칙). 추가 인증 화면이면 `login_required`.
-- `booking/browser.py`: `LECTUREHUB_GSR_BROWSER=aside|chrome`(기본 chrome)으로 고름. `service.py`의 기본 runner가 이것을 부르고, log.jsonl과 `gsr run` 출력에 `browser`·`seconds`가 붙는다.
+- `booking/browser.py`: `LECTUREHUB_GSR_BROWSER=aside|chrome`으로 고름. **기본은 Aside**(D-069, 사용자 결정) — `chrome`이거나 Aside CLI가 없으면 chrome. `service.py`의 기본 runner가 이것을 부르고, log.jsonl과 `gsr run` 출력에 `browser`·`seconds`가 붙는다.
 - 기존 `claude_cli.py`(Chrome 방식)는 바꾸지 않았다.
 
 ## 두 방식 비교 (실제 사이트, 예약 목록 조회만 — 아무것도 바꾸지 않음)
@@ -26,10 +26,10 @@
 
 ## 테스트 결과 (pytest 출력 요약)
 - 전체: `748 passed in 182.52s` (로그인 단계 추가 뒤, BelowNormal). 그스룸 테스트 `68 passed`.
-- 새 테스트 GSR-017(9개): 브라우저 선택(기본 chrome), 결과에 browser·seconds, 서비스 기본 runner가 선택을 따름, Aside 출력 해석(색 코드·안내 줄·오류 줄), 스크립트가 한 줄이고 코어를 그대로 넣는지·로그인은 클릭만 하고 값을 넣지 않는지·`node --check` 문법 검사, pytest 안에서는 실제 aside를 찾지 않음, stdin 전달, 중지·시간 초과. 모두 가짜 프로세스로, 실제 사이트 안 부름.
+- 새 테스트 GSR-017(9개): 브라우저 선택(기본 Aside, 없으면 chrome), 결과에 browser·seconds, 서비스 기본 runner가 선택을 따름, Aside 출력 해석(색 코드·안내 줄·오류 줄), 스크립트가 한 줄이고 코어를 그대로 넣는지·로그인은 클릭만 하고 값을 넣지 않는지·`node --check` 문법 검사, pytest 안에서는 실제 aside를 찾지 않음, stdin 전달, 중지·시간 초과. 모두 가짜 프로세스로, 실제 사이트 안 부름.
 
 ## 명세와 다르게 한 것 / 이유
-- 없음. 기본값은 chrome 그대로이고, Aside는 환경변수를 켤 때만 쓴다.
+- D-060은 "브라우저 조작은 Claude(claude -p --chrome)"였는데, D-069로 기본이 Aside가 됐다(사용자 결정). Chrome 방식은 `LECTUREHUB_GSR_BROWSER=chrome`으로 남아 있다.
 - `gsr run` 출력에 `browser`·`seconds` 키가 늘었다(Claude 데스크톱 예약 작업은 `ok` 등 기존 키만 보므로 영향 없음 — 해당 작업 프롬프트는 확인 못 함).
 
 ## 다른 트랙에 요청할 것
@@ -39,7 +39,7 @@
 - P-036(구현, 시험): Aside 어댑터와 선택 환경변수, 실측값.
 
 ## 사용자가 확인해야 할 것
-1. **기본값을 Aside로 바꿀지**: 속도(약 150배)·비용($0)은 Aside가 압도적이다. 남은 위험은 아래 미확인 항목.
+1. 기본값은 Aside로 바꿨다(D-069). 앱에 반영되려면 main 합치기 → stable 갱신이 필요하다(이 작업에서는 하지 않음).
 2. 미확인:
    - 스크립트 안의 로그인 단계를 **세션이 풀린 상태에서** 끝까지 돌려 보지 않았다(손으로 같은 순서는 성공). 세션이 풀리면 처음 실행 때 확인된다.
    - Aside로 **예약·취소·반납**은 실제 사이트에서 안 돌려 봄(코어는 같으니 같은 동작이 예상되지만, 허락받은 뒤에만).

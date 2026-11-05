@@ -824,28 +824,37 @@ def aside_out(result_line):
             f"{result_line}\n\x1b[2m[ok | 1024ms]\x1b[0m\n")
 
 
-def test_GSR_017_browser_choice_defaults_to_chrome(monkeypatch):
+def test_GSR_017_browser_choice_defaults_to_aside_and_falls_back_to_chrome(monkeypatch):
+    """D-069: 기본은 Aside. chrome을 고르거나 Aside CLI가 없으면 chrome."""
     monkeypatch.delenv(browser.ENV, raising=False)
-    assert browser.choice() == "chrome"
-    for value, expected in (("aside", "aside"), (" Aside ", "aside"), ("chrome", "chrome"), ("firefox", "chrome")):
+    monkeypatch.setattr(aside_cli, "find_aside", lambda: "aside.exe")
+    assert browser.choice() == "aside"
+    for value, expected in (("aside", "aside"), (" Aside ", "aside"), ("chrome", "chrome"), (" CHROME", "chrome"),
+                            ("firefox", "aside")):
         monkeypatch.setenv(browser.ENV, value)
         assert browser.choice() == expected
+    monkeypatch.setattr(aside_cli, "find_aside", lambda: None)  # not installed (and always under pytest)
+    for value in ("", "aside", "chrome"):
+        monkeypatch.setenv(browser.ENV, value)
+        assert browser.choice() == "chrome"
 
 
 def test_GSR_017_browser_run_dispatches_and_tags_the_result(monkeypatch):
     calls = []
     monkeypatch.setattr(claude_cli, "run", lambda action, **kw: calls.append(("chrome", kw)) or {"ok": True})
     monkeypatch.setattr(aside_cli, "run", lambda action, **kw: calls.append(("aside", kw)) or {"ok": True})
-    monkeypatch.delenv(browser.ENV, raising=False)
+    monkeypatch.setattr(aside_cli, "find_aside", lambda: "aside.exe")
+    monkeypatch.setenv(browser.ENV, "chrome")
     first = browser.run({"action": "list"})
-    monkeypatch.setenv(browser.ENV, "aside")
+    monkeypatch.delenv(browser.ENV, raising=False)
     second = browser.run({"action": "list"}, stop="flag")
     assert [c[0] for c in calls] == ["chrome", "aside"] and calls[1][1] == {"stop": "flag"}
     assert first["browser"] == "chrome" and second["browser"] == "aside" and second["seconds"] >= 0
 
 
 def test_GSR_017_service_default_runner_follows_the_choice_and_logs_it(root, monkeypatch):
-    monkeypatch.setenv(browser.ENV, "aside")
+    monkeypatch.delenv(browser.ENV, raising=False)  # the default
+    monkeypatch.setattr(aside_cli, "find_aside", lambda: "aside.exe")
     monkeypatch.setattr(aside_cli, "run", lambda action, **kw: {"ok": True, "bookings": []})
     monkeypatch.setattr(claude_cli, "run", lambda action, **kw: pytest.fail("chrome must not run"))
     svc = RoomService(root, lambda: [], lambda: at(17, 50), start_thread=lambda fn: fn())
