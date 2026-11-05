@@ -44,6 +44,14 @@
   **시작·끝 시각의 한계는 사이트가 정한다**: 코어가 방 목록의 `OPENTIME`·`CLOSETIME`을 읽어 결과의 `site_hours`로 돌려주고(`list`는 오늘 방 목록을 한 번 더 읽는다), 앱이 `status.json`의 `site_hours`에 둔다. 모르는 동안은 넓은 기본(06:00~24:00)을 쓰고, 알고 나면 시작 목록이 그 범위로 좁아진다. 한계를 넘는 시각은 사이트 빈 방 목록에 없어 "빈 방이 없습니다"로 끝난다(예약은 안 됨).
   30분 단위와 1.5시간·2시간 예약은 실제로 이미 된 적이 있다(9/29 G205 18:00~19:30, 10/17 G416 14:00~14:30 — 로그). 사이트의 최소 길이·운영 시각은 **직접 확인하지 못했다**(창이 뜨는 브라우저 실행을 피하는 중) — 첫 `list`가 운영 시각을 알려 준다.
 
+## Aside 브라우저로 돌리기 (시험, 2026-11-05)
+- `LECTUREHUB_GSR_BROWSER=aside`이면 `booking/aside_cli.py`가 `aside repl`(Aside CLI)로 같은 `gsr_core.js`를 돌린다. 없거나 `chrome`이면 지금 방식(`claude -p --chrome`). 기본은 chrome.
+- AI를 거치지 않는다: REPL이 Aside 창에 탭을 열고 → 코어를 `page.evaluate`로 넣고 → `GSR.act(...)` → 탭을 닫고 `RESULT: {json}`을 찍는다. 비용 없음.
+- CLI 위치: `%LOCALAPPDATA%\Aside\CLI\current\aside.exe`(설치: Aside 설정 > Developers > Install). 다른 곳이면 `LECTUREHUB_ASIDE_EXE`.
+- 로그인: 목록 화면(`/pc/booking/floorList`)을 바로 연다. 사이트 세션이 없으면 `LibLogin2.jsp`로 한 번 가 보고, 그래도 목록이 아니면 **아무것도 누르지 않고** `login_required`로 끝낸다. Aside에서는 이 길에 "안전하지 않은 양식(http)" 경고가 뜰 수 있다 — [무시하고 보내기]는 자동으로 누르지 않는다. 사용자가 Aside 창에서 직접 로그인해야 한다.
+- `aside repl`은 오류가 나도 종료 코드가 0이라, 결과는 `RESULT:` 줄로만 판단한다. REPL 한 번의 제한은 120초.
+- log.jsonl과 `gsr run` 출력에 `browser`(chrome/aside)와 `seconds`가 붙는다.
+
 ## 안전 규칙
 - 반납은 **예약취소와 같은 API**(`/json/setCancelBooking`)다. 코어의 `returnBooking`만 쓰고, 상태가 사용중(3)이고 반납 가능일 때만 보낸다. 직접 호출 금지.
 - 페이지 함수(`seatBooking`·`cancleBooking`·`returnBooking`)는 confirm 창을 띄워 브라우저를 멈추게 하므로 부르지 않는다.
