@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
+from lecturehub.core.textio import read_text_any
 from lecturehub.core.events import EventStore
 from lecturehub.core.ids import new_ulid
 
@@ -158,7 +159,7 @@ def import_etl(connection: sqlite3.Connection, path: Path) -> dict:
 
     if not Path(path).is_file():
         return {"added": 0, "updated": 0, "skipped": [], "missing": True}
-    items = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    items = json.loads(read_text_any(path))
     added = updated = 0
     skipped = []
     for item in items:

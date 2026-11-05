@@ -10,6 +10,8 @@ import json
 import re
 from pathlib import Path
 
+from lecturehub.core.textio import read_text_any
+
 FILE = "extra_courses.json"
 ARCHIVE_GROUP = "수업 외"
 UNSORTED = "미분류"  # where a recording made without a course goes; never in the list, never a consent unit
@@ -22,7 +24,7 @@ def _path(root: Path) -> Path:
 
 def names(root: Path) -> list[str]:
     try:
-        data = json.loads(_path(root).read_text(encoding="utf-8"))
+        data = json.loads(read_text_any(_path(root)))
     except (OSError, ValueError):
         return []
     return [n for n in data.get("names", []) if isinstance(n, str) and n.strip()]
