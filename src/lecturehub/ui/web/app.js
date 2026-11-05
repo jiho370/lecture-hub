@@ -401,7 +401,7 @@
   function renderWave(rms) {
     const v = rms === null || rms === undefined ? 0 : Math.max(0, Math.min(1, (rms + 70) / 55));
     ui.levels.push(v); if (ui.levels.length > 14) ui.levels.shift();
-    wave.querySelectorAll("i").forEach((b, i) => { const x = ui.levels[i] ?? 0; b.style.height = (4 + x * 18).toFixed(1) + "px"; });
+    wave.querySelectorAll("i").forEach((b, i) => { const x = ui.levels[i] ?? 0; setp(b.style, "transform", `scaleY(${+((4 + x * 18) / 22).toFixed(3)})`); });  // 4–22 px of a 22 px bar
   }
 
   function healthHtml(st) {
