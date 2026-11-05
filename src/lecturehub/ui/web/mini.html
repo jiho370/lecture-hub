@@ -92,18 +92,29 @@ body{overflow:hidden}
   async function onRec() {
     const phase = state.phase;
     if (phase === "recording") {
-      if (Date.now() < confirmUntil) { confirmUntil = 0; await api.stop(); } else { confirmUntil = Date.now() + 3000; }
+      if (Date.now() < confirmUntil) { confirmUntil = 0; await api.stop(); poll(); } else { confirmUntil = Date.now() + 3000; }
       render(); return;
     }
     if (["starting", "stopping", "finalizing"].includes(phase)) return;
     const r = await api.start_selected();
     if (!r.ok) $("what").textContent = r.reason || "시작하지 못했습니다";
+    poll();  // show "시작 중…" now, not at the next idle tick
   }
 
+  // Poll only while this window is visible: 250 ms while a recording is in progress, 1 s otherwise (review #5).
+  // A hidden mini window polled at 250 ms all day, each call a thread and a deep copy of the state in app.py.
+  let timer = null, inflight = false;
   async function poll() {
+    if (inflight) return;
+    inflight = true; clearTimeout(timer); timer = null;
     try { state = await api.state(); render(); } catch (e) { /* keep polling */ }
-    setTimeout(poll, 250);
+    inflight = false;
+    if (document.hidden) return;  // visibilitychange starts it again
+    const busy = ["starting", "recording", "stopping", "finalizing"].includes(state.phase);
+    timer = setTimeout(poll, busy ? 250 : 1000);
   }
+  document.addEventListener("visibilitychange", () => { if (document.hidden) { clearTimeout(timer); timer = null; } else poll(); });
+  window.addEventListener("focus", () => poll());
 
   function start() {
     api = window.pywebview.api;
