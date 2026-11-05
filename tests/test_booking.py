@@ -447,7 +447,9 @@ def test_GSR_010_cli_run_prints_one_json_line(root, monkeypatch):
     _register_all()
     result = CliRunner().invoke(app, ["gsr", "run", "list", "--root", str(root), "--by", "task"])
     assert result.exit_code == 0, result.output
-    assert json.loads(result.output.strip().splitlines()[-1]) == {"ok": True, "action": "list"}  # no cost: fake
+    printed = json.loads(result.output.strip().splitlines()[-1])
+    assert printed.pop("browser") == "chrome" and printed.pop("seconds") >= 0  # which adapter ran, how long (GSR-017)
+    assert printed == {"ok": True, "action": "list"}  # no cost: fake
     assert store.load_status(root)["by"] == "task" and store.read_log(root)[-1]["by"] == "task"
     result = CliRunner().invoke(app, ["gsr", "due", "--root", str(root)])
     assert json.loads(result.output)[0]["id"] == "9"
@@ -808,3 +810,126 @@ def test_GSR_015_list_sentence_refreshes_and_api_exposes_chat(root):
     assert reply["started"] and runner.calls == [{"action": "list"}]
     assert api.room_chat_confirm("cancel", ["1"])["ok"] is False
     assert not Api(FakeBackend()).room_chat("x")["ok"]
+
+
+# ---------------------------------------------------------------- Aside adapter (시험, 2026-11-05)
+from lecturehub.booking import aside_cli, browser  # noqa: E402
+
+
+def aside_out(result_line):
+    """aside repl이 실제로 찍는 모양: 색 코드, 안내 줄, 탭 열기 알림, 마지막 상태 줄."""
+    return ("\x1b[2maccount: u0 (x@example.com)\nsessionDir: /tmp/aside-session\x1b[0m\n"
+            "\x1b[32mrepl\x1b[0m \x1b[33m>\x1b[0m ✔︎ Opened a new tab and set it active: tabs[0]\n"
+            "[system] last tab closed. `page` is now null.\n"
+            f"{result_line}\n\x1b[2m[ok | 1024ms]\x1b[0m\n")
+
+
+def test_GSR_017_browser_choice_defaults_to_chrome(monkeypatch):
+    monkeypatch.delenv(browser.ENV, raising=False)
+    assert browser.choice() == "chrome"
+    for value, expected in (("aside", "aside"), (" Aside ", "aside"), ("chrome", "chrome"), ("firefox", "chrome")):
+        monkeypatch.setenv(browser.ENV, value)
+        assert browser.choice() == expected
+
+
+def test_GSR_017_browser_run_dispatches_and_tags_the_result(monkeypatch):
+    calls = []
+    monkeypatch.setattr(claude_cli, "run", lambda action, **kw: calls.append(("chrome", kw)) or {"ok": True})
+    monkeypatch.setattr(aside_cli, "run", lambda action, **kw: calls.append(("aside", kw)) or {"ok": True})
+    monkeypatch.delenv(browser.ENV, raising=False)
+    first = browser.run({"action": "list"})
+    monkeypatch.setenv(browser.ENV, "aside")
+    second = browser.run({"action": "list"}, stop="flag")
+    assert [c[0] for c in calls] == ["chrome", "aside"] and calls[1][1] == {"stop": "flag"}
+    assert first["browser"] == "chrome" and second["browser"] == "aside" and second["seconds"] >= 0
+
+
+def test_GSR_017_service_default_runner_follows_the_choice_and_logs_it(root, monkeypatch):
+    monkeypatch.setenv(browser.ENV, "aside")
+    monkeypatch.setattr(aside_cli, "run", lambda action, **kw: {"ok": True, "bookings": []})
+    monkeypatch.setattr(claude_cli, "run", lambda action, **kw: pytest.fail("chrome must not run"))
+    svc = RoomService(root, lambda: [], lambda: at(17, 50), start_thread=lambda fn: fn())
+    assert svc.refresh()["ok"]
+    entry = store.read_log(root)[-1]
+    assert entry["browser"] == "aside" and "seconds" in entry and "cost_usd" not in entry
+
+
+def test_GSR_017_aside_output_is_parsed_past_colors_and_notices():
+    out = aside_out('RESULT: {"ok":true,"action":"list","bookings":[["7","G415","2026-11-06 09:00","2026-11-06 12:00",2,false,"예약완료"]]}')
+    result = aside_cli.parse_output(out)
+    assert result["ok"] and result["bookings"][0]["start"] == "2026-11-06 09:00:00" and "cost_usd" not in result
+    login = aside_cli.parse_output(aside_out('RESULT: {"ok":false,"login_required":true,"error":"로그인"}'))
+    assert login["login_required"] and not login["ok"]
+
+
+def test_GSR_017_aside_errors_without_a_result_line():
+    crashed = "\x1b[31mTypeError: openTab is not a function.\n    at <eval> (repl.js:1:1)\x1b[0m\n\x1b[31m[error | 3ms]\x1b[0m\n"
+    assert "TypeError" in aside_cli.parse_output(crashed)["error"]
+    assert "깨졌" in aside_cli.parse_output(aside_out('RESULT: {"ok": tru'))["error"]
+    assert not aside_cli.parse_output("")["ok"]
+
+
+def test_GSR_017_aside_script_is_one_line_and_runs_the_core_unchanged():
+    script = aside_cli.build_script({"action": "return", "id": "5389811"})
+    line, rest = script.split("\n", 1)
+    assert rest == "exit\n"  # the REPL runs each line separately: the whole job must be one line
+    core = claude_cli.CORE_JS.read_text(encoding="utf-8")
+    assert json.dumps(core, ensure_ascii=False) in line and aside_cli.ENTRY in line
+    assert '"{\\"action\\": \\"return\\", \\"id\\": \\"5389811\\"}"' in line
+    assert "closeTab" in line and "login_required: true" in line
+    for banned in ("seatBooking(", "cancleBooking(", "returnBooking(", "setCancelBooking"):
+        assert banned not in line.replace(json.dumps(core, ensure_ascii=False), "")  # only the core may call the site
+    if shutil.which("node"):
+        wrapped = "(async () => {" + line + "})"
+        check = subprocess.run(["node", "--check", "-"], input=wrapped, capture_output=True, text=True,
+                               encoding="utf-8", check=False)
+        assert check.returncode == 0, check.stderr
+
+
+def test_GSR_017_real_aside_is_never_found_under_pytest(monkeypatch):
+    monkeypatch.delenv("LECTUREHUB_ASIDE_EXE", raising=False)
+    assert aside_cli.find_aside() is None
+    assert "aside.exe" in aside_cli.run({"action": "list"})["error"]
+
+
+def test_GSR_017_aside_run_feeds_the_script_on_stdin(monkeypatch):
+    seen = {"inputs": []}
+
+    class FakeProc:
+        returncode = 0
+        pid = 1
+
+        def __init__(self, args, **kwargs):
+            seen["args"], seen["kwargs"] = args, kwargs
+            self.calls = 0
+
+        def communicate(self, input=None, timeout=None):
+            seen["inputs"].append(input)
+            self.calls += 1
+            if self.calls == 1:
+                raise subprocess.TimeoutExpired("aside", timeout)
+            return aside_out('RESULT: {"ok":true,"bookings":[]}'), ""
+
+    monkeypatch.setattr(aside_cli, "find_aside", lambda: "aside.exe")
+    monkeypatch.setattr(aside_cli.subprocess, "Popen", FakeProc)
+    assert aside_cli.run({"action": "list"}) == {"ok": True, "bookings": []}
+    assert seen["args"] == ["aside.exe", "repl"] and seen["kwargs"]["stdin"] == subprocess.PIPE
+    assert "GSR.act" in seen["inputs"][0] and seen["inputs"][1] is None  # input only once; the retry keeps output
+
+
+def test_GSR_017_aside_run_stops_and_times_out(monkeypatch):
+    import threading
+
+    class HangingAside(Hanging):
+        def communicate(self, input=None, timeout=None):
+            return super().communicate(timeout)
+
+    procs = []
+    monkeypatch.setattr(aside_cli, "find_aside", lambda: "aside.exe")
+    monkeypatch.setattr(aside_cli.subprocess, "Popen", lambda *a, **k: procs.append(HangingAside()) or procs[-1])
+    monkeypatch.setattr(claude_cli, "_kill_tree", lambda proc: setattr(proc, "killed", True))
+    stop = threading.Event()
+    stop.set()
+    stopped = aside_cli.run({"action": "list"}, stop=stop)
+    assert stopped["stopped"] and procs[-1].killed
+    assert "끝내지 못했습니다" in aside_cli.run({"action": "list"}, timeout=-1)["error"] and procs[-1].killed
