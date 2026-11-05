@@ -48,7 +48,8 @@
 - `LECTUREHUB_GSR_BROWSER=aside`이면 `booking/aside_cli.py`가 `aside repl`(Aside CLI)로 같은 `gsr_core.js`를 돌린다. 없거나 `chrome`이면 지금 방식(`claude -p --chrome`). 기본은 chrome.
 - AI를 거치지 않는다: REPL이 Aside 창에 탭을 열고 → 코어를 `page.evaluate`로 넣고 → `GSR.act(...)` → 탭을 닫고 `RESULT: {json}`을 찍는다. 비용 없음.
 - CLI 위치: `%LOCALAPPDATA%\Aside\CLI\current\aside.exe`(설치: Aside 설정 > Developers > Install). 다른 곳이면 `LECTUREHUB_ASIDE_EXE`.
-- 로그인: 목록 화면(`/pc/booking/floorList`)을 바로 연다. 사이트 세션이 없으면 `LibLogin2.jsp`로 한 번 가 보고, 그래도 목록이 아니면 **아무것도 누르지 않고** `login_required`로 끝낸다. Aside에서는 이 길에 "안전하지 않은 양식(http)" 경고가 뜰 수 있다 — [무시하고 보내기]는 자동으로 누르지 않는다. 사용자가 Aside 창에서 직접 로그인해야 한다.
+- 로그인: 목록 화면(`/pc/booking/floorList`)을 바로 연다 → 안 되면 `LibLogin2.jsp` → 그래도 안 되면 nsso 아이디 로그인 화면에서 아이디 칸을 **눌러** Aside 비밀번호 관리자가 채우게 하고, 두 칸이 다 채워졌을 때만 로그인 버튼을 누른다(값을 입력·읽지 않음). 추가 인증 화면이면 멈추고 `login_required`. SNU 로그인 없이 `LibLogin2.jsp`로 가면 Aside는 "안전하지 않은 양식(http)" 경고를 띄운다 — [무시하고 보내기]는 누르지 않는다(nsso 로그인 뒤에는 경고 없이 넘어감).
+- 실측(2026-11-05, 목록 조회): Aside 약 2초 / chrome 방식 293초·$1.08.
 - `aside repl`은 오류가 나도 종료 코드가 0이라, 결과는 `RESULT:` 줄로만 판단한다. REPL 한 번의 제한은 120초.
 - log.jsonl과 `gsr run` 출력에 `browser`(chrome/aside)와 `seconds`가 붙는다.
 

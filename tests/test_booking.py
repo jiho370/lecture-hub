@@ -877,6 +877,10 @@ def test_GSR_017_aside_script_is_one_line_and_runs_the_core_unchanged():
     assert json.dumps(core, ensure_ascii=False) in line and aside_cli.ENTRY in line
     assert '"{\\"action\\": \\"return\\", \\"id\\": \\"5389811\\"}"' in line
     assert "closeTab" in line and "login_required: true" in line
+    outside = line.replace(json.dumps(core, ensure_ascii=False), "")
+    # login: only clicks (the password manager fills), the button only after both fields have a value; never types
+    assert aside_cli.SSO_LOGIN in outside and outside.index("gsrFilled") < outside.index("#loginProcBtn")
+    assert not any(word in outside for word in (".fill(", ".type(", "keyboard", "insertText", ".value ="))
     for banned in ("seatBooking(", "cancleBooking(", "returnBooking(", "setCancelBooking"):
         assert banned not in line.replace(json.dumps(core, ensure_ascii=False), "")  # only the core may call the site
     if shutil.which("node"):

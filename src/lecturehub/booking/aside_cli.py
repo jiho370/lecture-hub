@@ -2,8 +2,8 @@
 
 ``claude -p --chrome``과 달리 AI가 끼지 않는다. ``aside repl``(Playwright 방식 JS)이 Aside 창에서 예약 사이트 탭을
 열고, ``assets/gsr_core.js``를 그 탭에 넣은 뒤 ``GSR.act(...)`` 결과를 ``RESULT: {json}`` 한 줄로 찍는다.
-Aside에 가져온 Chrome 프로필의 SNU 로그인을 쓴다. 로그인이 풀려 있으면 아무것도 누르지 않고 ``login_required``를
-돌려준다(비밀번호를 다루지 않는다). 스크립트는 stdin으로 넘긴다(코어가 커서 명령줄 길이 제한을 피한다).
+Aside에 가져온 Chrome 프로필을 쓴다. 로그인이 풀려 있으면 nsso 아이디 칸을 눌러 Aside 비밀번호 관리자가 채우게 하고,
+채워졌을 때만 로그인 버튼을 누른다(값을 입력하거나 읽지 않음, D-060). 안 되면 ``login_required``를 돌려준다. 스크립트는 stdin으로 넘긴다(코어가 커서 명령줄 길이 제한을 피한다).
 """
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from . import claude_cli
 TIMEOUT_S = 150  # aside repl 자체 제한이 120초
 ENTRY = claude_cli.ENTRY
 FLOOR_LIST = "https://k-rsv.snu.ac.kr/NEW_SNU_BOOKING/pc/booking/floorList"
+SSO_LOGIN = claude_cli.SSO_LOGIN
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
@@ -42,19 +43,34 @@ def build_script(action: dict, core: Path = claude_cli.CORE_JS) -> str:
     call = json.dumps(json.dumps(action, ensure_ascii=False), ensure_ascii=False)
     entry = json.dumps(ENTRY)
     floor = json.dumps(FLOOR_LIST)
+    sso = json.dumps(SSO_LOGIN)
     js = (
-        "let gsrOut; let gsrTab; try {"
+        "let gsrOut; let gsrTab; let gsrWhy = ''; try {"
         # 1) 사이트 세션이 살아 있으면 목록 화면이 바로 열린다(SSO 넘김 없음).
         f" gsrTab = await openTab({floor});"
         " let gsrUrl = String(await gsrTab.url());"
-        # 2) 아니면 SSO 입구로. Aside는 이 길에서 'http 양식 경고'를 띄울 수 있다 — 누르지 않고 login_required로 끝낸다.
-        " if (!/floorList/.test(gsrUrl)) {"
+        " const gsrEnter = async () => {"
         f" await gsrTab.goto({entry});"
         " for (let i = 0; i < 40; i++) { gsrUrl = String(await gsrTab.url());"
-        " if (/floorList|\\/pc\\/login|nsso\\.snu\\.ac\\.kr|chrome-error/.test(gsrUrl)) break; await sleep(250); } }"
+        " if (/floorList|\\/pc\\/login|nsso\\.snu\\.ac\\.kr|chrome-error/.test(gsrUrl)) break; await sleep(250); } };"
+        # 2) 아니면 SSO 입구로(SNU 로그인이 살아 있으면 목록으로 넘어간다).
+        " if (!/floorList/.test(gsrUrl)) await gsrEnter();"
+        # 3) 그래도 아니면 nsso 아이디 로그인: 아이디 칸을 눌러 Aside 비밀번호 관리자가 채우게 하고, 둘 다 채워졌을 때만
+        #    로그인 버튼을 누른다. 값을 입력하거나 읽지 않는다(길이만 본다). 추가 인증 화면이면 멈춘다(D-060과 같은 규칙).
+        " if (!/floorList/.test(gsrUrl)) {"
+        f" await gsrTab.goto({sso});"
+        " await gsrTab.locator('#login_id').click(); let gsrFilled = false;"
+        " for (let i = 0; i < 12 && !gsrFilled; i++) { await sleep(250); gsrFilled = await gsrTab.evaluate("
+        "\"['login_id','login_pwd'].every(i => (document.getElementById(i) || {value: ''}).value.length > 0)\"); }"
+        " if (!gsrFilled) { gsrWhy = '자동입력이 비어 있음(Aside 비밀번호 관리자에 SNU 계정이 없음)'; } else {"
+        " await gsrTab.locator('#loginProcBtn').click();"
+        " for (let i = 0; i < 40; i++) { await sleep(250); if (!/\\/mfa\\/login\\/view/.test(String(await gsrTab.url()))) break; }"
+        " const gsrAfter = String(await gsrTab.url());"
+        " if (/nsso\\.snu\\.ac\\.kr/.test(gsrAfter)) { gsrWhy = '로그인 버튼 뒤에도 SNU 로그인 화면(추가 인증 필요?): ' + gsrAfter.slice(0, 80); }"
+        " else { await gsrEnter(); } } }"
         " if (!/floorList/.test(gsrUrl)) {"
         " gsrOut = JSON.stringify({ok: false, login_required: true,"
-        " error: 'Aside 브라우저에서 그스룸 사이트 로그인이 필요합니다(' + gsrUrl.slice(0, 80) + ')'}); } else {"
+        " error: 'Aside 브라우저에서 그스룸 사이트 로그인이 필요합니다(' + (gsrWhy || gsrUrl.slice(0, 80)) + ')'}); } else {"
         f" await gsrTab.evaluate({src});"
         f" gsrOut = await gsrTab.evaluate('(async () => JSON.stringify(await GSR.act(' + {call} + ')))()'); }}"
         " } catch (e) { gsrOut = JSON.stringify({ok: false, error: 'Aside 실행 중 오류: ' + String(e && e.message || e).slice(0, 200),"
