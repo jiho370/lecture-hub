@@ -298,7 +298,7 @@ def outcome(connection: sqlite3.Connection, item_ids: list[str]) -> list[dict]:
     results = []
     for item_id, raw_path, suggestion, state in _items(connection, item_ids):
         info = json.loads(suggestion)
-        entry = {"id": item_id, "name": Path(raw_path).name, "state": state, "reason": info.get("reason")}
+        entry = {"id": item_id, "name": Path(raw_path).name, "state": state, "reason": reason_ko(info.get("reason") or "")}
         registered = (info.get("resolution") or {}).get("registered_id")
         if state == "confirmed" and registered:
             table = (info.get("resolution") or {}).get("registered_type")
