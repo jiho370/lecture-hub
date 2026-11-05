@@ -22,6 +22,7 @@ from pathlib import Path
 
 from lecturehub.core.events import EventStore
 from lecturehub.core.ids import new_ulid
+from lecturehub.core.timeutil import KST
 
 ARCHIVE = "녹음본"
 APP_ORIGINS = ("app_mic", "app_loopback")
@@ -55,7 +56,7 @@ def range_hold(connection: sqlite3.Connection, media_id: str) -> tuple[str | Non
     from .schedule import daily_schedule
 
     started, duration, day, course_id = row
-    end_local = datetime.fromtimestamp((started + duration) / 1000).astimezone()
+    end_local = datetime.fromtimestamp((started + duration) / 1000, KST)  # timetable is KST
     classes = [c for c in daily_schedule(connection, date.fromisoformat(day)) if c.course_id == course_id]
     if not classes or end_local.date().isoformat() != day:
         return None, media_id

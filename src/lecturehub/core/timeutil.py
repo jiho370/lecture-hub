@@ -1,6 +1,11 @@
 """Parse and display transcript times without floating-point rounding."""
 
 import re
+from datetime import timedelta, timezone
+
+# The timetable, lecture dates and "today" are Korean wall-clock time (KST has no daylight saving).
+# Stored times stay epoch ms; this zone is only for turning them into a date/hour of the class day.
+KST = timezone(timedelta(hours=9))
 
 _TIMESTAMP = re.compile(
     r"(?:(?P<hours>[0-9]+):)?(?P<minutes>[0-9]+):(?P<seconds>[0-5][0-9])"
