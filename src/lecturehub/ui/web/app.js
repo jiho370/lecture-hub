@@ -1758,7 +1758,7 @@
     load();
   }
 
-  /* ---------- 그스룸 예약 (P-019): Claude가 사용자 Chrome에서 예약·반납하고, 앱은 결과만 보여 준다 ---------- */
+  /* ---------- 그스룸 예약 (P-019): Aside(기본, D-069) 또는 Claude in Chrome이 예약·반납하고, 앱은 결과만 보여 준다 ---------- */
   function openRoom(only) {
     document.querySelectorAll(".room-scrim").forEach((s) => s.remove());
     const rulesOnly = only === "rules";  // 사이드바 정기 예약 버튼: 규칙·다음 시도·정기 예약 기록만
@@ -1775,6 +1775,8 @@
     const key = (e) => { if (e.key === "Escape" && isTop(scrim)) close(); };
     document.addEventListener("keydown", key);
     const hm = (t) => (t && t.length === 4 ? `${t.slice(0, 2)}:${t.slice(2)}` : t || "");
+    const viaAside = () => ((st.data || {}).browser || "aside") === "aside";
+    const browserName = () => (viaAside() ? "Aside" : "Chrome");
     const plus3h = (t, h = 3) => { const m = +t.slice(0, 2) * 60 + +t.slice(3, 5) + h * 60; return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; };
     const dayLabel = (iso) => { const d = (st.data.days || []).find((x) => x.date === iso); return d ? d.label : mdText(iso); };
     const stamp = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
@@ -1835,10 +1837,10 @@
       let text;
       if (job.state === "stopped") {
         const what = { book: "예약", cancel: "취소", return: "반납" }[job.action];
-        text = `중지했습니다.${what ? ` 사이트에 ${what} 요청이 이미 나갔다면 처리됐을 수 있으니 [예약 목록 확인]으로 확인하세요.` : ""} Chrome에 예약 탭이 남아 있으면 닫아 주세요.`;
+        text = `중지했습니다.${what ? ` 사이트에 ${what} 요청이 이미 나갔다면 처리됐을 수 있으니 [예약 목록 확인]으로 확인하세요.` : ""} ${browserName()}에 예약 탭이 남아 있으면 닫아 주세요.`;
         st.notice = { tone: "stop", text }; return;
       }
-      if (res.login_required) text = "SNU 로그인이 풀려 있고 자동 로그인도 되지 않았습니다. Chrome에서 로그인한 뒤 다시 누르세요.";
+      if (res.login_required) text = `SNU 로그인이 풀려 있고 자동 로그인도 되지 않았습니다. ${browserName()}에서 로그인한 뒤 다시 누르세요.`;
       else if (job.action === "book") text = res.ok ? `${res.room}${String(res.room).split("·").every((n) => (st.data.monitor_rooms || []).includes(n)) ? "(모니터 있음)" : " (모니터 없는 방)"} 예약했습니다 — ${dayLabel(`${res.date.slice(0, 4)}-${res.date.slice(4, 6)}-${res.date.slice(6)}`)} ${hm(res.start)}~${hm(res.end)}${res.shortened ? ` (${hText((res.requested || 180) / 60)} 빈 방이 없어 ${hText(res.minutes / 60)}만 잡음)` : ""}` : `예약하지 못했습니다: ${res.why || res.error || "이유 미상"}${res.partial ? ` — 앞 ${res.blocks.length}블록(${res.blocks.map((b) => `${b[0]} ${hm(b[1])}~${hm(b[2])}`).join(", ")})은 예약됨` : ""}`;
       else if (job.action === "cancel") text = res.ok ? `${(res.cancelled || []).map((c) => `${c[0]} ${c[1].slice(11)}~${c[2]}`).join(", ")} 예약을 취소했습니다` : `취소하지 않았습니다: ${res.why || res.error || "이유 미상"}${(res.cancelled || []).length ? ` — 앞 ${res.cancelled.length}건(${res.cancelled.map((c) => `${c[0]} ${c[1].slice(11)}~${c[2]}`).join(", ")})은 취소됨` : ""}`;
       else if (job.action === "return") text = res.ok ? `${res.room || ""} 반납했습니다` : `반납하지 않았습니다: ${res.why || res.error || "이유 미상"}`;
@@ -1856,7 +1858,7 @@
       const job = r.job || {}, running = job.state === "running", dis = running ? " disabled" : "";
       if (running) {
         banner.hidden = false; banner.className = "room-job run";
-        banner.innerHTML = `<i class="dot rec"></i><span class="grow">${job.stopping ? "중지하는 중…" : `Claude가 Chrome에서 ‘${esc(job.label)}’ 하는 중… 1분쯤 걸립니다. 이 창을 닫아도 계속됩니다.`}</span><button class="ghost" data-c="stop"${job.stopping ? " disabled" : ""} title="Claude를 멈춥니다. 사이트에 요청이 이미 나갔다면 되돌려지지 않습니다">중지</button>`;
+        banner.innerHTML = `<i class="dot rec"></i><span class="grow">${job.stopping ? "중지하는 중…" : (viaAside() ? `Aside에서 ‘${esc(job.label)}’ 하는 중… 몇 초면 끝납니다.` : `Claude가 Chrome에서 ‘${esc(job.label)}’ 하는 중… 1분쯤 걸립니다.`) + " 이 창을 닫아도 계속됩니다."}</span><button class="ghost" data-c="stop"${job.stopping ? " disabled" : ""} title="작업을 멈춥니다. 사이트에 요청이 이미 나갔다면 되돌려지지 않습니다">중지</button>`;
       }
       else if (st.notice) { banner.hidden = false; banner.className = "room-job " + st.notice.tone; banner.textContent = st.notice.text; }
       else banner.hidden = true;
@@ -1898,7 +1900,7 @@
         ${ruleActs}
         <label class="room-auto"><input type="checkbox" id="rAuto"${st.auto ? " checked" : ""}>앱이 켜져 있으면 끝나기 ${r.auto_lead_min}분 전에 자동반납 (사용중일 때만)</label>
         <div class="sl">최근 기록</div>${log}
-        <div class="src">예약·반납은 Claude가 사용자 Chrome(저장된 SNU 로그인)에서 합니다. 앱은 비밀번호를 다루지 않습니다.</div>`;
+        <div class="src">${viaAside() ? "예약·반납은 Aside 브라우저가 합니다(AI 없이 정해진 순서대로, 로그인은 Aside 비밀번호 관리자가 채움)" : "예약·반납은 Claude가 사용자 Chrome(저장된 SNU 로그인)에서 합니다"}. 앱은 비밀번호를 다루지 않습니다.</div>`;
     };
     const start = async (call) => {
       const r = await call;

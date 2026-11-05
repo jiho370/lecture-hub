@@ -75,6 +75,7 @@ class RoomService:
             "suggest": slots.suggestions(days, classes, now, {date.fromisoformat(d) for d in booked}),
             "log": list(reversed(store.read_log(self.root, 12))),
             "auto_lead_min": AUTO_LEAD_MIN, "monitor_rooms": list(store.MONITOR_ROOMS),
+            "browser": browser.choice(),  # 화면 문구용: "aside"(기본, D-069) 또는 "chrome"(Claude in Chrome)
         }
 
     @staticmethod

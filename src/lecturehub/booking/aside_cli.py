@@ -46,26 +46,44 @@ def build_script(action: dict, core: Path = claude_cli.CORE_JS) -> str:
     sso = json.dumps(SSO_LOGIN)
     js = (
         "let gsrOut; let gsrTab; let gsrWhy = ''; try {"
+        # 탭 연결이 끊기면(오류 페이지에서 다른 사이트로 넘어갈 때 등) 같은 사이트의 탭에 다시 붙는다.
+        " const gsrReattach = async () => { const ts = await listBrowserTabs();"
+        " const m = ts.find(x => /k-rsv\\.snu\\.ac\\.kr|nsso\\.snu\\.ac\\.kr/.test(String(x.url)));"
+        " if (m) { const p = await attachBrowserTab(m.targetId); gsrTab = p || page; } };"
+        " const gsrUrlNow = async () => { try { return String(await gsrTab.url()); }"
+        " catch (e) { await gsrReattach(); return String(await gsrTab.url()); } };"
+        # 그스룸 입구 → SNU 로그인 사이 한 단계가 http로 양식을 보내 '안전하지 않은 양식' 경고가 뜬다(사이트 설계).
+        # 이 단계에서만, 경고 문구가 맞을 때만 '그래도 보내기'를 누른다(사용자 결정 2026-11-06).
+        " const gsrPassWarning = async () => { try { return await gsrTab.evaluate("
+        "\"(() => { const t = document.body ? document.body.innerText : '';"
+        " if (!/안전하지 않은|not secure/i.test(t)) return false;"
+        " const b = document.getElementById('proceed-button') ||"
+        " [...document.querySelectorAll('button, a')].find(x => /보내기|Send anyway/i.test(x.innerText || ''));"
+        " if (!b) return false; b.click(); return true; })()\"); } catch (e) { return false; } };"
         # 1) 사이트 세션이 살아 있으면 목록 화면이 바로 열린다(SSO 넘김 없음).
         f" gsrTab = await openTab({floor});"
-        " let gsrUrl = String(await gsrTab.url());"
+        " let gsrUrl = await gsrUrlNow();"
         " const gsrEnter = async () => {"
-        f" await gsrTab.goto({entry});"
-        " for (let i = 0; i < 40; i++) { gsrUrl = String(await gsrTab.url());"
+        f" try {{ await gsrTab.goto({entry}); }} catch (e) {{ await gsrReattach(); }}"
+        " let gsrPassed = 0;"
+        " for (let i = 0; i < 40; i++) { gsrUrl = await gsrUrlNow();"
+        " if (/chrome-error/.test(gsrUrl) && gsrPassed < 2 && await gsrPassWarning()) { gsrPassed++; await sleep(500); continue; }"
         " if (/floorList|\\/pc\\/login|nsso\\.snu\\.ac\\.kr|chrome-error/.test(gsrUrl)) break; await sleep(250); } };"
         # 2) 아니면 SSO 입구로(SNU 로그인이 살아 있으면 목록으로 넘어간다).
         " if (!/floorList/.test(gsrUrl)) await gsrEnter();"
         # 3) 그래도 아니면 nsso 아이디 로그인: 아이디 칸을 눌러 Aside 비밀번호 관리자가 채우게 하고, 둘 다 채워졌을 때만
         #    로그인 버튼을 누른다. 값을 입력하거나 읽지 않는다(길이만 본다). 추가 인증 화면이면 멈춘다(D-060과 같은 규칙).
+        #    오류 페이지에서 goto하면 탭 연결이 끊기므로 로그인 화면은 새 탭으로 연다.
         " if (!/floorList/.test(gsrUrl)) {"
-        f" await gsrTab.goto({sso});"
+        " if (!/\\/mfa\\/login\\/view/.test(gsrUrl)) { try { await closeTab(gsrTab); } catch (e) {}"
+        f" gsrTab = await openTab({sso}); }}"
         " await gsrTab.locator('#login_id').click(); let gsrFilled = false;"
         " for (let i = 0; i < 12 && !gsrFilled; i++) { await sleep(250); gsrFilled = await gsrTab.evaluate("
         "\"['login_id','login_pwd'].every(i => (document.getElementById(i) || {value: ''}).value.length > 0)\"); }"
         " if (!gsrFilled) { gsrWhy = '자동입력이 비어 있음(Aside 비밀번호 관리자에 SNU 계정이 없음)'; } else {"
         " await gsrTab.locator('#loginProcBtn').click();"
-        " for (let i = 0; i < 40; i++) { await sleep(250); if (!/\\/mfa\\/login\\/view/.test(String(await gsrTab.url()))) break; }"
-        " const gsrAfter = String(await gsrTab.url());"
+        " for (let i = 0; i < 40; i++) { await sleep(250); if (!/\\/mfa\\/login\\/view/.test(await gsrUrlNow())) break; }"
+        " const gsrAfter = await gsrUrlNow();"
         " if (/nsso\\.snu\\.ac\\.kr/.test(gsrAfter)) { gsrWhy = '로그인 버튼 뒤에도 SNU 로그인 화면(추가 인증 필요?): ' + gsrAfter.slice(0, 80); }"
         " else { await gsrEnter(); } } }"
         " if (!/floorList/.test(gsrUrl)) {"

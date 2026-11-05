@@ -890,6 +890,10 @@ def test_GSR_017_aside_script_is_one_line_and_runs_the_core_unchanged():
     # login: only clicks (the password manager fills), the button only after both fields have a value; never types
     assert aside_cli.SSO_LOGIN in outside and outside.index("gsrFilled") < outside.index("#loginProcBtn")
     assert not any(word in outside for word in (".fill(", ".type(", "keyboard", "insertText", ".value ="))
+    # the insecure-form warning on the site's http SSO hop: passed only inside gsrEnter, only when the page says so, at most twice
+    assert "proceed-button" in outside and "안전하지 않은" in outside and "gsrPassed < 2" in outside
+    assert outside.index("const gsrEnter") < outside.index("gsrPassWarning()")
+    assert "attachBrowserTab" in outside  # a detached tab is re-found, not left as an error
     for banned in ("seatBooking(", "cancleBooking(", "returnBooking(", "setCancelBooking"):
         assert banned not in line.replace(json.dumps(core, ensure_ascii=False), "")  # only the core may call the site
     if shutil.which("node"):
