@@ -7,7 +7,7 @@ import codecs
 import json
 import shutil
 import subprocess
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
@@ -229,9 +229,13 @@ class FakeClient:
         return item
 
 
+KST = timezone(timedelta(hours=9))  # the app's day is Korean time, whatever TZ the test machine runs in
+
+
 class Clock:
     def __init__(self, at=datetime(2026, 9, 29, 13, 0)):
-        self.at = at.astimezone()
+        # A naive test time means KST (TZ-001: tests pass under TZ=UTC too).
+        self.at = at.replace(tzinfo=KST) if at.tzinfo is None else at
 
     def __call__(self):
         return self.at
