@@ -46,26 +46,30 @@ def attach(connection: sqlite3.Connection, root: Path, lecture_id: str, path: st
     if not note.is_relative_to(root) or "_lecturehub" in (p.lower() for p in note.relative_to(root).parts):
         raise ValueError("학기 폴더 안(앱 폴더 밖)의 노트만 연결합니다.")
     digest = sha256_file(note)
-    row = connection.execute("SELECT id, lecture_ids, inputs FROM StudyArtifact WHERE path = ? AND kind = 'note'",
+    row = connection.execute("SELECT id, lecture_ids, inputs, path FROM StudyArtifact WHERE path = ? AND kind = 'note'",
                              (str(note),)).fetchone()
     if row is None:
         row = connection.execute(
-            "SELECT id, lecture_ids, inputs FROM StudyArtifact WHERE kind = 'note' AND "
+            "SELECT id, lecture_ids, inputs, path FROM StudyArtifact WHERE kind = 'note' AND "
             "json_extract(inputs,'$.source_sha256') = ?", (digest,)).fetchone()
     if row is not None:
         artifact_id, lectures, inputs = row[0], json.loads(row[1]), json.loads(row[2])
         changed = inputs.get("source_sha256") != digest
         added = lecture_id not in lectures
+        # the same file was moved (old path gone): follow it instead of keeping a dead link
+        moved = row[3] != str(note) and not Path(row[3]).exists()
         if added:
             lectures = sorted({*lectures, lecture_id})
-        if changed or added:
+        if changed or added or moved:
             connection.execute("UPDATE StudyArtifact SET lecture_ids = ?, inputs = ?, path = ? WHERE id = ?",
                                (json.dumps(lectures), json.dumps({**inputs, "source_sha256": digest}), str(note),
                                 artifact_id))
-            _evidence(connection, "StudyArtifact", artifact_id, "user_attached",
-                      {"lecture_id": lecture_id, "sha256": digest, "content_changed": changed})
-        return {"artifact_id": artifact_id, "state": "updated" if changed else "linked" if added else "already",
-                "lecture_ids": lectures}
+            detail = {"lecture_id": lecture_id, "sha256": digest, "content_changed": changed}
+            if moved:
+                detail["moved_from"] = row[3]
+            _evidence(connection, "StudyArtifact", artifact_id, "user_attached", detail)
+        state = "updated" if changed else "linked" if added else "moved" if moved else "already"
+        return {"artifact_id": artifact_id, "state": state, "lecture_ids": lectures}
     artifact_id = new_ulid()
     connection.execute(
         "INSERT INTO StudyArtifact (id, lecture_ids, path, kind, version, parent_version, build_script_path, mode, "

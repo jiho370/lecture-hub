@@ -41,6 +41,31 @@ def test_an_attached_note_opens_in_its_lecture_and_a_rebuilt_file_keeps_one_row(
     assert note_attach.attach(connection, root, "a2", note)["lecture_ids"] == ["a1", "a2"]  # one note, two lectures
 
 
+def test_a_note_moved_to_another_folder_is_followed_when_attached_again(library):
+    root, connection = library
+    note = root / "AI강의" / "정리본" / "AI강의_09강.html"
+    note.write_text("<p>합성 노트 9강</p>", encoding="utf-8")
+    first = note_attach.attach(connection, root, "a1", note)
+    target = root / "AI 외부 강의" / "정리본" / "AI강의_09강.html"
+    target.parent.mkdir(parents=True)
+    note.rename(target)  # the user merged two folders of one course (2026-11-05)
+    again = note_attach.attach(connection, root, "a1", target)
+    assert again == {"artifact_id": first["artifact_id"], "state": "moved", "lecture_ids": ["a1"]}
+    assert [n["path"] for n in lectures.lecture_detail(connection, "a1")["notes"]] == [str(target)]
+    assert connection.execute("SELECT count(*) FROM StudyArtifact").fetchone()[0] == 1
+
+
+def test_a_copy_of_a_note_does_not_take_over_a_link_whose_file_still_exists(library):
+    root, connection = library
+    note = root / "AI강의" / "정리본" / "원본.html"
+    note.write_text("<p>같은 내용</p>", encoding="utf-8")
+    note_attach.attach(connection, root, "a1", note)
+    copy = root / "AI강의" / "사본.html"
+    copy.write_text("<p>같은 내용</p>", encoding="utf-8")
+    assert note_attach.attach(connection, root, "a1", copy)["state"] == "already"
+    assert [n["path"] for n in lectures.lecture_detail(connection, "a1")["notes"]] == [str(note)]
+
+
 def test_only_html_inside_the_semester_folder_is_attached(library, tmp_path):
     root, connection = library
     outside = tmp_path / "밖.html"
