@@ -978,7 +978,10 @@
     else {
       const taken = new Set(imp.items.map((x) => x.path));
       const when = (ms) => { const d = new Date(ms); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
-      rec.innerHTML = `<div class="sl">최근 받은 파일 <small>${R.folders.map((f) => esc(f.split("\\").pop())).join(" · ") || "받은 파일 폴더를 찾지 못함"}</small></div>` +
+      const C = R.clova, cw = C && C.checked_at ? C.checked_at.slice(5, 16).replace("-", "/").replace("T", " ") : "";
+      const clova = `<div class="srow clova${C && C.login_required ? " warn" : ""}"><span>클로바노트</span><span class="nsub">${imp.clovaBusy ? "확인하는 중… (1~2분)" : C ? `${esc(cw)} · ${esc(C.message)}` : "아직 확인하지 않음"}</span>` +
+        (imp.clovaBusy ? "" : `<span class="link" id="impClova" title="Aside 브라우저로 클로바노트의 새 노트(녹음+전사)를 다운로드 폴더에 받습니다. 받은 노트는 다시 받지 않습니다. 앱이 열려 있으면 일주일마다(실패하면 하루 뒤) 저절로 확인합니다">확인</span>`) + `</div>`;
+      rec.innerHTML = clova + `<div class="sl">최근 받은 파일 <small>${R.folders.map((f) => esc(f.split("\\").pop())).join(" · ") || "받은 파일 폴더를 찾지 못함"}</small></div>` +
         (R.items.length ? R.items.map((f) => `<div class="srow${f.imported ? " discarded" : ""}"><span class="num">${when(f.mtime_ms)}</span><span>${esc(f.folder === "Downloads" ? "다운로드" : "카카오톡")}</span><span title="${esc(f.path)}">${esc(f.name)} <small class="nsub">${mb(f.bytes)}</small></span>` +
           (f.imported ? `<span class="nsub">가져옴</span>` : taken.has(f.path) ? `<span class="nsub">위에 있음</span>` : `<span class="link" data-iadd="${esc(f.path)}">추가</span>`) + `</div>`).join("")
           : `<div class="hint">최근 30일 안에 받은 녹음 파일이 없습니다.</div>`);
@@ -1030,7 +1033,13 @@
       document.addEventListener("keydown", importKey);
       scrim.addEventListener("click", async (e) => {
         if (e.target === scrim || e.target.closest("[data-close]")) { if (!imp.busy) closeImport(); return; }
-        const t = e.target.closest("[data-idrop],[data-iadd],[data-iopen],#impPick,#impGo"); if (!t) return;
+        const t = e.target.closest("[data-idrop],[data-iadd],[data-iopen],#impPick,#impGo,#impClova"); if (!t) return;
+        if (t.id === "impClova") {
+          imp.clovaBusy = true; renderImport();
+          const r = await api.clova_sync(); imp.clovaBusy = false;
+          if (!r.ok) toast(r.error); else toast(r.result.message);
+          imp.recent = await api.import_recent(); renderImport(); return;
+        }
         if (t.id === "impPick") { const r = await api.import_pick(); if (r.ok && r.paths.length) importAdd(r.paths); }
         else if (t.id === "impGo") importRun();
         else if (t.dataset.idrop) { imp.items.splice(+t.dataset.idrop, 1); renderImport(); }

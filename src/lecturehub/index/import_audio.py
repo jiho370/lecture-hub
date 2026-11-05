@@ -287,6 +287,55 @@ def _copy(source: Path, dest: Path, digest: str) -> None:
         raise ValueError("복사본이 원본과 다릅니다. 다시 시도해 주세요")
 
 
+SIDECAR_ENGINES = ("clova", "daglo")  # tools that export a recording and its transcript side by side
+SIDECAR_EVIDENCE = "imported_sidecar"
+SIDECAR_SLACK_MS = 120_000  # a transcript may run a little past the audio's measured end, not minutes past it
+
+
+def _attach_sidecar(connection: sqlite3.Connection, source: Path, folder: Path, lecture_id: str, media_id: str,
+                    duration_ms: int | None) -> dict | None:
+    """``<녹음 이름>.txt`` next to the imported file (e.g. a Clova Note export of the same note): copy it unchanged
+    into the import folder and register it as that recording's transcript. A file that is not a Clova/Daglo
+    transcript, or runs past the audio, is left alone and the reason is returned. Caller commits."""
+    from lecturehub.parsers import parse_file
+
+    from . import lectures
+    from .app_ingest import _evidence
+
+    text = source.with_suffix(".txt")
+    if not text.is_file():
+        return None
+    parsed = parse_file(text)
+    if parsed.engine not in SIDECAR_ENGINES or not parsed.segments:
+        return {"state": "skipped", "file": text.name, "reason": f"클로바·다글로 전사 형식이 아닙니다({parsed.engine})"}
+    last = max(segment.start_ms for segment in parsed.segments)
+    if duration_ms and last > duration_ms + SIDECAR_SLACK_MS:
+        return {"state": "skipped", "file": text.name, "reason": "전사가 녹음보다 깁니다(다른 노트의 전사일 수 있음)"}
+    digest = _sha256(text)
+    found = connection.execute("SELECT lecture_id FROM Transcript WHERE sha256 = ?", (digest,)).fetchone()
+    if found:
+        return {"state": "skipped", "file": text.name, "reason": "같은 전사가 이미 등록돼 있습니다"}
+    copied = folder / text.name
+    _copy(text, copied, digest)  # the raw transcript is kept exactly as received
+    transcript_id = new_ulid()
+    connection.execute(
+        "INSERT INTO Transcript (id,lecture_id,media_id,engine,engine_version,role,role_decided_by,chunk_plan_id,"
+        "status,source_file,sha256) VALUES (?,?,?,?,NULL,'timeline','policy',NULL,'done',?,?)",
+        (transcript_id, lecture_id, media_id, parsed.engine, str(copied), digest))
+    for seq, segment in enumerate(parsed.segments):
+        connection.execute("INSERT INTO TranscriptSegment (transcript_id,seq,start_ms,end_ms,speaker,text,chunk_index) "
+                           "VALUES (?,?,?,?,?,?,0)", (transcript_id, seq, segment.start_ms, segment.end_ms,
+                                                      segment.speaker, segment.text))
+    _evidence(connection, "Transcript", transcript_id, SIDECAR_EVIDENCE,
+              {"source_path": str(text), "copied_to": str(copied), "sha256": digest, "engine": parsed.engine,
+               "media_id": media_id}, "user")
+    EventStore(connection).append("TRANSCRIPT_IMPORTED", "Transcript", transcript_id,
+                                  {"lecture_id": lecture_id, "engine": parsed.engine, "by": "import_sidecar"})
+    lectures.refresh_policy(connection, lecture_id)
+    return {"state": "attached", "file": text.name, "transcript_id": transcript_id, "engine": parsed.engine,
+            "segments": len(parsed.segments)}
+
+
 def _start(connection, course_id: str | None, day: date, clock: clock_time | None, item: dict) -> tuple[datetime, str]:
     """(local start, where it came from). The user's own input, the pre-filled value they left, or an assumption."""
     from .schedule import daily_schedule
@@ -394,10 +443,11 @@ def commit(connection: sqlite3.Connection, root: Path, item: dict, *, today: dat
                 {"course": course, "course_source": "user_pick", "mode": "import",
                  "started_local": start.astimezone().isoformat(), "started_at": _epoch_ms(start)},
                 ensure_ascii=False), encoding="utf-8")
+        sidecar = _attach_sidecar(connection, source, folder, lecture_id, media_id, meta.duration_ms)             if folder is not None else None
     except BaseException:
         if folder is not None:
             shutil.rmtree(folder, ignore_errors=True)  # our own folder, made just above; the source is untouched
         raise
     return {"state": "linked", "lecture_id": lecture_id, "media_id": media_id, "course": course, "master": str(master),
             "duration_ms": meta.duration_ms, "copied": not in_place, "converted": suffix in CONVERT,
-            "start_basis": basis, "other_recordings": others, "transcripts": transcripts}
+            "start_basis": basis, "other_recordings": others, "transcripts": transcripts, "sidecar": sidecar}

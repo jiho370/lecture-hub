@@ -13,7 +13,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from . import chat as chat_module
-from . import claude_cli, slots, store
+from . import browser, slots, store
 
 AUTO_LEAD_MIN = 7
 BOOK_DAYS = 4  # 오늘 + 3일 전부터 예약 가능(도서관 규정)
@@ -37,7 +37,7 @@ class RoomService:
                  runner=None, start_thread=None, interpreter=None):
         self.root, self._courses, self.clock = Path(root), courses, clock
         self._stop = threading.Event()  # set by stop_job(); the real runner ends Claude when it sees it
-        self._runner = runner or (lambda action: claude_cli.run(action, stop=self._stop))  # looked up per call (tests patch it)
+        self._runner = runner or (lambda action: browser.run(action, stop=self._stop))  # chrome or aside per call (tests patch it)
         self._start = start_thread or (lambda fn: threading.Thread(target=fn, daemon=True).start())
         self._interpreter = interpreter or (lambda *args: chat_module.interpret(*args))  # looked up per call (tests patch it)
         self._talk: list[tuple[str, str]] = []  # the last few chat lines, so a question can be answered in the next one
@@ -338,6 +338,7 @@ class RoomService:
             entry["detail"] = detail
         if result.get("login_required"):
             entry["login_required"] = True
-        if result.get("cost_usd") is not None:
-            entry["cost_usd"] = result["cost_usd"]
+        for key in ("cost_usd", "browser", "seconds"):
+            if result.get(key) is not None:
+                entry[key] = result[key]
         store.append_log(self.root, entry)

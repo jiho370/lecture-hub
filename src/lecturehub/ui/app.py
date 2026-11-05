@@ -297,6 +297,9 @@ class Api:
     def import_recent(self):
         return self._library.import_recent(_now())
 
+    def clova_sync(self):
+        return self._library.clova_sync()
+
     def import_probe(self, paths):
         return self._library.import_probe([str(p) for p in paths or []][:20], _now().date())
 
@@ -559,6 +562,34 @@ class Api:
                 pass
             time.sleep(every_seconds)
 
+    def _clova_loop(self, every_seconds=3600):
+        """Weekly Clova check while the app is open (P-039, 사용자 결정 2026-11-06): looks every hour whether a
+        check is due (7 days since the last good one, 1 day after a failed one). Network and a rename only, so it
+        runs while recording. Says so with a Windows notification when notes came in or Naver login is needed."""
+        import time
+
+        if os.environ.get("LECTUREHUB_CLOVA_AUTO", "1") == "0" or os.environ.get("LECTUREHUB_UI_FAKE_ENGINE"):
+            return  # off on request, and never against scratch roots used for UI checks
+        time.sleep(120)  # after start-up
+        while not self._quitting:
+            try:
+                self._clova_tell((self._library.clova_sync(auto=True) or {}).get("result"))
+            except Exception:  # noqa: BLE001, S110 - tried again next round
+                pass
+            time.sleep(every_seconds)
+
+    def _clova_tell(self, result):
+        if not result or not (result.get("staged") or result.get("login_required")):
+            return
+        title = (f"클로바노트 새 노트 {result['staged']}개를 받았습니다" if result.get("staged")
+                 else "클로바노트: Aside에서 네이버 로그인 필요")
+        try:
+            from .notify import toast
+
+            toast(title, result.get("message") or "", icon=str(ICON) if ICON.exists() else None)
+        except Exception:  # noqa: BLE001, S110 - the import dialog's Clova line shows it too
+            pass
+
     # exam prep: board per course, practice questions (index/exam_prep.py)
     def exam_board(self):
         return self._library.exam_board(_now().date())
@@ -754,6 +785,7 @@ def main() -> int:
     threading.Thread(target=backend.resume_jobs, daemon=True).start()  # S2: carry on after a restart
     threading.Thread(target=api._prewarm, daemon=True).start()  # S3: slides converted before class
     threading.Thread(target=api._notice_loop, daemon=True).start()  # notices heard in class, every 10 minutes
+    threading.Thread(target=api._clova_loop, daemon=True).start()  # P-039: weekly Clova check while open
     if room is not None:
         threading.Thread(target=room.auto_loop, daemon=True).start()  # P-019: auto-return while the app is open
     port = os.environ.get("LECTUREHUB_UI_CDP_PORT")

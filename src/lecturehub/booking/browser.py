@@ -1,0 +1,32 @@
+"""그스룸 작업을 어느 브라우저 어댑터로 돌릴지 고른다(D-069, 2026-11-05 사용자 결정: 기본은 Aside).
+
+``LECTUREHUB_GSR_BROWSER=chrome``이면 예전 방식인 ``claude -p --chrome``(``claude_cli``), ``aside``이거나 없으면
+Aside CLI(``aside_cli``). 단, Aside CLI를 찾지 못하면 chrome으로 돌린다. 부를 때마다 다시 고른다.
+결과에 ``browser``와 걸린 초 ``seconds``를 붙인다.
+"""
+from __future__ import annotations
+
+import os
+import time
+
+from . import aside_cli, claude_cli
+
+ENV = "LECTUREHUB_GSR_BROWSER"
+CHOICES = ("chrome", "aside")
+
+
+def choice() -> str:
+    value = (os.environ.get(ENV) or "").strip().lower()
+    if value == "chrome":
+        return "chrome"
+    return "aside" if aside_cli.find_aside() else "chrome"
+
+
+def run(action: dict, *, stop=None, which: str | None = None) -> dict:
+    name = which or choice()
+    module = aside_cli if name == "aside" else claude_cli
+    started = time.monotonic()
+    result = module.run(action, stop=stop)
+    result["browser"] = name
+    result["seconds"] = round(time.monotonic() - started, 1)
+    return result
