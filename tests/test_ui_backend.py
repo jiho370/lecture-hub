@@ -83,6 +83,9 @@ def test_reopened_app_reattaches_and_stops(semester):
         while not find_running_session(out) and time.monotonic() < end:
             time.sleep(0.1)
         app = Backend(clock=tuesday, fake_engine=True)  # a new app instance
+        end = time.monotonic() + 20  # the engine writes live.json (course, time) a moment after taking the lock
+        while not (app.state()["status"] or {}).get("course") and time.monotonic() < end:
+            time.sleep(0.1)
         state = app.state()
         assert state["attached"] and state["phase"] == "recording" and state["status"]["course"] == "수리학"
         end = time.monotonic() + 20  # live.json is refreshed once a second; slow under a busy test run
