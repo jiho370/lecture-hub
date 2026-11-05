@@ -98,6 +98,26 @@ def test_CLOVA_002_recording_already_in_the_app_is_not_staged(env):
     assert not stage.exists() or not any(stage.iterdir())
 
 
+def test_CLOVA_002_browser_download_is_renamed_not_copied(env, tmp_path):
+    """Aside saves straight into Downloads ("새로운 노트 (5).m4a"); staging renames it there, so one copy remains."""
+    root, c, stage, session = env
+    stage.mkdir()
+    audio, text = stage / "새로운 노트 (5).m4a", stage / "새로운 노트 (4).txt"
+    audio.write_bytes(b"real m4a")
+    text.write_bytes(CLOVA_TXT.read_bytes())
+
+    def execute(script):
+        result = {"ok": True, "more": False, "skipped_uploading": 0, "notes": [
+            {"id": "n1", "created": "2026-11-05T13:00:45", "duration_ms": 3540000, "title": "새로운 노트",
+             "files": [{"kind": "text", "path": str(text)}, {"kind": "audio", "path": str(audio)}]}]}
+        return f"sessionDir: {session}\nRESULT: " + json.dumps(result, ensure_ascii=False) + "\n", "", 0
+
+    result = clova_fetch.sync(c, root, execute=execute, folder=stage, now=NOW)
+    assert result["staged"] == 1 and result["notes"][0]["duration"] == 3540000
+    assert sorted(p.name for p in stage.iterdir()) == ["클로바노트 2026-11-05 13-00.m4a", "클로바노트 2026-11-05 13-00.txt"]
+    assert (stage / "클로바노트 2026-11-05 13-00.m4a").read_bytes() == b"real m4a"
+
+
 def test_CLOVA_003_logged_out_stops_and_says_so(env):
     root, c, stage, session = env
 
@@ -132,7 +152,9 @@ def test_CLOVA_004_script_only_logs_in_reads_and_downloads():
     assert line.index("login_required: true") > line.index("nid\\.naver\\.com")
     assert not any(word in line for word in (".fill(", ".type(", "keyboard", "insertText", ".value ="))
     # Clova: only the download menu items; nothing that deletes, shares, edits or renames
-    assert "'음성 기록 다운로드'" in line and "'음성 파일 다운로드'" in line and "텍스트 문서(.txt)" in line
+    assert "'음성 기록 다운로드'" in line and "'음성 파일 다운로드'" in line
+    assert all(i in line for i in ("radio_down_type_1_txt", "checkbox_time", "checkbox_participant"))  # txt + 시간 + 참석자
+    assert "dl.path()" in line and "saveAs" not in line  # Aside saves into Downloads; the app renames it there
     assert not any(word in line for word in ("삭제", "공유", "휴지통", "편집", "이름 변경", "이동", "복사"))
     assert "noteStatus === 'DONE'" in line and "closeTab" in line
     import shutil

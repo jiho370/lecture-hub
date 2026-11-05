@@ -68,19 +68,31 @@ def _free(folder: Path, stem: str, suffix: str) -> Path:
 
 
 def _put(source: Path, dest: Path) -> str:
-    """Copy into the stage folder (exclusive create, never overwrite) and check the bytes."""
+    """Move the browser's download to its stage name (never overwrite) and check the bytes.
+
+    Aside saves downloads straight into the Downloads folder, so a move (a rename there) leaves one copy, not two.
+    Across drives it copies (exclusive create), checks, then removes the browser's file."""
     digest = _sha256(source)
-    with source.open("rb") as src, dest.open("xb") as out:
-        shutil.copyfileobj(src, out, 1024 * 1024)
+    try:
+        os.rename(source, dest)  # Windows: fails when dest exists, so nothing is overwritten
+    except FileExistsError:
+        raise
+    except OSError:
+        with source.open("rb") as src, dest.open("xb") as out:
+            shutil.copyfileobj(src, out, 1024 * 1024)
+        if _sha256(dest) != digest:
+            dest.unlink(missing_ok=True)
+            raise ValueError(f"옮긴 파일이 원본과 다릅니다: {dest.name}") from None
+        source.unlink()
+        return digest
     if _sha256(dest) != digest:
-        dest.unlink(missing_ok=True)
-        raise ValueError(f"복사본이 원본과 다릅니다: {dest.name}")
+        raise ValueError(f"옮긴 파일이 원본과 다릅니다: {dest.name}")
     return digest
 
 
 def stage(connection: sqlite3.Connection, root: Path, result: dict, session_dir: Path | None, *,
           folder: Path | None = None, now: datetime | None = None) -> list[dict]:
-    """Move what the browser script downloaded (in Aside's session folder) to the stage folder, one note at a time.
+    """Rename what the browser script downloaded (Aside saves into Downloads) to the stage name, one note at a time.
 
     A note whose recording is already in the app or already staged (same sha256) is not staged again."""
     folder = folder or stage_folder()
@@ -92,16 +104,18 @@ def stage(connection: sqlite3.Connection, root: Path, result: dict, session_dir:
         files = {f.get("kind"): Path(session_dir or "", f["path"]) for f in note.get("files") or [] if f.get("path")}
         audio, text = files.get("audio"), files.get("text")
         entry = {"ts": now.isoformat(timespec="seconds"), "note_id": note.get("id"), "created": note.get("created"),
-                 "duration": note.get("duration"), "title": note.get("title")}
+                 "duration": note.get("duration_ms") or note.get("duration"), "title": note.get("title")}
         if audio is None or not audio.is_file():
-            out.append({**entry, "state": "failed", "why": note.get("error") or "녹음 파일을 받지 못했습니다"})
+            out.append({**entry, "state": "failed", "why": note.get("error") or "녹음 파일을 받지 못했습니다",
+                        "left": [str(p) for p in files.values() if p.is_file()]})
             _append(root, out[-1])
             continue
         digest = _sha256(audio)
         found = connection.execute("SELECT lecture_id FROM MediaAsset WHERE sha256 = ?", (digest,)).fetchone()
         if found or digest in seen:
             out.append({**entry, "state": "duplicate", "audio_sha256": digest,
-                        "why": "이미 앱에 있는 녹음" if found else "이미 받아 둔 녹음"})
+                        "why": "이미 앱에 있는 녹음" if found else "이미 받아 둔 녹음",
+                        "left": [str(p) for p in files.values() if p.is_file()]})  # the browser's copy stays; not deleted
             _append(root, out[-1])
             continue
         try:
