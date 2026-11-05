@@ -19,6 +19,17 @@ ICON = Path(__file__).resolve().parent / "assets" / "app.ico"
 # Windows groups taskbar buttons by this id; without it the button shows pythonw's icon.
 # The "수업 녹음 (새 앱)" shortcuts carry the same id (tools/shortcut_app_id.py) so pinning works.
 APP_ID = "LectureHub.App"
+# open_path never starts these (programs, scripts, shortcuts) — security review 2026-11-05
+BLOCKED_OPEN_SUFFIXES = frozenset((
+    ".exe", ".bat", ".cmd", ".com", ".lnk", ".url", ".hta", ".js", ".jse", ".vbs", ".vbe", ".wsf", ".wsh", ".ps1",
+    ".psm1", ".msi", ".msp", ".scr", ".pif", ".cpl", ".jar", ".reg", ".appref-ms", ".application", ".gadget", ".inf",
+    ".scf"))
+CONSENT_UNCONFIRMED = "동의 확인 창을 거치지 않아 동의를 저장하지 않았습니다. 다시 눌러 주세요."
+CONSENT_TOKEN_TTL_S = 300
+ASSIGNMENT_PROVIDER = "claude_assignment"  # = index.assignment_pack.PROVIDER (D-050: no index import here)
+CONSENT_TITLES = {"gemini_transcribe": "Google로 녹음을 보낼까요?", ASSIGNMENT_PROVIDER: "과제 도우미 동의"}
+
+
 
 
 def _set_app_id() -> None:
@@ -77,6 +88,7 @@ class Api:
         self._quitting = False
         self._memo = None  # MemoStore, made on first use
         self._memo_window = None
+        self._consent_tokens = {}  # one-time tokens from consent_confirm (security review 2026-11-05)
 
     # data
     def init(self):
@@ -138,8 +150,53 @@ class Api:
     def transcription_check(self, master=None, course=None):
         return self._backend.transcription_check(master, course)
 
-    def transcription_start(self, consent=False, master=None, course=None):
+    def transcription_start(self, consent=False, master=None, course=None, token=None):
+        if consent:  # a stored (per-course) consent needs the native confirmation window's token
+            info = self._backend.transcription_check(master, course)
+            if info.get("needs_consent") and not info.get("once_only") \
+                    and not self._take_consent_token(token, "gemini_transcribe", info.get("course")):
+                return {"ok": False, "reason": CONSENT_UNCONFIRMED, "needs_confirm": True}
         return self._backend.transcription_start(bool(consent), master, course)
+
+    # Persistent consent (security review 2026-11-05): anything that can run JS in the window (e.g. a script in a
+    # note) could otherwise pass consent=true. Storing a course's consent therefore needs a one-time token that
+    # only this native OS dialog hands out — page scripts cannot press its buttons.
+    def consent_confirm(self, provider, course):
+        provider, course = str(provider or ""), str(course or "")
+        notice = self._consent_notice(provider)
+        if notice is None or not course:
+            return {"ok": False, "error": "알 수 없는 동의 요청입니다."}
+        window = self._main
+        if window is None or not hasattr(window, "create_confirmation_dialog"):
+            return {"ok": False, "error": "동의 확인 창을 띄우지 못했습니다."}
+        title = CONSENT_TITLES.get(provider, "동의")
+        message = f"{notice}\n\n과목: {course}\n동의하면 이 과목은 다음부터 묻지 않습니다."
+        if not window.create_confirmation_dialog(f"{course} · {title}", message):
+            return {"ok": True, "yes": False}
+        import secrets
+        import time
+
+        token = secrets.token_urlsafe(18)
+        now = time.monotonic()
+        self._consent_tokens = {t: v for t, v in self._consent_tokens.items() if now - v[2] < CONSENT_TOKEN_TTL_S}
+        self._consent_tokens[token] = (provider, course, now)
+        return {"ok": True, "yes": True, "token": token}
+
+    def _consent_notice(self, provider: str) -> str | None:
+        if provider == "gemini_transcribe":
+            from lecturehub.transcription.consent import NOTICES
+
+            return NOTICES["gemini_transcribe"]
+        if provider == ASSIGNMENT_PROVIDER and self._library is not None:
+            return self._library.assignment_notice()
+        return None
+
+    def _take_consent_token(self, token, provider, course) -> bool:
+        import time
+
+        entry = self._consent_tokens.pop(str(token), None) if token else None
+        return bool(entry and entry[0] == provider and entry[1] == (course or "")
+                    and time.monotonic() - entry[2] < CONSENT_TOKEN_TTL_S)
 
     def relink(self, media_id, course, day, with_transcripts=False):
         if self._busy():
@@ -159,7 +216,14 @@ class Api:
     def recording_engines(self, master, course=""):
         return self._backend.recording_engines(str(master), str(course or ""))
 
-    def engine_start(self, engine, master, course="", consent=False, language=""):
+    def engine_start(self, engine, master, course="", consent=False, language="", token=None):
+        if consent and str(engine) in ("google", "gemini", "gemini_transcribe"):  # Google may store consent
+            from lecturehub.ui.backend import _course_of
+
+            info = self._backend.transcription_check(str(master), str(course or "") or _course_of(str(master)))
+            if info.get("needs_consent") and not info.get("once_only") \
+                    and not self._take_consent_token(token, "gemini_transcribe", info.get("course")):
+                return {"ok": False, "reason": CONSENT_UNCONFIRMED, "needs_confirm": True}
         return self._backend.engine_start(str(engine), str(master), str(course or ""), bool(consent),
                                           str(language or ""))
 
@@ -388,6 +452,9 @@ class Api:
         root = self._library.root.resolve()
         if not target.exists() or not target.resolve().is_relative_to(root):
             return {"ok": False, "error": "학기 폴더 안의 파일만 열 수 있습니다."}
+        if target.suffix.lower() in BLOCKED_OPEN_SUFFIXES:  # security review 2026-11-05: never run programs
+            return {"ok": False, "error": f"실행 파일·바로가기({target.suffix.lower()})는 앱에서 열지 않습니다. "
+                                          "필요하면 [폴더 열기]로 탐색기에서 직접 확인하세요."}
         os.startfile(str(target))
         return {"ok": True}
 
@@ -528,7 +595,9 @@ class Api:
             return {"ok": False, "error": "녹음 중에는 과제 자료를 모으지 않습니다. 녹음이 끝난 뒤 눌러 주세요."}
         return self._library.assignment_prepare(event_id)
 
-    def assignment_consent(self, course):
+    def assignment_consent(self, course, token=None):
+        if not self._take_consent_token(token, ASSIGNMENT_PROVIDER, str(course or "")):
+            return {"ok": False, "error": CONSENT_UNCONFIRMED}
         return self._library.assignment_consent(course)
 
     def assignment_open(self, event_id):

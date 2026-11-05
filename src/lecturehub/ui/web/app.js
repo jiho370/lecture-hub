@@ -1283,12 +1283,15 @@
     });
   }
 
+  /* A note is untrusted HTML (security review 2026-11-05): the frame is sandboxed without allow-scripts, and this
+     policy goes first so nothing in the note can run scripts, fetch, embed plugins or change the base address. */
+  const NOTE_CSP = `<meta http-equiv="Content-Security-Policy" content="script-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">`;
   /* organized HTML note: full window by default, Esc shrinks (user 2026-09-29) */
   async function showHtml(note) {
     $("htmlFrame").dataset.path = note.path; $("htmlFloatName").textContent = note.path.split("\\").pop();
     const r = await api.note_html(note.path);
     if ($("htmlFrame").dataset.path !== note.path) return;
-    ui.htmlDoc = r.ok ? r.html : `<p style="font:14px sans-serif;padding:24px">${esc(r.error || "열지 못했습니다")}</p>`;
+    ui.htmlDoc = NOTE_CSP + (r.ok ? r.html : `<p style="font:14px sans-serif;padding:24px">${esc(r.error || "열지 못했습니다")}</p>`);
     $("htmlFrame").srcdoc = ui.htmlDoc;
   }
   /* A srcdoc page takes the app's own address as its base, so a table-of-contents link ("#2-1") would load the
@@ -1297,8 +1300,8 @@
     const a = e.target.closest ? e.target.closest("a[href]") : null;
     if (!a || e.defaultPrevented) return;
     const href = a.getAttribute("href") || "";
-    if (/^javascript:/i.test(href)) return;
-    e.preventDefault();
+    e.preventDefault();  // every link is handled here; javascript:/data:/vbscript: never navigate (security review)
+    if (/^\s*(javascript|data|vbscript):/i.test(href)) return;
     if (!href.startsWith("#")) { toast("바깥 링크는 [새 창]으로 연 정리본에서 누르세요"); return; }
     if (href === "#") return;
     const doc = a.ownerDocument; let id = href.slice(1);
@@ -1526,9 +1529,11 @@
     toast("과제 자료를 모으는 중…");
     let r = await api.assignment_prepare(id);
     if (r.ok && r.need_consent) {
-      const yes = await dialog({ title: `${r.need_consent} · 과제 도우미 동의`, body: `${r.notice}\n동의하면 이 과목은 다음부터 묻지 않습니다.`, ok: "동의하고 준비", cancel: "취소" });
-      if (!yes) return;
-      const c = await api.assignment_consent(r.need_consent);
+      // stored consent: the native window hands out a one-time token (security review 2026-11-05)
+      const q = await api.consent_confirm("claude_assignment", r.need_consent);
+      if (!q.ok) { toast(q.error); return; }
+      if (!q.yes) return;
+      const c = await api.assignment_consent(r.need_consent, q.token);
       if (!c.ok) { toast(c.error); return; }
       r = await api.assignment_prepare(id);
     }
@@ -2143,12 +2148,17 @@
 
   async function runTranscription(master, course) {
     const info = await api.transcription_check(master || null, master ? course : null);
-    let consent = !info.needs_consent;
-    if (info.needs_consent) {
+    let consent = !info.needs_consent, token = null;
+    if (info.needs_consent && !info.once_only) {  // stored per course: native window + one-time token (security review)
+      const q = await api.consent_confirm("gemini_transcribe", info.course);
+      if (!q.ok) { toast(q.error); return; }
+      if (!q.yes) return;
+      consent = true; token = q.token;
+    } else if (info.needs_consent) {
       consent = await dialog({ title: "Google로 녹음을 보낼까요?", body: `${info.notice}\n과목: ${info.course || "(미지정)"}\n\n${info.once_only ? "과목이 정해지지 않아 이번 녹음에만 적용합니다(저장하지 않음)." : "이 과목에서는 한 번만 묻습니다."}`, ok: "보내고 전사", cancel: "취소" });
       if (!consent) return;
     }
-    const r = await api.transcription_start(consent, master || null, master ? course : null);
+    const r = await api.transcription_start(consent, master || null, master ? course : null, token);
     toast(r.ok ? "Google 전사를 시작했습니다" : r.reason || "시작하지 못했습니다");
   }
   function onTranscribe() {
