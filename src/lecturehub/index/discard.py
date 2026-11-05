@@ -287,7 +287,8 @@ def sessions(connection: sqlite3.Connection, root: Path, *, now_ms: int | None =
     for session in (p for folder in folders if folder.is_dir() for p in folder.iterdir() if p.is_dir()):
         media_id, lecture_id, _parent = linked.get(session.name, (None, None, None))
         state = ("recording" if _recording_now(session) else "discarded" if media_id in gone
-                 else "linked" if lecture_id else "pending" if session.name in pending else "unlinked")
+                 else "linked" if lecture_id else "pending" if session.name in pending
+                 else "needs_recovery" if _crashed(session) else "unlinked")
         size = sum(p.stat().st_size for p in session.rglob("*") if p.is_file())
         out.append({"name": session.name, "path": str(session), "state": state, "media_id": media_id,
                     "lecture_id": lecture_id, "bytes": size, "lecture": _lecture_label(connection, lecture_id),
@@ -307,9 +308,22 @@ def sessions(connection: sqlite3.Connection, root: Path, *, now_ms: int | None =
     return sorted(out, key=lambda row: row["name"], reverse=True)
 
 
+def _crashed(session: Path) -> bool:
+    """An app recording that ended without stop.json (crash, power loss) and was never merged: a real recording
+    that still needs recovering, not test junk (§2.2). Imports have no session.json and are never this."""
+    return ((session / "session.json").exists() and not (session / "stop.json").exists()
+            and not any(session.glob("master*")))
+
+
+CRASHED_REFUSAL = ("비정상 종료로 끝난 녹음입니다(복구 필요). 먼저 [복구]를 눌러 살려 보세요. "
+                   "그래도 버리려면 두 번 확인해야 합니다")
+
+
 def discard_session(connection: sqlite3.Connection, root: Path, name: str, *,
-                    trash: Callable[[list[Path]], None] | None = None) -> None:
-    """A session folder that never became a lecture recording (test run, abandoned pending one)."""
+                    trash: Callable[[list[Path]], None] | None = None, confirm_crashed: bool = False) -> None:
+    """A session folder that never became a lecture recording (test run, abandoned pending one).
+
+    A crashed session (``needs_recovery``) is refused unless ``confirm_crashed`` came from a second confirmation."""
     from .wav_cleanup import to_recycle_bin
 
     info = next((s for s in sessions(connection, root) if s["name"] == name), None)
@@ -317,6 +331,8 @@ def discard_session(connection: sqlite3.Connection, root: Path, name: str, *,
         raise ValueError("그 녹음 세션을 찾지 못했습니다")
     if info["state"] == "recording":
         raise ValueError("녹음 중인 세션은 버릴 수 없습니다")
+    if info["state"] == "needs_recovery" and not confirm_crashed:
+        raise ValueError(CRASHED_REFUSAL)
     if info["media_id"]:
         raise ValueError("회차에 등록된 녹음입니다. 회차 화면이나 녹음 목록의 [버리기]를 쓰세요")
     (trash or to_recycle_bin)([Path(info["path"])])
@@ -324,3 +340,21 @@ def discard_session(connection: sqlite3.Connection, root: Path, name: str, *,
                                          (f"%{name}%",)).fetchall():
         connection.execute("UPDATE IngestItem SET state = 'rejected' WHERE id = ?", (item_id,))
     append(connection, "RECORDING_SESSION_DISCARDED", "RecordingSession", name, {"recycle_bin": [info["path"]]})
+
+
+def recover_session(root: Path, name: str) -> dict:
+    """[복구] for a crashed session: the recorder's own recovery (only the last segment's length fields are fixed,
+    every PCM byte kept, stop.json never made up), then its merge. Track A's public functions, imported only."""
+    from lecturehub.recorder.finalize import finalize_session
+    from lecturehub.recorder.recovery import recover_session as recorder_recover
+
+    session = Path(root) / "_lecturehub" / "recordings" / name
+    if name != Path(name).name or not session.is_dir():
+        raise ValueError("그 녹음 세션을 찾지 못했습니다")
+    if _recording_now(session):
+        raise ValueError("녹음 중인 세션입니다")
+    if not _crashed(session):
+        raise ValueError("복구가 필요한 세션이 아닙니다")
+    report = recorder_recover(session) if not (session / "recovery.json").exists() else {}
+    merged = finalize_session(session)
+    return {"recovery": report, "finalize": merged}

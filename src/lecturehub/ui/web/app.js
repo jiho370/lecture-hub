@@ -828,24 +828,31 @@
     const close = () => { scrim.remove(); document.removeEventListener("keydown", key); loadSidebar(); };
     const key = (e) => { if (e.key === "Escape") close(); };
     document.addEventListener("keydown", key);
-    const label = { linked: "회차에 연결됨", pending: "미확정", unlinked: "연결 안 됨(시험 등)", recording: "녹음 중", discarded: "버림(휴지통)" };
+    const label = { linked: "회차에 연결됨", pending: "미확정", unlinked: "연결 안 됨(시험 등)", needs_recovery: "복구 필요 (비정상 종료)", recording: "녹음 중", discarded: "버림(휴지통)" };
     const when = (name) => { const m = name.match(/^(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})/); return m ? `${+m[2]}/${+m[3]} ${m[4]}:${m[5]}` : name; };
     const load = async () => {
       const r = await api.sessions(), box = scrim.querySelector("#slist");
       if (!r.ok) { box.innerHTML = `<div class="hint">${esc(r.error)}</div>`; return; }
       box.innerHTML = r.sessions.length ? r.sessions.map((s) => `<div class="srow ${s.state}"><span class="num">${esc(when(s.name))}</span><span>${esc({ loopback: "PC 소리", import: "가져옴" }[s.name.split("_").pop()] || "마이크")}</span><span class="nsub">${s.lecture ? esc(s.lecture) + " · " : ""}${label[s.state] || s.state}${s.segments ? ` · 전사 ${s.segments}문단` : ""} · ${s.bytes ? mb(s.bytes) : "휴지통"}</span>` +
         (s.state === "discarded" ? `<span class="link" data-restore="${s.media_id}">되살리기</span>`
-          : s.state === "recording" ? "" : `<span class="sacts">` + (s.ingest_id ? `<span class="link" data-ingest="${s.ingest_id}" data-day="${esc(s.date || "")}">과목 정하기</span>` : "") + (s.media_id ? `<span class="link" data-media="${s.media_id}">버리기</span>` : `<span class="link" data-session="${esc(s.name)}">버리기</span>`) + `</span>`) + `</div>`).join("")
+          : s.state === "recording" ? "" : `<span class="sacts">` + (s.ingest_id ? `<span class="link" data-ingest="${s.ingest_id}" data-day="${esc(s.date || "")}">과목 정하기</span>` : "") + (s.state === "needs_recovery" ? `<span class="link" data-recover="${esc(s.name)}">복구</span>` : "") + (s.media_id ? `<span class="link" data-media="${s.media_id}">버리기</span>` : `<span class="link" data-session="${esc(s.name)}">버리기</span>`) + `</span>`) + `</div>`).join("")
         : `<div class="hint">녹음이 없습니다.</div>`;
     };
     scrim.addEventListener("click", async (e) => {
       if (e.target === scrim || e.target.closest("[data-close]")) { close(); return; }
-      const t = e.target.closest("[data-media],[data-session],[data-restore],[data-ingest]"); if (!t) return;
+      const t = e.target.closest("[data-media],[data-session],[data-restore],[data-ingest],[data-recover]"); if (!t) return;
+      if (t.dataset.recover) {
+        toast("복구하고 병합하는 중… 몇 분 걸릴 수 있어요");
+        const r = await api.recover_session(t.dataset.recover); if (!r.ok) toast(r.error); else { toast("복구했습니다. 이제 회차에 연결할 수 있어요"); load(); }
+        return;
+      }
       if (t.dataset.ingest) { e.stopPropagation(); confirmPendingMenu(t, { ingest_id: t.dataset.ingest, date: t.dataset.day }, load); return; }
       if (t.dataset.media) { if (await discardRecording(t.dataset.media)) load(); }
       else if (t.dataset.session) {
-        if (!(await dialog({ title: "이 녹음 세션을 버릴까요?", body: `${t.dataset.session}\n회차에 연결되지 않은 녹음입니다. 폴더째 휴지통으로 보냅니다.`, ok: "휴지통으로" }))) return;
-        const r = await api.discard_session(t.dataset.session); if (!r.ok) toast(r.error); else { toast("휴지통으로 보냈습니다"); load(); }
+        const crashed = t.closest(".srow").classList.contains("needs_recovery");
+        if (!(await dialog({ title: "이 녹음 세션을 버릴까요?", body: crashed ? `${t.dataset.session}\n비정상 종료로 끝난 실제 녹음일 수 있습니다. 먼저 [복구]를 눌러 보세요.` : `${t.dataset.session}\n회차에 연결되지 않은 녹음입니다. 폴더째 휴지통으로 보냅니다.`, ok: "휴지통으로" }))) return;
+        if (crashed && !(await dialog({ title: "정말 버릴까요? (두 번째 확인)", body: "복구하지 않은 수업 녹음은 회차 연결도 전사도 되지 않습니다. 폴더째 휴지통으로 보냅니다.", ok: "그래도 버리기" }))) return;
+        const r = await api.discard_session(t.dataset.session, crashed); if (!r.ok) toast(r.error); else { toast("휴지통으로 보냈습니다"); load(); }
       } else if (t.dataset.restore) {
         const r = await api.discard_restore(t.dataset.restore); if (!r.ok) toast(r.error); else { toast("되살렸습니다"); load(); }
       }

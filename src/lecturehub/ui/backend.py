@@ -9,6 +9,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import math
 import os
 import subprocess
 import sys
@@ -714,7 +715,9 @@ class Backend:
         threading.Thread(target=self._start_when_saved, args=(offer["course"], mode, with_pc), daemon=True).start()
         return {"ok": True, "course": offer["course"]}
 
-    def _start_when_saved(self, course: str, mode: str, with_pc: bool, timeout_s: float = 600) -> None:
+    def _start_when_saved(self, course: str, mode: str, with_pc: bool, timeout_s: float | None = None) -> None:
+        if timeout_s is None:
+            timeout_s = self.FINALIZE_LIMIT_S + 5  # past the limit, start() itself lets a stuck merge go
         deadline = time.monotonic() + timeout_s
         while time.monotonic() < deadline:
             if self._state["phase"] not in ("starting", "recording", "stopping", "finalizing") \
@@ -762,6 +765,7 @@ class Backend:
             elif kind == "bookmark":
                 self._state["bookmarks"].append({"n": event["n"], "at_ms": event["at_ms"]})
             elif kind == "stopped":
+                self._finalizing_since = time.monotonic()
                 report = event.get("report") or {}
                 auto = self._state.get("auto_stop")
                 self._state.update(class_over=None, next_class=None)
@@ -964,6 +968,13 @@ class Backend:
         self._log_start(**asked, course=course, source=course_source, mode=mode, with_pc=with_pc)
         self._remember_source(course, mode, with_pc)
         with self._lock:
+            if self._state["phase"] == "finalizing":
+                waited = time.monotonic() - (getattr(self, "_finalizing_since", None) or time.monotonic())
+                if waited <= self.FINALIZE_LIMIT_S:
+                    left = max(1, math.ceil((self.FINALIZE_LIMIT_S - waited) / 60))
+                    return {"ok": False, "reason": "이전 녹음을 정리하는 중이라 아직 새 녹음을 시작할 수 없어요 "
+                                                   f"(최대 {left}분)", "finalizing": True}
+                self._release_stuck_finalize()  # a merge past its limit never keeps the next class from recording
             if self._state["phase"] in ("starting", "recording", "stopping", "finalizing"):
                 return {"ok": False, "reason": "이미 녹음 중입니다."}
             self._state.update(phase="starting", error=None, summary=None, bookmarks=[], transcription=None,
@@ -979,7 +990,8 @@ class Backend:
                   course_source if course_source in ("user_pick", "timetable_auto") else "unknown",
                   "--out", str(self.out_dir), "--quiet-dbfs", str(quiet)]
         self._common = common
-        self.engine = EngineLink(self._on_event)
+        link = EngineLink(lambda event: self._dispatch_event(link, event))
+        self.engine = link
         self.engine.spawn(self._engine_args(mode, device_name) + common)
         self.pc_engine = None
         if with_pc:  # a second engine for the PC sound; a failure there never touches the mic recording
@@ -987,6 +999,28 @@ class Backend:
             self.pc_engine = EngineLink(self._on_pc_event)
             self.pc_engine.spawn(self._engine_args("loopback", None) + common)
         return {"ok": True}
+
+    FINALIZE_LIMIT_S = 600  # the most a merge may hold back the next recording (recorder/finalize.py)
+
+    def _release_stuck_finalize(self) -> None:
+        """Called with the lock held: the merge ran past its limit (ffmpeg stuck). The phase is let go so that a
+        new recording can start; the old engine keeps its segments, and if it finishes later its session is still
+        linked (``_dispatch_event``). Nothing is deleted."""
+        summary = self._state.get("summary") or {}
+        summary["finalize_error"] = ("병합이 너무 오래 걸려 기다리지 않고 넘어갔습니다. "
+                                     "녹음 조각은 그대로 남아 있습니다.")
+        self._state.update(phase="done", summary=summary)
+        self._stale_engine = self.engine
+        self._finalizing_since = None
+
+    def _dispatch_event(self, link, event: dict) -> None:
+        """Events of the engine whose merge was let go must not touch the new recording's screen."""
+        if link is not None and link is getattr(self, "_stale_engine", None) and link is not self.engine:
+            if event.get("type") == "finalized" and event.get("session_dir"):
+                threading.Thread(target=self._after_recording, args=(Path(event["session_dir"]), "main", None),
+                                 daemon=True).start()
+            return
+        self._on_event(event)
 
     def _companion_active(self) -> bool:
         return (self._state.get("pc") or {}).get("state") in ("starting", "recording", "stopping", "finalizing")

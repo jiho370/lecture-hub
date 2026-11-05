@@ -979,3 +979,24 @@ def test_TLANG_006_engine_buttons_carry_the_speech_language(semester, monkeypatc
     assert args[args.index("--language") + 1] == "de" and "--again" in args
     assert app.engine_start("whisper", str(master), "수리학", consent=True, language="auto")["ok"]
     assert spawned[-1][spawned[-1].index("--language") + 1] == "auto"
+
+
+def test_audit2_start_while_finalizing_says_so_and_a_stuck_merge_is_let_go(semester):
+    app = Backend(clock=tuesday, fake_engine=True)
+    app._state.update(phase="finalizing", summary={"session_dir": "s"})
+    app._finalizing_since = time.monotonic()
+    result = app.start("수리학")
+    assert not result["ok"] and "이전 녹음을 정리하는 중" in result["reason"] and "최대 10분" in result["reason"]
+    assert "이미 녹음 중" not in result["reason"]
+    stale = object()
+    app.engine = stale
+    app._finalizing_since = time.monotonic() - app.FINALIZE_LIMIT_S - 1
+    assert app.start("수리학")["ok"]  # past the limit the next class records anyway
+    try:
+        state = wait_phase(app, "recording")
+        assert state["phase"] == "recording"
+        app._dispatch_event(stale, {"type": "stopped", "session_dir": "old"})  # the old engine cannot touch it
+        assert app.state()["phase"] == "recording"
+    finally:
+        app.stop()
+        wait_phase(app, "done", timeout=60)

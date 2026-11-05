@@ -292,3 +292,28 @@ def test_a_transcript_is_saved_as_text_without_overwriting(library, tmp_path):
     assert "저수지 문장" in (out / first["name"]).read_text(encoding="utf-8-sig")
     assert api.transcript_save("없는 전사", folder=str(out), reveal=False)["ok"] is False
     assert len(list(out.iterdir())) == 2
+
+
+def test_audit3_crashed_session_is_needs_recovery_and_needs_a_second_confirmation(library, monkeypatch):
+    root, c, fake, _f = library
+    crashed = root / "_lecturehub" / "recordings" / "20261104_100000_mic"
+    crashed.mkdir()
+    (crashed / "session.json").write_text("{}", encoding="utf-8")  # started, but no stop.json and no master
+    (crashed / "segment_000001.wav").write_bytes(b"synthetic class audio")
+    states = {s["name"]: s["state"] for s in discard.sessions(c, root)}
+    assert states["20261104_100000_mic"] == "needs_recovery"
+    assert states["20260928_233037_mic"] == "unlinked"  # a finished test run is still plain junk
+    with pytest.raises(ValueError, match="복구 필요"):
+        discard.discard_session(c, root, "20261104_100000_mic", trash=fake)
+    assert crashed.is_dir()
+    calls = []
+    monkeypatch.setattr("lecturehub.recorder.recovery.recover_session", lambda p: calls.append(("recover", p)) or {"total_ms": 1})
+    monkeypatch.setattr("lecturehub.recorder.finalize.finalize_session", lambda p: calls.append(("finalize", p)) or {"master": "m"})
+    assert discard.recover_session(root, "20261104_100000_mic")["finalize"] == {"master": "m"}
+    assert calls == [("recover", crashed), ("finalize", crashed)]
+    with pytest.raises(ValueError, match="복구가 필요한"):
+        discard.recover_session(root, "20260928_233037_mic")
+    with pytest.raises(ValueError, match="찾지 못했"):
+        discard.recover_session(root, "../20260928_233037_mic")
+    discard.discard_session(c, root, "20261104_100000_mic", trash=fake, confirm_crashed=True)
+    assert "20261104_100000_mic" not in {s["name"] for s in discard.sessions(c, root)}
