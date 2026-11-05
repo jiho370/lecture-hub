@@ -37,15 +37,17 @@ def _replace(src: str, dst: Path, retries: int, backoff_s: float) -> None:
 
 
 def atomic_write_text(path: str | os.PathLike, text: str, *, encoding: str = "utf-8",
-                      backup: bool = False, retries: int = _RETRIES, backoff_s: float = _BACKOFF_S) -> Path:
+                      backup: bool = False, mkdir: bool = True, retries: int = _RETRIES, backoff_s: float = _BACKOFF_S) -> Path:
     """Write ``text`` to ``path`` atomically: readers see either the old file or the new one.
 
-    The parent directory is created if missing. With ``backup=True`` the previous content (if any) is
+    The parent directory is created if missing (``mkdir=False``: a missing folder raises, e.g. a recorder
+    session folder that should already exist must not be conjured up). With ``backup=True`` the previous content (if any) is
     copied to ``<name>.bak`` first. Newlines are translated exactly like ``Path.write_text`` (CRLF on
     Windows, LF elsewhere) so switching a call site over does not change the bytes on disk.
     """
     target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
+    if mkdir:
+        target.parent.mkdir(parents=True, exist_ok=True)
     if backup and target.is_file():
         try:
             shutil.copy2(target, target.with_name(target.name + ".bak"))

@@ -631,7 +631,7 @@ class Backend:
             try:
                 atomic_write_json(Path(session) / "auto_stop.json",
                                   {"reason": reason, "quiet_since_ms": quiet_since_ms, "at": int(time.time() * 1000)},
-                                  indent=None)
+                                  indent=None, mkdir=False)
             except OSError:
                 pass
         self.stop(everything=True)
@@ -890,7 +890,7 @@ class Backend:
         for key in ("mic", "pc"):
             if pair.get(key):
                 try:
-                    atomic_write_json(Path(pair[key]) / "pair.json", pair, indent=None)
+                    atomic_write_json(Path(pair[key]) / "pair.json", pair, indent=None, mkdir=False)
                 except OSError:
                     pass
 

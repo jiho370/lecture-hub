@@ -1,4 +1,4 @@
-"""FILEIO-001..006: atomic writes (review #2)."""
+"""FILEIO-001..007: atomic writes (review #2)."""
 from __future__ import annotations
 
 import json
@@ -76,3 +76,9 @@ def test_FILEIO_006_optional_backup(tmp_path):
     fileio.atomic_write_text(target, "v2", backup=True)
     assert (tmp_path / "n.md.bak").read_text(encoding="utf-8") == "v1"
     assert target.read_text(encoding="utf-8") == "v2"
+
+
+def test_FILEIO_007_mkdir_false_never_creates_folders(tmp_path):
+    with pytest.raises(OSError):
+        fileio.atomic_write_json(tmp_path / "gone session" / "pair.json", {"mic": "x"}, mkdir=False)
+    assert list(tmp_path.iterdir()) == []
