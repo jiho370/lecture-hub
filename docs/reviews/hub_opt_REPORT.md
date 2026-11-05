@@ -9,7 +9,7 @@ a11y, backend-safety, cleanup, frontend-perf, memorizer-link, paths, recsafe-dis
 - 건너뛴 브랜치: 없음.
 
 ## 테스트
-`TZ=Asia/Seoul pytest -q -x`를 돌렸지만 시간 안에 끝나지 않아 결과를 확인하지 못했습니다. 각 브랜치를 따로 돌렸을 때는 통과했다는 보고가 있습니다(paths: 758 passed, 1 skipped). 합친 상태에서는 다시 돌려 봐야 합니다.
+`TZ=Asia/Seoul pytest -q -x`를 합친 상태에서 돌렸습니다. 결과는 **823 passed, 1 skipped, 실패 0**(101.88초)입니다.
 
 ## 보안·녹음 안전: 고친 것
 - PowerShell 명령 주입 위험(PPT→PDF, 둥근 따옴표 파일 이름): 경로를 환경 변수로 넘기게 고쳤습니다. (sec-backend)
