@@ -646,13 +646,6 @@ class Library:
 
         return etl_files.keep(self.root, int(file_id))
 
-    @_safe
-    def etl_disconnect(self) -> dict:
-        from lecturehub.index import etl_sync
-
-        etl_sync.save_token(None)
-        return {}
-
     # ---------- assignment helper (user request 2026-09-29): gather for Claude, then a Claude Code session
     def _consent_store(self):
         from lecturehub.transcription.consent import ConsentStore

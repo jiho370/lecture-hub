@@ -104,9 +104,6 @@ class Api:
     def start_selected(self):
         return self._backend.start_selected()
 
-    def selection(self):
-        return self._backend.selection
-
     def discard_recording(self):
         return self._backend.discard()
 
@@ -455,11 +452,6 @@ class Api:
     def notices_seen(self, keys):
         return self._library.notices_seen(list(keys or []))
 
-    def notices_scan(self):
-        result = self._library.notices_scan(_now().date())
-        self._announce(result)
-        return result
-
     def _announce(self, result):
         """New notices: Windows notification + taskbar flash + the page's banner."""
         added = [item for item in (result or {}).get("added") or [] if not item.get("seen")]
@@ -508,9 +500,6 @@ class Api:
 
     def etl_sync(self, force=False, token=None):
         return self._library.etl_sync(force, token)
-
-    def etl_disconnect(self):
-        return self._library.etl_disconnect()
 
     def etl_board(self):
         return self._library.etl_board()
