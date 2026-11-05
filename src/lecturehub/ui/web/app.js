@@ -260,7 +260,8 @@
       const html = `<div class="item crs${open.has(f) ? " open" : ""}" data-toggle="${esc(f)}"><svg class="chev"><use href="#i-right"/></svg>${esc(f)}${tail}</div>`;
       if (!open.has(f)) return html;
       let sub = extraSet.has(f) ? "" : `<div class="item sub files" data-files="${esc(f)}"><svg><use href="#i-folder"/></svg>자료</div>`;
-      if (slot && !todayL) sub += `<div class="item sub" data-course="${esc(f)}"><span class="d num">오늘</span>${esc(slot.start)} 수업 · 녹음 전</div>`;
+      if (ui.memo && ui.memo.course === f) sub += `<div class="item sub memo" data-memo="1" title="독일어 암기장 열기"><svg><use href="#i-cards"/></svg>독일어 암기장</div>`;
+      if (slot && !todayL) sub += `<div class="item sub" data-course=""${esc(f)}"><span class="d num">오늘</span>${esc(slot.start)} 수업 · 녹음 전</div>`;
       sub += items.map((it) => `<div class="item sub${it.id === selected ? " sel" : ""}" data-lecture="${it.id}"><span class="d num">${it.date === todayIso ? "오늘" : mdText(it.date)}</span>${esc(it.label)}<span class="meta">${it.reviewable ? "✓" : ""}</span></div>`).join("");
       return html + `<div class="subs">${sub || `<div class="item sub dim">회차 없음</div>`}</div>`;
     };
@@ -1664,6 +1665,79 @@
     load();
   }
 
+  /* ---------- 독일어 암기장 (cloud loop 2026-11-05): 저장소 밖의 암기장 페이지를 따로 창으로 연다.
+     기록은 앱이 _lecturehub\\memo\\progress.json에 저장한다(앱 창은 끌 때 페이지 저장소를 지우므로). ---------- */
+  async function loadMemo() {
+    try { const r = await api.memo(); if (r && r.ok) { ui.memo = r; renderSide(); } } catch (err) { /* the rest of the app works without it */ }
+  }
+  async function openMemo(opts = {}) {
+    if (opts.go) {  // 강의 목록의 "독일어 암기장": 준비돼 있으면 바로 열고, 아니면 무엇을 하면 되는지 보여 준다
+      const r = await api.memo_open();
+      if (r.ok) { toast(r.again ? "열려 있는 암기장 창을 앞으로 가져왔습니다" : "암기장을 새 창으로 열었습니다"); return; }
+    }
+    document.querySelectorAll(".memo-scrim").forEach((s) => s.remove());
+    const scrim = document.createElement("div");
+    scrim.className = "scrim cal-scrim memo-scrim";
+    scrim.innerHTML = `<div class="cal-panel memo-panel" role="dialog" aria-label="독일어 암기장"><div class="cal-head"><b>독일어 암기장</b><span class="grow"></span><button class="ibtn" data-c="close" title="닫기 (Esc)">✕</button></div><div class="memo-body" id="memoBody"><div class="hint">불러오는 중…</div></div></div>`;
+    document.body.appendChild(scrim);
+    const body = scrim.querySelector("#memoBody");
+    const close = () => { scrim.remove(); document.removeEventListener("keydown", key); };
+    const key = (e) => { if (e.key === "Escape") close(); };
+    document.addEventListener("keydown", key);
+    const stamp = (ms) => { const d = new Date(ms); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+    let info = null, msg = "";
+    const draw = () => {
+      const st = info.state, sv = info.saved;
+      const head = st === "ready"
+        ? `<div class="memo-ready"><button class="primary" data-c="open">${info.open ? "암기장 창 보기" : "암기장 열기"}</button><span class="memo-path" title="${esc(info.path)}">${esc(info.path)}</span></div>`
+        : `<div class="memo-warn" role="alert"><b>${esc(info.message)}</b><div>${esc(info.hint)}</div></div>`;
+      const saved = !sv ? `아직 없음 — 암기장에서 카드를 풀면 이 컴퓨터에 저장됩니다.`
+        : sv.broken ? `<span class="warn">기록 파일을 읽을 수 없습니다. 열면 이전 판으로 이어 가거나, 저장을 멈추고 알려 줍니다.</span>`
+        : `카드 <b class="num">${sv.cards}</b>장 기록(푼 카드 <span class="num">${sv.seen}</span>장) · 마지막 저장 <span class="num">${stamp(sv.at)}</span>`;
+      const opts = [`<option value="">연결 안 함</option>`].concat(info.courses.map((c) => `<option value="${esc(c)}"${c === info.course ? " selected" : ""}>${esc(c)}</option>`)).join("");
+      body.innerHTML = `${head}
+        <section class="memo-sec"><h4>암기장 파일</h4>
+          <div class="memo-row"><input id="memoPath" spellcheck="false" autocomplete="off" placeholder="예: C:\\dev\\german-memorizer\\local.html" value="${esc(info.path)}"><button class="ghost" data-c="save">경로 저장</button><button class="ghost" data-c="pick">파일 고르기…</button></div>
+          <div class="memo-msg${msg ? " err" : ""}" role="status">${esc(msg)}</div>
+          <p class="memo-note">교재 문장이 들어 있어서 앱에 넣지 않고, 사용자가 만든 파일을 그대로 엽니다(german-memorizer 폴더에서 <code>python build.py</code> → <code>local.html</code>).</p></section>
+        <section class="memo-sec"><h4>과목 연결</h4>
+          <div class="memo-row"><select id="memoCourse" aria-label="연결할 과목">${opts}</select></div>
+          <p class="memo-note">연결한 과목의 강의 목록에 <b>독일어 암기장</b>이 생겨 한 번에 열 수 있습니다.</p></section>
+        <section class="memo-sec"><h4>이 컴퓨터의 기록</h4>
+          <p>${saved}</p>
+          <div class="memo-row"><button class="ghost" data-c="folder">기록 폴더 열기</button></div>
+          <p class="memo-note">폰(Claude 아티팩트)과 기록을 옮기려면: 한쪽 암기장의 <b>설정 → 기록 옮기기 → 내보내기</b>로 복사하고, 다른 쪽 <b>가져오기</b>에 붙여 넣습니다. 덮어쓰지 않고 합쳐서 카드마다 더 최근에 푼 쪽이 남습니다.</p></section>`;
+    };
+    const load = async () => { const r = await api.memo(); if (!r.ok) { body.innerHTML = `<div class="memo-warn">암기장 설정을 읽지 못했습니다: ${esc(r.error || "")}</div>`; return; } info = r; ui.memo = r; renderSide(); draw(); };
+    scrim.addEventListener("click", async (e) => {
+      if (e.target === scrim) return close();
+      const c = e.target.closest("[data-c]"); if (!c) return;
+      const act = c.dataset.c;
+      if (act === "close") return close();
+      if (act === "open") {
+        const r = await api.memo_open();
+        if (r.ok) { toast(r.again ? "열려 있는 암기장 창을 앞으로 가져왔습니다" : "암기장을 새 창으로 열었습니다"); return load(); }
+        msg = r.error || "열지 못했습니다"; return load();
+      }
+      if (act === "save" || act === "pick") {
+        const r = act === "pick" ? await api.memo_pick() : await api.memo_set($("memoPath").value, null);
+        if (r.cancelled) return;
+        msg = r.ok ? "" : r.error || "저장하지 못했습니다";
+        if (r.ok) toast("암기장 파일을 지정했습니다");
+        else if (act === "save") { const keep = $("memoPath").value; await load(); $("memoPath").value = keep; return; }
+        return load();
+      }
+      if (act === "folder") { const r = await api.memo_folder(); if (!r.ok) toast("기록 폴더를 열지 못했습니다"); }
+    });
+    scrim.addEventListener("change", async (e) => {
+      if (e.target.id !== "memoCourse") return;
+      const r = await api.memo_set(null, e.target.value);
+      if (r.ok) { toast(e.target.value ? `${e.target.value}에 연결했습니다` : "과목 연결을 껐습니다"); load(); }
+    });
+    scrim.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.id === "memoPath") scrim.querySelector('[data-c="save"]').click(); });
+    load();
+  }
+
   /* ---------- 그스룸 예약 (P-019): Claude가 사용자 Chrome에서 예약·반납하고, 앱은 결과만 보여 준다 ---------- */
   function openRoom(only) {
     document.querySelectorAll(".room-scrim").forEach((s) => s.remove());
@@ -2129,6 +2203,7 @@
     $("htmlFrame").addEventListener("load", noteFrameLoaded);
     $("htmlOpen").onclick = async () => { const n = ui.htmlPages && ui.htmlPages[+$("htmlSel").value || 0]; if (n) { const r = await api.open_path(n.path); if (!r.ok) toast(r.error); } };
     $("roomBtn").onclick = () => openRoom();
+    $("memoBtn").onclick = () => openMemo();
     $("examChip").onclick = () => openExam();
     $("pickPrev").onclick = () => turnPage(-1); $("pickNext").onclick = () => turnPage(1);
     $("pickOpen").onclick = openMaterial;
@@ -2220,6 +2295,7 @@
       if (lecture) { openLecture(lecture.dataset.lecture); return; }
       const files = e.target.closest("[data-files]");
       if (files) { openFiles(files.dataset.files); return; }
+      if (e.target.closest("[data-memo]")) { openMemo({ go: true }); return; }
       const it = e.target.closest("[data-course]"); if (it) openToday(it.dataset.course);
     });
     function openToday(folder) {
@@ -2356,7 +2432,7 @@
     if (ui.info.mask) document.body.classList.add("masked");  // content hidden until "전사 보기" (this app run)
     ui.view = "home";
     bind(); renderAll();
-    loadSidebar(); loadMaterial(); loadEngines(); loadExamChip();
+    loadSidebar(); loadMaterial(); loadEngines(); loadExamChip(); loadMemo();
     bindNotices(); loadNotices();
     setInterval(loadNotices, 120000);  // the inbox file; app.py also pushes a new notice right away
     setInterval(loadEngines, 60000);  // use by running jobs, Pacific-midnight refill, Groq's rolling hour/day

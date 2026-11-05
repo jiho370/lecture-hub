@@ -75,6 +75,8 @@ class Api:
         self._main = None
         self._mini = None
         self._quitting = False
+        self._memo = None  # MemoStore, made on first use
+        self._memo_window = None
 
     # data
     def init(self):
@@ -577,6 +579,74 @@ class Api:
     def open_folder(self, path):
         return self._backend.open_folder(path)
 
+    # 독일어 암기장 (cloud loop 2026-11-05): a page outside the repository, opened in its own window
+    def _memo_store(self):
+        if self._memo is None:
+            from .memo import MemoStore
+
+            self._memo = MemoStore(self._backend.root)
+        return self._memo
+
+    def memo(self):
+        store = self._memo_store()
+        info = store.status()
+        folders = [c.folder for c in self._backend.courses]
+        info["course"] = store.guess_course(folders)
+        info["courses"] = folders
+        info["open"] = self._memo_window is not None
+        return info
+
+    def memo_set(self, path=None, course=None):
+        store = self._memo_store()
+        if course is not None:
+            store.set_course(course)
+        if path is not None:
+            result = store.set_path(path)
+            if not result.get("ok"):
+                return result
+        return {"ok": True, **self.memo()}
+
+    def memo_pick(self):
+        import webview
+
+        start = self._memo_store().settings()["path"]
+        picked = self._main.create_file_dialog(
+            webview.FileDialog.OPEN, directory=str(Path(start).parent) if start else "",
+            file_types=("암기장 페이지 (*.html;*.htm)", "모든 파일 (*.*)"))
+        if not picked:
+            return {"ok": False, "cancelled": True}
+        return self.memo_set(path=str(picked[0]))
+
+    def memo_open(self):
+        info = self.memo()
+        if info["state"] != "ready":
+            return {**info, "ok": False, "error": info["message"]}
+        if self._memo_window is not None:
+            try:
+                self._memo_window.restore()
+                self._memo_window.show()
+                return {"ok": True, "again": True}
+            except Exception:  # noqa: BLE001 - the window went away without telling us: open a new one
+                self._memo_window = None
+        import webview
+
+        from .memo import MemoBridge
+
+        window = webview.create_window(
+            "독일어 암기장", url=Path(info["path"]).as_uri(), js_api=MemoBridge(self._memo_store()),
+            width=480, height=860, min_size=(360, 560), background_color="#f5f0e8", text_select=True)
+        window.events.closed += self._on_memo_closed
+        self._memo_window = window
+        return {"ok": True}
+
+    def _on_memo_closed(self):
+        self._memo_window = None
+
+    def memo_folder(self):
+        folder = self._memo_store().folder
+        folder.mkdir(parents=True, exist_ok=True)
+        return self._backend.open_folder(str(folder))
+
     # windows
     def show_mini(self):
         if self._mini is not None:
@@ -646,6 +716,11 @@ class Api:
     def _on_main_closed(self):
         if self._mini is not None:
             self._mini.destroy()
+        if self._memo_window is not None:  # the memorizer has saved each answer already; close it with the app
+            try:
+                self._memo_window.destroy()
+            except Exception:  # noqa: BLE001, S110 - already gone
+                pass
 
     def _on_mini_closing(self):
         if self._quitting:
