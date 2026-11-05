@@ -9,6 +9,7 @@ from pathlib import Path
 
 import typer
 
+from lecturehub.core.textio import read_text_any
 from .cli import RootOption, _fail, _library
 
 
@@ -114,7 +115,7 @@ def register(app: typer.Typer) -> None:
             top, bottom, left, right = (float(x) for x in margins.split(","))
             style = docx_export.Style(font=font, size_pt=size, line_pct=line,
                                       margins_mm={"top": top, "bottom": bottom, "left": left, "right": right})
-            text = source.read_text(encoding="utf-8")
+            text = read_text_any(source)
             stem = name or source.stem
             docx = docx_export.to_docx(text, pack / "submit" / f"{stem}.docx", style, title_lines)
             page = docx_export.to_html(text, pack / "submit" / f"{stem}.html", style, title_lines)
