@@ -40,7 +40,7 @@ def browser(session, notes, scripts, **extra):
                 (session / "artifacts" / name).write_bytes(data)
                 files.append({"kind": kind, "path": f"artifacts/{name}"})
             out.append({**item, "files": files})
-        result = {"ok": True, "notes": out, "skipped_uploading": 1, **extra}
+        result = {"ok": True, "notes": out, "skipped_uploading": 1, "more": False, **extra}
         stdout = (f"\x1b[2maccount: u0 (x@example.com)\nsessionDir: {session}\x1b[0m\n"
                   f"repl > RESULT: {json.dumps(result, ensure_ascii=False)}\n\x1b[2m[ok | 9ms]\x1b[0m\n")
         return stdout, "", 0
@@ -122,13 +122,26 @@ def test_CLOVA_003_browser_errors_are_recorded(env):
     assert clova_fetch.known_ids(root) == []  # a failed note is tried again next time
 
 
-def test_CLOVA_004_script_only_reads_sorts_and_downloads():
-    script = clova_script.build(["n1", "n2"], 2)
+def test_CLOVA_004_script_only_logs_in_reads_and_downloads():
+    script = clova_script.build(["n1", "n2"])
     line, rest = script.split("\n", 1)
-    assert rest == "exit\n" and '["n1", "n2"]' in line and "cnLimit = 2" in line
-    assert line.index("nid\\.naver\\.com") < line.index("login_required: true")
-    assert not any(word in line for word in (".fill(", ".type(", "keyboard", "삭제", "공유", "delete", "share"))
-    assert "closeTab" in line
+    assert rest == "exit\n" and 'new Set(["n1", "n2"])' in line and "__KNOWN__" not in line
+    assert "클로바노트에서 노트 하나를" not in line  # full-line comments are dropped (node --check below proves the rest)
+    # login: only clicks after the password manager filled both fields; never types; stops elsewhere
+    assert line.index("cnFilled") < line.index("name: '로그인', exact: true")
+    assert line.index("login_required: true") > line.index("nid\\.naver\\.com")
+    assert not any(word in line for word in (".fill(", ".type(", "keyboard", "insertText", ".value ="))
+    # Clova: only the download menu items; nothing that deletes, shares, edits or renames
+    assert "'음성 기록 다운로드'" in line and "'음성 파일 다운로드'" in line and "텍스트 문서(.txt)" in line
+    assert not any(word in line for word in ("삭제", "공유", "휴지통", "편집", "이름 변경", "이동", "복사"))
+    assert "noteStatus === 'DONE'" in line and "closeTab" in line
+    import shutil
+    import subprocess
+
+    if shutil.which("node"):
+        check = subprocess.run(["node", "--check", "-"], input="(async () => {" + line + "})", capture_output=True,
+                               text=True, encoding="utf-8", check=False)
+        assert check.returncode == 0, check.stderr
 
 
 def test_CLOVA_005_cli_reports_and_status(tmp_path):

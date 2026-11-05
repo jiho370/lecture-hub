@@ -163,18 +163,28 @@ def sync(connection: sqlite3.Connection, root: Path, *, limit: int = 3, stop=Non
 
     now = now or datetime.now().astimezone()
     started = time.monotonic()
-    script = clova_script.build(known_ids(root), limit)
+    exe = None
     if execute is None:
         exe = aside_cli.find_aside()
-        out = aside_cli.execute([exe, "repl"], script, timeout=clova_script.TIMEOUT_S, stop=stop) if exe else {
-            "ok": False, "error": "Aside CLI(aside.exe)를 찾지 못했습니다. Aside 설정 > Developers에서 설치하세요"}
-    else:
-        out = execute(script)
-    if isinstance(out, dict):
-        result, staged = out, []
-    else:
+        if not exe:
+            result = {"ok": False, "error": "Aside CLI(aside.exe)를 찾지 못했습니다. Aside 설정 > Developers에서 설치하세요"}
+    staged: list[dict] = []
+    for _ in range(max(1, limit)) if execute is not None or exe else ():
+        script = clova_script.build(known_ids(root))  # one note per browser run (the REPL stops at 120 s)
+        if execute is not None:
+            out = execute(script)
+        else:
+            out = aside_cli.execute([exe, "repl"], script, timeout=clova_script.TIMEOUT_S, stop=stop)
+        if isinstance(out, dict):
+            result = out
+            break
         result = aside_cli.parse_output(out[0])
-        staged = stage(connection, root, result, session_dir_of(out[0]), folder=folder, now=now)             if result.get("ok") else []
+        if not result.get("ok"):
+            break
+        got = stage(connection, root, result, session_dir_of(out[0]), folder=folder, now=now)
+        staged += got
+        if not got or not result.get("more") or any(n["state"] == "failed" for n in got):
+            break
     counts = {state: sum(1 for n in staged if n["state"] == state) for state in ("staged", "duplicate", "failed")}
     message = LOGIN_MESSAGE if result.get("login_required") else result.get("error") or (
         f"새 노트 {counts['staged']}개를 다운로드 폴더에 받았습니다 — [가져오기]에서 과목을 확인하세요" if counts["staged"]
