@@ -647,6 +647,21 @@ class Api:
         folder.mkdir(parents=True, exist_ok=True)
         return self._backend.open_folder(str(folder))
 
+    # 독일어 암기장 아티팩트 창 (P-037 제안): claude.ai 주소를 바깥 브라우저 앱 창으로 연다. 코드는 memorizer_link.py
+    def _memorizer(self):
+        from .memorizer_link import MemorizerLink
+
+        return MemorizerLink(self._backend.root)
+
+    def memorizer_status(self):
+        return self._memorizer().status()
+
+    def memorizer_config(self, url=None, browser=None, course=None):
+        return self._memorizer().configure(url=url, browser=browser, course=course)
+
+    def memorizer_open(self):
+        return self._memorizer().open()
+
     # windows
     def show_mini(self):
         if self._mini is not None:
