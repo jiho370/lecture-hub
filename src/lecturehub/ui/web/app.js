@@ -556,6 +556,17 @@
     loadMaterial();
   }
 
+  // The library moved (any job finished, any lecture changed): redraw the open lecture only if its own data changed,
+  // and keep the reader's place — re-opening it jumped the transcript back to the top (review #6).
+  async function refreshLecture() {
+    const id = ui.lecture.id, r = await api.lecture(id);
+    if (!r.ok || ui.view !== "lecture" || !ui.lecture || ui.lecture.id !== id) return;
+    if (JSON.stringify(r.lecture) === JSON.stringify(ui.lecture)) return;
+    ui.lecture = r.lecture;
+    renderLecture({ keepScroll: true }); renderTop(); renderSide(); renderTranscript();
+    loadMaterial();
+  }
+
   async function saveTranscript(anchor) {
     const list = ui.lecture.transcripts.filter((t) => t.segments);
     const save = async (id) => {
@@ -566,8 +577,8 @@
     menu(anchor, [{ label: "어느 전사본을 내려받을까요?", items: list.map((t) => ({ value: t.id, text: t.label, note: `~${Math.round((t.last_ms || 0) / 60000)}분${t.in_use ? " · 사용본" : ""}` })) }], save);
   }
 
-  function renderLecture() {
-    const L = ui.lecture, audio = $("audio");
+  function renderLecture(opt) {
+    const L = ui.lecture, audio = $("audio"), top = $("lvList").scrollTop;
     const inUse = L.in_use && L.transcripts.find((t) => t.id === L.in_use.transcript_id);
     $("lvHead").innerHTML = L.transcripts.length
       ? L.transcripts.map((t) => `<span class="b${t.in_use ? " use" : ""}" title="${esc(t.source_file || "")}">${esc(t.label)}${t.in_use ? " · 사용본" : ""}</span>`).join("") +
@@ -620,7 +631,7 @@
         ` · <span class="link" data-range="keep">끝까지 수업 맞음</span></div></div>`);
     }
     $("lvList").innerHTML = rows.join("");
-    $("lvList").scrollTop = 0;
+    $("lvList").scrollTop = opt && opt.keepScroll ? top : 0;
     $("lvEngines").dataset.h = ""; renderLectureEngines();
     renderLectureCenter();
   }
@@ -2439,7 +2450,7 @@
         ui.libraryVersion = ui.state.library_version;
         if (!first) {
           await loadSidebar();
-          if (ui.view === "lecture" && ui.lecture) openLecture(ui.lecture.id); else loadMaterial();
+          if (ui.view === "lecture" && ui.lecture) refreshLecture(); else loadMaterial();
         }
       }
       if (ui.state.phase !== ui.lastPhase) {
