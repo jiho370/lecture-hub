@@ -675,6 +675,12 @@ class Library:
                 "top_lectures": top, "ai_policy": manifest["ai_policy"]["summary"],
                 "etl": bool(manifest.get("etl") and not manifest["etl"].get("error"))}
 
+    def assignment_notice(self) -> str:
+        """The consent text the native confirmation window shows (ui/app.py consent_confirm)."""
+        from lecturehub.index import assignment_pack
+
+        return assignment_pack.CONSENT_NOTICE
+
     @_safe
     def assignment_consent(self, course: str) -> dict:
         import time
