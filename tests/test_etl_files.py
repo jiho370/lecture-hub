@@ -1,6 +1,7 @@
 """eTL announcements and course files next to what the PC already has (2026-10-11). Synthetic data only."""
 import os
 import urllib.error
+from pathlib import Path
 
 import pytest
 
@@ -190,3 +191,27 @@ def test_a_pdf_downloaded_again_over_the_same_name_is_not_read_as_a_new_upload(s
                            ("2099-01-03T00:00:00Z", "both")):                # two days later: a real new version
         etl_files.refresh(root, "합성토큰", canvas([listed(1, "통합.pdf", mine.stat().st_size + 5, uploaded)]))
         assert etl_files.compare(root, look_in=[downloads])[0]["case"] == case
+
+
+def test_audit10_move_never_replaces_a_file_that_appears_meanwhile(tmp_path, monkeypatch):
+    src, dest = tmp_path / "a.pdf", tmp_path / "course" / "a.pdf"
+    dest.parent.mkdir()
+    src.write_bytes(b"new")
+    dest.write_bytes(b"appeared")
+    with pytest.raises(ValueError, match="덮어쓰지"):
+        etl_files._move_no_clobber(src, dest)
+    assert dest.read_bytes() == b"appeared" and src.exists()
+    real_link = etl_files.os.link
+
+    def cross_drive(a, b):  # the first link (source → target) fails as across drives
+        if Path(a) == src:
+            raise OSError(18, "cross-device")
+        return real_link(a, b)
+    monkeypatch.setattr(etl_files.os, "link", cross_drive)
+    with pytest.raises(ValueError, match="덮어쓰지"):
+        etl_files._move_no_clobber(src, dest)
+    assert dest.read_bytes() == b"appeared" and src.exists()
+    assert not list(dest.parent.glob(".etl-*"))  # no temp file left behind
+    dest.unlink()
+    etl_files._move_no_clobber(src, dest)
+    assert dest.read_bytes() == b"new" and not src.exists()

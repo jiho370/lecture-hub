@@ -298,10 +298,15 @@ class Api:
     def sessions(self):
         return self._library.sessions()
 
-    def discard_session(self, name):
+    def discard_session(self, name, confirm_crashed=False):
         if self._busy():
             return {"ok": False, "error": "녹음 중에는 정리하지 않습니다."}
-        return self._library.discard_session(name)
+        return self._library.discard_session(name, bool(confirm_crashed))
+
+    def recover_session(self, name):
+        if self._busy():  # the merge is ffmpeg work (§2.7)
+            return {"ok": False, "error": "녹음 중에는 복구·병합하지 않습니다. 녹음이 끝난 뒤 다시 누르세요."}
+        return self._library.recover_session(name)
 
     # D-057: recording range fix
     def range_cut(self, media_id, start_ms, end_ms):

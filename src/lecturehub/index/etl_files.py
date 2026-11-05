@@ -18,6 +18,7 @@ eTL file, what this PC has —
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import time
@@ -34,6 +35,48 @@ from . import etl_sync, organize
 
 BIG = 300 * 1024 * 1024  # larger files are shown with their size and never fetched without a second yes
 _COPY = re.compile(r"\s*\(\d+\)$")  # "name (1).pdf": the browser's mark for a second download
+
+
+def _move_no_clobber(source: Path, target: Path) -> None:
+    """Move without ever replacing a file that appears at ``target`` meanwhile (audit #10).
+
+    Same drive: ``os.link`` fails if the name exists, then the source name is removed. Other drive: copy to a
+    temporary name beside the target first, then ``os.link`` it in (exclusive). If hard links are not possible,
+    the bytes go through an exclusive create (``xb``). The source is removed only after success."""
+    import tempfile
+
+    source, target = Path(source), Path(target)
+    refusal = f"같은 이름의 파일이 이미 있어 덮어쓰지 않습니다: {target.name}"
+    try:
+        os.link(source, target)
+    except FileExistsError:
+        raise ValueError(refusal) from None
+    except OSError:
+        pass  # another drive, or no hard links here
+    else:
+        source.unlink()
+        return
+    fd, tmp_name = tempfile.mkstemp(prefix=".etl-", suffix=".part", dir=target.parent)
+    os.close(fd)
+    tmp = Path(tmp_name)
+    try:
+        shutil.copy2(source, tmp)
+        try:
+            os.link(tmp, target)
+        except FileExistsError:
+            raise ValueError(refusal) from None
+        except OSError:
+            try:
+                with open(target, "xb") as out, open(tmp, "rb") as src:
+                    shutil.copyfileobj(src, out)
+                    out.flush()
+                    os.fsync(out.fileno())
+            except FileExistsError:
+                raise ValueError(refusal) from None
+            shutil.copystat(tmp, target)
+    finally:
+        tmp.unlink(missing_ok=True)
+    source.unlink()
 
 
 def places() -> list[Path]:
@@ -322,7 +365,7 @@ def take(root: Path, file_id: int, *, beside: bool = False, allow_big: bool = Fa
         raise ValueError(f"같은 이름의 파일이 이미 있어 덮어쓰지 않습니다: {target.name}")
     target.parent.mkdir(parents=True, exist_ok=True)
     if row["state"] == "local":
-        shutil.move(row["path"], target)
+        _move_no_clobber(Path(row["path"]), target)
         how = "moved"
     else:
         if row["big"] and not allow_big:

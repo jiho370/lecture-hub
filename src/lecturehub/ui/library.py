@@ -397,12 +397,18 @@ class Library:
             return {"sessions": discard.sessions(connection, self.root)}
 
     @_safe
-    def discard_session(self, name: str) -> dict:
+    def discard_session(self, name: str, confirm_crashed: bool = False) -> dict:
         from lecturehub.index import discard
 
         with self._open() as connection, connection:
-            discard.discard_session(connection, self.root, name)
+            discard.discard_session(connection, self.root, name, confirm_crashed=bool(confirm_crashed))
         return {}
+
+    @_safe
+    def recover_session(self, name: str) -> dict:
+        from lecturehub.index import discard
+
+        return discard.recover_session(self.root, name)
 
     @_safe
     def range_cut(self, media_id: str, start_ms: int, end_ms: int) -> dict:
