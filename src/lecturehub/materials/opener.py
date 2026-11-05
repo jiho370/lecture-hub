@@ -77,15 +77,23 @@ def cached_pdf(path: Path, root: Path) -> Path | None:
     return out if out.is_file() else None
 
 
-def convert_command(source: Path, out: Path) -> str:
-    """PowerShell for one export. New-Object attaches to a PowerPoint the user already has open, so
-    only the presentation we opened is closed, and PowerPoint quits only if we started it."""
-    quote = lambda p: str(p).replace("'", "''")  # PowerShell single-quoted literal
-    return ("$running = [bool](Get-Process POWERPNT -ErrorAction SilentlyContinue); "
-            "$app = New-Object -ComObject PowerPoint.Application; $doc = $null; "
-            f"try {{ $doc = $app.Presentations.Open('{quote(source)}', $true, $false, $false); "
-            f"$doc.SaveAs('{quote(out)}', 32) }} "
-            "finally { if ($doc) { $doc.Close() }; if (-not $running) { $app.Quit() } }")
+CONVERT_COMMAND = (
+    "$running = [bool](Get-Process POWERPNT -ErrorAction SilentlyContinue); "
+    "$app = New-Object -ComObject PowerPoint.Application; $doc = $null; "
+    "try { $doc = $app.Presentations.Open($env:LH_SRC, $true, $false, $false); "
+    "$doc.SaveAs($env:LH_OUT, 32) } "
+    "finally { if ($doc) { $doc.Close() }; if (-not $running) { $app.Quit() } }")
+
+
+def convert_command(source: Path, out: Path) -> tuple[str, dict]:
+    """PowerShell for one export, and the environment that carries the paths.
+
+    New-Object attaches to a PowerPoint the user already has open, so only the presentation we opened
+    is closed, and PowerPoint quits only if we started it. The paths never enter the command text
+    (security review 2026-11-05): PowerShell also ends a '...' literal at the curly quotes
+    U+2018–U+201B, so a file named ``a’); calc; (’.pptx`` would otherwise run code. They are read
+    from ``$env:LH_SRC`` / ``$env:LH_OUT`` instead."""
+    return CONVERT_COMMAND, {**os.environ, "LH_SRC": str(source), "LH_OUT": str(out)}
 
 
 def slides_to_pdf(path: Path, root: Path, timeout: float = 180) -> Path:
@@ -93,9 +101,9 @@ def slides_to_pdf(path: Path, root: Path, timeout: float = 180) -> Path:
     out = _cache(root, "pdf") / f"{_key(path)}.pdf"
     if out.is_file():
         return out
-    command = convert_command(path, out)
+    command, env = convert_command(path, out)
     result = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", command],
-                            capture_output=True, text=True, timeout=timeout, check=False,
+                            capture_output=True, text=True, timeout=timeout, check=False, env=env,
                             creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0)
     if result.returncode or not out.is_file():
         raise RuntimeError("PowerPoint로 PDF 변환에 실패했습니다: " + (result.stderr or result.stdout).strip()[-200:])

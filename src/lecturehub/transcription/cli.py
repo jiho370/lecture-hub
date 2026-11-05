@@ -247,9 +247,14 @@ def resume(job_id: str, root: RootOption = DEFAULT_ROOT,
     try:
         if job.state.get("live") and not job.state.get("audio") and job.state["state"] != "cancelled":
             # a live job (review L1/L2): continue from the parts already sent, then attach the master
-            from .live import run_live
+            from .live import consent_still_granted, run_live
 
-            state = run_live(job, _deps(job.state["provider"], job.state.get("preset")))
+            deps = _deps(job.state["provider"], job.state.get("preset"))
+            if consent_still_granted(job, int(deps.clock().timestamp() * 1000)):
+                state = run_live(job, deps)
+            else:
+                typer.echo("이 과목의 전사 동의가 없어 녹음 중 전사를 이어 가지 않습니다.", err=True)
+                state = job.state
         else:
             state = run_job(job, _deps(job.state["provider"], job.state.get("preset")))
     except (OSError, ValueError, RuntimeError, GeminiError) as exc:

@@ -35,9 +35,37 @@ def _sha256(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def to_recycle_bin(paths: list[Path]) -> None:
-    """Windows Recycle Bin (undo possible) via SHFileOperationW with FOF_ALLOWUNDO."""
-    if os.name != "nt":
+FO_DELETE = 3
+FOF_SILENT, FOF_NOCONFIRMATION, FOF_ALLOWUNDO, FOF_NOERRORUI = 0x4, 0x10, 0x40, 0x400
+FOF_WANTNUKEWARNING = 0x4000  # overrides NOCONFIRMATION when an item would be deleted outright
+RECYCLE_FLAGS = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_WANTNUKEWARNING
+
+
+def _in_recycle_bin(paths: list[Path], entries=None) -> list[Path]:
+    """The paths that are NOT found in their drive's Recycle Bin (by original path, case-insensitive)."""
+    entries = entries or recycle_bin_entries
+    missing, by_drive = [], {}
+    for path in paths:
+        anchor = path.anchor or Path.home().anchor
+        if anchor not in by_drive:
+            try:
+                by_drive[anchor] = {str(e["original"]).casefold() for e in entries(Path(anchor))}
+            except OSError:
+                by_drive[anchor] = set()
+        if str(path).casefold() not in by_drive[anchor]:
+            missing.append(path)
+    return missing
+
+
+def to_recycle_bin(paths: list[Path], shell=None, entries=None) -> None:
+    """Windows Recycle Bin (undo possible) via SHFileOperationW with FOF_ALLOWUNDO.
+
+    Security review 2026-11-05: with NOCONFIRMATION alone, items that cannot be recycled (bigger
+    than the bin, bin off, no bin on that volume, path too long) are deleted outright and 0 comes
+    back. FOF_WANTNUKEWARNING makes Windows ask first, and afterwards every item must still be gone
+    from its place *and* be in the Recycle Bin, or this raises instead of reporting success.
+    ``shell``/``entries`` are test seams (SHFileOperationW, recycle_bin_entries)."""
+    if os.name != "nt" and shell is None:
         raise OSError("휴지통 이동은 Windows에서만 지원합니다")
     import ctypes
     from ctypes import wintypes
@@ -47,13 +75,18 @@ def to_recycle_bin(paths: list[Path]) -> None:
                     ("pTo", wintypes.LPCWSTR), ("fFlags", ctypes.c_ushort), ("fAnyOperationsAborted", wintypes.BOOL),
                     ("hNameMappings", ctypes.c_void_p), ("lpszProgressTitle", wintypes.LPCWSTR)]
 
-    fo_delete, allow_undo, no_confirm, silent, no_error_ui = 3, 0x40, 0x10, 0x4, 0x400
-    listing = "\0".join(str(Path(p).resolve()) for p in paths) + "\0\0"
-    operation = SHFILEOPSTRUCTW(None, fo_delete, listing, None, allow_undo | no_confirm | silent | no_error_ui,
-                                False, None, None)
-    result = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(operation))
+    resolved = [Path(p).resolve() for p in paths]
+    listing = "\0".join(str(p) for p in resolved) + "\0\0"
+    operation = SHFILEOPSTRUCTW(None, FO_DELETE, listing, None, RECYCLE_FLAGS, False, None, None)
+    result = (shell or ctypes.windll.shell32.SHFileOperationW)(ctypes.byref(operation))
     if result or operation.fAnyOperationsAborted:
         raise OSError(f"휴지통으로 옮기지 못했습니다(코드 {result})")
+    left = [p for p in resolved if p.exists()]
+    if left:
+        raise OSError(f"휴지통으로 옮기지 못한 항목이 있습니다: {left[0].name} 외 {len(left) - 1}개")
+    gone = _in_recycle_bin(resolved, entries)
+    if gone:
+        raise OSError(f"휴지통에서 찾을 수 없습니다(영구 삭제되었을 수 있음): {gone[0].name} 외 {len(gone) - 1}개")
 
 
 def recycle_bin_entries(drive_root: Path | None = None) -> list[dict]:

@@ -164,10 +164,39 @@ def test_S3_powerpoint_is_quit_only_if_we_started_it():
 
     from lecturehub.materials import opener
 
-    command = opener.convert_command(Path("C:/수리학/it's.pptx"), Path("C:/cache/x.pdf"))
+    command, env = opener.convert_command(Path("C:/수리학/it's.pptx"), Path("C:/cache/x.pdf"))
     assert "Get-Process POWERPNT" in command and "if (-not $running) { $app.Quit() }" in command
-    assert "finally" in command and "$doc.Close()" in command and "it''s.pptx" in command
+    assert "finally" in command and "$doc.Close()" in command and env["LH_SRC"].endswith("it's.pptx")
     assert command.count("$app.Quit()") == 1
+
+
+def test_SEC_powershell_paths_never_enter_the_command(tmp_path, monkeypatch):
+    """Security review 2026-11-05: curly quotes end a PowerShell '...' literal, so a slide named
+    ``a’); Start-Process calc; (’.pptx`` must not reach the command text at all — paths go by env."""
+    from pathlib import Path
+
+    from lecturehub.materials import opener
+
+    evil = tmp_path / "a\u2019); Start-Process calc; $x=(\u2018 \u201a\u201b.pptx"
+    out = tmp_path / "cache" / "x\u2019;$(calc).pdf"
+    command, env = opener.convert_command(evil, out)
+    for piece in (str(evil), str(out), "Start-Process", "calc", "\u2019", "\u2018", str(tmp_path)):
+        assert piece not in command
+    assert "$env:LH_SRC" in command and "$env:LH_OUT" in command
+    assert env["LH_SRC"] == str(evil) and env["LH_OUT"] == str(out)
+
+    evil.write_bytes(b"synthetic pptx")
+    seen = {}
+
+    def fake_run(args, **kwargs):
+        seen["args"], seen["env"] = args, kwargs.get("env")
+        Path(kwargs["env"]["LH_OUT"]).write_bytes(b"%PDF")
+        return type("R", (), {"returncode": 0, "stderr": "", "stdout": ""})()
+
+    monkeypatch.setattr(opener.subprocess, "run", fake_run)
+    pdf = opener.slides_to_pdf(evil, tmp_path)
+    assert pdf.is_file() and seen["env"]["LH_SRC"] == str(evil)
+    assert all(str(evil) not in a and "calc" not in a for a in seen["args"])
 
 
 def test_S3_no_powerpoint_conversion_while_recording(tmp_path, monkeypatch):
