@@ -73,13 +73,14 @@ RootOption = Annotated[
 
 
 def register(app: typer.Typer) -> None:
-    from . import assignment_cli, lecture_cli, organize_cli, quiz_cli, schedule_cli
+    from . import assignment_cli, clova_cli, lecture_cli, organize_cli, quiz_cli, schedule_cli
 
     schedule_cli.register(app)
     lecture_cli.register(app)
     assignment_cli.register(app)
     organize_cli.register(app)
     quiz_cli.register(app)
+    clova_cli.register(app)
 
     @app.command("index")
     def index_command(

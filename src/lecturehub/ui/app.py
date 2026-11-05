@@ -236,6 +236,9 @@ class Api:
     def import_recent(self):
         return self._library.import_recent(_now())
 
+    def clova_sync(self):
+        return self._library.clova_sync()
+
     def import_probe(self, paths):
         return self._library.import_probe([str(p) for p in paths or []][:20], _now().date())
 

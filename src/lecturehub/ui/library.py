@@ -329,7 +329,22 @@ class Library:
         folders = [f for f in import_audio.default_folders() if f.is_dir()]
         with self._open() as connection:
             return {"items": import_audio.recent(connection, folders, now_ms=int(now.timestamp() * 1000)),
-                    "folders": [str(f) for f in folders]}
+                    "folders": [str(f) for f in folders], "clova": self._clova_status()}
+
+    def _clova_status(self) -> dict | None:
+        from lecturehub.index import clova_fetch
+
+        return clova_fetch.load_status(self.root)
+
+    @_safe
+    def clova_sync(self) -> dict:
+        """[클로바노트 확인]: new notes go to Downloads (1~2 minutes, network only: allowed while recording)."""
+        from lecturehub.index import clova_fetch
+
+        with self._open() as connection:
+            result = clova_fetch.sync(connection, self.root, limit=3)
+        return {"result": {k: result.get(k) for k in ("ok", "login_required", "message", "staged", "duplicate",
+                                                       "failed")}, "clova": self._clova_status()}
 
     @_safe
     def import_probe(self, paths: list[str], today: date) -> dict:

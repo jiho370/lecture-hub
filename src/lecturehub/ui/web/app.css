@@ -570,6 +570,7 @@ body.html-full .html-float > button.float-trash:hover{color:var(--danger,#c0392b
 .iacts{display:flex;justify-content:flex-end;margin:4px 0 12px}
 .iacts .ghost[disabled]{opacity:.5;cursor:default}
 #impRecent .sl{font-size:12px;font-weight:600;color:var(--sub);margin:6px 2px 4px}
+#impRecent .clova.warn .nsub{color:var(--warn,#b45309);font-weight:600}
 #impRecent .sl small{font-weight:400;color:var(--faint);margin-left:6px}
 #impRecent .hint{color:var(--faint);font-size:12.5px;padding:6px 2px}
 #impRecent .srow{grid-template-columns:86px 56px 1fr auto}
