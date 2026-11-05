@@ -63,16 +63,34 @@
     // parser turns NUL into U+FFFD, so "과목 없이 녹음" and "+ 새로 만들기" were saved as course names, 2026-10-03)
     const values = [];
     m.innerHTML = sections.map((s) => (s.label ? `<div class="ml">${esc(s.label)}</div>` : "") +
-      s.items.map((it) => `<div class="mi${it.sel ? " sel" : ""}" data-i="${values.push(it.value) - 1}">${esc(it.text)}${it.note ? `<small>${esc(it.note)}</small>` : ""}</div>`).join("")).join("");
+      s.items.map((it) => `<div class="mi${it.sel ? " sel" : ""}" role="menuitem" tabindex="-1" data-i="${values.push(it.value) - 1}">${esc(it.text)}${it.note ? `<small>${esc(it.note)}</small>` : ""}</div>`).join("")).join("");
     document.body.appendChild(m);
     const r = anchor.getBoundingClientRect();
     m.style.left = Math.max(8, Math.min(r.left, innerWidth - m.offsetWidth - 8)) + "px";
     const above = r.top - m.offsetHeight - 6;  // open upward (dock), or downward when there is no room (panel heads)
     m.style.top = (above >= 8 ? above : Math.max(8, Math.min(r.bottom + 6, innerHeight - m.offsetHeight - 8))) + "px";
+    m.setAttribute("role", "menu");
     m.addEventListener("click", (e) => { const it = e.target.closest(".mi"); if (it) { closeMenu(); onPick(values[+it.dataset.i]); } });
     setTimeout(() => document.addEventListener("click", closeMenu, { once: true }), 0);
+    // keyboard: ↑↓ to move, Enter to pick, Esc to close (back to the button that opened it)
+    const items = [...m.querySelectorAll(".mi")];
+    const focusAt = (k) => { if (items.length) items[(k + items.length) % items.length].focus(); };
+    menuKeys = (e) => {
+      if (!document.body.contains(m)) return;
+      const at = items.indexOf(document.activeElement);
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeMenu(); if (anchor.focus) anchor.focus(); }
+      else if (e.key === "ArrowDown") { e.preventDefault(); focusAt(at + 1); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); focusAt(at < 0 ? -1 : at - 1); }
+      else if (e.key === "Enter" && at >= 0) { e.preventDefault(); closeMenu(); onPick(values[at]); }
+    };
+    document.addEventListener("keydown", menuKeys, true);
+    focusAt(Math.max(0, items.findIndex((x) => x.classList.contains("sel"))));
   }
-  function closeMenu() { const m = $("menu"); if (m) m.remove(); }
+  let menuKeys = null;
+  function closeMenu() {
+    const m = $("menu"); if (m) m.remove();
+    if (menuKeys) { document.removeEventListener("keydown", menuKeys, true); menuKeys = null; }
+  }
 
   /* ---------- top bar ---------- */
   const courseName = (folder) => { const c = (ui.info.courses || []).find((x) => x.folder === folder); return c && c.name !== folder ? c.name : ""; };
@@ -411,13 +429,14 @@
       if (link.state === "short") html += `<span class="warn">1분 미만 녹음 — 실수로 누른 거면 버리세요</span><span class="link danger-t" data-act="short-discard">버리기</span><span class="link" data-act="short-keep">회차에 남기기</span>`;
       else if (link.state === "discarding") html += `<span class="faint">휴지통으로 보내는 중…</span>`;
       else if (link.state === "discarded") html += `<span class="faint">버렸습니다(녹음 정리에서 되살릴 수 있음)</span>`;
+      else if (link.state === "discard_failed") html += `<span class="warn" title="${esc(link.reason || "")}">버리지 못했습니다${link.reason ? ": " + esc(link.reason) : ""} — 녹음은 그대로 있습니다</span><span class="link" data-act="sessions">녹음 정리에서 다시</span>`;
       else if (link.state === "linking") html += `<span class="faint">회차 연결 중…</span>`;
       else if (link.state === "linked") html += `<span class="link" data-act="open-linked" title="${esc(link.reason || "")}">회차 열기${link.confidence === "medium" ? "(추정)" : ""}</span>`;
       else if (link.state === "pending") html += `<span class="link warn" data-act="confirm-pending" title="${esc(link.reason || "")}">미확정 회차 · 과목 확인</span>`;
       else if (link.state === "error") html += `<span class="warn" title="${esc(link.reason || "")}">회차 연결 실패(녹음은 저장됨)</span>`;
       const tr = st.transcription;
       if (tr) html += `<span class="${tr.state === "failed" ? "err" : ""}">전사 ${esc(tr.label || "시작됨")}${tr.auto ? " · 자동" : ""}</span>`;
-      else if (sum.master && !["linking", "pending", "short", "discarding", "discarded"].includes(link.state)) html += `<span class="link" data-act="transcribe">Google 전사 시작 →</span>`;
+      else if (sum.master && !["linking", "pending", "short", "discarding", "discarded", "discard_failed"].includes(link.state)) html += `<span class="link" data-act="transcribe">Google 전사 시작 →</span>`;
       return html;
     }
     if (st.phase === "error") return `<span class="err"><i class="dot rec"></i>${esc(st.error || "오류")}</span>`;
@@ -498,6 +517,9 @@
     const first = st.phase !== "done" ? (st.live && st.live.state === "running" ? "녹음 중… 동의한 과목이라 40분마다 전사도 함께 진행합니다."
       : "녹음 중… 전사는 녹음을 끝내면 시작합니다.")
       : link.state === "pending" ? "녹음을 저장했습니다. 어느 과목인지 확인하면 회차에 연결합니다."
+      : link.state === "short" ? "1분이 안 되는 녹음입니다. 실수로 누른 거면 [버리기], 남길 거면 [회차에 남기기]를 누르세요."
+      : ["discarding", "discarded"].includes(link.state) ? "이 녹음은 버렸습니다. 녹음 정리에서 되살릴 수 있습니다."
+      : link.state === "discard_failed" ? "녹음을 버리지 못했습니다. 녹음은 그대로 있습니다 — 녹음 정리에서 다시 버릴 수 있습니다."
       : tr && tr.auto ? `녹음을 저장하고 회차에 연결했습니다. 동의한 과목이라 Google 전사를 자동으로 진행합니다(${tr.label || "준비"}).`
       : tr ? `Google 전사: ${tr.label || "진행 중"}`
       : "녹음을 저장했습니다. 'Google 전사 시작'을 누르면 전사가 시작됩니다.";
@@ -512,7 +534,11 @@
     return (h ? h + ":" + String(m).padStart(2, "0") : String(m).padStart(2, "0")) + ":" + String(x).padStart(2, "0"); };
   function selectTab(group, id) { const b = document.querySelector(`.seg[data-group="${group}"] button[data-t="${id}"]`); if (b) b.click(); }
 
-  async function loadSidebar() { ui.side = await api.sidebar(); renderSide(); if (ui.view === "home" && ui.homeData) renderTodo(ui.homeData); }
+  async function loadSidebar() {
+    const first = !ui.side;
+    ui.side = await api.sidebar(); renderSide(); if (ui.view === "home" && ui.homeData) renderTodo(ui.homeData);
+    if (first && ui.view !== "lecture" && materialCourse()) loadMaterial();  // the chosen course needs the course ids
+  }
 
   async function openLecture(id, atMs, highlight) {
     const r = await api.lecture(id);
@@ -547,6 +573,7 @@
       : `<span>전사본 없음</span>`;
     const R = L.range, D = R && R.decided;
     if (D && D.cut) $("lvHead").innerHTML += `<span class="b" title="원본 전체는 _lecturehub에 그대로 있습니다">녹음 범위 ${wall(R.suggest.recorded_start, D.start_ms)}–${wall(R.suggest.recorded_start, D.end_ms)} · 원본 보관${L.hidden_segments ? ` · 수업 뒤 ${L.hidden_segments}구간 숨김` : ""}</span><span class="switch" data-range="revert">되돌리기</span>`;
+    if ((L.bookmarks || []).length) $("lvHead").innerHTML += `<span class="bm-list" title="녹음 중 누른 ★ 중요 표시 — 누르면 그 시각부터 재생">★ ${L.bookmarks.map((b) => `<span class="bm" data-seek="${b.at_ms}">${clock(b.at_ms)}</span>`).join("")}</span>`;
     if ((L.orphaned_corrections || []).length) $("lvHead").innerHTML += `<span class="b cue" title="사용본이 바뀌어 자리를 못 찾은 교정입니다. 전사를 보고 다시 고쳐 주세요">교정 ${L.orphaned_corrections.length}건 다시 확인 필요</span>`;
     const media = L.media;
     if (media && media.url) {
@@ -749,7 +776,7 @@
   }
 
   /* ---------- D-058: throw away a recording (Recycle Bin, never a hard delete) ---------- */
-  const mb = (n) => `${Math.max(1, Math.round((n || 0) / 1048576))}MB`;
+  const mb = (n) => (n || 0) >= 1048576 ? `${Math.round(n / 1048576)}MB` : `${Math.max(1, Math.round((n || 0) / 1024))}KB`;
   async function discardRecording(mediaId) {
     const p = await api.discard_plan(mediaId);
     if (!p.ok) { toast(p.error); return false; }
@@ -1154,9 +1181,16 @@
   }
 
   /* ---------- S3: this class's material (preview here, read in the user's own PDF program — D-056) ---------- */
+  // 녹음 화면의 슬라이드는 지금 녹음하는(또는 고른) 과목을 따른다 — 시간표의 다음 수업이 다른 과목이어도
+  function materialCourse() {
+    const st = ui.state || {}, live = ["starting", "recording", "stopping", "finalizing"].includes(st.phase);
+    const folder = (live && st.status && st.status.course) || ui.course;
+    const course = folder && ui.side && ui.side.ok ? ui.side.courses.find((c) => c.folder === folder) : null;
+    return course ? { course_id: course.id, date: ui.info.today_iso } : null;
+  }
   async function loadMaterial() {
     const L = ui.view === "lecture" ? ui.lecture : null;
-    const F = !L && ui.materialFor;
+    const F = !L && (ui.materialFor || materialCourse());
     const r = L ? await api.material(L.course_id, L.date, L.id) : F ? await api.material(F.course_id, F.date, null)
       : await api.material(null, null, null);
     const before = ui.mat && ui.mat.pick;
@@ -1170,6 +1204,7 @@
     if (L) return `${mdText(L.date)} 회차`;
     if (!c) return "";
     if (c.current) return `지금 수업 ${c.course}`;
+    if (c.start_epoch_ms === null && c.start_ms === undefined) return `고른 과목 ${c.course}`;  // the course picked for recording
     const hm = c.start_ms !== undefined ? ` ${String(Math.floor(c.start_ms / 3600000)).padStart(2, "0")}:${String(Math.floor(c.start_ms % 3600000 / 60000)).padStart(2, "0")}` : "";
     return `다음 수업 ${c.course} ${mdText(c.date)}${hm}`;
   }
@@ -1655,7 +1690,10 @@
         if (!r.ok) { toast(r.error || "저장하지 못했습니다"); return; }
         state.editing = null; toast("저장했습니다"); return load();
       }
-      if (c === "cancel-ev") { const r = await api.calendar_status(state.editing.id, "cancelled"); if (r.ok) { state.editing = null; toast("일정을 취소했습니다(기록은 남음)"); load(); } return; }
+      if (c === "cancel-ev") {
+        const go = await dialog({ title: "이 일정을 취소할까요?", body: `${state.editing.title || "일정"} — 달력에서 빠집니다. 기록은 남습니다.`, ok: "일정 취소", cancel: "그대로 두기", tone: "danger" });
+        if (!go) return;
+        const r = await api.calendar_status(state.editing.id, "cancelled"); if (r.ok) { state.editing = null; toast("일정을 취소했습니다(기록은 남음)"); load(); } return; }
       if (t.dataset.edit) { const ev = findEvent(t.dataset.edit); if (ev) { state.editing = { ...ev }; draw(); } return; }
       if (t.dataset.confirm) { const r = await api.calendar_status(t.dataset.confirm, "confirmed"); if (r.ok) { toast("확정했습니다"); load(); } else toast(r.error); return; }
       if (t.dataset.dismiss) { const r = await api.calendar_status(t.dataset.dismiss, "cancelled"); if (r.ok) load(); return; }
@@ -2070,7 +2108,7 @@
     if (!ui.course) {
       const picked = await askCourse();
       if (picked === null) return;  // closed the question: nothing starts
-      if (picked) { ui.course = picked; ui.courseSource = "user_pick"; applySourceFor(picked, true); }
+      if (picked) { ui.course = picked; ui.courseSource = "user_pick"; applySourceFor(picked, true); loadMaterial(); }
     }
     const m2 = recMode();
     ui.levels = []; ui.view = "live"; renderTop(); renderSide(); loadMaterial();
@@ -2251,7 +2289,7 @@
           const r = await api.add_extra(name); if (!r.ok) { toast(r.error); return; }
           ui.info.extras = r.extras; v = name.trim().split(/\s+/).join(" ");
         }
-        ui.course = v; ui.courseSource = v ? "user_pick" : "unknown"; renderAll(); syncSelection(); applySourceFor(v);
+        ui.course = v; ui.courseSource = v ? "user_pick" : "unknown"; renderAll(); syncSelection(); applySourceFor(v); if (ui.view !== "lecture") loadMaterial();
       });
     };
     $("srcBtn").onclick = (e) => {  // what to record + which microphone, in one menu
@@ -2277,6 +2315,7 @@
       if (a.dataset.act === "open-linked") openLecture(ui.state.link.lecture_id);
       if (a.dataset.act === "short-discard") api.short_answer("discard");
       if (a.dataset.act === "short-keep") api.short_answer("keep");
+      if (a.dataset.act === "sessions") openSessions();
       if (a.dataset.act === "confirm-pending") { e.stopPropagation(); confirmPendingMenu(a); }
       if (a.dataset.act === "resume") api.pause(false).then((x) => toast(x.ok ? "다시 녹음합니다" : "다시 녹음하지 못했습니다"));
     });
@@ -2322,7 +2361,7 @@
         ui.maiShown = "running"; api.mai_prepare(rec.path); toast("MAI용 조각을 만드는 중…");
       }
     };
-    $("lvHead").addEventListener("click", (e) => { if (e.target.id === "switchUse") chooseTranscript(e); if (e.target.id === "saveTr") { e.stopPropagation(); saveTranscript(e.target); } const r = e.target.closest("[data-range]"); if (r) rangeAction(r); });
+    $("lvHead").addEventListener("click", (e) => { const bm = e.target.closest(".bm[data-seek]"); if (bm) { jumpTo(+bm.dataset.seek, true); return; } if (e.target.id === "switchUse") chooseTranscript(e); if (e.target.id === "saveTr") { e.stopPropagation(); saveTranscript(e.target); } const r = e.target.closest("[data-range]"); if (r) rangeAction(r); });
     $("lvList").addEventListener("click", (e) => {
       const t = e.target.closest("[data-seek]"); if (t) { jumpTo(+t.dataset.seek, true); return; }
       if (e.target.closest("[data-act='transcribe-lecture']")) transcribeLecture();
@@ -2387,7 +2426,11 @@
         toast(ui.state.keep_awake ? "녹음하는 동안 PC가 잠자기로 들어가지 않습니다 · 노트북 덮개를 닫으면 멈출 수 있어요"
           : "잠자기 방지를 켜지 못했습니다 · 전원 설정에서 잠자기를 늦춰 주세요");
       }
-      if (ui.state.attached && !ui.attachedShown) { ui.attachedShown = true; toast("진행 중인 녹음에 다시 연결했습니다"); if (ui.state.status && ui.state.status.course !== undefined) ui.course = ui.state.status.course; renderTop(); }
+      if (ui.state.attached && !ui.attachedShown) { ui.attachedShown = true; toast("진행 중인 녹음에 다시 연결했습니다"); }
+      // 다시 연 앱: 녹음기가 첫 상태(과목)를 쓰는 데 1초쯤 걸린다 — 과목이 보일 때까지 매번 맞춘다
+      if (ui.state.attached && ui.state.status && ui.state.status.course && ui.course !== ui.state.status.course && ["starting", "recording", "stopping"].includes(ui.state.phase)) {
+        ui.course = ui.state.status.course; ui.courseSource = "user_pick"; renderTop(); loadMaterial();
+      }
       if (ui.state.library_version !== ui.libraryVersion) {
         const first = ui.libraryVersion === undefined;
         ui.libraryVersion = ui.state.library_version;

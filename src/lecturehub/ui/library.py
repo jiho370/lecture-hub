@@ -83,6 +83,7 @@ class Library:
                 first = detail["recordings"][0]
                 detail["media"] = {"id": first["id"], "path": first["path"], "duration_ms": first["duration_ms"],
                                    "exists": first["exists"]}
+            detail["bookmarks"] = _bookmarks_for(detail.get("media"), detail["recordings"])
             detail["note"] = self._note(connection, lecture_id, notes)
             # the range card goes to the recording that ran long (not always the first one of the lecture)
             asks = [r["id"] for r in detail["recordings"] if media_range.suggest(connection, r["id"]).get("ask")]
@@ -852,3 +853,34 @@ class Library:
         from lecturehub.index import class_notices
 
         return {"changed": class_notices.mark_seen(self.root, [str(k) for k in keys or []])}
+
+
+def _bookmarks_for(media, recordings) -> list[dict]:
+    """★ marks pressed while recording (recorder ``bookmarks.jsonl`` beside the session's master file).
+
+    Times are audio time of that recording, the same clock as its transcript. The played file may be the
+    D-055 copy under 녹음본, so a recording of the same length in a session folder also counts.
+    """
+    import json
+    from pathlib import Path
+
+    if not media or not media.get("path"):
+        return []
+    length = media.get("duration_ms") or 0
+    candidates = [media.get("path")] + [r.get("path") for r in recordings or []
+                                        if r.get("path") and abs((r.get("duration_ms") or 0) - length) <= 2000]
+    for raw in candidates:
+        found = Path(raw).parent / "bookmarks.jsonl"
+        try:
+            lines = found.read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeDecodeError):
+            continue
+        marks = []
+        for line in filter(None, (x.strip() for x in lines)):
+            try:
+                item = json.loads(line)
+                marks.append({"n": int(item["n"]), "at_ms": int(item["at_ms"])})
+            except (ValueError, KeyError, TypeError):
+                continue
+        return sorted(marks, key=lambda m: m["at_ms"])
+    return []

@@ -872,6 +872,13 @@ def test_a_recording_under_a_minute_waits_for_keep_or_discard(semester, monkeypa
     time.sleep(0.2)
     assert [Path(a[0]).name for a in linked] == ["short2", "long"] and app.state()["short"] is None
     assert app.short_answer("keep")["ok"] is False  # nothing held
+    app.discard_hook = lambda name: {"ok": False, "error": "휴지통을 쓸 수 없습니다"}
+    record(10, "short3")
+    assert app.short_answer("discard")["ok"]
+    time.sleep(0.2)
+    failed = app.state()["link"]
+    assert failed == {"state": "discard_failed", "reason": "휴지통을 쓸 수 없습니다"}  # not "회차 연결 실패"
+    assert [Path(a[0]).name for a in linked] == ["short2", "long"]  # a failed discard is not linked behind the user's back
 
 
 def test_IMPORT_011_an_imported_recording_is_sent_by_itself_only_as_the_lectures_first_source(semester, monkeypatch):

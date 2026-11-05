@@ -215,7 +215,7 @@ class RoomService:
             started = self.book(target.isoformat(), start, use, room, by, hours)
             if not started.get("ok"):
                 return {"ok": True, "intent": "book", "started": False, "say": started.get("error", "예약을 시작하지 못했습니다")}
-            end = slots.hm(slots.to_min(start) + int(round(hours * 60)))
+            end = slots.hm(slots.to_min(start) + round(hours * 60))
             return {"ok": True, "intent": "book", "started": True,
                     "say": f"{_label(target)} {start}~{end} {store.hours_text(hours)} 예약을 시작합니다{f' ({room})' if room else ''}. 1분쯤 걸립니다."}
         if intent in ("cancel", "return"):

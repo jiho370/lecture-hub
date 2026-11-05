@@ -26,7 +26,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -165,7 +165,7 @@ def _pdf_made(path: Path) -> float | None:
         year, month, day, hour, minute, second = (int(found[i]) for i in range(1, 7))
         zone = etl_sync.KST  # a stamp without a zone was written on this PC's clock
         if found[7] == "Z":
-            zone = timezone.utc
+            zone = UTC
         elif found[7] in ("+", "-"):
             offset = timedelta(hours=int(found[8]), minutes=int(found[9] or 0))
             zone = timezone(offset if found[7] == "+" else -offset)

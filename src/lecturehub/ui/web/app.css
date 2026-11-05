@@ -689,3 +689,22 @@ body.html-full .html-float > button.float-trash:hover{color:var(--danger,#c0392b
 .memo-note code{font-size:12px;background:var(--chip);border-radius:4px;padding:0 4px}
 .memo-sec .warn{color:var(--warn)}
 .item.sub.memo svg{color:var(--accent)}
+.lv-head .bm-list{display:inline-flex;align-items:center;gap:4px;color:var(--warn);font-size:12.5px}
+.lv-head .bm{cursor:pointer;border-radius:999px;padding:1px 8px;background:var(--warn-soft);color:var(--warn);font-variant-numeric:tabular-nums}
+.lv-head .bm:hover{text-decoration:underline}
+/* 1라운드 평가 반영 (cloud loop 2026-11-05) */
+:root{--on-accent:#fff}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--on-accent:#12201a}}
+:root[data-theme="dark"]{--on-accent:#12201a}
+/* 어두운 테마의 초록은 밝아서 흰 글자가 안 읽힌다(2.3:1) → 짙은 글자 */
+.dialog .acts .primary,.tb#pauseBtn.on,.fixbtn,.ghost.primary,.cal-side .primary,.cal-form .primary,
+.over-card .primary,.room-chat .primary,.chipbtn.on,.room-main .primary,.memo-ready .primary{color:var(--on-accent)}
+/* 작은 머리글은 --faint로는 대비가 모자란다(2.2:1) */
+.slabel,.cal-grid .dow,.side-head{color:var(--sub)}
+/* 상태 줄: 링크·짧은 안내는 단어 중간에서 접히지 않고 통째로 다음 줄로 */
+.health{flex-wrap:wrap;row-gap:4px}
+.health .link{white-space:nowrap}
+/* 키보드 포커스 표시 */
+button:focus-visible,[tabindex]:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,.link:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.menu .mi:focus{outline:none;background:var(--panel-2)}
+.menu .mi:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}

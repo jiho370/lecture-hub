@@ -2,7 +2,7 @@
 
 API calls use httpx.MockTransport or a fake client; no real audio leaves the machine.
 """
-# ruff: noqa: DTZ001 - fixed local wall-clock instants drive the quota day boundary
+
 import codecs
 import json
 import shutil

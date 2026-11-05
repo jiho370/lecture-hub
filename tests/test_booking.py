@@ -679,7 +679,7 @@ def test_GSR_014_state_tells_which_bookings_are_in_a_monitor_room(root):
 
 
 # ---------------------------------------------------------------- chat (the user tells the screen what to do)
-from lecturehub.booking import chat as gsr_chat  # noqa: E402
+from lecturehub.booking import chat as gsr_chat
 
 
 def chat_service(root, plan, now=None, bookings=()):
@@ -791,7 +791,7 @@ def test_GSR_015_unclear_or_failed_interpretation_runs_nothing(root):
 
 
 def test_GSR_015_the_last_lines_of_the_talk_go_into_the_next_question(root):
-    svc, runner, seen = chat_service(root, {"intent": "clarify", "say": "몇 시부터요?"})
+    svc, _runner, seen = chat_service(root, {"intent": "clarify", "say": "몇 시부터요?"})
     svc.chat("내일 예약")
     svc.chat("2시부터")
     assert seen[1]["history"] == [("me", "내일 예약"), ("bot", "몇 시부터요?")]

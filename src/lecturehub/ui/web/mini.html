@@ -43,6 +43,7 @@ body{overflow:hidden}
   <div class="mfoot">
     <span class="sp" id="what"></span>
     <button id="pauseBtn" title="녹음 일시정지 / 다시 녹음" disabled>일시정지</button>
+    <button id="starBtn" title="★ 중요 표시 — 지금 시각을 표시해 두면 회차 화면에서 그 자리부터 들을 수 있습니다" disabled>★ 중요</button>
     <button id="pinBtn" title="다른 창 위에 항상 표시">항상 위 <span class="toggle on" id="pin"></span></button>
     <button id="bigBtn" title="큰 창으로"><svg><use href="#i-mini"/></svg>크게</button>
   </div>
@@ -65,6 +66,7 @@ body{overflow:hidden}
     const paused = live && !!s.paused;
     $("time").textContent = (paused ? "⏸ " : "") + fmt(ms);
     $("pauseBtn").disabled = !live;
+    $("starBtn").disabled = !live;
     $("pauseBtn").textContent = paused ? "다시 녹음" : "일시정지";
     const rms = live && !s.paused ? s.rms : null, v = rms === null || rms === undefined ? 0 : Math.max(0, Math.min(1, (rms + 70) / 55));
     $("level").firstElementChild.style.width = (v * 100).toFixed(0) + "%";
@@ -115,6 +117,7 @@ body{overflow:hidden}
     $("noteA").onclick = () => noteAct($("noteA").dataset.a);
     $("noteB").onclick = () => noteAct($("noteB").dataset.a);
     $("pauseBtn").onclick = () => { if (state.phase === "recording") api.pause(!(state.status && state.status.paused)); };
+    $("starBtn").onclick = async () => { const r = await api.bookmark(); if (r && r.ok) { const b = $("starBtn"); b.textContent = "★ 표시함"; setTimeout(() => { b.textContent = "★ 중요"; }, 1500); } };
     $("pinBtn").onclick = async () => { onTop = !onTop; $("pin").classList.toggle("on", onTop); await api.set_on_top(onTop); };
     poll();
   }

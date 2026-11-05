@@ -102,6 +102,18 @@ def test_IMPORT_003_probe_says_why_a_file_cannot_come_in(library):
     assert "앱이 보관" in import_audio.probe(c, root, _file(inside, "master.m4a"), today=TODAY, probe_media=_probe())["error"]
 
 
+def test_IMPORT_003_broken_file_reason_is_plain_korean(library):
+    from lecturehub.index.media import MediaProbeError
+
+    root, c, phone = library
+
+    def broken(path):
+        raise MediaProbeError("ffprobe could not read audio")
+
+    error = import_audio.probe(c, root, _file(phone, "깨진 녹음.m4a"), today=TODAY, probe_media=broken)["error"]
+    assert "깨졌거나" in error and "ffprobe could not" not in error
+
+
 def test_IMPORT_004_commit_copies_and_links_what_the_user_confirmed(library):
     root, c, phone = library
     source = _file(phone, "음성 260929_102801.m4a")

@@ -73,7 +73,7 @@ def clean_hours(hours):
 
 
 def hours_text(hours) -> str:
-    minutes = int(round(float(hours) * 60))
+    minutes = round(float(hours) * 60)
     if minutes % 60 == 0:
         return f"{minutes // 60}시간"
     return f"{minutes}분" if minutes < 60 else f"{minutes // 60}시간 {minutes % 60}분"
@@ -81,7 +81,7 @@ def hours_text(hours) -> str:
 
 def fits_day(start: str, hours, close_min: int = DEFAULT_CLOSE_MIN) -> bool:
     """start(HH:MM)부터 hours시간이 운영 시간(닫는 시각) 안에 들어가나."""
-    return to_min(start) + int(round(float(hours) * 60)) <= close_min
+    return to_min(start) + round(float(hours) * 60) <= close_min
 
 
 def clean_site_hours(value) -> dict | None:

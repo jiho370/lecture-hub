@@ -694,7 +694,7 @@ class Backend:
         result = self.discard_hook(Path(item["session_dir"]).name) if self.discard_hook else {"ok": False}
         with self._lock:
             target = self._state if item["role"] == "main" else (self._state.get("pc") or {})
-            target["link"] = {"state": "discarded" if result.get("ok") else "error",
+            target["link"] = {"state": "discarded" if result.get("ok") else "discard_failed",
                               "reason": None if result.get("ok") else result.get("error")}
         self._bump_library()
 

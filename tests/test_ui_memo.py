@@ -204,3 +204,24 @@ def test_memo_parallel_saves_do_not_collide(root):
     assert not errors
     assert store.load()["data"]["c"]["a"]["lv"] in range(1, 30)
     assert sorted(p.name for p in store.folder.iterdir()) == ["progress.bak.json", "progress.json"]
+
+
+def test_bookmarks_pressed_while_recording_show_in_the_lecture(tmp_path):
+    """Cloud loop r01: ★ marks lived only in the session's bookmarks.jsonl and were lost once linked."""
+    from lecturehub.ui.library import _bookmarks_for
+
+    session = tmp_path / "_lecturehub" / "recordings" / "2026-11-03 수리학 (합성)"
+    session.mkdir(parents=True)
+    master = session / "master.mp3"
+    master.write_bytes(b"x")
+    (session / "bookmarks.jsonl").write_text(
+        '{"n": 2, "at_ms": 905000, "label": "★"}\n\n{"n": 1, "at_ms": 61000, "label": "★"}\nnot json\n', encoding="utf-8")
+    copy = tmp_path / "녹음본" / "수리학" / "26.11.3 수리학.mp3"  # the D-055 copy that the lecture plays
+    copy.parent.mkdir(parents=True)
+    copy.write_bytes(b"x")
+    media = {"path": str(copy), "duration_ms": 6_000_000}
+    recordings = [{"path": str(copy), "duration_ms": 6_000_000}, {"path": str(master), "duration_ms": 6_000_500}]
+    assert _bookmarks_for(media, recordings) == [{"n": 1, "at_ms": 61000}, {"n": 2, "at_ms": 905000}]
+    other = [{"path": str(master), "duration_ms": 120_000}]  # a different recording: not its marks
+    assert _bookmarks_for(media, other) == []
+    assert _bookmarks_for(None, recordings) == []

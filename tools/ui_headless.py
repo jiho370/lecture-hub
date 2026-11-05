@@ -81,7 +81,7 @@ def build_root(scratch: Path) -> tuple[Path, Path]:
     for k, text in enumerate(["합성 강의를 시작합니다. 오늘은 가상의 관로 흐름을 봅니다.",
                               "베르누이 식을 합성 예제로 설명합니다.", "마찰 손실은 다음 시간에 이어서 봅니다.",
                               "과제는 다음 주 화요일까지입니다(합성).", "질문 있으면 해 주세요. 합성 문장입니다."]):
-        lines.append(f"[00:{k * 15:02d}] \n{text}\n")
+        lines.append(f"[{k * 15 // 60:02d}:{k * 15 % 60:02d}] \n{text}\n")
     (root / "전사본" / "수리학" / f"{name}.txt").write_text("﻿" + "\n".join(lines), encoding="utf-8")
     try:
         import pymupdf
