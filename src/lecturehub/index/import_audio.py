@@ -204,8 +204,12 @@ def probe(connection: sqlite3.Connection, root: Path, path: str | Path, *, today
         meta = (probe_media or real_probe)(source)
         info = source.stat()
         found = _duplicate(connection, _sha256(source))
-    except (MediaProbeError, OSError) as exc:
-        return {**out, "error": f"소리를 읽지 못했습니다: {exc}"}
+    except MediaProbeError as exc:
+        why = ("소리 도구(ffprobe)를 찾지 못했거나 너무 오래 걸렸습니다" if "unavailable" in str(exc)
+               else "깨졌거나 소리가 들어 있지 않은 파일입니다")
+        return {**out, "error": f"소리를 읽지 못했습니다 — {why}"}
+    except OSError as exc:
+        return {**out, "error": f"파일을 읽지 못했습니다(다른 프로그램이 쓰는 중일 수 있음): {exc.strerror or exc}"}
     out.update(bytes=info.st_size, duration_ms=meta.duration_ms, convert=suffix in CONVERT,
                kakao=KAKAO_FOLDER in source.parts)
     if found:

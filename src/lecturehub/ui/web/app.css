@@ -133,7 +133,8 @@ svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.7;stroke
 .recbtn.on{background:var(--rec);box-shadow:0 4px 14px rgba(194,69,59,.28);padding:0 18px 0 22px;gap:14px}
 .wave{display:none;align-items:center;gap:3px;height:22px}
 .recbtn.on .wave{display:flex}
-.wave i{width:3px;border-radius:2px;background:rgba(255,255,255,.9);height:6px;transition:height .12s}
+/* full-height bar scaled on the compositor: animating height re-laid out the dock ~36 times a second (review #4) */
+.wave i{width:3px;border-radius:2px;background:rgba(255,255,255,.9);height:22px;transform:scaleY(.273);transition:transform .12s}
 .recbtn .timer{display:none;font-size:16px}
 .recbtn.on .timer{display:inline}
 .recbtn.on .label{display:none}
@@ -667,3 +668,25 @@ body.html-full .html-float > button.float-trash:hover{color:var(--danger,#c0392b
 .nb-acts{display:flex;gap:6px;justify-content:flex-end;margin-top:6px}
 .notice-bar .mini{font-size:11.5px;padding:3px 10px;border-radius:999px;background:var(--chip);color:var(--ink);white-space:nowrap}
 .notice-bar .mini[data-nb-cal]{background:var(--accent);color:var(--panel);font-weight:600}
+.lv-head .bm-list{display:inline-flex;align-items:center;gap:4px;color:var(--warn);font-size:12.5px}
+.lv-head .bm{cursor:pointer;border-radius:999px;padding:1px 8px;background:var(--warn-soft);color:var(--warn);font-variant-numeric:tabular-nums}
+.lv-head .bm:hover{text-decoration:underline}
+/* 1라운드 평가 반영 (cloud loop 2026-11-05) */
+:root{--on-accent:#fff}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--on-accent:#12201a}}
+:root[data-theme="dark"]{--on-accent:#12201a}
+/* 어두운 테마의 초록은 밝아서 흰 글자가 안 읽힌다(2.3:1) → 짙은 글자 */
+.dialog .acts .primary,.tb#pauseBtn.on,.fixbtn,.ghost.primary,.cal-side .primary,.cal-form .primary,
+.over-card .primary,.room-chat .primary,.chipbtn.on,.room-main .primary,.memo-ready .primary{color:var(--on-accent)}
+/* 작은 머리글은 --faint로는 대비가 모자란다(2.2:1) */
+.slabel,.cal-grid .dow,.side-head{color:var(--sub)}
+/* 상태 줄: 링크·짧은 안내는 단어 중간에서 접히지 않고 통째로 다음 줄로 */
+.health{flex-wrap:wrap;row-gap:4px}
+.health .link{white-space:nowrap}
+/* 키보드 포커스 표시 */
+button:focus-visible,[tabindex]:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,.link:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.menu .mi:focus{outline:none;background:var(--panel-2)}
+.menu .mi:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+[role="button"]{cursor:pointer}
+[role="button"]:focus{outline:none}
+[role="button"]:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;border-radius:4px}

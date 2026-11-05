@@ -158,3 +158,29 @@ def test_only_slides_and_handouts_are_offered_as_class_material(library):
         {"from": "수리학/2주차 실습.pdf", "to": "수리학/참고자료/2주차 실습.pdf"}])
     result = mp.pick(connection, "su", date(2026, 9, 29), None, count_pages=lambda path: 10)
     assert [(a["title"], a["category"]) for a in result["alternatives"]] == [("Week 5 Pipe friction", "강의자료")]
+
+
+def test_ORG_LOCK_001_hashing_does_not_hold_the_write_lock(library, monkeypatch):
+    """Review #1: while relocate hashes the 2nd moved file, another connection (ingest-app) can still write."""
+    root, connection, files = library
+    connection.commit()
+    for key in ("lab", "week5"):  # two files moved by hand, names kept
+        (root / "수리학" / "옮김").mkdir(exist_ok=True)
+        os.rename(files[key], root / "수리학" / "옮김" / files[key].name)
+    real, calls = organize._find, []
+
+    def find_then_write(*args, **kwargs):
+        with closing(db.connect(root / "_lecturehub" / "lecturehub.sqlite")) as other:
+            other.execute("PRAGMA busy_timeout = 200")
+            other.execute("BEGIN IMMEDIATE")  # 'database is locked' if relocate already has a write pending
+            other.execute("INSERT INTO Lecture VALUES (?,'su','2026-09-11',2,NULL,NULL)", (f"x{len(calls)}",))
+            other.commit()
+        calls.append(args)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(organize, "_find", find_then_write)
+    found = organize.relocate(connection, root)
+    connection.commit()
+    assert len(calls) == 2 and sorted(Path(f["to"]).name for f in found) == sorted(files[k].name for k in ("lab", "week5"))
+    assert path_of(connection, "Material", "lab") == str(root / "수리학" / "옮김" / files["lab"].name)
+    assert connection.execute("SELECT count(*) FROM Lecture WHERE id LIKE 'x%'").fetchone()[0] == 2

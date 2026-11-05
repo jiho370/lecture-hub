@@ -1,5 +1,5 @@
 """One-click class recording: device-name selection, settings, timetable, safe stop."""
-# ruff: noqa: DTZ001 - local wall-clock times, exactly as the timetable states them.
+
 import codecs
 import json
 import sys

@@ -72,6 +72,22 @@ RootOption = Annotated[
 ]
 
 
+def _recording_busy(root: Path) -> str | None:
+    from lecturehub.recorder.heartbeat import SessionLock
+
+    recordings = root / "_lecturehub" / "recordings"
+    if not recordings.is_dir():
+        return None
+    for folder in recordings.iterdir():
+        if (folder / ".recording.lock").exists() and not (folder / "stop.json").exists():
+            try:
+                with SessionLock(folder):
+                    pass
+            except RuntimeError:
+                return folder.name
+    return None
+
+
 def register(app: typer.Typer) -> None:
     from . import assignment_cli, lecture_cli, organize_cli, quiz_cli, schedule_cli
 
@@ -87,10 +103,16 @@ def register(app: typer.Typer) -> None:
         ffprobe: Annotated[Path | None, typer.Option("--ffprobe", exists=True, dir_okay=False,
                                                    help="ffprobe 실행 파일 경로")] = None,
         as_json: Annotated[bool, typer.Option("--json", help="파일 내용 없이 색인 결과 JSON 출력")] = False,
+        force: Annotated[bool, typer.Option("--force", help="녹음 중 확인 무시")] = False,
     ) -> None:
         """원본을 읽고 _lecturehub DB에만 색인한다."""
         from .ingest import index_root
 
+        if not force:  # AGENTS §2.7: a full scan (hashing, ffprobe) waits until the recording is over
+            busy = _recording_busy(root)
+            if busy:
+                typer.echo(f"녹음 중인 세션이 있습니다({busy}). 녹음이 끝난 뒤 실행하세요(--force로 무시).", err=True)
+                raise typer.Exit(1)
         try:
             report = index_root(root, ffprobe=str(ffprobe) if ffprobe else None)
         except (OSError, ValueError, sqlite3.Error) as exc:

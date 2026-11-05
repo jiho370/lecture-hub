@@ -83,11 +83,13 @@ class Library:
                 first = detail["recordings"][0]
                 detail["media"] = {"id": first["id"], "path": first["path"], "duration_ms": first["duration_ms"],
                                    "exists": first["exists"]}
+            detail["bookmarks"] = _bookmarks_for(detail.get("media"), detail["recordings"])
             detail["note"] = self._note(connection, lecture_id, notes)
             # the range card goes to the recording that ran long (not always the first one of the lecture)
-            asks = [r["id"] for r in detail["recordings"] if media_range.suggest(connection, r["id"]).get("ask")]
+            suggested = {r["id"]: media_range.suggest(connection, r["id"]) for r in detail["recordings"]}
+            asks = [media_id for media_id, s in suggested.items() if s.get("ask")]
             master = asks[0] if asks else detail["recordings"][0]["id"] if detail["recordings"] else None
-            detail["range"] = ({"media_id": master, "suggest": media_range.suggest(connection, master),
+            detail["range"] = ({"media_id": master, "suggest": suggested[master],
                                 "decided": media_range.decided_range(connection, master)} if master else None)
         return {"lecture": detail}
 
@@ -396,12 +398,18 @@ class Library:
             return {"sessions": discard.sessions(connection, self.root)}
 
     @_safe
-    def discard_session(self, name: str) -> dict:
+    def discard_session(self, name: str, confirm_crashed: bool = False) -> dict:
         from lecturehub.index import discard
 
         with self._open() as connection, connection:
-            discard.discard_session(connection, self.root, name)
+            discard.discard_session(connection, self.root, name, confirm_crashed=bool(confirm_crashed))
         return {}
+
+    @_safe
+    def recover_session(self, name: str) -> dict:
+        from lecturehub.index import discard
+
+        return discard.recover_session(self.root, name)
 
     @_safe
     def range_cut(self, media_id: str, start_ms: int, end_ms: int) -> dict:
@@ -644,13 +652,6 @@ class Library:
 
         return etl_files.keep(self.root, int(file_id))
 
-    @_safe
-    def etl_disconnect(self) -> dict:
-        from lecturehub.index import etl_sync
-
-        etl_sync.save_token(None)
-        return {}
-
     # ---------- assignment helper (user request 2026-09-29): gather for Claude, then a Claude Code session
     def _consent_store(self):
         from lecturehub.transcription.consent import ConsentStore
@@ -673,6 +674,12 @@ class Library:
                 "counts": {k: len(v) for k, v in files.items()}, "lectures": len(manifest["lectures"]),
                 "top_lectures": top, "ai_policy": manifest["ai_policy"]["summary"],
                 "etl": bool(manifest.get("etl") and not manifest["etl"].get("error"))}
+
+    def assignment_notice(self) -> str:
+        """The consent text the native confirmation window shows (ui/app.py consent_confirm)."""
+        from lecturehub.index import assignment_pack
+
+        return assignment_pack.CONSENT_NOTICE
 
     @_safe
     def assignment_consent(self, course: str) -> dict:
@@ -852,3 +859,34 @@ class Library:
         from lecturehub.index import class_notices
 
         return {"changed": class_notices.mark_seen(self.root, [str(k) for k in keys or []])}
+
+
+def _bookmarks_for(media, recordings) -> list[dict]:
+    """★ marks pressed while recording (recorder ``bookmarks.jsonl`` beside the session's master file).
+
+    Times are audio time of that recording, the same clock as its transcript. The played file may be the
+    D-055 copy under 녹음본, so a recording of the same length in a session folder also counts.
+    """
+    import json
+    from pathlib import Path
+
+    if not media or not media.get("path"):
+        return []
+    length = media.get("duration_ms") or 0
+    candidates = [media.get("path")] + [r.get("path") for r in recordings or []
+                                        if r.get("path") and abs((r.get("duration_ms") or 0) - length) <= 2000]
+    for raw in candidates:
+        found = Path(raw).parent / "bookmarks.jsonl"
+        try:
+            lines = found.read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeDecodeError):
+            continue
+        marks = []
+        for line in filter(None, (x.strip() for x in lines)):
+            try:
+                item = json.loads(line)
+                marks.append({"n": int(item["n"]), "at_ms": int(item["at_ms"])})
+            except (ValueError, KeyError, TypeError):
+                continue
+        return sorted(marks, key=lambda m: m["at_ms"])
+    return []

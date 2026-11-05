@@ -9,6 +9,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import math
 import os
 import subprocess
 import sys
@@ -18,6 +19,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from lecturehub.core.fileio import atomic_write_json, atomic_write_text
 from lecturehub.core.textio import read_text_any
 from lecturehub.recorder.service import BOOKMARK_FILE, DISCARD_FILE, LIVE, PAUSE_FILE, STOP_FILE
 
@@ -323,8 +325,7 @@ class Backend:
         if course in self.extras():
             data["last_extra"] = course
         try:
-            self._prefs_path().parent.mkdir(parents=True, exist_ok=True)
-            self._prefs_path().write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+            atomic_write_json(self._prefs_path(), data)
         except OSError:
             pass
 
@@ -629,9 +630,9 @@ class Backend:
             sessions = [str(e.session_dir) for e in self._each_engine() if getattr(e, "session_dir", None)]
         for session in sessions:
             try:
-                (Path(session) / "auto_stop.json").write_text(json.dumps(
-                    {"reason": reason, "quiet_since_ms": quiet_since_ms, "at": int(time.time() * 1000)},
-                    ensure_ascii=False), encoding="utf-8")
+                atomic_write_json(Path(session) / "auto_stop.json",
+                                  {"reason": reason, "quiet_since_ms": quiet_since_ms, "at": int(time.time() * 1000)},
+                                  indent=None, mkdir=False)
             except OSError:
                 pass
         self.stop(everything=True)
@@ -694,7 +695,7 @@ class Backend:
         result = self.discard_hook(Path(item["session_dir"]).name) if self.discard_hook else {"ok": False}
         with self._lock:
             target = self._state if item["role"] == "main" else (self._state.get("pc") or {})
-            target["link"] = {"state": "discarded" if result.get("ok") else "error",
+            target["link"] = {"state": "discarded" if result.get("ok") else "discard_failed",
                               "reason": None if result.get("ok") else result.get("error")}
         self._bump_library()
 
@@ -714,7 +715,9 @@ class Backend:
         threading.Thread(target=self._start_when_saved, args=(offer["course"], mode, with_pc), daemon=True).start()
         return {"ok": True, "course": offer["course"]}
 
-    def _start_when_saved(self, course: str, mode: str, with_pc: bool, timeout_s: float = 600) -> None:
+    def _start_when_saved(self, course: str, mode: str, with_pc: bool, timeout_s: float | None = None) -> None:
+        if timeout_s is None:
+            timeout_s = self.FINALIZE_LIMIT_S + 5  # past the limit, start() itself lets a stuck merge go
         deadline = time.monotonic() + timeout_s
         while time.monotonic() < deadline:
             if self._state["phase"] not in ("starting", "recording", "stopping", "finalizing") \
@@ -762,6 +765,7 @@ class Backend:
             elif kind == "bookmark":
                 self._state["bookmarks"].append({"n": event["n"], "at_ms": event["at_ms"]})
             elif kind == "stopped":
+                self._finalizing_since = time.monotonic()
                 report = event.get("report") or {}
                 auto = self._state.get("auto_stop")
                 self._state.update(class_over=None, next_class=None)
@@ -890,7 +894,7 @@ class Backend:
         for key in ("mic", "pc"):
             if pair.get(key):
                 try:
-                    (Path(pair[key]) / "pair.json").write_text(json.dumps(pair, ensure_ascii=False), encoding="utf-8")
+                    atomic_write_json(Path(pair[key]) / "pair.json", pair, indent=None, mkdir=False)
                 except OSError:
                     pass
 
@@ -964,6 +968,13 @@ class Backend:
         self._log_start(**asked, course=course, source=course_source, mode=mode, with_pc=with_pc)
         self._remember_source(course, mode, with_pc)
         with self._lock:
+            if self._state["phase"] == "finalizing":
+                waited = time.monotonic() - (getattr(self, "_finalizing_since", None) or time.monotonic())
+                if waited <= self.FINALIZE_LIMIT_S:
+                    left = max(1, math.ceil((self.FINALIZE_LIMIT_S - waited) / 60))
+                    return {"ok": False, "reason": "이전 녹음을 정리하는 중이라 아직 새 녹음을 시작할 수 없어요 "
+                                                   f"(최대 {left}분)", "finalizing": True}
+                self._release_stuck_finalize()  # a merge past its limit never keeps the next class from recording
             if self._state["phase"] in ("starting", "recording", "stopping", "finalizing"):
                 return {"ok": False, "reason": "이미 녹음 중입니다."}
             self._state.update(phase="starting", error=None, summary=None, bookmarks=[], transcription=None,
@@ -979,7 +990,8 @@ class Backend:
                   course_source if course_source in ("user_pick", "timetable_auto") else "unknown",
                   "--out", str(self.out_dir), "--quiet-dbfs", str(quiet)]
         self._common = common
-        self.engine = EngineLink(self._on_event)
+        link = EngineLink(lambda event: self._dispatch_event(link, event))
+        self.engine = link
         self.engine.spawn(self._engine_args(mode, device_name) + common)
         self.pc_engine = None
         if with_pc:  # a second engine for the PC sound; a failure there never touches the mic recording
@@ -987,6 +999,28 @@ class Backend:
             self.pc_engine = EngineLink(self._on_pc_event)
             self.pc_engine.spawn(self._engine_args("loopback", None) + common)
         return {"ok": True}
+
+    FINALIZE_LIMIT_S = 600  # the most a merge may hold back the next recording (recorder/finalize.py)
+
+    def _release_stuck_finalize(self) -> None:
+        """Called with the lock held: the merge ran past its limit (ffmpeg stuck). The phase is let go so that a
+        new recording can start; the old engine keeps its segments, and if it finishes later its session is still
+        linked (``_dispatch_event``). Nothing is deleted."""
+        summary = self._state.get("summary") or {}
+        summary["finalize_error"] = ("병합이 너무 오래 걸려 기다리지 않고 넘어갔습니다. "
+                                     "녹음 조각은 그대로 남아 있습니다.")
+        self._state.update(phase="done", summary=summary)
+        self._stale_engine = self.engine
+        self._finalizing_since = None
+
+    def _dispatch_event(self, link, event: dict) -> None:
+        """Events of the engine whose merge was let go must not touch the new recording's screen."""
+        if link is not None and link is getattr(self, "_stale_engine", None) and link is not self.engine:
+            if event.get("type") == "finalized" and event.get("session_dir"):
+                threading.Thread(target=self._after_recording, args=(Path(event["session_dir"]), "main", None),
+                                 daemon=True).start()
+            return
+        self._on_event(event)
 
     def _companion_active(self) -> bool:
         return (self._state.get("pc") or {}).get("state") in ("starting", "recording", "stopping", "finalizing")
@@ -1139,6 +1173,25 @@ class Backend:
     @property
     def recording(self) -> bool:
         return self._state["phase"] in ("starting", "recording", "stopping") or self._companion_active()
+
+    def recording_anywhere(self, max_age: float = 5.0) -> bool:
+        """AGENTS §2.7: this app's recording, or one started outside the app (terminal ``record``/``class``,
+        or an engine left running when the app was closed). The lock-file scan is cached for ``max_age`` s."""
+        if self.recording:
+            return True
+        now = time.monotonic()
+        cached = getattr(self, "_outside_cache", None)
+        if cached is not None and now - cached[0] < max_age:
+            return cached[1]
+        try:
+            busy = find_running_session(self.out_dir) is not None
+            default = self.root / "_lecturehub" / "recordings"  # what `transcribe run` checks
+            if not busy and default != self.out_dir:
+                busy = find_running_session(default) is not None
+        except OSError:
+            busy = False
+        self._outside_cache = (now, busy)
+        return busy
 
     # ---------- after recording
     def transcription_check(self, master: str | None = None, course: str | None = None) -> dict:
@@ -1383,12 +1436,13 @@ class Backend:
     def resume_jobs(self) -> list[str]:
         """At app start: register finished jobs, resume jobs whose quota wait is over or that stopped midway."""
         self._register_finished_jobs()
-        try:
-            self._cli("lecture", "archive-copy")  # D-055: retry copies to 녹음본 that failed earlier
-            if not self.recording:  # WAV → Recycle Bin only when the lecture's transcript is finished
-                self._cli("lecture", "wav-cleanup")
-        except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
-            pass  # retried at the next start; the recording is unaffected
+        recording = self.recording_anywhere(max_age=0)  # the engine may have kept recording while the app was closed
+        if not recording:  # AGENTS §2.7: no big copies/hashes or deletions next to a running recorder
+            try:
+                self._cli("lecture", "archive-copy")  # D-055: retry copies to 녹음본 that failed earlier
+                self._cli("lecture", "wav-cleanup")  # WAV → Recycle Bin only when the transcript is finished
+            except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
+                pass  # retried at the next start; the recording is unaffected
         resumed = []
         jobs = self.root / "_lecturehub" / "jobs"
         now_ms = int(time.time() * 1000)
@@ -1402,7 +1456,9 @@ class Backend:
             stale = (state.get("state") in ("running", "queued", "waiting_master")
                      and time.time() - (folder / "state.json").stat().st_mtime > 600)
             if (waiting or stale) and not state.get("dry_run_1min"):
-                self._resume_job(state["job_id"], below_normal=bool(state.get("live")))
+                if recording and not state.get("live"):
+                    continue  # §2.7: Google waits until the class is over (only live jobs run during class, D-059)
+                self._resume_job(state["job_id"], below_normal=True)  # always gently: a recording may start any time
                 resumed.append(state["job_id"])
         whisper = self.root / "_lecturehub" / "jobs_whisper"  # D-061: Groq hour/day audio limits park a job
         for folder in sorted(whisper.iterdir()) if whisper.is_dir() else []:
@@ -1452,7 +1508,7 @@ class Backend:
         memos.mkdir(parents=True, exist_ok=True)
         safe = "".join(ch for ch in (course or "미지정") if ch not in '\\/:*?"<>|')
         path = memos / f"{self.clock():%Y-%m-%d} {safe}.md"
-        path.write_text(text, encoding="utf-8")
+        atomic_write_text(path, text, backup=True)
         return {"ok": True, "path": str(path)}
 
     def open_folder(self, path: str) -> dict:

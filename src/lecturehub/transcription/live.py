@@ -123,6 +123,24 @@ def recorder_pressure(session_dir: Path, baseline: dict) -> str | None:
     return reason
 
 
+def consent_still_granted(job: Job, now_ms: int) -> bool:
+    """Before a live job is resumed: the course's consent must still stand (security review 2026-11-05).
+
+    ``job.run`` asks on every run; a live job was checked only when it started, so consent withdrawn
+    while it was paused (``consent audit --apply``, consent.json) would not stop the remaining parts.
+    Not granted → the job stops as ``waiting_user`` and nothing is sent."""
+    from .consent import ConsentStore, named
+
+    state = job.state
+    store = ConsentStore(ensure_inside(app_dir(job.root) / "consent.json", job.root))
+    if named(state.get("course") or "") and store.granted(state["provider"], state["course"]):
+        return True
+    state["state"] = "waiting_user"
+    job.event("consent_missing", now_ms, course=state.get("course"), before="live_resume")
+    job.save()
+    return False
+
+
 def run_live(job: Job, deps, *, poll_s: float = 20, master_wait_s: float = 900,
              encoder: Callable = encode_part, pressure: Callable = recorder_pressure) -> dict:
     """Follow the session until it stops and is finalized; send parts as they become ready."""

@@ -18,7 +18,7 @@ from lecturehub.core.db import connect, init_db
 from lecturehub.core.events import EventStore
 from lecturehub.core.ids import new_ulid
 from lecturehub.core.paths import database_path
-from lecturehub.core.textio import decode_text, read_text_any
+from lecturehub.core.textio import EncodingSuspectError, decode_text, read_text_any
 from lecturehub.parsers import detect_engine, parse_file
 from lecturehub.parsers.dedupe import sha256_file
 
@@ -954,7 +954,14 @@ def _run_index(root, connection, ffprobe, only_paths=None):
                         materials[source.path] = material_id
             except (OSError, ValueError, MediaProbeError) as exc:
                 # File contents and exception strings can contain private text; report a class/code only.
-                reason = str(exc) if isinstance(exc, MediaProbeError) else f"source read/parse failed ({type(exc).__name__})"
+                if isinstance(exc, MediaProbeError):
+                    reason = str(exc)
+                elif isinstance(exc, EncodingSuspectError):  # fixed text only (no file contents), AGENTS.md §3
+                    legacy = "cp949 인코딩으로 의심됨, " if "cp949" in str(exc) else ""
+                    reason = (f"source read/parse failed (EncodingSuspectError): UTF-8로 읽을 수 없음 — {legacy}"
+                              "원본은 그대로 두고 UTF-8 사본으로 변환한 뒤 다시 색인하세요")
+                else:
+                    reason = f"source read/parse failed ({type(exc).__name__})"
                 _held(connection, report, source, reason)
 
     if only_paths is not None:

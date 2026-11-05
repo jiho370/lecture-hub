@@ -191,3 +191,28 @@ def test_device_answer_with_start_time_registers_a_recording_that_had_no_start(s
     index_root(root, connection, only_paths={clip})
     start = connection.execute("SELECT recorded_start FROM MediaAsset WHERE path=?", (str(clip),)).fetchone()[0]
     assert start == int(datetime(2026, 9, 26, 10, 5, tzinfo=KST).timestamp() * 1000)
+
+
+def test_wrong_format_asks_the_format_again_in_korean(semester):
+    """Cloud loop r01: a wrongly picked format was a dead end ("이 파일을 어떻게 할까요?") with an English reason."""
+    root, connection = semester
+    memo = root / "전사본/합성과목/26.9.22 합성과목 메모.txt"
+    memo.write_text("시각 표시가 없는 합성 메모.\n둘째 줄.\n", encoding="utf-8")
+    index_root(root, connection, only_paths={memo})
+    item = connection.execute("SELECT id FROM IngestItem WHERE source_path=?", (str(memo),)).fetchone()[0]
+    for wrong, label in (("daglo", "다글로"), ("clova", "클로바노트")):
+        holds.answer(connection, [item], {"engine": wrong})  # allowed again: the card still asks the format
+        connection.commit()
+        index_root(root, connection, only_paths={memo})
+        card = next(c for c in holds.questions(connection)["cards"] if any(i["id"] == item for i in c["items"]))
+        assert card["question"] == "engine" and len(card["options"]) == 4
+        why = {e["label"]: e["value"] for e in card["evidence"]}["보류 이유"]
+        assert label in why and "다른 형식" in why and "answered" not in why
+
+
+def test_hold_reasons_read_in_korean():
+    for reason in holds.REASON_KO:
+        assert holds.reason_ko(reason) != reason
+    assert "읽지 못했습니다" in holds.reason_ko("source read failed (ValueError)")
+    assert "소리 파일" in holds.reason_ko("ffprobe could not read audio")
+    assert holds.reason_ko("something new") == "something new"  # unknown reasons are shown, not hidden

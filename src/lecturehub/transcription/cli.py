@@ -229,19 +229,32 @@ def run(
 
 
 @transcribe_app.command()
-def resume(job_id: str, root: RootOption = DEFAULT_ROOT):
+def resume(job_id: str, root: RootOption = DEFAULT_ROOT,
+           force: Annotated[bool, typer.Option("--force", help="녹음 중 확인 무시")] = False):
     """한도 대기·실패 조각을 이어서 처리한다(끝난 조각은 다시 보내지 않는다)."""
     from .gemini import GeminiError
     from .job import run as run_job
 
     job = _open_job(root, job_id)
+    busy = _recording_in_progress(root)  # AGENTS §2.7, same rule as `run` (B-track guard, audit #1)
+    remote_ok = job.state.get("provider") in REMOTE_DURING_RECORDING or bool(job.state.get("live"))
+    if busy and not force and not remote_ok:
+        typer.echo(f"녹음 중인 세션이 있습니다({busy}). 녹음이 끝난 뒤 실행하세요(--force로 무시).", err=True)
+        raise typer.Exit(1)
+    if busy:
+        _lower_priority()
     job.state["metrics"]["manual_interventions"] += 1
     try:
         if job.state.get("live") and not job.state.get("audio") and job.state["state"] != "cancelled":
             # a live job (review L1/L2): continue from the parts already sent, then attach the master
-            from .live import run_live
+            from .live import consent_still_granted, run_live
 
-            state = run_live(job, _deps(job.state["provider"], job.state.get("preset")))
+            deps = _deps(job.state["provider"], job.state.get("preset"))
+            if consent_still_granted(job, int(deps.clock().timestamp() * 1000)):
+                state = run_live(job, deps)
+            else:
+                typer.echo("이 과목의 전사 동의가 없어 녹음 중 전사를 이어 가지 않습니다.", err=True)
+                state = job.state
         else:
             state = run_job(job, _deps(job.state["provider"], job.state.get("preset")))
     except (OSError, ValueError, RuntimeError, GeminiError) as exc:

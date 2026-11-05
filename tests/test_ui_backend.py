@@ -83,6 +83,9 @@ def test_reopened_app_reattaches_and_stops(semester):
         while not find_running_session(out) and time.monotonic() < end:
             time.sleep(0.1)
         app = Backend(clock=tuesday, fake_engine=True)  # a new app instance
+        end = time.monotonic() + 20  # the engine writes live.json (course, time) a moment after taking the lock
+        while not (app.state()["status"] or {}).get("course") and time.monotonic() < end:
+            time.sleep(0.1)
         state = app.state()
         assert state["attached"] and state["phase"] == "recording" and state["status"]["course"] == "수리학"
         end = time.monotonic() + 20  # live.json is refreshed once a second; slow under a busy test run
@@ -257,6 +260,48 @@ def test_S2_restart_resumes_waiting_jobs_and_registers_finished_ones(semester, m
         [sys.executable, "-c", "pass"]))
     assert app.resume_jobs() == ["waiting"]
     assert calls[0] == ("lecture", "sync-jobs") and spawned[0][3:6] == ["transcribe", "resume", "waiting"]
+
+
+def test_audit1_restart_during_recording_holds_google_and_archive_copy(semester, monkeypatch):
+    """Audit #1/#8 (11/5): app reopened while the engine keeps recording → no non-live Google resume, no archive copy;
+    resumed jobs always run below normal."""
+    from lecturehub.recorder.heartbeat import SessionLock
+
+    app = Backend(clock=tuesday, fake_engine=True)
+    jobs = semester / "_lecturehub" / "jobs"
+    for job_id, live in (("google", False), ("livejob", True)):
+        (jobs / job_id).mkdir(parents=True)
+        (jobs / job_id / "state.json").write_text(json.dumps({"job_id": job_id, "state": "waiting_for_quota",
+                                                              "next_eligible_at": 1, "live": live}), encoding="utf-8")
+    calls, spawned = [], []
+    monkeypatch.setattr(app, "_cli", lambda *args, **kw: calls.append(args) or [])
+    monkeypatch.setattr(app, "_resume_job", lambda job_id, below_normal=True: spawned.append((job_id, below_normal)))
+    session = semester / "_lecturehub" / "recordings" / "20261105_100500_mic"
+    session.mkdir(parents=True)
+    with SessionLock(session):  # started outside this app object (terminal or an earlier app run)
+        assert app.resume_jobs() == ["livejob"]
+    assert spawned == [("livejob", True)]
+    assert ("lecture", "archive-copy") not in calls and ("lecture", "wav-cleanup") not in calls
+    calls.clear(), spawned.clear()
+    assert app.resume_jobs() == ["google", "livejob"]  # recording over: both resume, gently
+    assert spawned == [("google", True), ("livejob", True)] and ("lecture", "archive-copy") in calls
+
+
+def test_audit6_busy_sees_a_recording_started_outside_the_app(semester, monkeypatch):
+    """Audit #6 (11/5): `lecturehub record` started after the app opened must still block heavy work."""
+    from lecturehub.recorder.heartbeat import SessionLock
+    from lecturehub.ui import app as app_module
+
+    api = app_module.Api(Backend(clock=tuesday, fake_engine=True), None, None)
+    assert api._busy() is False
+    session = semester / "_lecturehub" / "recordings" / "20261105_100500_mic"
+    session.mkdir(parents=True)
+    with SessionLock(session):
+        assert api._busy() is False  # cached for a few seconds (cheap on every call)
+        api._backend._outside_cache = None
+        assert api._busy() is True
+    api._backend._outside_cache = None
+    assert api._busy() is False
 
 
 def test_S2_pending_confirmation_links_then_transcribes_when_consented(semester, monkeypatch):
@@ -869,6 +914,13 @@ def test_a_recording_under_a_minute_waits_for_keep_or_discard(semester, monkeypa
     time.sleep(0.2)
     assert [Path(a[0]).name for a in linked] == ["short2", "long"] and app.state()["short"] is None
     assert app.short_answer("keep")["ok"] is False  # nothing held
+    app.discard_hook = lambda name: {"ok": False, "error": "휴지통을 쓸 수 없습니다"}
+    record(10, "short3")
+    assert app.short_answer("discard")["ok"]
+    time.sleep(0.2)
+    failed = app.state()["link"]
+    assert failed == {"state": "discard_failed", "reason": "휴지통을 쓸 수 없습니다"}  # not "회차 연결 실패"
+    assert [Path(a[0]).name for a in linked] == ["short2", "long"]  # a failed discard is not linked behind the user's back
 
 
 def test_IMPORT_011_an_imported_recording_is_sent_by_itself_only_as_the_lectures_first_source(semester, monkeypatch):
@@ -969,3 +1021,24 @@ def test_TLANG_006_engine_buttons_carry_the_speech_language(semester, monkeypatc
     assert args[args.index("--language") + 1] == "de" and "--again" in args
     assert app.engine_start("whisper", str(master), "수리학", consent=True, language="auto")["ok"]
     assert spawned[-1][spawned[-1].index("--language") + 1] == "auto"
+
+
+def test_audit2_start_while_finalizing_says_so_and_a_stuck_merge_is_let_go(semester):
+    app = Backend(clock=tuesday, fake_engine=True)
+    app._state.update(phase="finalizing", summary={"session_dir": "s"})
+    app._finalizing_since = time.monotonic()
+    result = app.start("수리학")
+    assert not result["ok"] and "이전 녹음을 정리하는 중" in result["reason"] and "최대 10분" in result["reason"]
+    assert "이미 녹음 중" not in result["reason"]
+    stale = object()
+    app.engine = stale
+    app._finalizing_since = time.monotonic() - app.FINALIZE_LIMIT_S - 1
+    assert app.start("수리학")["ok"]  # past the limit the next class records anyway
+    try:
+        state = wait_phase(app, "recording")
+        assert state["phase"] == "recording"
+        app._dispatch_event(stale, {"type": "stopped", "session_dir": "old"})  # the old engine cannot touch it
+        assert app.state()["phase"] == "recording"
+    finally:
+        app.stop()
+        wait_phase(app, "done", timeout=60)

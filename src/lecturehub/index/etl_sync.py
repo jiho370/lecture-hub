@@ -58,9 +58,34 @@ def save_token(token: str | None) -> None:
             pass
 
 
+def _same_host(url: str) -> bool:
+    """https on BASE's own host: the only place the eTL token may go (security review 2026-11-05)."""
+    from urllib.parse import urlsplit
+
+    target, base = urlsplit(url), urlsplit(BASE)
+    return target.scheme == "https" and target.hostname == base.hostname and target.port == base.port
+
+
+class _KeepTokenHome(urllib.request.HTTPRedirectHandler):
+    """urllib copies Authorization onto every redirect; drop it when the redirect leaves BASE's host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None and not _same_host(new.full_url):
+            for name in [k for k in new.headers if k.lower() == "authorization"]:
+                del new.headers[name]
+            new.unredirected_hdrs.pop("Authorization", None)
+        return new
+
+
+_OPENER = urllib.request.build_opener(_KeepTokenHome)
+
+
 def _http(url: str, token: str) -> tuple[object, str | None]:
-    request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}", "Accept": "application/json"})
-    with urllib.request.urlopen(request, timeout=15) as response:
+    request = urllib.request.Request(url, headers={"Accept": "application/json"})
+    if _same_host(url):
+        request.add_header("Authorization", f"Bearer {token}")
+    with _OPENER.open(request, timeout=15) as response:
         body = response.read().decode("utf-8").removeprefix("while(1);")
         links = response.headers.get("Link") or ""
     following = re.search(r'<([^>]+)>;\s*rel="next"', links)
@@ -68,10 +93,13 @@ def _http(url: str, token: str) -> tuple[object, str | None]:
 
 
 def _all(fetch: Fetch, url: str, token: str) -> list:
+    """Every page; a rel="next" link to another host (or not https) is not followed."""
     items: list = []
     while url:
         page, url = fetch(url, token)
         items.extend(page)
+        if url and not _same_host(url):
+            break
     return items
 
 

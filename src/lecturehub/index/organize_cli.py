@@ -8,6 +8,7 @@ from typing import Annotated
 
 import typer
 
+from lecturehub.core.textio import read_text_any
 from .cli import RootOption, _fail, _library
 
 
@@ -43,7 +44,7 @@ def register(app: typer.Typer) -> None:
         from . import organize
 
         try:
-            moves = json.loads(plan.read_text(encoding="utf-8"))
+            moves = json.loads(read_text_any(plan))
             with _library(root) as connection:
                 problems = organize.check(connection, root, moves)
                 result = None if dry_run or problems else organize.apply(connection, root, moves)

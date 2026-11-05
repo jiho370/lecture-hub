@@ -22,6 +22,7 @@ from pathlib import Path
 
 from lecturehub.core.events import append
 from lecturehub.core.ids import new_ulid
+from lecturehub.core.timeutil import KST
 
 MARGIN_MS = 2 * 60_000
 LONG_TAIL_MS = 15 * 60_000  # ask when the recording runs this long past the class end or past the last speech
@@ -82,7 +83,7 @@ def _class_end_ms(connection: sqlite3.Connection, lecture_id: str, recorded_star
     row = connection.execute("SELECT course_id FROM Lecture WHERE id = ?", (lecture_id,)).fetchone()
     if row is None:
         return None
-    started = datetime.fromtimestamp(recorded_start / 1000, UTC).astimezone()
+    started = datetime.fromtimestamp(recorded_start / 1000, UTC).astimezone(KST)  # timetable is KST
     day_start = int(started.replace(hour=0, minute=0, second=0, microsecond=0).timestamp() * 1000)
     at = recorded_start - day_start
     ends = [c.end_ms for c in daily_schedule(connection, started.date())

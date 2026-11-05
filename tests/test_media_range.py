@@ -140,3 +140,19 @@ def test_D057_plan_for_manual_cut_uses_auto_stop_point_and_pauses(library):
     media_range.cut(connection, root, "n", 5 * MIN, 60 * MIN, cutter=fake_cutter)
     again = media_range.plan(connection, "n")
     assert (again["start_ms"], again["end_ms"], again["reason"]) == (5 * MIN, 60 * MIN, None)  # the decided range
+
+
+@pytest.mark.parametrize("zone", ["UTC", "America/Los_Angeles", "Asia/Seoul"])
+def test_TZ_001_class_end_is_kst_whatever_the_pc_zone(library, monkeypatch, zone):
+    """TZ-001: the timetable is Korean time; the test machine's TZ must not move the class end."""
+    import time as _time
+
+    if not hasattr(_time, "tzset"):
+        pytest.skip("time.tzset is POSIX only")
+    monkeypatch.setenv("TZ", zone)
+    _time.tzset()
+    try:
+        assert media_range.suggest(library[1], "m")["class_end_ms"] == (104 * 60 + 56) * 1000
+    finally:
+        monkeypatch.undo()
+        _time.tzset()

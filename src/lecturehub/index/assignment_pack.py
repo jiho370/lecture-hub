@@ -177,19 +177,45 @@ def _zip_name(info: zipfile.ZipInfo) -> str:
         return info.filename
 
 
-def unzip(path: Path, destination: Path) -> list[Path]:
-    """Unpack safely (no absolute paths or ..), Korean names from Windows zips decoded as cp949."""
+ZIP_MAX_TOTAL = 200 * 1024 * 1024  # bytes unpacked from one zip
+ZIP_MAX_FILE = 50 * 1024 * 1024    # bytes per member
+ZIP_MAX_ENTRIES = 500
+
+
+def unzip(path: Path, destination: Path, *, max_total: int = ZIP_MAX_TOTAL, max_file: int = ZIP_MAX_FILE,
+          max_entries: int = ZIP_MAX_ENTRIES) -> list[Path]:
+    """Unpack safely (no absolute paths or ..), Korean names from Windows zips decoded as cp949.
+
+    Zip bombs (security review 2026-11-05): at most ``max_entries`` members, ``max_file`` bytes each
+    and ``max_total`` in all. Sizes are counted while streaming, not taken from the header (which can
+    lie, and a damaged member is skipped); a member that runs over is removed and skipped, and unpacking stops at the total cap."""
     out = []
     destination = destination.resolve()
+    total = 0
     with zipfile.ZipFile(path) as archive:
-        for info in archive.infolist():
-            if info.is_dir():
+        members = [info for info in archive.infolist() if not info.is_dir()][:max_entries]
+        for info in members:
+            if info.file_size > max_file or total + info.file_size > max_total:
                 continue
             target = (destination / _zip_name(info)).resolve()
             if not target.is_relative_to(destination):
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(archive.read(info))
+            budget = min(max_file, max_total - total)
+            written = 0
+            try:
+                with archive.open(info) as source, target.open("wb") as sink:
+                    while chunk := source.read(1024 * 1024):
+                        written += len(chunk)
+                        if written > budget:
+                            break
+                        sink.write(chunk)
+            except zipfile.BadZipFile:  # damaged member, or a header that lies about its size
+                written = budget + 1
+            if written > budget:
+                target.unlink(missing_ok=True)
+                continue
+            total += written
             out.append(target)
     return out
 

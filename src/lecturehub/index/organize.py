@@ -286,9 +286,12 @@ def _find(folder: Path, name: str, suffix: str, digest: str, deep: bool) -> Path
 def relocate(connection: sqlite3.Connection, root: Path, *, deep: bool = True) -> list[dict]:
     """Rows whose file is no longer where they remember it: find the same bytes in the same course
     folder (moved in Explorer) and follow them. ``deep=False`` (app start) reads only files that kept
-    their name, so a deleted file does not cost a hash of the whole folder each time. Caller commits."""
+    their name, so a deleted file does not cost a hash of the whole folder each time. Caller commits.
+
+    Hashing (disk work) happens first with no write pending; all updates are then made together, so
+    the SQLite write lock is only held for the short write at the end (review #1)."""
     root = Path(root).resolve()
-    found = []
+    found, moves, claimed = [], [], set()
     rows = [("Material", r[0], r[1], r[2]) for r in connection.execute("SELECT id, path, sha256 FROM Material")]
     rows += [("StudyArtifact", r[0], r[1], r[2]) for r in connection.execute(
         "SELECT id, path, json_extract(inputs,'$.source_sha256') FROM StudyArtifact "
@@ -301,8 +304,12 @@ def relocate(connection: sqlite3.Connection, root: Path, *, deep: bool = True) -
         if len(parts) < 2 or parts[0].startswith("_") or not (root / parts[0]).is_dir():
             continue
         new = _find(root / parts[0], old.name, old.suffix.lower(), digest, deep)
-        if new is None or connection.execute(f"SELECT 1 FROM {table} WHERE path = ?", (str(new),)).fetchone():
+        if new is None or (table, str(new)) in claimed or connection.execute(
+                f"SELECT 1 FROM {table} WHERE path = ?", (str(new),)).fetchone():
             continue
+        claimed.add((table, str(new)))  # what an earlier UPDATE of this run would have made visible
+        moves.append((table, row_id, path, digest, old, new))
+    for table, row_id, path, digest, old, new in moves:
         connection.execute(f"UPDATE {table} SET path = ? WHERE id = ?", (str(new), row_id))
         connection.execute(
             "INSERT INTO Evidence(id,subject_type,subject_id,field,kind,detail,source,created_at) VALUES (?,?,?,?,?,?,?,?)",
