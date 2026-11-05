@@ -3,6 +3,9 @@
 (function () {
   "use strict";
   const $ = (id) => document.getElementById(id);
+  // write only a changed value: the 250 ms poll must not touch the DOM when nothing moved (review #3)
+  const setp = (o, k, v) => { if (typeof o[k] === "boolean") v = !!v; if (o[k] !== v) o[k] = v; };
+  const sett = (el, v) => setp(el, "textContent", String(v));
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const fmt = (ms) => { const s = Math.floor((ms || 0) / 1000); return [Math.floor(s / 3600), Math.floor(s % 3600 / 60), s % 60].map((n) => String(n).padStart(2, "0")).join(":"); };
   const shortDevice = (name) => String(name || "").split("(")[0].trim() || "마이크";
@@ -128,29 +131,29 @@
     $("body").classList.toggle("noside", home ? !ui.sideInHome : !!ui.sideHidden);
     $("homeBtn").classList.toggle("on", home);
     $("sideBtn").classList.toggle("on", !$("body").classList.contains("noside"));
-    $("rTitle").textContent = home ? "오늘 할 일" : "전사";
+    sett($("rTitle"), home ? "오늘 할 일" : "전사");
     if (home) {
-      $("title").firstChild.nodeValue = "오늘 ";
-      $("subtitle").textContent = info.date;
-      $("lstate").hidden = true; $("lnext").hidden = true; $("lecDiscard").hidden = true;
+      setp($("title").firstChild, "nodeValue", "오늘 ");
+      sett($("subtitle"), info.date);
+      setp($("lstate"), "hidden", true); setp($("lnext"), "hidden", true); setp($("lecDiscard"), "hidden", true);
     } else if (L) {
-      $("title").firstChild.nodeValue = `${L.course} ${L.label} `;
-      $("subtitle").textContent = `${mdText(L.date)}(${L.weekday})` + (courseName(L.course) ? " · " + courseName(L.course) : "");
+      setp($("title").firstChild, "nodeValue", `${L.course} ${L.label} `);
+      sett($("subtitle"), `${mdText(L.date)}(${L.weekday})` + (courseName(L.course) ? " · " + courseName(L.course) : ""));
       const st = L.state, tone = st.key === "reviewable" ? "ok" : st.key === "needs_transcript" ? "wait" : "";
       const tr = (ui.state || {}).transcription, paths = L.recordings.map((r) => r.path);
       const running = tr && paths.includes(tr.master) && !["done", "qa_warning", "failed"].includes(tr.state);
-      $("lstate").className = "lstate " + (running ? "wait" : tone);
-      $("lstate").textContent = running ? `전사 중 · ${tr.label || "준비"}` : st.label; $("lstate").hidden = false;
-      $("lnext").hidden = running || !st.action; $("lnext").textContent = st.action_label || "";
-      $("lnext").title = st.why ? `이유: ${st.why}` : "";
+      setp($("lstate"), "className", "lstate " + (running ? "wait" : tone));
+      sett($("lstate"), running ? `전사 중 · ${tr.label || "준비"}` : st.label); setp($("lstate"), "hidden", false);
+      setp($("lnext"), "hidden", running || !st.action); sett($("lnext"), st.action_label || "");
+      setp($("lnext"), "title", st.why ? `이유: ${st.why}` : "");
       const canDiscard = L.recordings.length > 0;
-      $("lecDiscard").hidden = !canDiscard; $("htmlDiscard").hidden = !canDiscard;
+      setp($("lecDiscard"), "hidden", !canDiscard); setp($("htmlDiscard"), "hidden", !canDiscard);
     } else {
       const c = info.courses.find((x) => x.folder === ui.course);
       const slot = info.today.find((x) => x.folder === ui.course);
-      $("title").firstChild.nodeValue = (c ? c.folder : ui.course || "새 녹음") + " ";
-      $("subtitle").textContent = info.date + (slot ? " " + slot.start : "") + (c && c.name !== c.folder ? " · " + c.name : "");
-      $("lstate").hidden = true; $("lnext").hidden = true; $("lecDiscard").hidden = true;
+      setp($("title").firstChild, "nodeValue", (c ? c.folder : ui.course || "새 녹음") + " ");
+      sett($("subtitle"), info.date + (slot ? " " + slot.start : "") + (c && c.name !== c.folder ? " · " + c.name : ""));
+      setp($("lstate"), "hidden", true); setp($("lnext"), "hidden", true); setp($("lecDiscard"), "hidden", true);
     }
     renderEnginesChip();
   }
@@ -173,7 +176,7 @@
     const s = engineSummary();
     const html = `<span><i class="dot ${s.bad ? "wait" : "ok"}"></i>${esc(s.text)}</span>`;
     if ($("engines").dataset.h !== html) { $("engines").innerHTML = html; $("engines").dataset.h = html; }
-    $("engines").title = "누르면 엔진별 한도·사용량";
+    setp($("engines"), "title", "누르면 엔진별 한도·사용량");
   }
   async function loadEngines() {
     try {
@@ -315,7 +318,7 @@
     if (!side && ui.side) html += `<div class="item dim" title="${esc(ui.side.error)}">라이브러리를 열 수 없음 — 녹음은 계속 됩니다</div>`;
     if ($("courseList").dataset.h !== html) { $("courseList").innerHTML = html; $("courseList").dataset.h = html; }
     const holds = side ? side.holds : 0;
-    $("inboxBadge").hidden = !holds; $("inboxBadge").textContent = holds || "";
+    setp($("inboxBadge"), "hidden", !holds); sett($("inboxBadge"), holds || "");
   }
 
   /* ---------- start screen: this month's calendar + today's to-do (user 2026-09-29: "C안처럼") ---------- */
@@ -425,7 +428,7 @@
   function renderWave(rms) {
     const v = rms === null || rms === undefined ? 0 : Math.max(0, Math.min(1, (rms + 70) / 55));
     ui.levels.push(v); if (ui.levels.length > 14) ui.levels.shift();
-    wave.querySelectorAll("i").forEach((b, i) => { const x = ui.levels[i] ?? 0; b.style.height = (4 + x * 18).toFixed(1) + "px"; });
+    wave.querySelectorAll("i").forEach((b, i) => { const x = ui.levels[i] ?? 0; setp(b.style, "transform", `scaleY(${+((4 + x * 18) / 22).toFixed(3)})`); });  // 4–22 px of a 22 px bar
   }
 
   function healthHtml(st) {
@@ -481,17 +484,17 @@
     const btn = $("recBtn");
     btn.classList.toggle("on", live || phase === "stopping");
     btn.classList.toggle("busy", ["starting", "stopping", "finalizing"].includes(phase));
-    btn.querySelector(".label").textContent = phase === "starting" ? "시작 중…" : phase === "finalizing" ? "저장 중…" : "녹음 시작";
+    sett(btn.querySelector(".label"), phase === "starting" ? "시작 중…" : phase === "finalizing" ? "저장 중…" : "녹음 시작");
     const paused = live && !!(st.status && st.status.paused);
-    $("timer").textContent = (paused ? "일시정지 " : "") + fmt(st.status && st.status.elapsed_ms);
+    sett($("timer"), (paused ? "일시정지 " : "") + fmt(st.status && st.status.elapsed_ms));
     btn.classList.toggle("paused", paused);
     if (live) renderWave(paused ? null : st.status && st.status.rms);
     $("starBtn").classList.toggle("dis", !live || paused);
     $("pauseBtn").classList.toggle("dis", !live);
     $("discardBtn").classList.toggle("dis", !live);
     $("pauseBtn").classList.toggle("on", paused);
-    $("pauseLabel").textContent = "";  // icon only (toolbar width); the timer and status line say "일시정지"
-    $("pauseBtn").title = paused ? "다시 녹음 — 이어서 저장합니다" : "녹음 일시정지 — 쉬는 시간 등. 멈춘 동안의 소리는 저장하지 않습니다";
+    sett($("pauseLabel"), "");  // icon only (toolbar width); the timer and status line say "일시정지"
+    setp($("pauseBtn"), "title", paused ? "다시 녹음 — 이어서 저장합니다" : "녹음 일시정지 — 쉬는 시간 등. 멈춘 동안의 소리는 저장하지 않습니다");
     const locked = ["starting", "recording", "stopping", "finalizing"].includes(phase);
     $("courseBtn").classList.toggle("off", locked);
     $("srcBtn").classList.toggle("off", locked);
@@ -501,27 +504,27 @@
     const other = second ? (pc.mode || "loopback") : ((st.status && st.status.mode) === "loopback" ? "mic" : "loopback");
     const otherName = other === "mic" ? "마이크" : "PC 소리", icon = other === "mic" ? "i-mic" : "i-speaker";
     const r2 = $("rec2Btn");
-    r2.hidden = !(second || live);
+    setp(r2, "hidden", !(second || live));
     const r2html = second
       ? `<svg><use href="#${icon}"/></svg><span class="num">${pc.state === "recording" ? fmt(pc.status && pc.status.elapsed_ms) : pc.state === "starting" ? "시작 중" : "저장 중"}</span>${pc.state === "recording" ? '<i class="sq"></i>' : ""}`
       : `<svg><use href="#${icon}"/></svg><span>+ ${otherName}</span>`;
     if (r2.dataset.h !== r2html) { r2.innerHTML = r2html; r2.dataset.h = r2html; }
     r2.classList.toggle("on", second);
     r2.classList.toggle("busy", second && pc.state !== "recording");
-    r2.title = second ? `${otherName} 따로 녹음 중 — 누르면 이것만 멈추고 저장합니다` : `${otherName}도 따로 녹음 시작 — 따로 저장되고 따로 멈춥니다`;
+    setp(r2, "title", second ? `${otherName} 따로 녹음 중 — 누르면 이것만 멈추고 저장합니다` : `${otherName}도 따로 녹음 시작 — 따로 저장되고 따로 멈춥니다`);
     // "forgot to stop" (user 2026-09-30): a notice, and an automatic stop only after 15 minutes with no sound
     const over = live && st.class_over, pausedNotice = over && over.kind === "paused";
-    $("overCard").hidden = !over;
+    setp($("overCard"), "hidden", !over);
     if (over) {
-      $("overTitle").textContent = pausedNotice ? "아직 일시정지 중이에요" : "수업이 끝난 것 같아요";
-      $("overWhy").textContent = ` — ${over.reason}${pausedNotice ? "" : " · 녹음은 계속되고 있습니다"}`;
-      $("overAuto").textContent = over.auto_stop_at_ms ? ` 소리가 계속 없으면 ${wall(over.auto_stop_at_ms, 0)}에 자동으로 멈추고 저장합니다.` : "";
-      $("overMain").textContent = pausedNotice ? "다시 녹음" : "지금 멈추고 저장";
+      sett($("overTitle"), pausedNotice ? "아직 일시정지 중이에요" : "수업이 끝난 것 같아요");
+      sett($("overWhy"), ` — ${over.reason}${pausedNotice ? "" : " · 녹음은 계속되고 있습니다"}`);
+      sett($("overAuto"), over.auto_stop_at_ms ? ` 소리가 계속 없으면 ${wall(over.auto_stop_at_ms, 0)}에 자동으로 멈추고 저장합니다.` : "");
+      sett($("overMain"), pausedNotice ? "다시 녹음" : "지금 멈추고 저장");
       $("overMain").dataset.over = pausedNotice ? "resume" : "stop";
     }
     const nxt = live && st.next_class;
-    $("nextCard").hidden = !nxt;
-    if (nxt) $("nextTitle").textContent = `다음 수업 ${nxt.course}(${nxt.start}) 녹음으로 바꿀까요?`;
+    setp($("nextCard"), "hidden", !nxt);
+    if (nxt) sett($("nextTitle"), `다음 수업 ${nxt.course}(${nxt.start}) 녹음으로 바꿀까요?`);
     if (st.switched && ui.lastSwitched !== JSON.stringify(st.switched)) {
       ui.lastSwitched = JSON.stringify(st.switched);
       toast(st.switched.ok ? `${st.switched.course} 녹음을 시작했습니다` : `다음 수업 녹음을 시작하지 못했습니다: ${st.switched.reason || ""}`);
@@ -532,12 +535,12 @@
 
   function renderTranscript() {
     const st = ui.state || {}, lectureMode = ui.view === "lecture" && ui.lecture;
-    ["lvHead", "player", "lvList"].forEach((id) => { $(id).style.display = lectureMode ? "" : "none"; });
-    if (!lectureMode) $("lvEngines").style.display = "none";
-    if (lectureMode) { $("trEmpty").style.display = "none"; $("trList").style.display = "none"; return; }
+    ["lvHead", "player", "lvList"].forEach((id) => setp($(id).style, "display", lectureMode ? "" : "none"));
+    if (!lectureMode) setp($("lvEngines").style, "display", "none");
+    if (lectureMode) { setp($("trEmpty").style, "display", "none"); setp($("trList").style, "display", "none"); return; }
     const show = ["starting", "recording", "stopping", "finalizing", "done"].includes(st.phase);
-    $("trEmpty").style.display = show ? "none" : "";
-    $("trList").style.display = show ? "block" : "none";
+    setp($("trEmpty").style, "display", show ? "none" : "");
+    setp($("trList").style, "display", show ? "block" : "none");
     if (!show) return;
     const rows = [];
     const link = st.link || {}, tr = st.transcription;
@@ -2443,7 +2446,7 @@
     $("srcBtn").title = `녹음할 소리: ${name}${ui.mic ? " · " + (ui.device || "기본 마이크") : ""} — 누르면 바꿉니다`;
     $("recBtn").title = ui.mic && ui.pc ? "마이크와 PC 소리를 따로 두 파일로 녹음" : ui.mic ? "마이크 녹음" : ui.pc ? "PC 소리만 녹음" : "마이크나 PC 소리를 켜 주세요";
   }
-  function renderAll() { renderTop(); renderSide(); renderMic(); $("courseName").textContent = ui.course || "과목 없음"; renderDock(); renderTranscript(); }
+  function renderAll() { renderTop(); renderSide(); renderMic(); sett($("courseName"), ui.course || "과목 없음"); renderDock(); renderTranscript(); }
 
   async function poll() {
     try {
@@ -2486,7 +2489,7 @@
       renderTop();
       if (ui.state.mai && ui.state.mai.state !== ui.maiShown) { ui.maiShown = ui.state.mai.state; showMai(ui.state.mai); }
       renderSide(); renderDock(); renderTranscript();
-      $("courseName").textContent = ui.course || "과목 없음";
+      sett($("courseName"), ui.course || "과목 없음");
     } catch (err) { /* keep polling */ }
     setTimeout(poll, 250);
   }

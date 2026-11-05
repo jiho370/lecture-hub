@@ -133,7 +133,8 @@ svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.7;stroke
 .recbtn.on{background:var(--rec);box-shadow:0 4px 14px rgba(194,69,59,.28);padding:0 18px 0 22px;gap:14px}
 .wave{display:none;align-items:center;gap:3px;height:22px}
 .recbtn.on .wave{display:flex}
-.wave i{width:3px;border-radius:2px;background:rgba(255,255,255,.9);height:6px;transition:height .12s}
+/* full-height bar scaled on the compositor: animating height re-laid out the dock ~36 times a second (review #4) */
+.wave i{width:3px;border-radius:2px;background:rgba(255,255,255,.9);height:22px;transform:scaleY(.273);transition:transform .12s}
 .recbtn .timer{display:none;font-size:16px}
 .recbtn.on .timer{display:inline}
 .recbtn.on .label{display:none}
