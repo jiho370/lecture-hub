@@ -11,6 +11,32 @@
   const ui = { info: null, course: "", device: null, mic: true, pc: false, state: null, levels: [], lastToast: 0, attachedShown: false };
   let api = null;
 
+  /* ---------- keyboard: layers and clickable rows ---------- */
+  // every dialog and panel is a .scrim appended to <body>, so the last one is the top layer; Esc (and a dialog's
+  // Enter) acts only on that one — a confirm dialog over a panel closes alone, the panel stays (and an open menu wins)
+  const isTop = (el) => { if (!el || $("menu")) return false; const all = document.querySelectorAll("body > .scrim"); return all[all.length - 1] === el; };
+  // rows drawn as <div>/<span> and handled by click delegation: reachable with Tab, Enter/Space click them
+  const CLICKABLE = "[data-toggle],[data-lecture],[data-course],[data-files],[data-memo],[data-open],[data-ev],[data-day],[data-sday]," +
+    "[data-inbox],[data-cands],[data-hw],[data-hwopen],[data-seek],[data-path],[data-event],[data-edit],[data-key],[data-note],[data-f]," +
+    "[data-media],[data-session],[data-cite-t],[data-cite-m],[data-join],[data-sort],[data-range],[data-move],[data-etlf],[data-ann],.hcard,.seg-row";
+  const NATIVE = /^(BUTTON|A|INPUT|SELECT|TEXTAREA|LABEL|OPTION|IFRAME)$/;
+  function keyable(root) {
+    if (!root.querySelectorAll) return;
+    const list = [...root.querySelectorAll(CLICKABLE)]; if (root.matches && root.matches(CLICKABLE)) list.push(root);
+    list.forEach((el) => {
+      if (NATIVE.test(el.tagName) || el.hasAttribute("tabindex") || el.closest("button,a,.menu")) return;
+      el.tabIndex = 0; if (!el.hasAttribute("role")) el.setAttribute("role", "button");
+    });
+  }
+  new MutationObserver((ms) => ms.forEach((m) => m.addedNodes.forEach(keyable))).observe(document.documentElement, { childList: true, subtree: true });
+  if (document.body) keyable(document.body);
+  window.addEventListener("keydown", (e) => {
+    const t = e.target;
+    if ((e.key !== "Enter" && e.key !== " ") || e.ctrlKey || e.altKey || e.metaKey || e.isComposing || !t || !t.matches) return;
+    if (t.getAttribute("role") !== "button" || NATIVE.test(t.tagName)) return;
+    e.preventDefault(); e.stopPropagation(); t.click();
+  }, true);
+
   /* ---------- toast ---------- */
   function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove("show"), 1800); }
 
@@ -26,6 +52,7 @@
         <div class="acts">${extra ? `<button class="ghost" data-r="x">${esc(extra)}</button>` : ""}<button data-r="0">${esc(cancel)}</button><button class="${tone}" data-r="1">${esc(ok)}</button></div></div>`;
       const done = (r) => { scrim.remove(); document.removeEventListener("keydown", key); resolve(r); };
       const key = (e) => {
+        if (!isTop(scrim)) return;
         if (e.key === "Escape") done(false);
         if (e.key === "Enter") { e.preventDefault(); done(tone === "danger" ? document.activeElement === scrim.querySelector(".acts ." + tone) : true); }
       };
@@ -45,7 +72,7 @@
         <div class="acts"><button data-r="0">취소</button><button class="primary" data-r="1">${esc(ok)}</button></div></div>`;
       const input = scrim.querySelector(".ask");
       const done = (r) => { scrim.remove(); document.removeEventListener("keydown", key); resolve(r ? input.value : null); };
-      const key = (e) => { if (e.key === "Escape") done(false); if (e.key === "Enter" && !multiline) done(true); };
+      const key = (e) => { if (!isTop(scrim)) return; if (e.key === "Escape") done(false); if (e.key === "Enter" && !multiline) done(true); };
       scrim.addEventListener("click", (e) => { const b = e.target.closest("button[data-r]"); if (b) done(b.dataset.r === "1"); else if (e.target === scrim) done(false); });
       document.addEventListener("keydown", key);
       document.body.appendChild(scrim);
@@ -279,7 +306,7 @@
       if (!open.has(f)) return html;
       let sub = extraSet.has(f) ? "" : `<div class="item sub files" data-files="${esc(f)}"><svg><use href="#i-folder"/></svg>자료</div>`;
       if (ui.memo && ui.memo.course === f) sub += `<div class="item sub memo" data-memo="1" title="독일어 암기장 열기"><svg><use href="#i-cards"/></svg>독일어 암기장</div>`;
-      if (slot && !todayL) sub += `<div class="item sub" data-course=""${esc(f)}"><span class="d num">오늘</span>${esc(slot.start)} 수업 · 녹음 전</div>`;
+      if (slot && !todayL) sub += `<div class="item sub" data-course="${esc(f)}"><span class="d num">오늘</span>${esc(slot.start)} 수업 · 녹음 전</div>`;
       sub += items.map((it) => `<div class="item sub${it.id === selected ? " sel" : ""}" data-lecture="${it.id}"><span class="d num">${it.date === todayIso ? "오늘" : mdText(it.date)}</span>${esc(it.label)}<span class="meta">${it.reviewable ? "✓" : ""}</span></div>`).join("");
       return html + `<div class="subs">${sub || `<div class="item sub dim">회차 없음</div>`}</div>`;
     };
@@ -826,7 +853,7 @@
     scrim.innerHTML = `<div class="hold-panel"><div class="hhead"><b>녹음 정리</b><span class="nsub">실수 녹음·시험 녹음을 휴지통으로 보냅니다. 완전히 지우지 않습니다.</span><button class="ibtn" data-close="1" title="닫기">✕</button></div><div class="hlist" id="slist"><div class="hint">불러오는 중…</div></div></div>`;
     document.body.appendChild(scrim);
     const close = () => { scrim.remove(); document.removeEventListener("keydown", key); loadSidebar(); };
-    const key = (e) => { if (e.key === "Escape") close(); };
+    const key = (e) => { if (e.key === "Escape" && isTop(scrim)) close(); };
     document.addEventListener("keydown", key);
     const label = { linked: "회차에 연결됨", pending: "미확정", unlinked: "연결 안 됨(시험 등)", recording: "녹음 중", discarded: "버림(휴지통)" };
     const when = (name) => { const m = name.match(/^(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})/); return m ? `${+m[2]}/${+m[3]} ${m[4]}:${m[5]}` : name; };
@@ -861,7 +888,7 @@
     scrim.innerHTML = `<div class="hold-panel"><div class="hhead"><b>${esc(course)} 자료</b><span class="nsub">누르면 열립니다. 폴더가 곧 분류입니다.</span><button class="ibtn" data-close="1" title="닫기">✕</button></div><div class="hlist" id="flist"><div class="hint">불러오는 중…</div></div></div>`;
     document.body.appendChild(scrim);
     const close = () => { scrim.remove(); document.removeEventListener("keydown", key); closeMenu(); };
-    const key = (e) => { if (e.key === "Escape") close(); };
+    const key = (e) => { if (e.key === "Escape" && isTop(scrim)) close(); };
     document.addEventListener("keydown", key);
     const size = (b) => b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`;
     const row = (it, loose) => `<div class="frow" data-path="${esc(it.path)}"><svg><use href="#${it.folder ? "i-folder" : "i-file"}"/></svg><span class="fname">${esc(it.name)}</span><span class="nsub num">${it.folder ? `${it.count}개` : size(it.bytes)}</span>` +
@@ -980,7 +1007,7 @@
     document.removeEventListener("keydown", importKey);
     imp.open = false; imp.items = imp.items.filter((x) => x.ok && !x.done);
   }
-  function importKey(e) { if (e.key === "Escape" && !document.querySelector(".dialog")) closeImport(); }
+  function importKey(e) { if (e.key === "Escape" && isTop(document.querySelector(".import-scrim"))) closeImport(); }
   function openImport(paths) {
     if (!imp.open) {
       const scrim = document.createElement("div");
@@ -1112,7 +1139,7 @@
     scrim.innerHTML = `<div class="hold-panel"><div class="hhead"><b>확인함</b><span class="nsub">한 번 답하면 그 파일만 회차에 연결합니다. 파일은 옮기거나 지우지 않습니다.</span><button class="ibtn" data-close="1" title="닫기">✕</button></div><div class="hlist" id="hlist"><div class="hint">불러오는 중…</div></div></div>`;
     document.body.appendChild(scrim);
     const close = () => { scrim.remove(); document.removeEventListener("keydown", key); loadSidebar(); };
-    const key = (e) => { if (e.key === "Escape") close(); };
+    const key = (e) => { if (e.key === "Escape" && isTop(scrim)) close(); };
     document.addEventListener("keydown", key);
     let cards = [];
     const draw = (data) => {
@@ -1325,7 +1352,7 @@
     document.querySelectorAll(".size-seg button[data-size]").forEach((b) => b.classList.toggle("on", b.dataset.size === size));
   }
   function htmlKeys(e) {
-    if (e.key === "Escape" && ui.htmlSize && ui.htmlSize !== "pane") { e.preventDefault(); setHtmlSize(ui.htmlSize === "full" ? "pane" : "pane"); }
+    if (e.key === "Escape" && ui.htmlSize && ui.htmlSize !== "pane" && !document.querySelector("body > .scrim, #menu")) { e.preventDefault(); setHtmlSize(ui.htmlSize === "full" ? "pane" : "pane"); }
   }
 
   function rowAt(ms) {
@@ -1491,7 +1518,7 @@
     };
     const next = () => { const Q = S.quiz; Q.at += 1; Q.given = ""; Q.shown = false; Q.result = null; renderQuiz(); };
     const key = (e) => {
-      if (document.querySelector(".dialog") || document.querySelector(".cal-scrim")) return;
+      if (!isTop(scrim)) return;
       if (e.key === "Escape") { if (S.quiz) { S.quiz = null; load(); } else close(); return; }
       const Q = S.quiz; if (!Q || Q.at >= Q.items.length) return;
       const it = Q.items[Q.at], typing = e.target && e.target.tagName === "TEXTAREA";
@@ -1553,7 +1580,7 @@
     scrim.innerHTML = `<div class="cal-panel compact"><div class="cal-head"><b id="calTitle">일정</b><span class="grow"></span><button class="ghost" data-c="add">+ 일정 추가</button><button class="ibtn" data-c="close" title="닫기">✕</button></div><div class="cal-body"><div class="cal-grid" id="calGrid"></div><div class="cal-side" id="calSide"></div></div></div>`;
     document.body.appendChild(scrim);
     const close = () => { scrim.remove(); document.removeEventListener("keydown", key); loadExamChip(); loadNotices(); if (ui.view === "home") renderHome(); };
-    const key = (e) => { if (e.key === "Escape") close(); };
+    const key = (e) => { if (e.key === "Escape" && isTop(scrim)) close(); };
     document.addEventListener("keydown", key);
     const load = async () => {
       const [r, etl, board] = await Promise.all([api.calendar(state.year, state.month), api.etl_status(), api.etl_board()]);
@@ -1720,7 +1747,7 @@
     document.body.appendChild(scrim);
     const body = scrim.querySelector("#memoBody");
     const close = () => { scrim.remove(); document.removeEventListener("keydown", key); };
-    const key = (e) => { if (e.key === "Escape") close(); };
+    const key = (e) => { if (e.key === "Escape" && isTop(scrim)) close(); };
     document.addEventListener("keydown", key);
     const stamp = (ms) => { const d = new Date(ms); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
     let info = null, msg = "";
@@ -1790,7 +1817,7 @@
     const main = scrim.querySelector("#roomMain"), side = scrim.querySelector("#roomSide"), banner = scrim.querySelector("#roomJob");
     let timer = null;
     const close = () => { clearTimeout(timer); scrim.remove(); document.removeEventListener("keydown", key); };
-    const key = (e) => { if (e.key === "Escape") close(); };
+    const key = (e) => { if (e.key === "Escape" && isTop(scrim)) close(); };
     document.addEventListener("keydown", key);
     const hm = (t) => (t && t.length === 4 ? `${t.slice(0, 2)}:${t.slice(2)}` : t || "");
     const plus3h = (t, h = 3) => { const m = +t.slice(0, 2) * 60 + +t.slice(3, 5) + h * 60; return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; };
@@ -2022,6 +2049,7 @@
       } else if (r.path) api.open_path(r.path);
     };
     const key = (e) => {
+      if (!isTop(scrim)) return;
       if (e.key === "Escape") { e.preventDefault(); close(); }
       if (e.key === "ArrowDown") { e.preventDefault(); on = Math.min(on + 1, results.length - 1); draw(); }
       if (e.key === "ArrowUp") { e.preventDefault(); on = Math.max(on - 1, 0); draw(); }
