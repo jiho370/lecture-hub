@@ -160,3 +160,31 @@ def test_confirmed_calendar_closure_cancels_that_days_class(library):
     assert schedule.daily_schedule(library, friday) == []
     today = schedule.today(library, datetime(2026, 10, 30, 9, 0, tzinfo=timezone(timedelta(hours=9))))
     assert any("달력에서 확정" in w for w in today.warnings)
+
+
+def test_NOTICE_LOCK_001_network_wait_does_not_hold_the_write_lock(library, tmp_path):
+    """Review #1: while Gemini reads lecture 2, another connection (ingest-app) can still write."""
+    library.execute("INSERT INTO Lecture VALUES ('l13','sr','2026-10-13',1,NULL,NULL)")
+    library.execute("INSERT INTO Transcript (id,lecture_id,media_id,engine,role,role_decided_by,status,"
+                    "source_file,sha256) VALUES ('t3','l13',NULL,'mai','timeline','policy','done','t3','t3')")
+    library.execute("INSERT INTO TranscriptSegment (transcript_id,seq,start_ms,text,chunk_index) "
+                    "VALUES ('t3',0,0,?,0)", (SAID,))
+    library.commit()
+    seen = []
+
+    def answer(prompt):
+        # by the second reading, the first lecture's candidate is already stored; a second writer must not wait
+        with closing(db.connect(tmp_path / "lecturehub.sqlite")) as other:
+            other.execute("PRAGMA busy_timeout = 200")
+            other.execute("BEGIN IMMEDIATE")  # raises 'database is locked' if scan still holds the lock
+            other.execute("INSERT INTO Lecture VALUES (?,'sr','2026-10-09',1,NULL,NULL)", (f"x{len(seen)}",))
+            other.commit()
+        seen.append(prompt)
+        return closure_answer(day="2026-10-30" if len(seen) == 1 else "2026-11-03")
+
+    result = cn.scan(library, tmp_path, date(2026, 10, 20), client=cn.FakeText(answer), consent=Consent())
+    assert result["read"] == 2 and len(seen) == 2 and not result["errors"]
+    assert not library.in_transaction  # nothing left uncommitted for the caller
+    with closing(db.connect(tmp_path / "lecturehub.sqlite")) as other:
+        assert other.execute("SELECT COUNT(*) FROM CalendarEvent WHERE source='transcript'").fetchone()[0] >= 1
+        assert other.execute("SELECT COUNT(*) FROM Lecture WHERE id LIKE 'x%'").fetchone()[0] == 2

@@ -166,10 +166,9 @@ def _read(path: Path, default):
 
 
 def _write(path: Path, data) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, path)
+    from lecturehub.core.fileio import atomic_write_json
+
+    atomic_write_json(path, data)  # same dir temp + os.replace, retried on a Windows lock
 
 
 def inbox(root: Path, *, unseen_only: bool = False) -> list[dict]:
@@ -409,7 +408,12 @@ def lectures_to_read(connection: sqlite3.Connection, today: date, days_back: int
 
 def scan(connection: sqlite3.Connection, root: Path, today: date, *, client=None, consent=None,
          lecture_ids: list[str] | None = None, force: bool = False, days_back: int = DAYS_BACK) -> dict:
-    """Read lectures whose transcripts changed; the caller commits. Returns what was added for the banner."""
+    """Read lectures whose transcripts changed. Returns what was added for the banner.
+
+    Each lecture's findings are committed (and inbox/state saved) before the next network call, so the
+    SQLite write lock is never held while waiting for Gemini (review #1 — a recording's ``ingest-app``
+    used to fail with 'database is locked'). Re-reading is safe: ``_store`` skips known ``source_ref``s.
+    """
     from . import lectures as lecture_index
 
     root = Path(root)
@@ -435,6 +439,8 @@ def scan(connection: sqlite3.Connection, root: Path, today: date, *, client=None
         lines, text = _lines(connection, transcripts)
         prompt = build_prompt(lecture["course"], date.fromisoformat(lecture["date"]), today,
                               _context(connection, lecture["course_id"], date.fromisoformat(lecture["date"])), text)
+        if connection.in_transaction:
+            connection.commit()  # never wait on the network holding the write lock
         try:
             answer = client.generate_json(prompt, SCHEMA)
         except NoticeError as exc:
@@ -442,6 +448,7 @@ def scan(connection: sqlite3.Connection, root: Path, today: date, *, client=None
             break  # quota or network: the rest waits for the next round
         read += 1
         kept = dropped = 0
+        fresh = []
         for notice in (answer or {}).get("notices") or []:
             quotes = _verify(lines, notice.get("quotes") or [])
             if not quotes:
@@ -449,12 +456,14 @@ def scan(connection: sqlite3.Connection, root: Path, today: date, *, client=None
                 continue
             item = _store(connection, root, lecture, notice, quotes, getattr(client, "model", "?"), today)
             if item:
-                added.append(item)
+                fresh.append(item)
             kept += 1
         state[lecture["id"]] = {"fingerprint": mark, "read_at": _now_ms(), "model": getattr(client, "model", "?"),
                                 "notices": kept, "dropped_without_quote": dropped}
-    if added:
-        _write(_dir(root) / "inbox.json", inbox(root) + added)
-    if read:
+        if fresh:
+            _write(_dir(root) / "inbox.json", inbox(root) + fresh)
+            added.extend(fresh)
         _write(state_path, state)
+        if connection.in_transaction:
+            connection.commit()  # short write transaction per lecture
     return {"read": read, "added": added, "skipped": skipped, "errors": errors}

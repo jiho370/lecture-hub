@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from lecturehub.core.fileio import atomic_write_json, atomic_write_text
 from lecturehub.core.textio import read_text_any
 from lecturehub.recorder.service import BOOKMARK_FILE, DISCARD_FILE, LIVE, PAUSE_FILE, STOP_FILE
 
@@ -323,8 +324,7 @@ class Backend:
         if course in self.extras():
             data["last_extra"] = course
         try:
-            self._prefs_path().parent.mkdir(parents=True, exist_ok=True)
-            self._prefs_path().write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+            atomic_write_json(self._prefs_path(), data)
         except OSError:
             pass
 
@@ -629,9 +629,9 @@ class Backend:
             sessions = [str(e.session_dir) for e in self._each_engine() if getattr(e, "session_dir", None)]
         for session in sessions:
             try:
-                (Path(session) / "auto_stop.json").write_text(json.dumps(
-                    {"reason": reason, "quiet_since_ms": quiet_since_ms, "at": int(time.time() * 1000)},
-                    ensure_ascii=False), encoding="utf-8")
+                atomic_write_json(Path(session) / "auto_stop.json",
+                                  {"reason": reason, "quiet_since_ms": quiet_since_ms, "at": int(time.time() * 1000)},
+                                  indent=None, mkdir=False)
             except OSError:
                 pass
         self.stop(everything=True)
@@ -890,7 +890,7 @@ class Backend:
         for key in ("mic", "pc"):
             if pair.get(key):
                 try:
-                    (Path(pair[key]) / "pair.json").write_text(json.dumps(pair, ensure_ascii=False), encoding="utf-8")
+                    atomic_write_json(Path(pair[key]) / "pair.json", pair, indent=None, mkdir=False)
                 except OSError:
                     pass
 
@@ -1452,7 +1452,7 @@ class Backend:
         memos.mkdir(parents=True, exist_ok=True)
         safe = "".join(ch for ch in (course or "미지정") if ch not in '\\/:*?"<>|')
         path = memos / f"{self.clock():%Y-%m-%d} {safe}.md"
-        path.write_text(text, encoding="utf-8")
+        atomic_write_text(path, text, backup=True)
         return {"ok": True, "path": str(path)}
 
     def open_folder(self, path: str) -> dict:
