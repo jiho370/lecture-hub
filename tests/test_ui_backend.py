@@ -855,6 +855,41 @@ def test_engine_start_whisper_blank_course_needs_the_users_yes(semester, monkeyp
     assert "--consent-once" in spawned[0] and "whisper" in spawned[0]
 
 
+def test_MAI_ASIDE_006_mai_button_uploads_through_aside_without_claude(semester, monkeypatch):
+    """[MAI 실행] with the Aside CLI: prepare, then `mai run` in the background — no Claude window (2026-11-06)."""
+    app = Backend(clock=tuesday, fake_engine=True)
+    monkeypatch.setenv("LECTUREHUB_ASIDE_EXE", "aside.exe")
+    monkeypatch.delenv("LECTUREHUB_MAI_BROWSER", raising=False)
+    assert app.engine_status()["mai"] == "aside"
+    prepared = subprocess.CompletedProcess([], 0, "MAI 작업 01SYNTHETICJOB: 조각 3개 × 1회\nmanifest: x\n", "")
+    monkeypatch.setattr(backend_module.subprocess, "run", lambda *a, **k: prepared)
+    monkeypatch.setattr(app, "_open_claude", lambda *a, **k: pytest.fail("Aside path must not open Claude"))
+    spawned = []
+    monkeypatch.setattr(backend_module, "spawn", lambda args, **kw: spawned.append((args, kw)) or _Done())
+    result = app._mai_start("x.m4a", "수리학", [])
+    assert result["ok"] and result["via"] == "aside" and result["job_id"] == "01SYNTHETICJOB"
+    args, kw = spawned[0]
+    assert args[args.index("mai"):args.index("mai") + 3] == ["mai", "run", "01SYNTHETICJOB"] and kw["below_normal"]
+    monkeypatch.setenv("LECTUREHUB_MAI_BROWSER", "chrome")  # the old Claude-in-Chrome path stays available
+    assert app.engine_status()["mai"] in ("agent", "manual")
+
+
+def test_MAI_ASIDE_006_again_after_a_stopped_aside_run_resumes_the_same_job(semester, monkeypatch):
+    app = Backend(clock=tuesday, fake_engine=True)
+    master = semester / "_lecturehub" / "recordings" / "s" / "master.m4a"
+    master.parent.mkdir(parents=True)
+    master.write_bytes(b"x")
+    monkeypatch.setenv("LECTUREHUB_ASIDE_EXE", "aside.exe")
+    job = {"job_id": "01STOPPEDJOB", "state": "failed", "via": "aside", "label": "실패"}
+    monkeypatch.setattr(app, "recording_engines", lambda *a, **k: {"engines": {"mai": {
+        "job": job, "can_start": True, "why": "", "again": True}}})
+    monkeypatch.setattr(app, "_mai_start", lambda *a, **k: pytest.fail("must not make new chunks"))
+    spawned = []
+    monkeypatch.setattr(backend_module, "spawn", lambda args, **kw: spawned.append(args) or _Done())
+    result = app.engine_start("mai", str(master), "수리학")
+    assert result["ok"] and result["job_id"] == "01STOPPEDJOB" and "01STOPPEDJOB" in spawned[0]
+
+
 def test_mai_button_never_consents_for_a_blank_course(semester, monkeypatch):
     app = Backend(clock=tuesday, fake_engine=True)
     master = semester / "_lecturehub" / "recordings" / "s" / "master.m4a"

@@ -184,6 +184,15 @@ class EngineLink:
 AUTO_MIN_MS = 60_000  # a recording shorter than a minute (a mis-press) is never sent automatically
 
 
+def _mai_uploader() -> str:
+    """Who uploads MAI chunks: the app through Aside (default when the CLI is there), a Claude window, or the user."""
+    from lecturehub.booking import aside_cli
+
+    if os.environ.get("LECTUREHUB_MAI_BROWSER", "").lower() != "chrome" and aside_cli.find_aside():
+        return "aside"
+    return "agent" if _claude_exe() else "manual"
+
+
 def _claude_exe() -> str | None:
     import shutil
 
@@ -387,7 +396,7 @@ class Backend:
             whisper = "ok"  # D-061: Whisper via Groq, per-course consent still applies
         except Exception:  # noqa: BLE001 - only presence matters here
             whisper = "off"
-        return {"google": google, "mai": "agent" if _claude_exe() else "manual", "whisper": whisper}
+        return {"google": google, "mai": _mai_uploader(), "whisper": whisper}
 
     # ---------- engines: what is left, per recording, start one (user request 2026-09-30)
     def engines_overview(self) -> dict:
@@ -402,7 +411,9 @@ class Backend:
                 "whisper": {"state": status["whisper"], "usage": usage.whisper_usage(self.root, now),
                             "note": "Groq 무료 티어: 오디오 시간 한도(시간당 2시간, 하루 8시간)"},
                 "mai": {"state": status["mai"], "usage": usage.mai_usage(self.root, now),
-                        "note": "Claude가 사용자 Chrome으로 올림(창을 최소화하지 말 것)"}}
+                        "note": {"aside": "앱이 Aside 브라우저로 올림(조각당 약 30초, AI·비용 없음)",
+                                 "agent": "Claude가 사용자 Chrome으로 올림(창을 최소화하지 말 것)"}.get(
+                            status["mai"], "Aside·Claude Code가 없어 수동으로만")}}
 
     def recording_engines(self, master: str, course: str = "") -> dict:
         """Per engine for one recording: the latest job and whether [실행] can be pressed now (and why not)."""
@@ -419,9 +430,9 @@ class Backend:
             job = jobs.get(engine)
             if not exists:
                 return False, "녹음 파일을 찾지 못함"
-            if key_state == "off" or (engine == "mai" and key_state != "agent"):
+            if key_state == "off" or (engine == "mai" and key_state not in ("aside", "agent")):
                 return False, {"gemini_transcribe": "Google API 키 없음", "whisper": "Groq API 키 없음(GROQ_API_KEY)",
-                               "mai": "Claude Code(claude)를 찾지 못함"}[engine]
+                               "mai": "Aside CLI·Claude Code(claude)를 찾지 못함"}[engine]
             if job and job["state"] in busy:
                 return False, f"이미 진행 중 · {job['label']}"
             if engine == "mai" and self.recording:
@@ -467,6 +478,9 @@ class Backend:
                     return {"ok": False, "reason": "Google 전사는 이미 있습니다(한도를 아끼려고 같은 언어로는 다시 보내지 "
                                                    "않음 — 언어를 바꾸면 다시 보낼 수 있음)"}
             return self.transcription_start(consent, master, course, language=language or None, again=again)
+        job = info.get("job") or {}
+        if engine == "mai" and job.get("via") == "aside" and job.get("state") == "failed":
+            return self._mai_upload(job["job_id"])  # [다시] after a stopped Aside run: same chunks, only what is missing
         blank = not _named(course)
         if blank and not consent:
             from lecturehub.transcription.consent import NOTICES
@@ -499,9 +513,19 @@ class Backend:
         if result.returncode or not job_id:
             message = (result.stderr or result.stdout).strip()
             return {"ok": False, "reason": message.splitlines()[-1] if message else "MAI 조각 준비 실패"}
+        if _mai_uploader() == "aside":
+            return self._mai_upload(job_id)
         opened = self._open_claude(f"/mai-transcribe {job_id}", "Lecture Hub MAI")
-        return {"ok": True, "engine": "mai", "job_id": job_id, "claude": opened,
+        return {"ok": True, "engine": "mai", "job_id": job_id, "claude": opened, "via": "claude",
                 "hint": "Claude 창이 MAI playground에 올립니다. Chrome의 Claude 창을 최소화하지 마세요."}
+
+    def _mai_upload(self, job_id: str) -> dict:
+        """The app uploads the chunks itself through Aside (``mai run``, no Claude, 2026-11-06), then registers."""
+        process = spawn([self.python, "-m", "lecturehub", "mai", "run", job_id, "--root", str(self.root)],
+                        stdout=subprocess.DEVNULL, below_normal=True)
+        threading.Thread(target=self._wait_then_register, args=(process,), daemon=True).start()
+        return {"ok": True, "engine": "mai", "job_id": job_id, "via": "aside", "claude": False,
+                "hint": "Aside 브라우저가 MAI playground에 올립니다(조각당 약 30초). 끝나면 전사본으로 등록됩니다."}
 
     def _open_claude(self, prompt: str, title: str) -> bool:
         """A console with Claude Code in this app's repository (same way as the assignment helper)."""
@@ -1498,7 +1522,7 @@ class Backend:
             chunks = (_read_json(job_dir / "manifest.json") or {}).get("chunks", [])
             self._set(mai={"state": "ready", "master": master, "folder": str(job_dir), "job_id": result["job_id"],
                            "chunks": [Path(c["path"]).name for c in chunks], "claude": result.get("claude"),
-                           "hint": result.get("hint")})
+                           "via": result.get("via"), "hint": result.get("hint")})
 
         threading.Thread(target=work, daemon=True).start()
         return {"ok": True}

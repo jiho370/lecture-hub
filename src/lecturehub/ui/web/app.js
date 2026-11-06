@@ -168,7 +168,7 @@
     if (!E) return { text: google, bad: !(g && g.state === "ok") || (gq && gq.ok && gq.remaining === 0) };
     const w = E.whisper, m = E.mai;
     const whisper = w.state === "ok" ? `Whisper ${hours(w.usage.day_left_s)} 남음` : "Whisper 키 없음";
-    const mai = m.state === "agent" ? `MAI 오늘 ${m.usage.today_chunks}조각` : "MAI 수동";
+    const mai = m.state === "aside" || m.state === "agent" ? `MAI 오늘 ${m.usage.today_chunks}조각` : "MAI 수동";
     const bad = g.state !== "ok" || (gq && gq.ok && gq.remaining === 0) || (w.state === "ok" && w.usage.day_left_s <= 0);
     return { text: [google, whisper, mai].join(" · "), bad };
   }
@@ -194,9 +194,9 @@
     const whisper = w.state === "ok"
       ? [`오늘(24시간) 남은 오디오 ${hours(u.day_left_s)} / ${hours(u.day_limit_s)}`, `최근 1시간 남은 오디오 ${Math.floor((u.hour_left_s || 0) / 60)}분 / ${Math.floor((u.hour_limit_s || 0) / 60)}분`, u.basis || ""].join("\n")
       : "Groq API 키(GROQ_API_KEY)가 없습니다";
-    const mai = m.state === "agent"
+    const mai = m.state === "aside" || m.state === "agent"
       ? [`오늘 가져온 조각 ${mu.today_chunks}개 · 거절 ${mu.today_rejections}번`, `막히지 않았던 관찰값: 하루 ${mu.observed_ok_per_day}조각`, mu.basis || ""].join("\n")
-      : "Claude Code를 찾지 못해 수동으로만 올릴 수 있습니다";
+      : "Aside CLI·Claude Code를 찾지 못해 수동으로만 올릴 수 있습니다";
     return [["Google", E.google.note, google], ["Whisper (Groq)", w.note, whisper], ["MAI", m.note, mai]]
       .map(([t, note, body]) => `<div class="ep"><b>${esc(t)}</b><small>${esc(note || "")}</small><pre>${esc(body)}</pre></div>`).join("") +
       (E.recording ? `<div class="ep-rec">녹음 중: Google 새 시작·MAI는 녹음이 끝난 뒤, Whisper는 녹음 중에도 보냅니다</div>` : "");
@@ -268,7 +268,7 @@
       r = await api.engine_start(engine, master, L.course, true, language);
     }
     if (!r.ok) { toast(r.reason || r.error || `${label} 전사를 시작하지 못했습니다`); return; }
-    toast(engine === "mai" ? (r.hint || "MAI 조각을 만들고 Claude 창을 열었습니다") : `${label} 전사를 시작했습니다`);
+    toast(engine === "mai" ? (r.hint || "MAI 조각을 만들어 올리기 시작했습니다") : `${label} 전사를 시작했습니다`);
     setTimeout(() => { renderLectureEngines(); loadEngines(); }, 1500);
   }
 
@@ -1417,7 +1417,9 @@
     if (mai.state !== "ready") return;
     const open = await dialog({
       title: "MAI 보강 — 조각을 만들었습니다",
-      body: `${mai.chunks.length}개 조각(30분)을 만들었습니다.\n` + (mai.claude
+      body: `${mai.chunks.length}개 조각(30분)을 만들었습니다.\n` + (mai.via === "aside"
+        ? "Aside 브라우저가 조각을 MAI에 올리고, 끝나면 자동으로 전사본이 됩니다."
+        : mai.claude
         ? "Claude 창이 조각을 MAI에 올리고, 끝나면 자동으로 전사본이 됩니다."
         : "Claude Code를 찾지 못했습니다. 폴더의 조각을 MAI 플레이그라운드에 직접 올리세요.") +
         (mai.hint ? `\n${mai.hint}` : "") + `\n${mai.folder}`,

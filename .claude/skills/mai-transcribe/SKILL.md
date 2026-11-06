@@ -6,6 +6,8 @@ argument-hint: "[MAI 작업 id 또는 manifest.json 경로] (없으면 대기 �
 
 # /mai-transcribe — MAI playground 전사 (명세 §8.5, §8.6, §8.6a)
 
+> **2026-11-06부터 앱의 [MAI 실행]은 이 스킬 대신 Aside로 직접 올린다**(`lecturehub mai run <job>`, P-042). 이 스킬은 Aside CLI가 없거나 `LECTUREHUB_MAI_BROWSER=chrome`일 때, 또는 사용자가 Chrome으로 하라고 할 때만 쓴다. Claude가 손으로 돌릴 때도 Aside가 있으면 `mai run`을 먼저 쓴다. 페이지 쪽 코드는 `src/lecturehub/transcription/assets/mai_aside.js`에 따로 있다(이 폴더의 `mai_helper.js`와 같은 판정) — 화면이 바뀌면 둘 다 고친다.
+
 앱(파이썬)이 **조각·동의·가져오기·QA·완료 판정**을 하고, 이 스킬은 **브라우저 업로드와 결과 저장만** 한다.
 완료는 앱이 결과 파일과 QA로 판정한다(AGENT-003). "다 됐다"고 말하기 전에 반드시 `mai import` 출력으로 확인한다.
 

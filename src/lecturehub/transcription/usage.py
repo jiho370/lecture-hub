@@ -78,6 +78,15 @@ def job_summary(state: dict) -> dict:
         out["next_eligible_at"] = state["next_eligible_at"]
     if state.get("provider") == "mai_playground":
         out["runs"] = state.get("runs")
+        uploader = state.get("uploader") or {}
+        if uploader.get("via") == "aside":  # the app uploads through Aside itself (2026-11-06), not a Claude window
+            out["via"] = "aside"
+            if state.get("state") == "waiting_agent":
+                out["label"] = "Aside 업로드 중"
+                out["chunks_done"] = max(done, len(chunks) - int(uploader.get("total") or 0) + int(uploader.get("done") or 0))
+            if state.get("state") == "failed":
+                out["error"] = out["error"] or uploader.get("error")
+                out["login_required"] = bool(uploader.get("login_required"))
     return out
 
 

@@ -34,7 +34,7 @@ NOTICES = {
     ),
     "mai_playground": (
         "이 과목의 녹음 조각(30분, 40 kbps)을 Microsoft MAI playground(playground.microsoft.ai)에 올려 전사합니다.\n"
-        "사용자 Chrome에 로그인된 세션으로 Claude가 대신 올립니다. playground의 데이터 보관·활용 조건은\n"
+        "사용자 브라우저(Aside 또는 Chrome)에 로그인된 세션으로 앱(또는 Claude)이 올립니다. playground의 데이터 보관·활용 조건은\n"
         "확인되지 않았습니다(Microsoft 정책을 따름)."
     ),
 }

@@ -19,7 +19,7 @@ def register(app: typer.Typer) -> None:
     app.add_typer(mai_app, name="mai")
 
 
-mai_app = typer.Typer(no_args_is_help=True, help="MAI playground(Claude in Chrome 보조): prepare → 업로드 → import")
+mai_app = typer.Typer(no_args_is_help=True, help="MAI playground: prepare → 업로드(run: Aside, 또는 Claude in Chrome 스킬) → import")
 
 
 def _course_for(audio: Path, course: str | None) -> str:
@@ -496,6 +496,28 @@ def mai_import(
     typer.echo(f"새로 가져온 결과 {result['imported']}개")
     for line in status_lines(job):
         typer.echo(line)
+
+
+@mai_app.command("run")
+def mai_run(job_id: str, root: RootOption = DEFAULT_ROOT):
+    """Aside로 남은 조각을 MAI playground에 올리고 결과를 가져온다(Claude 없음, 2026-11-06). 여러 번 해도 같음."""
+    import json
+
+    from .job import Deps
+    from .mai import status_lines
+    from .mai_aside import run
+
+    job = _open_job(root, job_id)
+    try:
+        result = run(job, Deps(client_factory=lambda: None, confirm=_confirm), say=typer.echo)
+    except PermissionError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    for line in status_lines(job):
+        typer.echo(line)
+    typer.echo(json.dumps({k: v for k, v in result.items() if k != "outputs"}, ensure_ascii=False))
+    if not result.get("ok"):
+        raise typer.Exit(1)
 
 
 @mai_app.command("finish")
