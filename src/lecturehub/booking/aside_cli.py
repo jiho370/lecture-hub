@@ -45,7 +45,7 @@ def build_script(action: dict, core: Path = claude_cli.CORE_JS) -> str:
     floor = json.dumps(FLOOR_LIST)
     sso = json.dumps(SSO_LOGIN)
     js = (
-        "let gsrOut; let gsrTab; let gsrWhy = ''; try {"
+        "let gsrOut; let gsrTab; let gsrWhy = ''; let gsrActed = false; try {"
         # 탭 연결이 끊기면(오류 페이지에서 다른 사이트로 넘어갈 때 등) 같은 사이트의 탭에 다시 붙는다.
         " const gsrReattach = async () => { const ts = await listBrowserTabs();"
         " const m = ts.find(x => /k-rsv\\.snu\\.ac\\.kr|nsso\\.snu\\.ac\\.kr/.test(String(x.url)));"
@@ -92,10 +92,10 @@ def build_script(action: dict, core: Path = claude_cli.CORE_JS) -> str:
         " if (!/floorList/.test(gsrUrl)) {"
         " gsrOut = JSON.stringify({ok: false, login_required: true,"
         " error: 'Aside 브라우저에서 그스룸 사이트 로그인이 필요합니다(' + (gsrWhy || gsrUrl.slice(0, 80)) + ')'}); } else {"
-        f" await gsrTab.evaluate({src});"
+        f" await gsrTab.evaluate({src}); gsrActed = true;"
         f" gsrOut = await gsrTab.evaluate('(async () => JSON.stringify(await GSR.act(' + {call} + ')))()'); }}"
         " } catch (e) { gsrOut = JSON.stringify({ok: false, error: 'Aside 실행 중 오류: ' + String(e && e.message || e).slice(0, 200),"
-        " login_required: false}); }"
+        " login_required: false, acted: gsrActed}); }"
         " finally { if (gsrTab) { try { await closeTab(gsrTab); } catch (e) {} } }"
         " console.log('RESULT: ' + gsrOut);"
     )
@@ -152,11 +152,21 @@ def run(action: dict, *, timeout: int = TIMEOUT_S, stop=None) -> dict:
     if not exe:
         return {"ok": False, "error": "Aside CLI(aside.exe)를 찾지 못했습니다. Aside 설정 > Developers에서 설치하거나 "
                                       "LECTUREHUB_ASIDE_EXE로 경로를 지정하세요"}
-    out = execute([exe, "repl"], build_script(action), timeout=timeout, stop=stop)
-    if isinstance(out, dict):
-        return out
-    stdout, stderr, _code = out
-    result = parse_output(stdout)
-    if not result.get("ok") and not (stdout or "").strip() and (stderr or "").strip():
-        result["error"] = stderr.strip()[-200:]
+    for attempt in range(2):
+        out = execute([exe, "repl"], build_script(action), timeout=timeout, stop=stop)
+        if isinstance(out, dict):
+            return out
+        stdout, stderr, _code = out
+        result = parse_output(stdout)
+        if not result.get("ok") and not (stdout or "").strip() and (stderr or "").strip():
+            result["error"] = stderr.strip()[-200:]
+        # 로그인 넘김 중 탭 연결이 끊긴 경우만 처음부터 한 번 더(사이트에 요청을 보내기 전이라 두 번 예약될 일 없음).
+        # 두 번째에는 로그인이 살아 있어 바로 목록 화면이 열린다.
+        detached = "detached" in str(result.get("error", "")).lower()
+        # Aside가 꺼져 있다가 켜지는 데 60초를 넘긴 경우도 스크립트가 돌기 전이라 한 번 더 한다.
+        starting = "finish starting" in str(result.get("error", "")).lower() and "acted" not in result
+        if attempt == 0 and ((detached and result.get("acted") is False) or starting) and not (stop is not None and stop.is_set()):
+            continue
+        result.pop("acted", None)
+        return result
     return result

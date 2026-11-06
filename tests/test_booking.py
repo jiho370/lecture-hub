@@ -950,3 +950,30 @@ def test_GSR_017_aside_run_stops_and_times_out(monkeypatch):
     stopped = aside_cli.run({"action": "list"}, stop=stop)
     assert stopped["stopped"] and procs[-1].killed
     assert "끝내지 못했습니다" in aside_cli.run({"action": "list"}, timeout=-1)["error"] and procs[-1].killed
+
+
+def test_GSR_017_aside_retries_once_when_the_tab_detaches_before_acting(monkeypatch):
+    outs = []
+
+    class FakeProc:
+        returncode = 0
+        pid = 1
+
+        def __init__(self, args, **kwargs):
+            pass
+
+        def communicate(self, input=None, timeout=None):
+            return outs.pop(0), ""
+
+    monkeypatch.setattr(aside_cli, "find_aside", lambda: "aside.exe")
+    monkeypatch.setattr(aside_cli.subprocess, "Popen", FakeProc)
+    early = aside_out('RESULT: {"ok":false,"error":"Aside 실행 중 오류: CDP session detached: X","acted":false}')
+    outs[:] = [early, aside_out('RESULT: {"ok":true,"bookings":[]}')]
+    assert aside_cli.run({"action": "list"}) == {"ok": True, "bookings": []} and not outs
+    # once the core ran (a request may have gone out), never run again: no double booking
+    late = aside_out('RESULT: {"ok":false,"error":"Aside 실행 중 오류: CDP session detached: X","acted":true}')
+    outs[:] = [late, aside_out('RESULT: {"ok":true}')]
+    res = aside_cli.run({"action": "book"})
+    assert not res["ok"] and "acted" not in res and len(outs) == 1
+    outs[:] = [early, early]  # a second detach is reported, not retried forever
+    assert "detached" in aside_cli.run({"action": "list"})["error"] and not outs
