@@ -27,7 +27,8 @@ BLOCKED_OPEN_SUFFIXES = frozenset((
 CONSENT_UNCONFIRMED = "동의 확인 창을 거치지 않아 동의를 저장하지 않았습니다. 다시 눌러 주세요."
 CONSENT_TOKEN_TTL_S = 300
 ASSIGNMENT_PROVIDER = "claude_assignment"  # = index.assignment_pack.PROVIDER (D-050: no index import here)
-CONSENT_TITLES = {"gemini_transcribe": "Google로 녹음을 보낼까요?", ASSIGNMENT_PROVIDER: "과제 도우미 동의"}
+CONSENT_TITLES = {"gemini_transcribe": "Google로 녹음을 보낼까요?", ASSIGNMENT_PROVIDER: "과제 도우미 동의",
+                  "google_live": "실시간 자막을 켤까요?"}
 
 
 
@@ -182,6 +183,10 @@ class Api:
             from lecturehub.transcription.consent import NOTICES
 
             return NOTICES["gemini_transcribe"]
+        if provider == "google_live":
+            from lecturehub.transcription.consent import NOTICES
+
+            return NOTICES["google_live"]
         if provider == ASSIGNMENT_PROVIDER and self._library is not None:
             return self._library.assignment_notice()
         return None
@@ -221,6 +226,23 @@ class Api:
                 return {"ok": False, "reason": CONSENT_UNCONFIRMED, "needs_confirm": True}
         return self._backend.engine_start(str(engine), str(master), str(course or ""), bool(consent),
                                           str(language or ""))
+
+    # live captions (2026-11-06): a course's consent is stored only with the native dialog's token
+    def captions_status(self):
+        return self._backend.captions_status()
+
+    def captions_check(self, course=""):
+        return self._backend.captions_check(str(course or ""))
+
+    def captions_start(self, course="", source="mic", consent=False, token=None, chirp=False):
+        course = str(course or "")
+        store = bool(token) and self._take_consent_token(token, "google_live", course)
+        if token and not store:
+            return {"ok": False, "reason": CONSENT_UNCONFIRMED, "needs_confirm": True}
+        return self._backend.captions_start(course, str(source or "mic"), bool(consent), store, bool(chirp))
+
+    def captions_stop(self):
+        return self._backend.captions_stop()
 
     # library (DB) — failures come back as {"ok": False, "error": ...}; recording is unaffected
     def sidebar(self):

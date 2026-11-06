@@ -527,6 +527,55 @@ class Backend:
         return {"ok": True, "engine": "mai", "job_id": job_id, "via": "aside", "claude": False,
                 "hint": "Aside 브라우저가 MAI playground에 올립니다(조각당 약 30초). 끝나면 전사본으로 등록됩니다."}
 
+    # ---------- live captions (user request 2026-11-06): Gemini 3.5 Transcribe Live; Chirp 3 confirmed line opt-in
+    def captions_status(self) -> dict:
+        from lecturehub.transcription import captions
+
+        data = captions.status(self.root)
+        data["running"] = data.get("state") in ("running", "finishing")
+        return data
+
+    def captions_check(self, course: str) -> dict:
+        from lecturehub.transcription import captions
+        from lecturehub.transcription.consent import NOTICES, ConsentStore, named
+
+        store = ConsentStore(self.root / "_lecturehub" / "consent.json")
+        granted = named(course) and store.granted(captions.PROVIDER, course)
+        return {"ok": True, "course": course, "needs_consent": not granted, "once_only": not named(course),
+                "notice": NOTICES[captions.PROVIDER]}
+
+    def captions_start(self, course: str, source: str = "mic", consent: bool = False, store_consent: bool = False,
+                       chirp: bool = False) -> dict:
+        """Start ``lecturehub captions start`` in the background. Consent is stored only when the native dialog said
+        yes (``store_consent``, checked by the Api); a blank course gets a yes for this run only (never stored)."""
+        from lecturehub.transcription import captions
+        from lecturehub.transcription.consent import NOTICES, ConsentStore, named
+
+        if self.captions_status()["running"]:
+            return {"ok": False, "reason": "실시간 자막이 이미 돌고 있습니다"}
+        check = self.captions_check(course)
+        if check["needs_consent"]:
+            if named(course) and store_consent:
+                ConsentStore(self.root / "_lecturehub" / "consent.json").grant(
+                    captions.PROVIDER, course, int(time.time() * 1000), NOTICES[captions.PROVIDER], by="user_app_dialog")
+            elif not (check["once_only"] and consent):
+                return {"ok": False, "needs_consent": True, **check}
+        args = [self.python, "-m", "lecturehub", "captions", "start", "--course", course or "",
+                "--source", "pc" if source in ("pc", "loopback") else "mic", "--root", str(self.root)]
+        if check["once_only"]:
+            args.append("--consent-once")
+        if chirp:
+            args.append("--confirmed")
+        process = spawn(args, stdout=subprocess.DEVNULL)
+        self.__dict__["_captions_process"] = process
+        return {"ok": True, "source": source, "course": course, "chirp": bool(chirp)}
+
+    def captions_stop(self) -> dict:
+        from lecturehub.transcription import captions
+
+        captions.request_stop(self.root)
+        return {"ok": True}
+
     def _open_claude(self, prompt: str, title: str) -> bool:
         """A console with Claude Code in this app's repository (same way as the assignment helper)."""
         claude = _claude_exe()

@@ -890,6 +890,39 @@ def test_MAI_ASIDE_006_again_after_a_stopped_aside_run_resumes_the_same_job(seme
     assert result["ok"] and result["job_id"] == "01STOPPEDJOB" and "01STOPPEDJOB" in spawned[0]
 
 
+def test_CAP_007_captions_button_needs_consent_then_starts_in_the_background(semester, monkeypatch):
+    app = Backend(clock=tuesday, fake_engine=True)
+    spawned = []
+    monkeypatch.setattr(backend_module, "spawn", lambda args, **kw: spawned.append(args) or _Done())
+    first = app.captions_start("수리학", "mic")
+    assert first["needs_consent"] and not first["once_only"] and spawned == []
+    assert app.captions_start("수리학", "mic", consent=True)["needs_consent"]  # a named course needs the native dialog
+    ok = app.captions_start("수리학", "pc", store_consent=True)
+    assert ok["ok"] and spawned[0][spawned[0].index("captions"):spawned[0].index("captions") + 2] == ["captions", "start"]
+    assert spawned[0][spawned[0].index("--source") + 1] == "pc" and "--consent-once" not in spawned[0]
+    consent = json.loads((semester / "_lecturehub" / "consent.json").read_text(encoding="utf-8"))
+    assert consent["google_live"]["수리학"]["granted_by"] == "user_app_dialog"
+    assert "--confirmed" not in spawned[0]  # Gemini Live alone unless Chirp is ticked
+    blank = app.captions_start("", "mic", consent=True, chirp=True)
+    assert blank["ok"] and "--consent-once" in spawned[1] and "--confirmed" in spawned[1]
+    assert "google_live" in json.loads((semester / "_lecturehub" / "consent.json").read_text(encoding="utf-8"))
+    assert "" not in consent["google_live"]
+
+
+def test_CAP_007_api_stores_course_consent_only_with_the_native_token(semester, monkeypatch):
+    from lecturehub.ui.app import Api
+
+    app = Backend(clock=tuesday, fake_engine=True)
+    api = Api(app)
+    seen = []
+    monkeypatch.setattr(app, "captions_start",
+                        lambda course, source, consent, store, chirp: seen.append((store, chirp)) or {"ok": True})
+    assert api.captions_start("수리학", "mic", True, "forged-token")["needs_confirm"]
+    api.captions_start("수리학", "mic", True, None)
+    api.captions_start("", "mic", True, None, True)
+    assert seen == [(False, False), (False, True)]
+
+
 def test_mai_button_never_consents_for_a_blank_course(semester, monkeypatch):
     app = Backend(clock=tuesday, fake_engine=True)
     master = semester / "_lecturehub" / "recordings" / "s" / "master.m4a"

@@ -17,9 +17,11 @@ RootOption = Annotated[Path, typer.Option("--root", help="학기 루트(쓰기�
 def register(app: typer.Typer) -> None:
     app.add_typer(transcribe_app, name="transcribe")
     app.add_typer(mai_app, name="mai")
+    app.add_typer(captions_app, name="captions")
 
 
 mai_app = typer.Typer(no_args_is_help=True, help="MAI playground: prepare → 업로드(run: Aside, 또는 Claude in Chrome 스킬) → import")
+captions_app = typer.Typer(no_args_is_help=True, help="실시간 자막: Gemini 3.5 Transcribe Live(기본) · 확정 줄 Chirp 3(선택)")
 
 
 def _course_for(audio: Path, course: str | None) -> str:
@@ -566,3 +568,89 @@ def mai_reject(job_id: str, chunk: Annotated[int, typer.Option(help="조각 번�
     job.event("provider_rejection", int(time.time() * 1000), chunk=chunk - 1, message=message[:200])
     job.save()
     typer.echo(f"기록함: 조각 {chunk} 거절")
+
+
+# ---------------------------------------------------------------- live captions (2026-11-06)
+@captions_app.command("start")
+def captions_start(
+    course: Annotated[str, typer.Option(help="과목(동의 단위). 비우면 이번에만 묻는다")] = "",
+    source: Annotated[str, typer.Option(help="mic(마이크) 또는 pc(PC 소리)")] = "mic",
+    file: Annotated[Path | None, typer.Option("--file", exists=True, dir_okay=False,
+                                              help="장치 대신 이 녹음을 실시간처럼 흘림(점검용)")] = None,
+    pace: Annotated[float, typer.Option(help="--file 재생 속도(1=실시간, 0=최대한 빨리)")] = 1.0,
+    quick: Annotated[bool, typer.Option("--quick/--no-quick", help="빠른 줄(Gemini Live)")] = True,
+    confirmed: Annotated[bool, typer.Option("--confirmed/--no-confirmed",
+                                         help="확정 줄 Chirp 3도 켬(더 정확, 15~25초 늦음, 월 60분 넘으면 Cloud 크레딧)")] = False,
+    project: Annotated[str | None, typer.Option(help="Google Cloud 프로젝트(기본: gcloud 설정)")] = None,
+    device: Annotated[str | None, typer.Option(help="장치 이름 일부(기본: Windows 기본 장치)")] = None,
+    root: RootOption = DEFAULT_ROOT,
+    consent_once: Annotated[bool, typer.Option("--consent-once", hidden=True,
+                                               help="앱이 과목 미지정에 한해 사용자 동의를 받았음(저장 안 함)")] = False,
+):
+    """말하는 것을 실시간으로 글로 적는다. 확정 줄은 _lecturehub\\captions\\<날짜 시각> <과목>.txt, 화면용 상태는 live.json."""
+    import threading
+
+    from . import captions
+    from .consent import SYNTHETIC, ConsentStore, ensure_consent, named
+    from .store import app_dir, ensure_inside
+
+    store = ConsentStore(ensure_inside(app_dir(root) / "consent.json", root))
+    now = int(datetime.now().timestamp() * 1000)
+    if file is not None and is_synthetic_root(root) and "합성" in course and not store.granted(
+            captions.PROVIDER, course, allow_synthetic=True):
+        store.grant(captions.PROVIDER, course, now, "합성 음성 점검(에이전트 대리 기록)", by="agent", authority=SYNTHETIC)
+    if not store.granted(captions.PROVIDER, course, allow_synthetic=file is not None and is_synthetic_root(root)):
+        confirm = (lambda text: True) if (consent_once and not named(course)) else _confirm
+        if not ensure_consent(store, captions.PROVIDER, course, confirm, now):
+            typer.echo("동의하지 않아 시작하지 않았습니다.", err=True)
+            raise typer.Exit(1)
+    recognize = key = None
+    if confirmed:
+        project = project or captions.default_project()
+        if not project:
+            typer.echo("Google Cloud 프로젝트를 찾지 못했습니다(gcloud config set project …). 확정 줄 없이 진행", err=True)
+        else:
+            try:
+                recognize = captions.chirp_recognizer(project)
+            except Exception as exc:  # noqa: BLE001 - missing library or login: say so, go on with the quick line
+                typer.echo(f"확정 줄(Chirp 3)을 켜지 못했습니다: {str(exc)[:200]}", err=True)
+    if quick:
+        try:
+            from .gemini import load_api_key
+
+            key = load_api_key()
+        except Exception as exc:  # noqa: BLE001
+            typer.echo(f"빠른 줄(Gemini Live)을 켜지 못했습니다: {str(exc)[:200]}", err=True)
+    if not recognize and not key:
+        typer.echo("켤 수 있는 엔진이 없습니다.", err=True)
+        raise typer.Exit(1)
+    if file is not None:
+        def feed(out, stop):
+            captions.file_source(file, out, stop, pace=pace)
+    else:
+        mode = {"pc": "loopback", "loopback": "loopback"}.get(source, "mic")
+
+        def feed(out, stop):
+            captions.device_source(mode, out, stop, device_name=device)
+    typer.echo(f"실시간 자막 시작 · Gemini Live {'켬' if key else '없음'} · 확정 줄 Chirp 3 {'켬' if recognize else '끔'}"
+               f" · 그만: Ctrl+C 또는 앱의 [그만]")
+    result = captions.run(root, course, source=feed, recognize=recognize, gemini_key=key, stop=threading.Event(),
+                          say=typer.echo)
+    typer.echo(json.dumps(result, ensure_ascii=False))
+
+
+@captions_app.command("stop")
+def captions_stop(root: RootOption = DEFAULT_ROOT):
+    """도는 실시간 자막을 끝낸다(마지막 조각까지 보내고 멈춤)."""
+    from . import captions
+
+    captions.request_stop(root)
+    typer.echo("멈춤 요청을 남겼습니다")
+
+
+@captions_app.command("status")
+def captions_status(root: RootOption = DEFAULT_ROOT):
+    """live.json(프로세스가 없으면 stopped). JSON 한 줄."""
+    from . import captions
+
+    typer.echo(json.dumps(captions.status(root), ensure_ascii=False))

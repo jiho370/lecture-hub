@@ -47,13 +47,15 @@
   // tone "danger": the safe button (cancel) has the focus and Enter never confirms (user 2026-09-29: a pair discard
   // taken by an extra Enter lost the lecture's transcript)
   /* resolves true (ok), false (cancel, Esc, outside) or "extra" (a third button, only when `extra` is given) */
-  function dialog({ title, body, ok = "확인", cancel = "취소", tone = "primary", extra = "" }) {
+  function dialog({ title, body, ok = "확인", cancel = "취소", tone = "primary", extra = "", check = null }) {
     return new Promise((resolve) => {
       const scrim = document.createElement("div");
       scrim.className = "scrim";
-      scrim.innerHTML = `<div class="dialog" role="dialog"><h4>${esc(title)}</h4><p>${esc(body)}</p>
+      // check: {label, value} — an optional check box; its state is written back to check.value
+      const box = check ? `<label class="dlg-check"><input type="checkbox"${check.value ? " checked" : ""}> ${esc(check.label)}</label>` : "";
+      scrim.innerHTML = `<div class="dialog" role="dialog"><h4>${esc(title)}</h4><p>${esc(body)}</p>${box}
         <div class="acts">${extra ? `<button class="ghost" data-r="x">${esc(extra)}</button>` : ""}<button data-r="0">${esc(cancel)}</button><button class="${tone}" data-r="1">${esc(ok)}</button></div></div>`;
-      const done = (r) => { scrim.remove(); document.removeEventListener("keydown", key); resolve(r); };
+      const done = (r) => { if (check) check.value = !!scrim.querySelector(".dlg-check input").checked; scrim.remove(); document.removeEventListener("keydown", key); resolve(r); };
       const key = (e) => {
         if (!isTop(scrim)) return;
         if (e.key === "Escape") done(false);
@@ -270,6 +272,80 @@
     if (!r.ok) { toast(r.reason || r.error || `${label} 전사를 시작하지 못했습니다`); return; }
     toast(engine === "mai" ? (r.hint || "MAI 조각을 만들어 올리기 시작했습니다") : `${label} 전사를 시작했습니다`);
     setTimeout(() => { renderLectureEngines(); loadEngines(); }, 1500);
+  }
+
+  /* ---------- live captions (2026-11-06): grey quick line (Gemini Live), black confirmed lines (Chirp 3) ---------- */
+  const cap = { timer: null, shown: false, last: "" };
+  function capCourse() {
+    const st = ui.state || {}, live = ["starting", "recording", "stopping"].includes(st.phase);
+    return (live && st.status && st.status.course) || (ui.view === "lecture" && ui.lecture && ui.lecture.course) || ui.course || "";
+  }
+  function capPanel() {
+    let p = document.querySelector(".cap-panel");
+    if (!p) {
+      p = document.createElement("div");
+      p.className = "cap-panel";
+      p.innerHTML = `<header><b>실시간 자막</b><span id="capInfo"></span><span class="sp"></span><button class="ghost" id="capFile">파일</button><button class="primary" id="capStop">그만</button><button class="ghost" id="capClose">닫기</button></header><div class="cap-body" id="capBody"></div><div class="cap-err" id="capErr"></div>`;
+      document.body.appendChild(p);
+      p.querySelector("#capStop").onclick = async () => { await api.captions_stop(); toast("마지막 조각까지 적고 멈춥니다"); };
+      p.querySelector("#capClose").onclick = () => { p.remove(); cap.shown = false; };
+      p.querySelector("#capFile").onclick = () => { if (cap.file) api.open_folder(cap.file.replace(/[\\/][^\\/]*$/, "")); };
+    }
+    cap.shown = true;
+    return p;
+  }
+  function renderCaptions(s) {
+    const btn = $("capBtn"), running = !!(s && s.running);
+    btn.classList.toggle("on", running);
+    btn.textContent = running ? `자막 ● ${clock((s.elapsed_s || 0) * 1000)}` : "자막";
+    if (!cap.shown || !s) return;
+    const p = capPanel(), body = p.querySelector("#capBody");
+    cap.file = s.file;
+    const eng = s.engines || {};
+    p.querySelector("#capStop").disabled = !running || s.state === "finishing";
+    p.querySelector("#capInfo").textContent = `${s.course || "과목 미지정"} · ${running ? (s.state === "finishing" ? "마무리 중" : "듣는 중") : "멈춤"}` +
+      (eng.confirmed ? ` · Chirp 3 확정 줄${eng.quick ? " + Gemini Live" : ""}` : eng.quick ? " · Gemini Live" : "");
+    const lines = (s.lines || []).map((l) => `<p class="cap-line${l.from === "quick" ? " quick" : ""}"><small>${clock(l.at * 1000)}</small>${l.from === "quick" ? "(빠른 줄) " : ""}${esc(l.text)}</p>`).join("");
+    const html = lines + (s.interim ? `<p class="cap-interim">${esc(s.interim)}</p>` : "");
+    if (html !== cap.last) {
+      const atBottom = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
+      body.innerHTML = html || `<p class="cap-interim">${running ? "듣는 중… 첫 줄은 몇 초 뒤에 나옵니다" : "자막 없음"}</p>`;
+      cap.last = html;
+      if (atBottom) body.scrollTop = body.scrollHeight;
+    }
+    const errs = (s.errors || []).slice(-2).map((e) => e.message).join(" · ");
+    p.querySelector("#capErr").textContent = errs;
+  }
+  async function pollCaptions() {
+    let s = null;
+    try { s = await api.captions_status(); } catch (err) { /* keep polling */ }
+    renderCaptions(s);
+    const running = !!(s && s.running);
+    clearTimeout(cap.timer);
+    cap.timer = setTimeout(pollCaptions, running || cap.shown ? 700 : 5000);
+  }
+  async function onCaptions() {
+    const s = await api.captions_status();
+    if (s && s.running) { capPanel(); renderCaptions(s); return; }
+    const course = capCourse();
+    const chirp = { label: "Chirp 3 확정 줄도 켜기 (더 정확, 15~25초 늦음, 월 60분 넘으면 Cloud 크레딧)", value: false };
+    const pick = await dialog({ title: "실시간 자막", body: `${course || "과목 미지정"} — 무엇을 들을까요?\n마이크: 강의실 수업 · PC 소리: 온라인 강의·영상\nGemini 3.5 Transcribe Live로 말하는 즉시 적습니다.`, ok: "마이크", extra: "PC 소리", cancel: "취소", check: chirp });
+    if (!pick) return;
+    const source = pick === "extra" ? "pc" : "mic";
+    const check = await api.captions_check(course);
+    let consent = false, token = null;
+    if (check.needs_consent && !check.once_only) {
+      const q = await api.consent_confirm("google_live", course);
+      if (!q.ok) { toast(q.error); return; }
+      if (!q.yes) return;
+      token = q.token;
+    } else if (check.needs_consent) {
+      consent = await dialog({ title: "실시간 자막을 켤까요?", body: `${check.notice}\n과목이 정해지지 않아 이번에만 적용합니다(저장하지 않음).`, ok: "켜기", cancel: "취소" });
+      if (!consent) return;
+    }
+    const r = await api.captions_start(course, source, consent, token, chirp.value);
+    if (!r.ok) { toast(r.reason || "실시간 자막을 켜지 못했습니다"); return; }
+    cap.last = ""; capPanel(); toast("실시간 자막을 켰습니다"); pollCaptions();
   }
 
   const hm = (ms) => { const d = new Date(ms); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
@@ -2235,6 +2311,8 @@
     $("roomBtn").onclick = () => openRoom();
     $("memBtn").onclick = () => { if (window.LHGerman) window.LHGerman.openFromRail($("memBtn"), toast, openExam); };  // 독일어 암기장 바로 열기(german.js)
     $("examChip").onclick = () => openExam();
+    $("capBtn").onclick = () => onCaptions();
+    pollCaptions();
     $("pickPrev").onclick = () => turnPage(-1); $("pickNext").onclick = () => turnPage(1);
     $("pickOpen").onclick = openMaterial;
     $("pickMore").onclick = (e) => { e.stopPropagation(); materialMenu($("pickMore")); };
