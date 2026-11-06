@@ -2231,6 +2231,7 @@
     $("htmlFrame").addEventListener("load", noteFrameLoaded);
     $("htmlOpen").onclick = async () => { const n = ui.htmlPages && ui.htmlPages[+$("htmlSel").value || 0]; if (n) { const r = await api.open_path(n.path); if (!r.ok) toast(r.error); } };
     $("roomBtn").onclick = () => openRoom();
+    $("memBtn").onclick = () => { if (window.LHGerman) window.LHGerman.openFromRail($("memBtn"), toast, openExam); };  // 독일어 암기장 바로 열기(german.js)
     $("examChip").onclick = () => openExam();
     $("pickPrev").onclick = () => turnPage(-1); $("pickNext").onclick = () => turnPage(1);
     $("pickOpen").onclick = openMaterial;

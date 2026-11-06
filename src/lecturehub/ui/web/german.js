@@ -55,5 +55,28 @@
     render(slot, s, toast, false);
   }
 
-  window.LHGerman = { mountExam };
+  // 왼쪽 줄의 [암기장] 버튼: 주소가 있으면 바로 연다. 없으면 시험 대비 화면에서 넣으라고 알린다.
+  async function openFromRail(btn, toast, openExam) {
+    const a = api();
+    const say = typeof toast === "function" ? toast : () => {};
+    if (!a || typeof a.memorizer_status !== "function") return;
+    if (btn) btn.disabled = true;
+    try {
+      const s = await a.memorizer_status();
+      if (!s || !s.configured) {
+        say("암기장 주소가 없어요. 시험 → 독일어에서 주소를 넣어 주세요");
+        if (typeof openExam === "function") openExam();
+        return;
+      }
+      const r = await a.memorizer_open();
+      if (!r.ok) say(r.error);
+      else say(r.first_run ? r.hint : "암기장을 여는 중…");
+    } catch (err) {
+      say("암기장을 열지 못했어요");
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  window.LHGerman = { mountExam, openFromRail };
 })();

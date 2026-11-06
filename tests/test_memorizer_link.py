@@ -191,3 +191,16 @@ def test_MEM_011_api_delegates(root, monkeypatch):
     assert api.memorizer_config(url=GOOD)["configured"]
     assert api.memorizer_open()["ok"] and calls == [[EDGE, f"--app={GOOD}"]]
     assert not hasattr(api, "memorizer_link")  # no handle to the external window is kept or exposed
+
+
+def test_rail_has_a_memorizer_button_that_opens_it_directly():
+    web = Path(__file__).resolve().parents[1] / "src" / "lecturehub" / "ui" / "web"
+    html = (web / "index.html").read_text(encoding="utf-8")
+    assert 'id="memBtn"' in html and 'href="#i-cards"' in html and 'symbol id="i-cards"' in html
+    app = (web / "app.js").read_text(encoding="utf-8")
+    assert '$("memBtn").onclick' in app and "openFromRail" in app
+    german = (web / "german.js").read_text(encoding="utf-8")
+    assert "window.LHGerman = { mountExam, openFromRail }" in german
+    body = german[german.index("async function openFromRail"):]
+    # not configured → point to the exam screen; configured → the same memorizer_open the exam button uses
+    assert body.index("s.configured") < body.index("memorizer_open")
