@@ -292,3 +292,20 @@ def test_PACK_008_the_deck_to_flip_through_in_the_panel(root):
         meta["deck"] = bad
         (base / "pack.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
         assert qa_packs.load(root, made["id"])["deck"] == "", bad
+
+
+def test_PACK_009_pack_terms_become_chirp_hints_for_the_course(root):
+    """P-051: words the class speech recognition gets wrong (L-025) — "terms" in pack.json, all packs of a course."""
+    made = make_pack(root)
+    base = Path(made["path"])
+    meta = json.loads((base / "pack.json").read_text(encoding="utf-8"))
+    meta["terms"] = ["유효저수량", " 사수위 ", "유효저수량", "", "가" * 41, 7]
+    (base / "pack.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    assert qa_packs.load(root, made["id"])["terms"] == ["유효저수량", "사수위", "7"]
+    other = qa_packs.create(root, "저수지 3조 발표", root / "저수지" / "과제" / "최종발표")
+    meta2 = json.loads((Path(other["path"]) / "pack.json").read_text(encoding="utf-8"))
+    meta2["terms"] = ["사수위", "필지용수량"]
+    (Path(other["path"]) / "pack.json").write_text(json.dumps(meta2, ensure_ascii=False), encoding="utf-8")
+    assert set(qa_packs.terms_for(root, "저수지")) == {"유효저수량", "사수위", "7", "필지용수량"}
+    assert len(qa_packs.terms_for(root, "저수지")) == 4  # no repeats across packs
+    assert qa_packs.terms_for(root, "다른 과목") == [] and qa_packs.terms_for(root, "") == []

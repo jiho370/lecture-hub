@@ -49,6 +49,7 @@ GEMINI_URL = ("wss://generativelanguage.googleapis.com/ws/google.ai.generativela
 GEMINI_SESSION_S = 540        # the Live session ends at 10 min; start a fresh one at 9
 CHIRP_REGION = "us"
 CHIRP_MODEL = "chirp_3"
+HINT_BOOST = 10.0             # phrase hint weight (L-025: 12 class pieces, the course words came out right)
 MAX_HOURS = 5                 # a forgotten caption run stops by itself
 QUICK_LAG_S = 2.0             # a quick-line final arrives about this long after the words
 SHORT_RATIO = 0.5             # confirmed text under half of what the quick line heard there: the piece lost words
@@ -173,18 +174,29 @@ class Segmenter:
 
 
 # ---------------------------------------------------------------- engines
-def chirp_recognizer(project: str):
+def chirp_config(phrases=()):
+    """Chirp 3 settings; ``phrases`` (the course's pack terms, P-051) go in as an inline phrase set."""
+    from google.cloud.speech_v2.types import cloud_speech as cs
+
+    extra = {}
+    if phrases:
+        extra["adaptation"] = cs.SpeechAdaptation(phrase_sets=[cs.SpeechAdaptation.AdaptationPhraseSet(
+            inline_phrase_set=cs.PhraseSet(phrases=[cs.PhraseSet.Phrase(value=p, boost=HINT_BOOST) for p in phrases]))])
+    return cs.RecognitionConfig(
+        explicit_decoding_config=cs.ExplicitDecodingConfig(
+            encoding=cs.ExplicitDecodingConfig.AudioEncoding.LINEAR16, sample_rate_hertz=RATE, audio_channel_count=1),
+        language_codes=["ko-KR"], model=CHIRP_MODEL,
+        features=cs.RecognitionFeatures(enable_automatic_punctuation=True), **extra)
+
+
+def chirp_recognizer(project: str, phrases=()):
     """Returns ``recognize(pcm) -> text`` for Chirp 3 on the user's gcloud login (Application Default Credentials)."""
     from google.api_core.client_options import ClientOptions
     from google.cloud.speech_v2 import SpeechClient
     from google.cloud.speech_v2.types import cloud_speech as cs
 
     client = SpeechClient(client_options=ClientOptions(api_endpoint=f"{CHIRP_REGION}-speech.googleapis.com"))
-    config = cs.RecognitionConfig(
-        explicit_decoding_config=cs.ExplicitDecodingConfig(
-            encoding=cs.ExplicitDecodingConfig.AudioEncoding.LINEAR16, sample_rate_hertz=RATE, audio_channel_count=1),
-        language_codes=["ko-KR"], model=CHIRP_MODEL,
-        features=cs.RecognitionFeatures(enable_automatic_punctuation=True))
+    config = chirp_config(phrases)
     recognizer = f"projects/{project}/locations/{CHIRP_REGION}/recognizers/_"
 
     def recognize(pcm: bytes) -> str:
@@ -291,6 +303,7 @@ class Board:
     interim: str = ""
     errors: list = field(default_factory=list)
     state: str = "running"
+    hints: int = 0
     lock: threading.Lock = field(default_factory=threading.Lock)
     _written_at: float = 0.0
 
@@ -375,7 +388,7 @@ class Board:
             self._written_at = now
             status = {"state": self.state, "pid": os.getpid(), "course": self.course,
                       "started_at": self.started.isoformat(timespec="seconds"), "elapsed_s": round(self.elapsed(), 1),
-                      "engines": self.engines, "interim": self.interim, "lines": self.lines[-60:],
+                      "engines": self.engines, "hints": self.hints, "interim": self.interim, "lines": self.lines[-60:],
                       "line_count": len(self.lines), "errors": self.errors, "file": str(self.text_path),
                       "quick": self.quick_recent[-60:],
                       "quick_file": "" if self.solo else str(self.quick_path)}
@@ -397,7 +410,8 @@ def _syllables(text: str) -> int:
 # ---------------------------------------------------------------- run
 def run(root: Path, course: str, *, source: Callable[[Callable[[bytes], None], threading.Event], None],
         recognize: Callable[[bytes], str] | None, gemini_key: str | None, stop: threading.Event | None = None,
-        say: Callable[[str], None] | None = None, quick_factory=GeminiLive, quick_on: bool = True) -> dict:
+        say: Callable[[str], None] | None = None, quick_factory=GeminiLive, quick_on: bool = True,
+        hints: int = 0) -> dict:
     """Run until the source ends, ``stop`` is set, a ``stop`` file appears, or MAX_HOURS pass.
 
     With a Gemini key, Gemini Live can be switched while running: a ``quick.on`` / ``quick.off`` file in the captions
@@ -409,6 +423,7 @@ def run(root: Path, course: str, *, source: Callable[[Callable[[bytes], None], t
     stop = stop or threading.Event()
     board = Board(Path(root), course, {"confirmed": f"{CHIRP_MODEL}@{CHIRP_REGION}" if recognize else None,
                                        "quick": GEMINI_MODEL.split("/")[-1] if gemini_key and quick_on else None})
+    board.hints = hints  # how many phrase hints Chirp got (P-051), shown in the app
     stop_file = board.dir / "stop"
     stop_file.unlink(missing_ok=True)
     pieces: queue.Queue[tuple[bytes, float, float] | None] = queue.Queue()

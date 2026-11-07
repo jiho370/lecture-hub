@@ -595,9 +595,16 @@ class Backend:
         data = qa_assist.status(self.root)
         data["running"] = data.get("state") in ("loading", "ready", "answering")
         live = self.captions_status()
+        now = None  # the captions clock right now (P-051: [질문 시작] marks it; live.json is written only on new words)
+        try:
+            now = round((datetime.now().astimezone() - datetime.fromisoformat(live["started_at"])).total_seconds(), 1)
+        except (KeyError, TypeError, ValueError):
+            pass
         data["captions"] = {"running": live.get("running", False), "quick": (live.get("engines") or {}).get("quick"),
-                            "confirmed": (live.get("engines") or {}).get("confirmed"),
-                            "recent": [l.get("text", "") for l in (live.get("quick") or live.get("lines") or [])[-3:]],
+                            "confirmed": (live.get("engines") or {}).get("confirmed"), "now": now,
+                            "hints": live.get("hints", 0),
+                            "recent": [{"at": l.get("at", 0), "text": l.get("text", "")}
+                                       for l in (live.get("quick") or live.get("lines") or [])[-8:]],
                             "interim": live.get("interim", "")}
         return data
 
@@ -664,12 +671,12 @@ class Backend:
         self.__dict__["_qa_process"] = spawn(args, stdout=subprocess.DEVNULL)
         return {"ok": True, "course": course, "folder": str(folder), "pack": pack}
 
-    def qa_ask(self, text: str = "") -> dict:
+    def qa_ask(self, text: str = "", start: float | None = None) -> dict:
         from lecturehub.transcription import qa_assist
 
         if not self.qa_status()["running"]:
             return {"ok": False, "reason": "질의응답 도우미가 꺼져 있습니다"}
-        qa_assist.request_answer(self.root, text)  # text: a typed question (P-050)
+        qa_assist.request_answer(self.root, text, start)  # text: typed (P-050); start: where the question begins (P-051)
         return {"ok": True}
 
     def qa_stop(self) -> dict:

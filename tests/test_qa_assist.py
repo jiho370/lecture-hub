@@ -126,6 +126,8 @@ def test_QA_003_run_loads_materials_and_class_transcript_then_answers_each_press
         time.sleep(0.02)
     live["elapsed_s"] = 400.0
     live["lines"].append({"at": 250, "text": "확정 줄 새로"})  # Chirp, behind, before the question window
+    with class_file.open("a", encoding="utf-8") as out:  # the helper reads new class lines from the captions file
+        out.write("[04:10] 확정 줄 새로\n[06:39] 질문 창 안의 확정 줄\n")
     live["quick"] = [{"at": 395, "text": "B/C가 왜 낮죠"}]
     qa_assist.request_answer(tmp_path)
     while not ((qa_assist.status(tmp_path).get("cards") or [{}, {}]) + [{}, {}])[1].get("done") and time.monotonic() < deadline:
@@ -134,6 +136,7 @@ def test_QA_003_run_loads_materials_and_class_transcript_then_answers_each_press
     assert "말이 없습니다" in cards[0]["error"]
     assert cards[1]["answer"].startswith("질문: 합성 질문") and cards[1]["transcript"] == "B/C가 왜 낮죠"
     assert "B/C가 왜 낮죠" in session.sent[-1] and "확정 줄 새로" in session.sent[-1]  # Chirp lines that came since
+    assert "질문 창 안의 확정 줄" not in session.sent[-1]  # inside the question window: kept for later
     qa_assist.request_stop(tmp_path)
     th.join(timeout=5)
     assert done["ok"] and qa_assist.status(tmp_path)["state"] == "stopped"
@@ -303,6 +306,103 @@ def test_QA_009_a_typed_question_is_answered_without_the_captions(tmp_path):
             and time.monotonic() < deadline:
         time.sleep(0.02)
     assert "자막 속 말" in session.sent[-1] and not qa_assist.status(tmp_path)["cards"][1].get("typed")
+    qa_assist.request_stop(tmp_path)
+    th.join(timeout=5)
+    assert done["ok"]
+
+
+def test_QA_010_the_presenter_chooses_where_the_question_starts(tmp_path):
+    """P-051 (user 2026-11-07: 질문 녹음 시작 지점 — 어디서부터 녹음 시작할지): [질문 시작] or a clicked line."""
+    folder = tmp_path / "자료"
+    folder.mkdir()
+    (folder / "대본.md").write_text("합성 대본", encoding="utf-8")
+    live = {"elapsed_s": 300.0, "engines": {"quick": "live"}, "lines": [], "interim": "",
+            "quick": [{"at": 150, "text": "발표자 마무리 말"}, {"at": 210, "text": "교수 질문 앞부분"}, {"at": 230, "text": "교수 질문 뒷부분"}]}
+    session, stop, done = FakeSession(), threading.Event(), {}
+    th = threading.Thread(target=lambda: done.update(qa_assist.run(tmp_path, "합성 과목", folder, session_factory=lambda: session,
+                                                                   live_reader=lambda: live, stop=stop, poll_s=0.02)), daemon=True)
+    th.start()
+    deadline = time.monotonic() + 30
+    while qa_assist.status(tmp_path).get("state") != "ready" and time.monotonic() < deadline:
+        time.sleep(0.02)
+    qa_assist.request_answer(tmp_path, start=210)
+    while True:
+        cards = qa_assist.status(tmp_path).get("cards") or []
+        if (cards and cards[0].get("done")) or time.monotonic() > deadline:
+            break
+        time.sleep(0.02)
+    assert cards[0]["transcript"] == "교수 질문 앞부분\n교수 질문 뒷부분"  # from the chosen line, not the last 90 s
+    qa_assist.request_answer(tmp_path, start=290)  # nothing said after the start yet: say so, no 90-s fallback
+    while True:
+        cards = qa_assist.status(tmp_path).get("cards") or []
+        if len(cards) > 1 or time.monotonic() > deadline:
+            break
+        time.sleep(0.02)
+    assert "질문 시작(04:50) 뒤로" in cards[1]["error"] and len(session.sent) == 2  # materials, one answer
+    qa_assist.request_stop(tmp_path)
+    th.join(timeout=5)
+    assert done["ok"]
+    ask = tmp_path / "_lecturehub" / "qa" / "ask"
+    qa_assist.request_answer(tmp_path, "직접 친 질문", start=10)  # typed: the start does not apply
+    assert [json.loads(p.read_text(encoding="utf-8")) for p in ask.glob("*.json")] == [{"text": "직접 친 질문"}]
+
+
+def test_QA_011_class_file_lines_are_read_once_whole_and_before_the_window(tmp_path):
+    path = tmp_path / "자막.txt"
+    path.write_text("# 실시간 자막 · 합성\n[00:10] 첫 줄\n# 일시중단 00:20\n[1:00:05] 한 시간 뒤\n[1:00:30] 쓰는 중", encoding="utf-8-sig")
+    text, offset = qa_assist.class_file_new(str(path), 0)
+    assert text == "[00:10] 첫 줄\n[1:00:05] 한 시간 뒤"  # "#" notes skipped, the unfinished line left
+    assert qa_assist.class_file_new(str(path), offset) == ("", offset)
+    with path.open("a", encoding="utf-8") as out:
+        out.write("\n[1:01:00] 다음\n")
+    text, offset2 = qa_assist.class_file_new(str(path), offset, before_s=3630)  # 1:00:30 is inside the window
+    assert text == "" and offset2 == offset
+    assert qa_assist.class_file_new(str(path), offset)[0] == "[1:00:30] 쓰는 중\n[1:01:00] 다음"
+    assert qa_assist.class_file_new(str(tmp_path / "없음.txt"), 5) == ("", 5)
+
+
+def test_QA_011_new_class_lines_go_in_while_nobody_asks(tmp_path, monkeypatch):
+    """P-051 (user 2026-11-07: 강의녹음은 따로 반영하고 chirp으로. 그것도 최적화해서): Chirp lines of the class reach Claude
+    in their own turns while idle, so a press carries only what came after."""
+    monkeypatch.setattr(qa_assist, "CLASS_FEED_CHECK_S", 0.0)
+    monkeypatch.setattr(qa_assist, "CLASS_FEED_MIN_CHARS", 20)
+    folder = tmp_path / "자료"
+    folder.mkdir()
+    (folder / "대본.md").write_text("합성 대본", encoding="utf-8")
+    class_file = tmp_path / "수업.txt"
+    class_file.write_text("# 실시간 자막\n[00:10] 시작 전 합성 코멘트\n", encoding="utf-8-sig")
+    live = {"elapsed_s": 900.0, "file": str(class_file), "engines": {"confirmed": "chirp_3@us", "quick": "live"},
+            "lines": [], "quick": [{"at": 890, "text": "합성 질문 말"}], "interim": ""}
+    session, stop, done = FakeSession(), threading.Event(), {}
+    th = threading.Thread(target=lambda: done.update(qa_assist.run(tmp_path, "합성 과목", folder, session_factory=lambda: session,
+                                                                   live_reader=lambda: live, stop=stop, poll_s=0.02)), daemon=True)
+    th.start()
+    deadline = time.monotonic() + 30
+    while qa_assist.status(tmp_path).get("state") != "ready" and time.monotonic() < deadline:
+        time.sleep(0.02)
+    with class_file.open("a", encoding="utf-8") as out:
+        out.write("[05:00] 짧은 줄\n")  # under the minimum: waits
+    time.sleep(0.3)
+    assert len(session.sent) == 1
+    with class_file.open("a", encoding="utf-8") as out:
+        out.write("[05:20] 다른 조 발표에 대한 피드백이 이어지는 합성 문장\n")
+    while len(session.sent) < 2 and time.monotonic() < deadline:
+        time.sleep(0.02)
+    fed = session.sent[1]
+    assert fed.startswith("[수업 전사 추가") and "[05:00] 짧은 줄\n[05:20] 다른 조" in fed and "시작 전 합성 코멘트" not in fed
+    while not qa_assist.status(tmp_path).get("class_fed") and time.monotonic() < deadline:
+        time.sleep(0.02)
+    qa_assist.request_answer(tmp_path)
+    while True:
+        cards = qa_assist.status(tmp_path).get("cards") or []
+        if (cards and cards[0].get("done")) or time.monotonic() > deadline:
+            break
+        time.sleep(0.02)
+    assert "합성 질문 말" in session.sent[-1] and "다른 조 발표" not in session.sent[-1]  # already in, not sent again
+    with class_file.open("a", encoding="utf-8") as out:
+        out.write("[06:00] 질문 직후에 온 줄도 충분히 긴 합성 문장입니다\n")
+    time.sleep(0.3)
+    assert len(session.sent) == 3  # no background turn right after a press (the Q&A is going on)
     qa_assist.request_stop(tmp_path)
     th.join(timeout=5)
     assert done["ok"]

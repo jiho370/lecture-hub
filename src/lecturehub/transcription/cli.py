@@ -607,13 +607,20 @@ def captions_start(
             typer.echo("동의하지 않아 시작하지 않았습니다.", err=True)
             raise typer.Exit(1)
     recognize = key = None
+    hints: list[str] = []
     if confirmed:
         project = project or captions.default_project()
         if not project:
             typer.echo("Google Cloud 프로젝트를 찾지 못했습니다(gcloud config set project …). 확정 줄 없이 진행", err=True)
         else:
             try:
-                recognize = captions.chirp_recognizer(project)
+                try:  # the course's presentation words (pack "terms", P-051) as Chirp phrase hints
+                    from .qa_packs import terms_for
+
+                    hints = terms_for(root, course)
+                except Exception:  # noqa: BLE001 - a broken pack must not stop the captions
+                    hints = []
+                recognize = captions.chirp_recognizer(project, hints)
             except Exception as exc:  # noqa: BLE001 - missing library or login: say so, go on with the quick line
                 typer.echo(f"확정 줄(Chirp 3)을 켜지 못했습니다: {str(exc)[:200]}", err=True)
     try:  # loaded even with --no-quick, so Gemini Live can be switched on later (Q&A helper)
@@ -635,9 +642,9 @@ def captions_start(
         def feed(out, stop):
             captions.device_source(mode, out, stop, device_name=device)
     typer.echo(f"실시간 자막 시작 · Gemini Live {'켬' if key and quick else '끔'} · 확정 줄 Chirp 3 {'켬' if recognize else '끔'}"
-               f" · 그만: Ctrl+C 또는 앱의 [그만]")
+               f"{f' (용어 힌트 {len(hints)}개)' if recognize and hints else ''} · 그만: Ctrl+C 또는 앱의 [그만]")
     result = captions.run(root, course, source=feed, recognize=recognize, gemini_key=key, stop=threading.Event(),
-                          say=typer.echo, quick_on=quick)
+                          say=typer.echo, quick_on=quick, hints=len(hints) if recognize else 0)
     typer.echo(json.dumps(result, ensure_ascii=False))
 
 

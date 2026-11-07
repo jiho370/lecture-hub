@@ -10,6 +10,11 @@
 - Class flow (user 2026-11-07): Chirp 3 captions run through the class (accurate, 5–30 s behind); when the Q&A
   starts, the helper switches Gemini Live on in the running captions (``captions.request_quick``). Claude gets the
   class transcript so far with the materials, and later Chirp lines as they arrive.
+- Class captions stay separate from the question (user 2026-11-07: "강의녹음은 따로 반영하고 chirp으로", P-051): new
+  Chirp lines of the captions file go to Claude in the background while nobody is asking (every 600 characters or
+  2 minutes, never within 90 s of a press), so a press carries only the last few lines.
+- The question start can be chosen (P-051): [질문 시작] or a click on a heard line sends ``from`` (captions clock);
+  the question is then Gemini's lines from there.
 - The user presses [HELP] (button only, user choice): Gemini's lines since the last press (or the last 90 s) go to
   Claude, and the answer streams into ``_lecturehub\\qa\\qa.json`` as a card. Nothing else in the semester folder
   is written.
@@ -40,6 +45,10 @@ CLASS_CHARS = 40_000          # the class transcript so far (newest part kept)
 FILE_CHARS = 120_000          # one file never takes the whole pack (a 79-slide deck with notes is ~100k)
 DEFAULT_LOOKBACK_S = 90.0     # first press, or nothing new since the last press
 MAX_QUESTION_CHARS = 4000
+CLASS_FEED_MIN_CHARS = 600   # new class lines go to Claude in the background from this much (P-051) …
+CLASS_FEED_WAIT_S = 120.0    # … or when the oldest has waited this long
+CLASS_FEED_CHECK_S = 20.0    # how often the captions file is looked at while idle
+CLASS_FEED_QUIET_S = 90.0    # no background turn this soon after a press (the Q&A is going on)
 READY_TIMEOUT_S = 120
 ANSWER_TIMEOUT_S = 90
 TYPES = (".pptx", ".pdf", ".docx", ".xlsx", ".md", ".txt", ".csv")
@@ -371,24 +380,51 @@ def class_text_of(live: dict) -> str:
     return "\n".join(l for l in lines if not l.startswith("#")).strip()
 
 
-def class_lines_new(live: dict, sent: set, before_s: float) -> str:
-    """Chirp lines (only when Chirp is on) not sent yet that started before the question window. Chirp is 5–30 s
-    behind, so a line can arrive after a later press — lines are remembered by their start, not by the clock."""
-    if not (live.get("engines") or {}).get("confirmed"):
-        return ""
-    pick = [l for l in live.get("lines") or [] if l.get("at") not in sent and float(l.get("at", 0)) < before_s]
-    sent.update(l.get("at") for l in pick)
-    return "\n".join(f"[{int(float(l['at'])) // 60:02d}:{int(float(l['at'])) % 60:02d}] {l.get('text', '')}" for l in pick)
+_STAMP = re.compile(r"^\[(?:(\d+):)?(\d{1,2}):(\d\d)\]")
+
+
+def class_file_new(path: str, offset: int, before_s: float | None = None) -> tuple[str, int]:
+    """Lines added to the captions file after ``offset`` (characters), and the new offset (P-051). Only whole lines;
+    with ``before_s`` it stops at the first line that starts at or after it (the question window: Chirp is 5–30 s
+    behind, so those lines stay for later). "#" notes are skipped."""
+    try:
+        text = Path(path).read_text(encoding="utf-8-sig")
+    except (OSError, ValueError):
+        return "", offset
+    if offset > len(text):  # not the file we were reading
+        return "", len(text)
+    keep, used = [], 0
+    for line in text[offset:].splitlines(keepends=True):
+        if not line.endswith("\n"):
+            break  # still being written
+        stamp = _STAMP.match(line)
+        if stamp and before_s is not None:
+            h, m, s = (int(x or 0) for x in stamp.groups())
+            if h * 3600 + m * 60 + s >= before_s:
+                break
+        used += len(line)
+        if line.strip() and not line.startswith("#"):
+            keep.append(line.strip())
+    return "\n".join(keep), offset + used
+
+
+def class_feed_message(text: str) -> str:
+    return ("[수업 전사 추가 — 지금까지에 이어서, 음성 인식이라 오류가 있을 수 있음. 출처는 [수업 전사 MM:SS]]\n" + text +
+            "\n[추가 끝]\n질문이 아니다. 기억만 하고 '확인'만 답한다.")
 
 
 # ---------------------------------------------------------------- transcript from the captions
-def transcript_since(live: dict, since_s: float | None) -> tuple[str, float]:
+def transcript_since(live: dict, since_s: float | None, start_s: float | None = None) -> tuple[str, float]:
     """Gemini Live's lines after ``since_s`` (captions clock) plus the grey line; nothing new → the last 90 s.
+    With ``start_s`` (the start the presenter chose, P-051) exactly the lines from there on.
     Without Gemini lines (Chirp alone), the caption lines are used."""
     now = float(live.get("elapsed_s") or 0)
     lines = live.get("quick") or live.get("lines") or []
-    pick = [l for l in lines if since_s is not None and float(l.get("at", 0)) > since_s]
-    if not pick:
+    if start_s is not None:
+        pick = [l for l in lines if float(l.get("at", 0)) >= start_s]
+    else:
+        pick = [l for l in lines if since_s is not None and float(l.get("at", 0)) > since_s]
+    if not pick and start_s is None:
         pick = [l for l in lines if float(l.get("at", 0)) >= now - DEFAULT_LOOKBACK_S]
     text = "\n".join(str(l.get("text", "")).strip() for l in pick if str(l.get("text", "")).strip())
     interim = str(live.get("interim") or "").strip()
@@ -481,7 +517,9 @@ def run(root: Path, course: str, folder: Path | None, *, model: str = MODEL, ses
     pack = build_pack(folder, max(0, PACK_CHARS - len(prepared))) if read_raw else {"text": "", "chars": 0, "sources": []}
     first_live = live_reader() or {}
     class_text = class_text_of(first_live)
-    class_sent = {l.get("at") for l in first_live.get("lines") or []}  # already in the class file read above
+    feed = {"file": str(first_live.get("file") or ""), "offset": 0, "checked": 0.0, "press": -1e9, "waiting": None}
+    if feed["file"]:
+        feed["offset"] = class_file_new(feed["file"], 0)[1]  # everything so far is in class_text
     board.update(sources=pack["sources"], pack_chars=pack["chars"] + len(prepared), class_chars=len(class_text[-CLASS_CHARS:]))
     if not pack["chars"] and not prepared:
         board.update(state="stopped", error="이 폴더에서 읽을 자료를 찾지 못했습니다" if folder else "발표 묶음에 자료 폴더·요약본·예상 질문이 없습니다")
@@ -534,6 +572,40 @@ def run(root: Path, course: str, folder: Path | None, *, model: str = MODEL, ses
             return False
         return True
 
+    def class_new(live: dict, before_s: float | None = None) -> str:
+        """New Chirp lines of the captions file (none with Gemini alone: those are the question words)."""
+        path = str(live.get("file") or "")
+        if not path or not (live.get("engines") or {}).get("confirmed"):
+            return ""
+        if path != feed["file"]:  # captions started (again) after the helper: a new file from its start
+            feed.update(file=path, offset=0)
+        text, feed["offset"] = class_file_new(path, feed["offset"], before_s)
+        return text
+
+    def feed_class() -> bool:
+        """While nobody asks: new class lines go in as their own turn (P-051). False when the session ended."""
+        clock = time.monotonic()
+        if clock - feed["checked"] < CLASS_FEED_CHECK_S or clock - feed["press"] < CLASS_FEED_QUIET_S:
+            return True
+        feed["checked"] = clock
+        live = live_reader() or {}
+        start = (feed["file"], feed["offset"])
+        text = class_new(live)
+        if not text:
+            feed["waiting"] = None
+            return True
+        feed["waiting"] = feed["waiting"] or clock
+        if len(text) < CLASS_FEED_MIN_CHARS and clock - feed["waiting"] < CLASS_FEED_WAIT_S:
+            feed["file"], feed["offset"] = start  # not yet: read again next time
+            return True
+        result = session.ask(class_feed_message(text), timeout=60)
+        if not result.get("ok"):
+            feed["file"], feed["offset"] = start
+            return result.get("error") != "Claude 세션이 끝났습니다"
+        feed["waiting"] = None
+        board.update(class_chars=int(board.state.get("class_chars") or 0) + len(text), class_fed=board.state.get("class_fed", 0) + 1)
+        return True
+
     since = None
     try:
         while not stop.is_set():
@@ -541,18 +613,28 @@ def run(root: Path, course: str, folder: Path | None, *, model: str = MODEL, ses
                 break
             asks = sorted(ask_dir.glob("*.json"))
             if not asks:
+                if not feed_class():
+                    board.update(error="Claude 세션이 끝났습니다 — 도우미를 다시 켜세요")
+                    break
                 time.sleep(poll_s)
                 continue
+            feed["press"] = time.monotonic()
             try:  # Windows: a file still open (being written, virus scan) cannot be read or removed yet — try next round
-                typed = [str((json.loads(request.read_text(encoding="utf-8") or "{}") or {}).get("text") or "").strip()
-                         for request in asks]
+                bodies = []
+                for request in asks:
+                    try:
+                        body = json.loads(request.read_text(encoding="utf-8") or "{}")
+                    except ValueError:
+                        body = {}
+                    bodies.append(body if isinstance(body, dict) else {})
                 for request in asks:
                     request.unlink(missing_ok=True)
             except OSError:
                 time.sleep(poll_s)
                 continue
-            except ValueError:
-                typed = [""]
+            typed = [str(b.get("text") or "").strip() for b in bodies]
+            starts = [float(b["from"]) for b, t in zip(bodies, typed)
+                      if not t and isinstance(b.get("from"), (int, float)) and not isinstance(b.get("from"), bool)]
             for text in [t for t in typed if t][:5]:  # typed questions (P-050): each its own card, captions untouched
                 if not answer(text[:MAX_QUESTION_CHARS], "", typed=True):
                     break
@@ -560,14 +642,17 @@ def run(root: Path, course: str, folder: Path | None, *, model: str = MODEL, ses
                 if all(typed):
                     continue
                 live = live_reader() or {}
-                window = since if since is not None else float(live.get("elapsed_s") or 0) - DEFAULT_LOOKBACK_S
-                transcript, now = transcript_since(live, since)
-                extra = class_lines_new(live, class_sent, window)
+                start = starts[-1] if starts else None  # the start the presenter chose (P-051)
+                window = start if start is not None else (
+                    since if since is not None else float(live.get("elapsed_s") or 0) - DEFAULT_LOOKBACK_S)
+                transcript, now = transcript_since(live, since, start)
+                extra = class_new(live, window)
                 since = now
                 if not transcript:
+                    where = f"질문 시작({int(start) // 60:02d}:{int(start) % 60:02d}) 뒤로 " if start is not None else ""
                     board.add_card({"asked_at": datetime.now().astimezone().isoformat(timespec="seconds"),
                                     "transcript": "", "answer": "", "done": True,
-                                    "error": "받아 적힌 말이 없습니다 — [자막]이 켜져 있는지 보세요(질문을 직접 쳐도 됩니다)"})
+                                    "error": f"{where}받아 적힌 말이 없습니다 — [자막]이 켜져 있는지 보세요(질문을 직접 쳐도 됩니다)"})
                     continue
                 if answer(transcript, extra):
                     continue
@@ -600,13 +685,16 @@ def status(root: Path) -> dict:
     return data
 
 
-def request_answer(root: Path, text: str = "") -> None:
-    """A [HELP] press; with ``text``, a question the presenter typed (P-050) instead of the captions."""
+def request_answer(root: Path, text: str = "", start: float | None = None) -> None:
+    """A [HELP] press; with ``text``, a question the presenter typed (P-050) instead of the captions; with ``start``
+    (captions clock, P-051) the question is taken from there instead of since the last press."""
     ask = qa_dir(Path(root)) / "ask"
     ask.mkdir(parents=True, exist_ok=True)
     name = f"{time.time_ns()}.json"
     temp = ask / (name + ".tmp")  # not *.json, so the helper never takes a half-written request
     body = {"text": str(text)[:MAX_QUESTION_CHARS]} if str(text or "").strip() else {}
+    if start is not None and not body:
+        body["from"] = round(max(0.0, float(start)), 1)
     temp.write_text(json.dumps(body, ensure_ascii=False), encoding="utf-8")
     for attempt in range(20):  # Windows: a virus scan can hold the fresh temp file a moment (WinError 5/32)
         try:

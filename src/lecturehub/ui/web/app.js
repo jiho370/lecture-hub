@@ -314,7 +314,7 @@
     pauseBtn.textContent = cap.paused ? "이어하기" : "일시중단";
     pauseBtn.classList.toggle("primary", cap.paused);
     p.querySelector("#capInfo").textContent = `${s.course || "과목 미지정"} · ${running ? ({ finishing: "마무리 중", paused: "일시중단 — 듣지 않음" }[s.state] || "듣는 중") : "멈춤"}` +
-      (eng.confirmed ? ` · Chirp 3 확정 줄${eng.quick ? " + Gemini Live" : ""}` : eng.quick ? " · Gemini Live" : "");
+      (eng.confirmed ? ` · Chirp 3 확정 줄${s.hints ? ` (용어 힌트 ${s.hints})` : ""}${eng.quick ? " + Gemini Live" : ""}` : eng.quick ? " · Gemini Live" : "");
     const lines = (s.lines || []).map((l) => `<p class="cap-line${l.from === "quick" ? " quick" : ""}"><small>${clock(l.at * 1000)}</small>${l.from === "quick" ? "(빠른 줄) " : ""}${esc(l.text)}</p>`).join("");
     const html = lines + (s.interim ? `<p class="cap-interim">${esc(s.interim)}</p>` : "");
     if (html !== cap.last) {
@@ -361,7 +361,7 @@
   }
 
   /* ---------- presentation Q&A helper (2026-11-07): materials + live captions → Claude answer cards, button only ---------- */
-  const qa = { timer: null, shown: false, last: "", deck: "", page: 1, pages: null, shownPage: 0 };
+  const qa = { timer: null, shown: false, last: "", deck: "", page: 1, pages: null, shownPage: 0, from: null, now: null, polled: 0, heard: "" };
   function qaPanel() {
     let p = document.querySelector(".qa-panel");
     if (!p) {
@@ -371,11 +371,19 @@
         <div class="qa-deck" id="qaDeck" hidden><div class="qa-slide"><img id="qaSlide" alt=""><p class="hint" id="qaSlideNote"></p></div>
           <div class="qa-deck-bar"><button class="ghost" id="qaPrev" title="이전 슬라이드 (← · PageUp)">◀</button><span id="qaPage"></span><input id="qaGo" inputmode="numeric" placeholder="번호" title="슬라이드 번호로 가기 (Enter)"><button class="ghost" id="qaNext" title="다음 슬라이드 (→ · PageDown)">▶</button></div></div>
         <div class="qa-heard" id="qaHeard"></div>
-        <div class="qa-row"><button class="primary qa-ask" id="qaAsk">HELP <small>F8</small></button>
+        <div class="qa-row"><button class="ghost qa-mark" id="qaMark" title="지금부터 하는 말을 질문으로 (F7) — 위의 자막 줄을 눌러 그 줄부터로 고를 수도 있습니다">질문 시작 <small>F7</small></button><button class="primary qa-ask" id="qaAsk">HELP <small>F8</small></button>
           <form class="qa-type" id="qaTypeForm"><input id="qaType" placeholder="질문을 직접 쳐도 됩니다 — Enter" autocomplete="off"><button class="ghost">보내기</button></form></div>
         <div class="qa-cards" id="qaCards"></div><div class="cap-err" id="qaErr"></div>`;
       document.body.appendChild(p);
       p.querySelector("#qaAsk").onclick = () => qaAsk();
+      p.querySelector("#qaMark").onclick = () => qaMark();
+      p.querySelector("#qaHeard").onclick = (e) => {  // a heard line: the question starts there (P-051); again: off
+        if (e.target.closest("[data-clear]")) { qa.from = null; qa.heard = ""; return pollQa(); }
+        const line = e.target.closest("[data-at]");
+        if (!line) return;
+        const at = +line.dataset.at;
+        qa.from = qa.from === at ? null : at; qa.heard = ""; pollQa();
+      };
       p.querySelector("#qaTypeForm").onsubmit = async (e) => {  // a typed question (P-050)
         e.preventDefault();
         const box = p.querySelector("#qaType"), text = box.value.trim();
@@ -409,10 +417,16 @@
     note.textContent = r && r.deferred ? "녹음 중이라 슬라이드를 PDF로 바꾸지 못했습니다 — 녹음 전에 한 번 열어 두면 됩니다"
       : (r && r.error) || "이 슬라이드를 그리지 못했습니다";
   }
-  async function qaAsk() {
-    const r = await api.qa_ask();
-    if (!r.ok) toast(r.reason || "요청하지 못했습니다");
+  async function qaAsk() {  // with a chosen start (P-051) the question is the words from there, else since the last HELP
+    const r = await api.qa_ask("", qa.from);
+    if (!r.ok) { toast(r.reason || "요청하지 못했습니다"); return; }
+    qa.from = null; qa.heard = "";
   }
+  function qaMark() {  // [질문 시작]: the captions clock now (status gives it at each poll; add the time since)
+    if (qa.now == null) { toast("자막이 꺼져 있어 시작점을 잡을 수 없습니다"); return; }
+    qa.from = Math.round((qa.now + (Date.now() - qa.polled) / 1000) * 10) / 10; qa.heard = ""; pollQa();
+  }
+  const mmss = (s) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
   const slideLinks = (html) => qa.deck ? html.replace(/(슬라이드|slide)\s*(\d{1,3})/gi, (m, w, n) => `<a class="qa-slide-link" data-slide="${n}" title="이 슬라이드 보기">${m}</a>`) : html;
   function qaPrepared(list) {  // prepared answers matched at once from the pack's expected questions (P-046)
     // via "words": letters heard (0 s); via "claude": Claude named it on its first line (~1.5 s, by meaning)
@@ -451,11 +465,18 @@
     }
     const n = (s.sources || []).filter((x) => x.units).length;
     p.querySelector("#qaInfo").textContent = `${s.pack ? s.pack.title + (s.pack.questions ? ` (예상 질문 ${s.pack.questions})` : "") : s.course || ""} · ${running ? ({ loading: "자료 읽는 중", ready: "준비됨", answering: "답 쓰는 중" }[s.state] || s.state) : "꺼짐"}` +
-      (s.pack_chars ? ` · 자료 ${n}개 ${Math.round(s.pack_chars / 1000)}천 자` : "") + (s.class_chars ? ` · 수업 전사 ${Math.round(s.class_chars / 1000)}천 자` : "");
+      (s.pack_chars ? ` · 자료 ${n}개 ${Math.round(s.pack_chars / 1000)}천 자` : "") + (s.class_chars ? ` · 수업 전사 ${Math.round(s.class_chars / 1000)}천 자` : "") +
+      (capt.confirmed && capt.hints ? ` · 용어 힌트 ${capt.hints}` : "");
     p.querySelector("#qaInfo").title = (s.sources || []).map((x) => `${x.units ? "✓" : "–"} ${x.file}${x.cut ? " (일부)" : ""}`).join("\n");
     p.querySelector("#qaAsk").disabled = !running || s.state !== "ready";
-    const heard = (capt.recent || []).slice(-2).map((t) => `<p>${esc(t)}</p>`).join("") + (capt.interim ? `<p class="cap-interim">${esc(capt.interim)}</p>` : "");
-    p.querySelector("#qaHeard").innerHTML = capt.running ? (capt.quick ? heard || `<p class="cap-interim">듣는 중…</p>` : `<p class="cap-interim">Gemini Live 켜는 중…</p>`) : `<p class="cap-interim">자막이 꺼져 있습니다</p>`;
+    qa.now = capt.running && capt.now != null ? capt.now : null; qa.polled = Date.now();
+    const from = qa.from;  // the chosen question start (P-051): lines from there are marked
+    const heard = (from != null ? `<p class="qa-from">질문 시작 ${mmss(from)} — 이 뒤의 말로 답합니다 <a data-clear="1" title="시작점 지우기">✕</a></p>` : "") +
+      (capt.recent || []).slice(-6).map((l) => `<p class="qa-line${from != null && l.at >= from ? " sel" : ""}" data-at="${l.at}" title="이 줄부터를 질문으로"><small>${mmss(l.at)}</small>${esc(l.text)}</p>`).join("") +
+      (capt.interim ? `<p class="cap-interim">${esc(capt.interim)}</p>` : "");
+    const heardHtml = capt.running ? (capt.quick ? heard || `<p class="cap-interim">듣는 중…</p>` : `<p class="cap-interim">Gemini Live 켜는 중…</p>`) : `<p class="cap-interim">자막이 꺼져 있습니다</p>`;
+    if (heardHtml !== qa.heard) { const box = p.querySelector("#qaHeard"); box.innerHTML = heardHtml; box.scrollTop = box.scrollHeight; qa.heard = heardHtml; }
+    p.querySelector("#qaMark").disabled = !running || !capt.running;
     const html = (s.cards || []).slice().reverse().map(qaCard).join("");
     if (html !== qa.last) { p.querySelector("#qaCards").innerHTML = html; qa.last = html; }
     p.querySelector("#qaErr").textContent = s.error || "";
@@ -2474,7 +2495,10 @@
     pollCaptions();
     $("qaBtn").onclick = () => onQa();
     pollQa();
-    window.addEventListener("keydown", (e) => { if (e.key === "F8" && qa.shown) { e.preventDefault(); qaAsk(); } });
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "F8" && qa.shown) { e.preventDefault(); qaAsk(); }
+      if (e.key === "F7" && qa.shown) { e.preventDefault(); qaMark(); }  // the question starts now (P-051)
+    });
     window.addEventListener("keydown", (e) => {  // slides in the Q&A panel: arrows and a presenter clicker (PageUp/Down)
       if (!qa.shown || !qa.deck || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || "")) return;
       if (document.querySelector(".scrim")) return;

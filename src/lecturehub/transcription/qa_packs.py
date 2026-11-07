@@ -29,6 +29,9 @@ MAX_TITLE = 60
 MAX_DIGEST = 60_000
 MAX_QUESTIONS = 200
 DECKS = (".pptx", ".ppsx", ".ppt", ".pdf")
+MAX_TERMS = 200        # words per pack that speech recognition gets wrong (P-051): Chirp phrase hints
+MAX_TERM_CHARS = 40
+MAX_HINTS = 500        # all packs of a course together
 MAX_EXTRA_FILES = 5    # more text files in the pack folder (e.g. 덱색인.md: slide numbers, titles, tables)
 MATCH_MIN = 0.35       # weighted share of a prepared phrasing heard in the last words (L-023)
 MATCH_WINDOW = 320     # letters of the transcript (newest) compared
@@ -188,6 +191,26 @@ def _deck(root: Path, meta: dict, folder: Path | None) -> str:
     return ""
 
 
+def clean_terms(raw) -> list[str]:
+    """``"terms"`` in pack.json: short words, no repeats, in order."""
+    out: list[str] = []
+    for item in raw if isinstance(raw, list) else []:
+        word = " ".join(str(item or "").split())
+        if word and len(word) <= MAX_TERM_CHARS and word not in out:
+            out.append(word)
+    return out[:MAX_TERMS]
+
+
+def terms_for(root: Path, course: str) -> list[str]:
+    """The ``terms`` of every pack of ``course`` (newest pack first) — given to Chirp as phrase hints when the
+    class captions start (P-051, L-025: 유해저수량→유효저수량, 사수일→사수위, 펜트연수랑→필지용수량)."""
+    out: list[str] = []
+    for pack in list_packs(root) if course else []:
+        if pack["course"] == course:
+            out += [w for w in pack["terms"] if w not in out]
+    return out[:MAX_HINTS]
+
+
 def _summary(root: Path, base: Path, meta: dict) -> dict:
     """``"read_folder": false`` in pack.json: the helper reads only the pack's own files, not the materials folder
     (2026-11-07 user: the digest already holds the notes, so leave out the deck and the overlapping notes)."""
@@ -200,6 +223,7 @@ def _summary(root: Path, base: Path, meta: dict) -> dict:
             "folder": folder_rel, "folder_ok": bool(folder and folder.is_dir() and course_of(root, folder)),
             "read_folder": meta.get("read_folder") is not False, "deck": _deck(root, meta, folder),
             "digest_chars": len(_text(digest)), "extra_chars": sum(len(x["text"]) for x in _extras(base, meta)),
+            "terms": clean_terms(meta.get("terms")),
             "questions": len(questions), "dropped": dropped, "made": str(meta.get("made") or ""), "path": str(base)}
 
 

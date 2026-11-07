@@ -268,8 +268,12 @@ class Api:
     def qa_packs(self):
         return self._backend.qa_packs()
 
-    def qa_ask(self, text=""):
-        return self._backend.qa_ask(str(text or ""))
+    def qa_ask(self, text="", start=None):
+        try:
+            start = None if start is None else float(start)
+        except (TypeError, ValueError):
+            start = None
+        return self._backend.qa_ask(str(text or ""), start)
 
     def qa_stop(self):
         return self._backend.qa_stop()

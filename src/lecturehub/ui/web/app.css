@@ -698,8 +698,14 @@ button:focus-visible,[tabindex]:focus-visible,input:focus-visible,select:focus-v
 .qa-panel header b{color:var(--ink)}
 .qa-panel header .sp{flex:1}
 .qa-panel header button{font-size:12px}
-.qa-heard{padding:8px 14px 0;font-size:13px;color:var(--sub);line-height:1.5;max-height:5.2em;overflow:hidden}
+.qa-heard{padding:8px 14px 0;font-size:13px;color:var(--sub);line-height:1.5;max-height:8.2em;overflow-y:auto}
 .qa-heard p{margin:0}
+.qa-line{cursor:pointer;border-radius:6px;padding:0 4px}
+.qa-line:hover{background:var(--bg)}
+.qa-line small{margin-right:6px;opacity:.7;font-size:11px}
+.qa-line.sel{color:var(--ink);background:var(--bg);box-shadow:inset 3px 0 0 var(--accent)}
+.qa-from{font-size:12px;color:var(--accent);padding:0 4px 2px}
+.qa-from a{cursor:pointer;margin-left:6px;text-decoration:none}
 .qa-ask{margin:10px 14px;padding:10px;font-size:16px;font-weight:700;border-radius:10px;background:var(--accent);border:1px solid var(--accent);color:var(--on-accent);cursor:pointer}
 .qa-ask:disabled{opacity:.45;cursor:default}
 .cap-panel header .primary{background:var(--accent);border:1px solid var(--accent);color:#fff;border-radius:999px;padding:3px 11px}
@@ -718,6 +724,8 @@ button:focus-visible,[tabindex]:focus-visible,input:focus-visible,select:focus-v
 .qa-deck-bar input{width:52px;padding:2px 6px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);font-size:12px;text-align:center}
 .qa-row{display:flex;align-items:stretch;gap:8px;margin:10px 14px}
 .qa-row .qa-ask{margin:0;flex:0 0 auto;padding:10px 18px}
+.qa-mark{flex:0 0 auto;border-radius:10px;padding:0 12px;font-size:13px}
+.qa-mark small{opacity:.6;font-size:11px;margin-left:4px}
 .qa-type{flex:1;display:flex;gap:6px;min-width:0}
 .qa-type input{flex:1;min-width:0;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink);font-size:14px}
 .qa-type button{border-radius:10px;padding:0 12px;font-size:12.5px}

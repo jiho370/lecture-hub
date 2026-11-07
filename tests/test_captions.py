@@ -136,7 +136,7 @@ def test_CAP_006_cli_never_starts_without_consent(tmp_path, monkeypatch):
     from lecturehub import cli
 
     cli._register_all()
-    monkeypatch.setattr(captions, "chirp_recognizer", lambda project: pytest.fail("must not reach the engine"))
+    monkeypatch.setattr(captions, "chirp_recognizer", lambda project, phrases=(): pytest.fail("must not reach the engine"))
     result = CliRunner().invoke(cli.app, ["captions", "start", "--course", "수리학", "--root", str(tmp_path)], input="n\n")
     assert result.exit_code == 1 and "동의하지 않아" in result.output
     assert not (tmp_path / "_lecturehub" / "captions").exists()
@@ -150,12 +150,23 @@ def test_CAP_006_cli_runs_a_synthetic_file_in_a_synthetic_root(tmp_path, monkeyp
     (tmp_path / "_lecturehub" / "synthetic_root").write_text("합성", encoding="utf-8")
     pcm = tmp_path / "합성.pcm"
     pcm.write_bytes(tone(3).tobytes())
-    monkeypatch.setattr(captions, "chirp_recognizer", lambda project: (lambda chunk: "합성 확정 줄"))
+    from lecturehub.transcription import qa_packs
+
+    (tmp_path / "합성 실시간" / "발표").mkdir(parents=True)  # a pack of this course with terms (P-051)
+    made = qa_packs.create(tmp_path, "합성 발표", tmp_path / "합성 실시간" / "발표")
+    meta = json.loads((tmp_path / "_lecturehub" / "qa" / "packs" / made["id"] / "pack.json").read_text(encoding="utf-8"))
+    meta["terms"] = ["합성용어", "사수위"]
+    (tmp_path / "_lecturehub" / "qa" / "packs" / made["id"] / "pack.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    given = []
+    monkeypatch.setattr(captions, "chirp_recognizer",
+                        lambda project, phrases=(): given.append(list(phrases)) or (lambda chunk: "합성 확정 줄"))
     monkeypatch.setattr(captions, "default_project", lambda: "synthetic-project")
     result = CliRunner().invoke(cli.app, ["captions", "start", "--course", "합성 실시간", "--file", str(pcm), "--pace", "0",
                                           "--no-quick", "--confirmed", "--root", str(tmp_path)])
     assert result.exit_code == 0, result.output
     assert "합성 확정 줄" in result.output
+    assert given == [["합성용어", "사수위"]] and "용어 힌트 2개" in result.output
+    assert json.loads((tmp_path / "_lecturehub" / "captions" / "live.json").read_text(encoding="utf-8"))["hints"] == 2
     consent = json.loads((tmp_path / "_lecturehub" / "consent.json").read_text(encoding="utf-8"))
     assert consent["google_live"]["합성 실시간"]["authority"] == "synthetic_test"
 
@@ -196,7 +207,7 @@ def test_CAP_008_cli_does_not_reach_chirp_unless_asked(tmp_path, monkeypatch):
     (tmp_path / "_lecturehub" / "synthetic_root").write_text("합성", encoding="utf-8")
     pcm = tmp_path / "합성.pcm"
     pcm.write_bytes(tone(2).tobytes())
-    monkeypatch.setattr(captions, "chirp_recognizer", lambda project: pytest.fail("Chirp is opt-in"))
+    monkeypatch.setattr(captions, "chirp_recognizer", lambda project, phrases=(): pytest.fail("Chirp is opt-in"))
     monkeypatch.setattr(gemini, "load_api_key", lambda: "k")
     seen = {}
     monkeypatch.setattr(captions, "run", lambda root, course, **kw: seen.update(kw) or {"ok": True})
@@ -266,3 +277,14 @@ def test_CAP_010_a_switch_file_still_held_by_windows_is_taken_at_the_next_check(
     monkeypatch.undo()
     captions._set_flag(tmp_path, "pause.off", "pause.on")
     assert (tmp_path / "pause.off").read_text(encoding="utf-8") == "1" and not list(tmp_path.glob("*.tmp"))
+
+
+def test_CAP_011_chirp_gets_the_course_words_as_phrase_hints():
+    """P-051 (L-025): pack terms go to Chirp 3 as an inline phrase set; without terms the settings stay as before."""
+    pytest.importorskip("google.cloud.speech_v2")
+    plain = captions.chirp_config()
+    assert not plain.adaptation.phrase_sets and plain.model == captions.CHIRP_MODEL
+    hinted = captions.chirp_config(["유효저수량", "사수위"])
+    phrases = hinted.adaptation.phrase_sets[0].inline_phrase_set.phrases
+    assert [p.value for p in phrases] == ["유효저수량", "사수위"] and phrases[0].boost == captions.HINT_BOOST
+    assert hinted.language_codes == ["ko-KR"]
