@@ -424,42 +424,42 @@
     if (s && s.running) { qaPanel(); renderQa(s); return; }
     openQaSetup();
   }
-  /* which presentation (P-046): packs with a digest and expected questions, made beforehand; the course comes from
-     the pack's materials folder, so consent is asked once per course and no course has to be picked here */
+  /* which presentation (P-046): packs are made and edited in Claude Code (skill qa-pack); here only [시작]
+     (user 2026-11-07: the prepare/folder/files/new buttons go, "code로 할거니까"). The line under the list says
+     whether today's class is being captioned, because the helper reads it too (the professor's earlier remarks, P-049). */
   function openQaSetup() {
     if (document.querySelector(".qa-setup")) return;
     const scrim = document.createElement("div");
     scrim.className = "scrim";
     scrim.innerHTML = `<div class="dialog qa-setup" role="dialog"><h4>질의응답 도우미 — 어느 발표?</h4>
-      <p>발표마다 자료 폴더와 요약본·예상 질문을 묶어 둡니다. 예상 질문이 있으면 [HELP]를 누르는 즉시 준비한 답이 뜨고, Claude가 그 질문에 맞춘 답을 이어서 씁니다.</p>
       <div class="qa-packs" id="qaPacks"><div class="hint">불러오는 중…</div></div>
-      <div class="acts"><button class="ghost" data-qnew="1">+ 새 발표</button><span class="sp"></span><button data-qclose="1">닫기</button></div></div>`;
+      <p class="qa-class" id="qaClass"></p>
+      <div class="acts"><span class="sp"></span><button data-qclose="1">닫기</button></div></div>`;
     document.body.appendChild(scrim);
     let packs = [];
     const close = () => { scrim.remove(); document.removeEventListener("keydown", key); };
     const key = (e) => { if (isTop(scrim) && e.key === "Escape") close(); };
     document.addEventListener("keydown", key);
-    const leaf = (path) => String(path || "").split(/[\\/]/).filter(Boolean).pop() || "";
+    const kchars = (n) => `${Math.max(1, Math.round(n / 1000))}천 자`;
     const render = () => {
       scrim.querySelector("#qaPacks").innerHTML = packs.map((p) => {
-        const kchars = (n) => `${Math.max(1, Math.round(n / 1000))}천 자`;
-        const bits = [p.course, p.folder ? (p.folder_ok ? `자료 ${leaf(p.folder)}${p.read_folder === false ? "(묶음 파일만 읽음)" : ""}` : "자료 폴더 없음") : "자료 폴더 없음",
-          p.digest_chars ? `요약본 ${kchars(p.digest_chars)}` : "요약본 없음", ...(p.extra_chars ? [`참고 ${kchars(p.extra_chars)}`] : []),
-          `예상 질문 ${p.questions}개`];
-        const ready = p.folder_ok || p.digest_chars || p.questions;
-        return `<div class="qa-pack"><div class="qp-main"><b>${esc(p.title)}</b><small class="${p.folder_ok ? "" : "bad"}" title="${esc(p.folder)}">${esc(bits.join(" · "))}</small></div>` +
-          `<button data-qprep="${esc(p.id)}" title="Claude Code 창에서 자료를 읽고 요약본·예상 질문을 만들거나 고칩니다">준비하기</button>` +
-          `<button data-qfolder="${esc(p.id)}" title="다음 발표의 새 자료 폴더로 바꿉니다">폴더</button>` +
-          `<button data-qopen="${esc(p.id)}" title="요약본·예상 질문 파일이 있는 폴더">파일</button>` +
+        const bits = [p.course, p.digest_chars ? `요약본 ${kchars(p.digest_chars)}` : "요약본 없음",
+          ...(p.extra_chars ? [`참고 ${kchars(p.extra_chars)}`] : []), `예상 질문 ${p.questions}개`,
+          ...(p.read_folder === false ? [] : [p.folder_ok ? "자료 폴더도 읽음" : "자료 폴더 없음"])];
+        const ready = (p.read_folder !== false && p.folder_ok) || p.digest_chars || p.questions;
+        return `<div class="qa-pack"><div class="qp-main"><b>${esc(p.title)}</b><small title="${esc(p.path)}">${esc(bits.join(" · "))}</small></div>` +
           `<button class="primary" data-qstart="${esc(p.id)}"${ready ? "" : " disabled"}>시작</button></div>`;
-      }).join("") || `<div class="hint">아직 발표가 없습니다. [+ 새 발표]에서 발표 자료 폴더를 고르세요.</div>`;
+      }).join("") || `<div class="hint">아직 발표가 없습니다. Claude Code에서 /qa-pack으로 만드세요.</div>`;
+    };
+    const classLine = async () => {
+      const c = await api.captions_status();
+      const eng = (c && c.engines) || {};
+      scrim.querySelector("#qaClass").textContent = !(c && c.running)
+        ? "자막이 꺼져 있습니다 — 앞서 수업에서 나온 말(다른 조 피드백 등)까지 반영하려면 수업 시작 때 [자막]에서 Chirp를 켜 두세요."
+        : eng.confirmed ? `자막 켜짐(Chirp) — 지금까지의 수업 자막 ${c.line_count || 0}줄도 함께 읽습니다.`
+          : "자막 켜짐(Gemini만) — 수업 내용도 읽지만 Chirp보다 덜 정확합니다.";
     };
     const load = async () => { const r = await api.qa_packs(); packs = (r && r.packs) || []; render(); };
-    const pickFolder = async (start) => {
-      const f = await api.qa_pick_folder(start || "");
-      if (!f.ok || !f.folder) { if (f.error) toast(f.error); return ""; }
-      return f.folder;
-    };
     const start = async (p) => {
       const check = await api.qa_check(p.course);
       let tokenQa = null, tokenLive = null;
@@ -475,31 +475,13 @@
     };
     scrim.addEventListener("click", async (e) => {
       if (e.target === scrim || e.target.closest("[data-qclose]")) { close(); return; }
-      const t = e.target.closest("[data-qnew],[data-qprep],[data-qfolder],[data-qopen],[data-qstart]");
+      const t = e.target.closest("[data-qstart]");
       if (!t || t.disabled) return;
-      const d = t.dataset, p = packs.find((x) => x.id === (d.qprep || d.qfolder || d.qopen || d.qstart));
-      if (d.qnew) {
-        const course = capCourse(), hint = course ? (await api.qa_suggest_folder(course)).folder || "" : "";
-        const folder = await pickFolder(hint);
-        if (!folder) return;
-        const title = await askText({ title: "발표 이름", body: `자료 폴더: ${folder}\n과목은 폴더 위치로 정해집니다.`, value: leaf(folder), ok: "만들기" });
-        if (title === null) return;
-        const r = await api.qa_pack_create(title, folder);
-        if (!r.ok) { toast(r.error); return; }
-        toast("발표를 만들었습니다 — [준비하기]로 요약본·예상 질문을 만들 수 있습니다"); load();
-      } else if (d.qprep) {
-        const r = await api.qa_pack_prepare(p.id);
-        toast(r.ok ? "Claude Code 창을 열었습니다 — 참고할 파일을 거기서 알려 주세요" : r.reason);
-      } else if (d.qfolder) {
-        const folder = await pickFolder("");
-        if (!folder) return;
-        const r = await api.qa_pack_folder(p.id, folder);
-        if (!r.ok) { toast(r.error); return; }
-        toast("자료 폴더를 바꿨습니다"); load();
-      } else if (d.qopen) { const r = await api.qa_pack_open(p.id); if (!r.ok) toast(r.error || "폴더를 열지 못했습니다"); }
-      else if (d.qstart) { t.disabled = true; await start(p); t.disabled = false; }
+      const p = packs.find((x) => x.id === t.dataset.qstart);
+      if (!p) return;
+      t.disabled = true; await start(p); t.disabled = false;
     });
-    load();
+    load(); classLine();
   }
 
   const hm = (ms) => { const d = new Date(ms); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };

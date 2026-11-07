@@ -275,8 +275,3 @@ def context_text(pack: dict) -> str:
         parts.append("[예상 질문과 준비한 답]\n" + "\n\n".join(rows) + "\n[예상 질문 끝]")
     return "\n\n".join(parts)
 
-
-def prepare_prompt(pack: dict) -> str:
-    """What the [준비하기] button asks a Claude Code session to do (skill qa-pack)."""
-    return (f"/qa-pack {pack['id']} — 발표 '{pack['title']}'(과목 {pack['course']})의 요약본(digest.md)과 예상 질문(questions.json)을 "
-            f"자료 폴더 {pack['folder']}에서 만들거나 고친다. 묶음 폴더: {pack['path']}")

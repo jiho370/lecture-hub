@@ -931,8 +931,6 @@ def test_QA_006_helper_needs_consent_then_starts_captions_and_the_helper(semeste
     folder = semester / "수리학" / "과제" / "합성 발표"
     folder.mkdir(parents=True)
     (folder / "합성덱.pptx").write_bytes(b"x")
-    assert app.qa_suggest_folder("수리학")["folder"] == str(folder)
-    assert app.qa_suggest_folder("../밖")["folder"] == ""
     assert not app.qa_start("", str(folder))["ok"]  # consent is per course
     first = app.qa_start("수리학", str(folder))
     assert first["needs_consent"] and set(first["needs"]) == {"claude_qa", "google_live"} and spawned == []
@@ -986,7 +984,7 @@ def test_QA_008_helper_starts_from_a_presentation_pack_with_its_course(semester,
     folder = semester / "수리학" / "과제" / "합성 발표"
     folder.mkdir(parents=True)
     (folder / "대본.md").write_text("합성 대본", encoding="utf-8")
-    made = app.qa_pack_create("합성 발표", str(folder))
+    made = qa_packs.create(semester, "합성 발표", folder)  # packs are made in Claude Code (P-049)
     assert made["ok"] and made["course"] == "수리학" and [p["id"] for p in app.qa_packs()["packs"]] == [made["id"]]
     first = app.qa_start("", "", pack=made["id"])
     assert first["needs_consent"] and first["course"] == "수리학" and spawned == []
@@ -1000,9 +998,9 @@ def test_QA_008_helper_starts_from_a_presentation_pack_with_its_course(semester,
     monkeypatch.setattr(api, "_take_consent_token", lambda token, provider, course: seen.append((provider, course)) or True)
     api.qa_start("저수지", "", "tok", None, "sonnet", made["id"])  # the page's course is ignored for a pack
     assert seen[0] == ("claude_qa", "수리학") and seen[1][0] == "수리학" and seen[1][-1] == made["id"]
-    assert not app.qa_pack_folder(made["id"], str(semester / "녹음본"))["ok"]  # another course
-    assert not app.qa_pack_prepare("없는_묶음")["ok"]
     assert qa_packs.load(semester, made["id"])["folder_ok"]
+    for gone in ("qa_pack_create", "qa_pack_folder", "qa_pack_prepare", "qa_pack_open", "qa_pick_folder", "qa_suggest_folder"):
+        assert not hasattr(api, gone) and not hasattr(app, gone), gone  # P-049: edited in Claude Code only
 
 
 def test_mai_button_never_consents_for_a_blank_course(semester, monkeypatch):

@@ -246,19 +246,8 @@ class Api:
     def qa_status(self):
         return self._backend.qa_status()
 
-    def qa_suggest_folder(self, course=""):
-        return self._backend.qa_suggest_folder(str(course or ""))
-
     def qa_check(self, course=""):
         return self._backend.qa_check(str(course or ""))
-
-    def qa_pick_folder(self, start=""):
-        import webview
-
-        if self._main is None:
-            return {"ok": False, "error": "headless"}
-        picked = self._main.create_file_dialog(webview.FileDialog.FOLDER, directory=str(start or ""))
-        return {"ok": True, "folder": str(picked[0]) if picked else ""}
 
     def qa_start(self, course="", folder="", token_qa=None, token_live=None, model="sonnet", pack=""):
         course, pack = str(course or ""), str(pack or "")
@@ -275,28 +264,9 @@ class Api:
             return {"ok": False, "reason": CONSENT_UNCONFIRMED, "needs_confirm": True}
         return self._backend.qa_start(course, str(folder or ""), store_qa, store_live, str(model or "sonnet"), pack)
 
-    # presentation packs (P-046)
+    # presentation packs (P-046); made and edited in Claude Code (P-049), the app only lists and starts them
     def qa_packs(self):
         return self._backend.qa_packs()
-
-    def qa_pack_create(self, title="", folder=""):
-        return self._backend.qa_pack_create(str(title or ""), str(folder or ""))
-
-    def qa_pack_folder(self, pack_id="", folder=""):
-        return self._backend.qa_pack_folder(str(pack_id or ""), str(folder or ""))
-
-    def qa_pack_prepare(self, pack_id=""):
-        return self._backend.qa_pack_prepare(str(pack_id or ""))
-
-    def qa_pack_open(self, pack_id=""):
-        """The pack folder in Explorer (digest.md, questions.json)."""
-        from lecturehub.transcription import qa_packs
-
-        try:
-            path = qa_packs.load(self._backend.root, str(pack_id or ""))["path"]
-        except ValueError as exc:
-            return {"ok": False, "error": str(exc)}
-        return self._backend.open_folder(path)
 
     def qa_ask(self):
         return self._backend.qa_ask()

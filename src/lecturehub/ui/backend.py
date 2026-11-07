@@ -591,17 +591,6 @@ class Backend:
                             "interim": live.get("interim", "")}
         return data
 
-    def qa_suggest_folder(self, course: str) -> dict:
-        """The folder holding the newest deck in the course folder (presentations live under 과제), else the course."""
-        base = self.root / course if course else None
-        if not base or not base.is_dir() or not course or "/" in course or "\\" in course or course.startswith("."):
-            return {"ok": True, "folder": ""}
-        decks = [p for p in base.rglob("*.pptx") if "_lecturehub" not in p.parts and not p.name.startswith("~$")
-                 and len(p.relative_to(base).parts) <= 5]
-        if decks:
-            return {"ok": True, "folder": str(max(decks, key=lambda p: p.stat().st_mtime).parent)}
-        return {"ok": True, "folder": str(base / "과제" if (base / "과제").is_dir() else base)}
-
     def qa_check(self, course: str) -> dict:
         from lecturehub.transcription import captions, qa_assist
         from lecturehub.transcription.consent import ConsentStore, named
@@ -614,33 +603,12 @@ class Backend:
             need.append(captions.PROVIDER)
         return {"ok": True, "course": course, "needs": need, "named": named(course)}
 
-    # presentation packs (P-046): the helper is set up per presentation, the course comes from its materials folder
+    # presentation packs (P-046): the helper is set up per presentation, the course comes from its materials folder;
+    # packs are made and edited in Claude Code (skill qa-pack, P-049), so the app only lists them
     def qa_packs(self) -> dict:
         from lecturehub.transcription import qa_packs
 
         return {"ok": True, "packs": qa_packs.list_packs(self.root)}
-
-    def qa_pack_create(self, title: str, folder: str) -> dict:
-        from lecturehub.transcription import qa_packs
-
-        return qa_packs.create(self.root, title, folder)
-
-    def qa_pack_folder(self, pack_id: str, folder: str) -> dict:
-        from lecturehub.transcription import qa_packs
-
-        return qa_packs.set_folder(self.root, pack_id, folder)
-
-    def qa_pack_prepare(self, pack_id: str) -> dict:
-        """A Claude Code window that writes the pack's digest and expected questions (skill qa-pack)."""
-        from lecturehub.transcription import qa_packs
-
-        try:
-            pack = qa_packs.load(self.root, pack_id)
-        except ValueError as exc:
-            return {"ok": False, "reason": str(exc)}
-        if not self._open_claude(qa_packs.prepare_prompt(pack), f"발표 준비 - {pack['title']}"):
-            return {"ok": False, "reason": "Claude Code(claude)를 찾지 못했습니다"}
-        return {"ok": True}
 
     def qa_start(self, course: str, folder: str, store_qa: bool = False, store_live: bool = False,
                  model: str = "sonnet", pack: str = "") -> dict:

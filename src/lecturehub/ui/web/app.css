@@ -725,6 +725,8 @@ button:focus-visible,[tabindex]:focus-visible,input:focus-visible,select:focus-v
 .qa-pack button{border-radius:999px;padding:6px 12px;font-size:12.5px;border:1px solid var(--line);background:var(--panel);white-space:nowrap}
 .qa-pack button.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:600}
 .qa-setup .acts .sp{flex:1}
+.qa-setup .qa-class{margin:10px 2px 0;color:var(--sub);font-size:12.5px;line-height:1.5}
+.qa-setup .qa-class:empty{display:none}
 .qa-prep{border-left:3px solid var(--accent);padding:2px 0 2px 10px;margin-bottom:8px}
 .qa-prep .qa-a{font-size:16px}
 .qa-claude{margin-top:6px !important}

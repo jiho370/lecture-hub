@@ -260,9 +260,12 @@ def test_PACK_005_ui_picks_a_presentation_and_skill_describes_the_format():
     app = (repo / "src" / "lecturehub" / "ui" / "web" / "app.js").read_text(encoding="utf-8")
     body = app[app.index("async function onQa()"):app.index("const hm = (ms)")]
     assert "과목을 먼저 고르세요" not in body and "openQaSetup()" in body
-    for call in ("api.qa_packs()", "api.qa_pack_create(", "api.qa_pack_prepare(", "api.qa_pack_folder(", "api.qa_pack_open(",
-                 'api.qa_start(p.course, "", tokenQa, tokenLive, "sonnet", p.id)'):
+    for call in ("api.qa_packs()", "api.captions_status()", 'api.qa_start(p.course, "", tokenQa, tokenLive, "sonnet", p.id)'):
         assert call in body, call
+    # P-049: packs are made and edited in Claude Code; the dialog only starts one and says whether the class is captioned
+    for gone in ("data-qprep", "data-qfolder", "data-qopen", "data-qnew", "api.qa_pack_", "api.qa_pick_folder", "준비하기"):
+        assert gone not in body, gone
+    assert "/qa-pack" in body and "Chirp" in body
     assert "function qaPrepared(" in app and "준비한 답 · " in app
     skill = (repo / ".claude" / "skills" / "qa-pack" / "SKILL.md").read_text(encoding="utf-8")
     assert skill.startswith("---\nname: qa-pack\n") and '"also"' in skill
