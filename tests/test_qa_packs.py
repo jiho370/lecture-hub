@@ -144,7 +144,7 @@ def test_PACK_004_run_with_a_pack_puts_digest_and_questions_first_and_shows_prep
                                                                    live_reader=lambda: live, stop=stop, poll_s=0.02)),
                           daemon=True)
     th.start()
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 30  # upper bound only; slow under a BelowNormal full run
     while qa_assist.status(root).get("state") != "ready" and time.monotonic() < deadline:
         time.sleep(0.02)
     first = session.sent[0]
@@ -240,7 +240,7 @@ def test_PACK_007_the_prepared_answer_claude_picked_goes_on_screen_before_the_an
                                                                    live_reader=lambda: live, stop=stop, poll_s=0.02)),
                           daemon=True)
     th.start()
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 30  # upper bound only; slow under a BelowNormal full run
     while qa_assist.status(root).get("state") != "ready" and time.monotonic() < deadline:
         time.sleep(0.02)
     qa_assist.request_answer(root)
