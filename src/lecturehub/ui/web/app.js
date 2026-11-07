@@ -426,7 +426,10 @@
     if (qa.now == null) { toast("자막이 꺼져 있어 시작점을 잡을 수 없습니다"); return; }
     qa.from = Math.round((qa.now + (Date.now() - qa.polled) / 1000) * 10) / 10; qa.heard = ""; pollQa();
   }
-  const mmss = (s) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+  const mmss = (s) => {  // captions clock: 05:07, or 1:56:18 past an hour (like the captions file)
+    const t = Math.floor(s), mm = String(Math.floor(t % 3600 / 60)).padStart(2, "0"), ss = String(t % 60).padStart(2, "0");
+    return t >= 3600 ? `${Math.floor(t / 3600)}:${mm}:${ss}` : `${mm}:${ss}`;
+  };
   const slideLinks = (html) => qa.deck ? html.replace(/(슬라이드|slide)\s*(\d{1,3})/gi, (m, w, n) => `<a class="qa-slide-link" data-slide="${n}" title="이 슬라이드 보기">${m}</a>`) : html;
   function qaPrepared(list) {  // prepared answers matched at once from the pack's expected questions (P-046)
     // via "words": letters heard (0 s); via "claude": Claude named it on its first line (~1.5 s, by meaning)

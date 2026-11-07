@@ -649,7 +649,7 @@ def run(root: Path, course: str, folder: Path | None, *, model: str = MODEL, ses
                 extra = class_new(live, window)
                 since = now
                 if not transcript:
-                    where = f"질문 시작({int(start) // 60:02d}:{int(start) % 60:02d}) 뒤로 " if start is not None else ""
+                    where = f"질문 시작({captions.Board.clock(start)}) 뒤로 " if start is not None else ""
                     board.add_card({"asked_at": datetime.now().astimezone().isoformat(timespec="seconds"),
                                     "transcript": "", "answer": "", "done": True,
                                     "error": f"{where}받아 적힌 말이 없습니다 — [자막]이 켜져 있는지 보세요(질문을 직접 쳐도 됩니다)"})

@@ -339,6 +339,8 @@ def test_QA_010_the_presenter_chooses_where_the_question_starts(tmp_path):
             break
         time.sleep(0.02)
     assert "질문 시작(04:50) 뒤로" in cards[1]["error"] and len(session.sent) == 2  # materials, one answer
+    from lecturehub.transcription import captions as caps
+    assert caps.Board.clock(6978.2) == "1:56:18"  # the same clock past an hour
     qa_assist.request_stop(tmp_path)
     th.join(timeout=5)
     assert done["ok"]
