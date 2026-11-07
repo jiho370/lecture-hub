@@ -10,7 +10,7 @@
 - Class flow (user 2026-11-07): Chirp 3 captions run through the class (accurate, 5–30 s behind); when the Q&A
   starts, the helper switches Gemini Live on in the running captions (``captions.request_quick``). Claude gets the
   class transcript so far with the materials, and later Chirp lines as they arrive.
-- The user presses [답 줘] (button only, user choice): Gemini's lines since the last press (or the last 90 s) go to
+- The user presses [HELP] (button only, user choice): Gemini's lines since the last press (or the last 90 s) go to
   Claude, and the answer streams into ``_lecturehub\\qa\\qa.json`` as a card. Nothing else in the semester folder
   is written.
 
@@ -62,7 +62,8 @@ SYSTEM = """너는 발표자의 질의응답 보조다. 발표자는 지금 청�
 - 일반 지식으로 보충한 문장은 끝에 (일반 지식)을 붙인다.
 - 자료끼리 숫자가 다르면 더 최신 파일 쪽을 쓰고 '주의:'에 다른 값을 적는다.
 - '교수님이 말씀하신', '수업에서' 같은 말은 쓰지 않는다.
-- 질문을 찾지 못하면 '질문: (질문을 못 찾음)' 한 줄만 쓴다."""
+- 질문을 찾지 못하면 '질문: (질문을 못 찾음)' 한 줄만 쓴다.
+- [예상 질문과 준비한 답]에 같은 질문이 있으면 그 답을 바탕으로 이번 질문에 맞게 다듬고, '질문:' 줄 끝에 (Q번호)를 붙인다. 준비한 답과 원자료가 다르면 원자료(더 최신 파일)를 따르고 '주의:'에 적는다."""
 
 
 # ---------------------------------------------------------------- materials
@@ -317,17 +318,40 @@ class ClaudeSession:
             self.process.kill()
 
 
-def context_message(pack: dict, course: str, class_text: str = "") -> str:
+def context_message(pack: dict, course: str, class_text: str = "", prepared: str = "", title: str = "") -> str:
+    """First turn: the digest and prepared questions of a presentation pack (when there is one), then the raw
+    materials, then the class transcript so far."""
     lesson = (f"\n\n[오늘 수업 전사 — 지금까지, 음성 인식이라 오류가 있을 수 있음. 출처는 [수업 전사 MM:SS]]\n"
               f"{class_text[-CLASS_CHARS:]}\n[수업 전사 끝]") if class_text.strip() else ""
-    return (f"[발표 자료] 과목: {course or '미지정'}. 아래 자료만 근거로 쓴다. 출처 표기는 대괄호 안의 이름을 그대로 쓴다.\n\n"
-            f"{pack['text']}\n\n[자료 끝]{lesson}\n\n다 읽었으면 '준비됨'만 답한다.")
+    head = f"[발표 자료] {'발표: ' + title + ' · ' if title else ''}과목: {course or '미지정'}. 아래 자료만 근거로 쓴다. 출처 표기는 대괄호 안의 이름을 그대로 쓴다."
+    raw = f"[원자료]\n{pack['text']}\n[원자료 끝]" if pack.get("text") else ""
+    body = "\n\n".join(x for x in (prepared, raw) if x)
+    return f"{head}\n\n{body}\n\n[자료 끝]{lesson}\n\n다 읽었으면 '준비됨'만 답한다."
 
 
-def question_message(transcript: str, class_text: str = "") -> str:
+def named_questions(answer: str, questions: list[dict], top: int = 2) -> list[dict] | None:
+    """The prepared questions Claude named on its first line ("질문: … (Q12)" or "(Q12, Q30)"), so the prepared
+    answer can go on screen as soon as that line arrives — Claude matches by meaning, the instant word match only
+    by letters (L-024: 4/4 vs 2/4 on new wording). None while the first line is still coming; [] when it names none."""
+    first, newline, _rest = answer.partition("\n")
+    tags = re.findall(r"\(([^()]*)\)", first)
+    by_id = {item["id"]: item for item in questions}
+    chosen = []
+    for tag in tags:
+        for token in re.split(r"[\s,·/]+", tag):
+            if token in by_id and by_id[token] not in chosen:
+                chosen.append(by_id[token])
+    if chosen:
+        return chosen[:top]
+    return [] if newline else None
+
+
+def question_message(transcript: str, class_text: str = "", candidates: list[dict] | None = None) -> str:
     lesson = f"[그 사이 수업 전사(참고)]\n{class_text}\n\n" if class_text.strip() else ""
+    near = ("\n[비슷한 예상 질문 — 맞으면 그 답을 바탕으로] " + ", ".join(f"{c['id']} {c['q']}" for c in candidates)
+            if candidates else "")
     return (lesson + "[질의응답 전사 — 방금까지]\n" + transcript[-MAX_QUESTION_CHARS:] +
-            "\n[전사 끝] 위의 마지막 질문에 정해진 형식으로 답한다.")
+            "\n[전사 끝]" + near + "\n위의 마지막 질문에 정해진 형식으로 답한다.")
 
 
 def class_text_of(live: dict) -> str:
@@ -376,11 +400,13 @@ def qa_dir(root: Path) -> Path:
 class Board:
     """``qa.json`` the app polls."""
 
-    def __init__(self, root: Path, course: str, folder: Path, model: str):
+    def __init__(self, root: Path, course: str, folder: Path | None, model: str, pack: dict | None = None):
         self.dir = qa_dir(root)
         self.dir.mkdir(parents=True, exist_ok=True)
         self.lock = threading.Lock()
-        self.state = {"state": "loading", "pid": os.getpid(), "course": course, "folder": str(folder), "model": model,
+        self.state = {"state": "loading", "pid": os.getpid(), "course": course, "folder": str(folder or ""), "model": model,
+                      "pack": ({"id": pack["id"], "title": pack["title"], "questions": len(pack.get("question_list") or []),
+                                "digest_chars": len(pack.get("digest") or "")} if pack else None),
                       "started_at": datetime.now().astimezone().isoformat(timespec="seconds"), "sources": [],
                       "pack_chars": 0, "ready_s": None, "cards": [], "error": ""}
         self.save()
@@ -416,29 +442,44 @@ class Board:
                 time.sleep(0.02)
 
 
-def run(root: Path, course: str, folder: Path, *, model: str = MODEL, session_factory=None,
+def run(root: Path, course: str, folder: Path | None, *, model: str = MODEL, session_factory=None,
         live_reader: Callable[[], dict] | None = None, stop: threading.Event | None = None,
-        say: Callable[[str], None] | None = None, poll_s: float = 0.15) -> dict:
-    """Load the pack into a warm session, then answer each ``ask`` request until ``stop`` (file or event)."""
-    from . import captions
+        say: Callable[[str], None] | None = None, poll_s: float = 0.15, pack_id: str | None = None) -> dict:
+    """Load the materials into a warm session, then answer each ``ask`` request until ``stop`` (file or event).
+    With ``pack_id`` (a presentation pack, P-046) the course and folder come from the pack, its digest and prepared
+    questions go in first, and each press shows the closest prepared answers at once."""
+    from . import captions, qa_packs
 
     say = say or (lambda text: None)
     stop = stop or threading.Event()
-    root, folder = Path(root), Path(folder)
-    board = Board(root, course, folder, model)
+    root = Path(root)
+    pack_info = None
+    if pack_id:
+        try:
+            pack_info = qa_packs.load(root, pack_id)
+        except ValueError as exc:
+            board = Board(root, course, folder, model)
+            board.update(state="stopped", error=str(exc))
+            return {"ok": False, "error": str(exc)}
+        course, folder = pack_info["course"], pack_info["folder_path"]
+    folder = Path(folder) if folder else None
+    questions = (pack_info or {}).get("question_list") or []
+    prepared = qa_packs.context_text(pack_info) if pack_info else ""
+    board = Board(root, course, folder, model, pack_info)
     stop_file, ask_dir = board.dir / "stop", board.dir / "ask"
     stop_file.unlink(missing_ok=True)
     ask_dir.mkdir(exist_ok=True)
     for old in ask_dir.glob("*.json"):
         old.unlink(missing_ok=True)
     live_reader = live_reader or (lambda: captions.status(root))
-    pack = build_pack(folder)
+    read_raw = folder and (pack_info is None or pack_info.get("read_folder", True))  # pack.json "read_folder": false
+    pack = build_pack(folder, max(0, PACK_CHARS - len(prepared))) if read_raw else {"text": "", "chars": 0, "sources": []}
     first_live = live_reader() or {}
     class_text = class_text_of(first_live)
     class_sent = {l.get("at") for l in first_live.get("lines") or []}  # already in the class file read above
-    board.update(sources=pack["sources"], pack_chars=pack["chars"], class_chars=len(class_text[-CLASS_CHARS:]))
-    if not pack["chars"]:
-        board.update(state="stopped", error="이 폴더에서 읽을 자료를 찾지 못했습니다")
+    board.update(sources=pack["sources"], pack_chars=pack["chars"] + len(prepared), class_chars=len(class_text[-CLASS_CHARS:]))
+    if not pack["chars"] and not prepared:
+        board.update(state="stopped", error="이 폴더에서 읽을 자료를 찾지 못했습니다" if folder else "발표 묶음에 자료 폴더·요약본·예상 질문이 없습니다")
         return {"ok": False, "error": board.state["error"]}
     if session_factory is None:
         exe = claude_exe()
@@ -448,13 +489,14 @@ def run(root: Path, course: str, folder: Path, *, model: str = MODEL, session_fa
         session_factory = lambda: ClaudeSession(claude_args(exe, model), board.dir)  # noqa: E731
     session = session_factory()
     began = time.monotonic()
-    ready = session.ask(context_message(pack, course, class_text), timeout=READY_TIMEOUT_S)
+    ready = session.ask(context_message(pack, course, class_text, prepared, (pack_info or {}).get("title", "")),
+                        timeout=READY_TIMEOUT_S)
     if not ready.get("ok"):
         session.close()
         board.update(state="stopped", error=f"자료를 넣지 못했습니다: {ready.get('error', '')}")
         return {"ok": False, "error": board.state["error"]}
     board.update(state="ready", ready_s=round(time.monotonic() - began, 1))
-    say(f"준비됨 · 자료 {pack['chars']:,}자 · {board.state['ready_s']}초")
+    say(f"준비됨 · 자료 {pack['chars'] + len(prepared):,}자 · {board.state['ready_s']}초")
     since = None
     try:
         while not stop.is_set():
@@ -476,10 +518,26 @@ def run(root: Path, course: str, folder: Path, *, model: str = MODEL, session_fa
                 board.add_card({"asked_at": asked, "transcript": "", "answer": "", "done": True,
                                 "error": "받아 적힌 말이 없습니다 — [자막]이 켜져 있는지 보세요"})
                 continue
-            index = board.add_card({"asked_at": asked, "transcript": transcript, "answer": "", "done": False})
+            near = qa_packs.match(transcript, questions) if questions else []  # instant, before Claude starts
+            near = [{**item, "via": "words"} for item in near]
+            index = board.add_card({"asked_at": asked, "transcript": transcript, "answer": "", "done": False,
+                                    "prepared": near})
             board.update(state="answering")
-            result = session.ask(question_message(transcript, extra),
-                                 on_text=lambda text: board.card(index, answer=text))
+            picked = {"done": not questions}
+
+            def on_text(text, index=index, picked=picked):
+                fields = {"answer": text}
+                if not picked["done"]:
+                    chosen = named_questions(text, questions)  # Claude's first line "질문: … (Q12)" (~1.5 s, L-024)
+                    if chosen is not None:
+                        picked["done"] = True
+                        if chosen:
+                            fields["prepared"] = [{**item, "via": "claude"} for item in chosen]
+                board.card(index, **fields)
+
+            result = session.ask(question_message(transcript, extra, near), on_text=on_text)
+            if not picked["done"] and (chosen := named_questions(result.get("text", "") + "\n", questions)):
+                board.card(index, prepared=[{**item, "via": "claude"} for item in chosen])  # no streamed text came
             board.card(index, answer=result.get("text", ""), done=True, first_s=result.get("first_s"),
                        total_s=result.get("total_s"), **({"error": result["error"]} if result.get("error") else {}))
             board.update(state="ready")

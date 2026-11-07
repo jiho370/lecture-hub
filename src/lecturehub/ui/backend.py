@@ -614,17 +614,54 @@ class Backend:
             need.append(captions.PROVIDER)
         return {"ok": True, "course": course, "needs": need, "named": named(course)}
 
+    # presentation packs (P-046): the helper is set up per presentation, the course comes from its materials folder
+    def qa_packs(self) -> dict:
+        from lecturehub.transcription import qa_packs
+
+        return {"ok": True, "packs": qa_packs.list_packs(self.root)}
+
+    def qa_pack_create(self, title: str, folder: str) -> dict:
+        from lecturehub.transcription import qa_packs
+
+        return qa_packs.create(self.root, title, folder)
+
+    def qa_pack_folder(self, pack_id: str, folder: str) -> dict:
+        from lecturehub.transcription import qa_packs
+
+        return qa_packs.set_folder(self.root, pack_id, folder)
+
+    def qa_pack_prepare(self, pack_id: str) -> dict:
+        """A Claude Code window that writes the pack's digest and expected questions (skill qa-pack)."""
+        from lecturehub.transcription import qa_packs
+
+        try:
+            pack = qa_packs.load(self.root, pack_id)
+        except ValueError as exc:
+            return {"ok": False, "reason": str(exc)}
+        if not self._open_claude(qa_packs.prepare_prompt(pack), f"발표 준비 - {pack['title']}"):
+            return {"ok": False, "reason": "Claude Code(claude)를 찾지 못했습니다"}
+        return {"ok": True}
+
     def qa_start(self, course: str, folder: str, store_qa: bool = False, store_live: bool = False,
-                 model: str = "sonnet") -> dict:
-        """Start the helper; Gemini Live is switched on in the running captions, or captions start with it."""
-        from lecturehub.transcription import captions, qa_assist
+                 model: str = "sonnet", pack: str = "") -> dict:
+        """Start the helper; Gemini Live is switched on in the running captions, or captions start with it.
+        With ``pack`` the course and folder come from the presentation pack."""
+        from lecturehub.transcription import captions, qa_assist, qa_packs
         from lecturehub.transcription.consent import NOTICES, ConsentStore, named
 
+        if pack:
+            try:
+                info = qa_packs.load(self.root, pack)
+            except ValueError as exc:
+                return {"ok": False, "reason": str(exc)}
+            course, folder = info["course"], str(info["folder_path"] or "")
+            if not (info["folder_path"] or info["digest_chars"] or info["questions"]):
+                return {"ok": False, "reason": "이 발표 묶음에는 자료 폴더·요약본·예상 질문이 없습니다"}
         if not named(course):
             return {"ok": False, "reason": "과목을 먼저 고르세요(동의는 과목마다 받습니다)"}
         if self.qa_status()["running"]:
             return {"ok": False, "reason": "질의응답 도우미가 이미 켜져 있습니다"}
-        if not folder or not Path(folder).is_dir():
+        if not pack and (not folder or not Path(folder).is_dir()):
             return {"ok": False, "reason": "자료 폴더를 찾지 못했습니다"}
         store = ConsentStore(self.root / "_lecturehub" / "consent.json")
         if store_qa and not store.granted(qa_assist.PROVIDER, course):
@@ -641,10 +678,11 @@ class Backend:
             if not started.get("ok"):
                 return started
             self.__dict__["_qa_quick_was_off"] = False
-        args = [self.python, "-m", "lecturehub", "qa", "start", "--course", course, "--folder", str(folder),
+        where = ["--pack", pack] if pack else ["--course", course, "--folder", str(folder)]
+        args = [self.python, "-m", "lecturehub", "qa", "start", *where,
                 "--model", model if model in ("sonnet", "opus", "haiku") else "sonnet", "--root", str(self.root)]
         self.__dict__["_qa_process"] = spawn(args, stdout=subprocess.DEVNULL)
-        return {"ok": True, "course": course, "folder": str(folder)}
+        return {"ok": True, "course": course, "folder": str(folder), "pack": pack}
 
     def qa_ask(self) -> dict:
         from lecturehub.transcription import qa_assist

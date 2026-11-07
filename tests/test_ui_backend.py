@@ -968,11 +968,41 @@ def test_QA_007_api_stores_qa_consent_only_with_the_native_token(semester, monke
     app = Backend(clock=tuesday, fake_engine=True)
     api = Api(app)
     seen = []
-    monkeypatch.setattr(app, "qa_start", lambda course, folder, store_qa, store_live, model: seen.append((store_qa, store_live)) or {"ok": True})
+    monkeypatch.setattr(app, "qa_start", lambda course, folder, store_qa, store_live, model, pack="": seen.append((store_qa, store_live)) or {"ok": True})
     assert api.qa_start("수리학", "x", "forged", None)["needs_confirm"]
     assert api.qa_start("수리학", "x", None, "forged")["needs_confirm"]
     api.qa_start("수리학", "x", None, None)
     assert seen == [(False, False)]
+
+
+def test_QA_008_helper_starts_from_a_presentation_pack_with_its_course(semester, monkeypatch):
+    """P-046: the user picks a presentation, not a course; consent and captions use the pack's course."""
+    from lecturehub.transcription import qa_packs
+    from lecturehub.ui.app import Api
+
+    app = Backend(clock=tuesday, fake_engine=True)
+    spawned = []
+    monkeypatch.setattr(backend_module, "spawn", lambda args, **kw: spawned.append(args) or _Done())
+    folder = semester / "수리학" / "과제" / "합성 발표"
+    folder.mkdir(parents=True)
+    (folder / "대본.md").write_text("합성 대본", encoding="utf-8")
+    made = app.qa_pack_create("합성 발표", str(folder))
+    assert made["ok"] and made["course"] == "수리학" and [p["id"] for p in app.qa_packs()["packs"]] == [made["id"]]
+    first = app.qa_start("", "", pack=made["id"])
+    assert first["needs_consent"] and first["course"] == "수리학" and spawned == []
+    assert app.qa_start("", "", store_qa=True, store_live=True, pack=made["id"])["ok"]
+    helper = spawned[-1]
+    assert helper[helper.index("--pack") + 1] == made["id"] and "--folder" not in helper and "--course" not in helper
+    assert not app.qa_start("", "", pack="../밖")["ok"]
+    seen = []
+    api = Api(app)
+    monkeypatch.setattr(app, "qa_start", lambda *a: seen.append(a) or {"ok": True})
+    monkeypatch.setattr(api, "_take_consent_token", lambda token, provider, course: seen.append((provider, course)) or True)
+    api.qa_start("저수지", "", "tok", None, "sonnet", made["id"])  # the page's course is ignored for a pack
+    assert seen[0] == ("claude_qa", "수리학") and seen[1][0] == "수리학" and seen[1][-1] == made["id"]
+    assert not app.qa_pack_folder(made["id"], str(semester / "녹음본"))["ok"]  # another course
+    assert not app.qa_pack_prepare("없는_묶음")["ok"]
+    assert qa_packs.load(semester, made["id"])["folder_ok"]
 
 
 def test_mai_button_never_consents_for_a_blank_course(semester, monkeypatch):

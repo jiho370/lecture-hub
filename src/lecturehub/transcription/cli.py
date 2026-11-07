@@ -643,24 +643,34 @@ def captions_start(
 
 @qa_app.command("start")
 def qa_start(
-    course: Annotated[str, typer.Option(help="과목(동의 단위)")],
-    folder: Annotated[Path, typer.Option(exists=True, file_okay=False, help="발표 자료 폴더")],
+    course: Annotated[str, typer.Option(help="과목(동의 단위) — --pack이면 묶음의 과목")] = "",
+    folder: Annotated[Path | None, typer.Option(exists=True, file_okay=False, help="발표 자료 폴더")] = None,
+    pack: Annotated[str, typer.Option(help="발표 묶음 id(_lecturehub\\qa\\packs\\<id>, P-046)")] = "",
     model: Annotated[str, typer.Option(help="Claude 모델(sonnet·opus·haiku)")] = "sonnet",
     root: RootOption = DEFAULT_ROOT,
 ):
-    """자료를 Claude 세션에 넣어 두고, [답 줘](qa ask)마다 실시간 자막의 최근 말로 답 카드를 만든다."""
+    """자료를 Claude 세션에 넣어 두고, [HELP](qa ask)마다 실시간 자막의 최근 말로 답 카드를 만든다."""
     import threading
 
-    from . import qa_assist
+    from . import qa_assist, qa_packs
     from .consent import ConsentStore, ensure_consent
     from .store import app_dir, ensure_inside
 
+    if pack:
+        try:
+            course = qa_packs.load(root, pack)["course"]
+        except ValueError as exc:
+            typer.echo(str(exc), err=True)
+            raise typer.Exit(1) from exc
+    elif not (course and folder):
+        typer.echo("--pack, 또는 --course와 --folder를 주세요", err=True)
+        raise typer.Exit(2)
     store = ConsentStore(ensure_inside(app_dir(root) / "consent.json", root))
     if not store.granted(qa_assist.PROVIDER, course):
         if not ensure_consent(store, qa_assist.PROVIDER, course, _confirm, int(datetime.now().timestamp() * 1000)):
             typer.echo("동의하지 않아 시작하지 않았습니다.", err=True)
             raise typer.Exit(1)
-    result = qa_assist.run(root, course, folder, model=model, stop=threading.Event(), say=typer.echo)
+    result = qa_assist.run(root, course, folder, model=model, stop=threading.Event(), say=typer.echo, pack_id=pack or None)
     typer.echo(json.dumps(result, ensure_ascii=False))
     if not result.get("ok"):
         raise typer.Exit(1)

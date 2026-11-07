@@ -260,13 +260,43 @@ class Api:
         picked = self._main.create_file_dialog(webview.FileDialog.FOLDER, directory=str(start or ""))
         return {"ok": True, "folder": str(picked[0]) if picked else ""}
 
-    def qa_start(self, course="", folder="", token_qa=None, token_live=None, model="sonnet"):
-        course = str(course or "")
+    def qa_start(self, course="", folder="", token_qa=None, token_live=None, model="sonnet", pack=""):
+        course, pack = str(course or ""), str(pack or "")
+        if pack:  # a presentation pack (P-046): its course is the consent unit, whatever the page sent
+            from lecturehub.transcription import qa_packs
+
+            try:
+                course = qa_packs.load(self._backend.root, pack)["course"]
+            except ValueError as exc:
+                return {"ok": False, "reason": str(exc)}
         store_qa = bool(token_qa) and self._take_consent_token(token_qa, "claude_qa", course)
         store_live = bool(token_live) and self._take_consent_token(token_live, "google_live", course)
         if (token_qa and not store_qa) or (token_live and not store_live):
             return {"ok": False, "reason": CONSENT_UNCONFIRMED, "needs_confirm": True}
-        return self._backend.qa_start(course, str(folder or ""), store_qa, store_live, str(model or "sonnet"))
+        return self._backend.qa_start(course, str(folder or ""), store_qa, store_live, str(model or "sonnet"), pack)
+
+    # presentation packs (P-046)
+    def qa_packs(self):
+        return self._backend.qa_packs()
+
+    def qa_pack_create(self, title="", folder=""):
+        return self._backend.qa_pack_create(str(title or ""), str(folder or ""))
+
+    def qa_pack_folder(self, pack_id="", folder=""):
+        return self._backend.qa_pack_folder(str(pack_id or ""), str(folder or ""))
+
+    def qa_pack_prepare(self, pack_id=""):
+        return self._backend.qa_pack_prepare(str(pack_id or ""))
+
+    def qa_pack_open(self, pack_id=""):
+        """The pack folder in Explorer (digest.md, questions.json)."""
+        from lecturehub.transcription import qa_packs
+
+        try:
+            path = qa_packs.load(self._backend.root, str(pack_id or ""))["path"]
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        return self._backend.open_folder(path)
 
     def qa_ask(self):
         return self._backend.qa_ask()

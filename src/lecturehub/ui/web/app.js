@@ -360,7 +360,7 @@
       p.className = "qa-panel";
       p.innerHTML = `<header><b>질의응답 도우미</b><span id="qaInfo"></span><span class="sp"></span><button class="ghost" id="qaEnd">끝내기</button><button class="ghost" id="qaClose">닫기</button></header>
         <div class="qa-heard" id="qaHeard"></div>
-        <button class="primary qa-ask" id="qaAsk">답 줘 <small>F8</small></button>
+        <button class="primary qa-ask" id="qaAsk">HELP <small>F8</small></button>
         <div class="qa-cards" id="qaCards"></div><div class="cap-err" id="qaErr"></div>`;
       document.body.appendChild(p);
       p.querySelector("#qaAsk").onclick = () => qaAsk();
@@ -374,8 +374,15 @@
     const r = await api.qa_ask();
     if (!r.ok) toast(r.reason || "요청하지 못했습니다");
   }
+  function qaPrepared(list) {  // prepared answers matched at once from the pack's expected questions (P-046)
+    // via "words": letters heard (0 s); via "claude": Claude named it on its first line (~1.5 s, by meaning)
+    return (list || []).map((x) => `<div class="qa-prep"><p class="qa-q">준비한 답 · ${esc(x.id)} · ${esc(x.q)}${x.asked ? " · 실제로 받은 질문" : ""}` +
+      `${x.via === "claude" ? ` <span class="qa-via" title="Claude가 질문의 뜻을 보고 고른 예상 질문">Claude가 고름</span>` : ""}</p>` +
+      `<p class="qa-a">${esc(x.answer)}</p>${(x.basis || []).slice(0, 2).map((b) => `<p class="qa-why">${esc(b)}</p>`).join("")}` +
+      `${x.caution ? `<p class="qa-warn">⚠ ${esc(x.caution)}</p>` : ""}</div>`).join("");
+  }
   function qaCard(c) {
-    if (c.error && !c.answer) return `<div class="qa-card err">${esc(c.error)}</div>`;
+    if (c.error && !c.answer && !(c.prepared || []).length) return `<div class="qa-card err">${esc(c.error)}</div>`;
     const rows = String(c.answer || "").split(/\r?\n/).filter((l) => l.trim());
     const html = rows.map((l) => {
       const t = l.trim();
@@ -386,7 +393,7 @@
       return `<p class="qa-why">${esc(t.replace(/^[-•]\s*/, ""))}</p>`;
     }).join("");
     const meta = c.done ? (c.first_s != null ? `${c.first_s}초 · ${c.total_s}초` : "") : "쓰는 중…";
-    return `<div class="qa-card${c.done ? "" : " live"}">${html || `<p class="qa-why">생각 중…</p>`}<small>${esc(meta)}${c.error ? " · " + esc(c.error) : ""}</small></div>`;
+    return `<div class="qa-card${c.done ? "" : " live"}">${qaPrepared(c.prepared)}${(c.prepared || []).length ? `<p class="qa-q qa-claude">Claude</p>` : ""}${html || `<p class="qa-why">생각 중…</p>`}<small>${esc(meta)}${c.error ? " · " + esc(c.error) : ""}</small></div>`;
   }
   function renderQa(s) {
     const btn = $("qaBtn"), running = !!(s && s.running);
@@ -395,7 +402,7 @@
     if (!qa.shown || !s) return;
     const p = qaPanel(), capt = s.captions || {};
     const n = (s.sources || []).filter((x) => x.units).length;
-    p.querySelector("#qaInfo").textContent = `${s.course || ""} · ${running ? ({ loading: "자료 읽는 중", ready: "준비됨", answering: "답 쓰는 중" }[s.state] || s.state) : "꺼짐"}` +
+    p.querySelector("#qaInfo").textContent = `${s.pack ? s.pack.title + (s.pack.questions ? ` (예상 질문 ${s.pack.questions})` : "") : s.course || ""} · ${running ? ({ loading: "자료 읽는 중", ready: "준비됨", answering: "답 쓰는 중" }[s.state] || s.state) : "꺼짐"}` +
       (s.pack_chars ? ` · 자료 ${n}개 ${Math.round(s.pack_chars / 1000)}천 자` : "") + (s.class_chars ? ` · 수업 전사 ${Math.round(s.class_chars / 1000)}천 자` : "");
     p.querySelector("#qaInfo").title = (s.sources || []).map((x) => `${x.units ? "✓" : "–"} ${x.file}${x.cut ? " (일부)" : ""}`).join("\n");
     p.querySelector("#qaAsk").disabled = !running || s.state !== "ready";
@@ -415,27 +422,84 @@
   async function onQa() {
     const s = await api.qa_status();
     if (s && s.running) { qaPanel(); renderQa(s); return; }
-    const course = capCourse();
-    if (!course) { toast("과목을 먼저 고르세요 — 동의를 과목마다 받습니다"); return; }
-    let folder = (await api.qa_suggest_folder(course)).folder || "";
-    const pick = await dialog({ title: "질의응답 도우미", body: `${course} — 발표 자료 폴더:\n${folder || "(못 찾음)"}\n\n폴더의 덱·대본·질문 대비 메모를 Claude가 미리 읽고(약 10초), [답 줘]를 누르면 방금 들은 질문에 답할 거리를 줍니다. 수업 중 켜 둔 자막(Chirp)이 있으면 그 전사도 함께 봅니다.`, ok: folder ? "이 폴더로" : "폴더 고르기", extra: folder ? "다른 폴더" : "", cancel: "취소" });
-    if (!pick) return;
-    if (pick === "extra" || !folder) {
-      const f = await api.qa_pick_folder(folder);
-      if (!f.ok || !f.folder) { if (f.error) toast(f.error); return; }
-      folder = f.folder;
-    }
-    const check = await api.qa_check(course);
-    let tokenQa = null, tokenLive = null;
-    for (const provider of check.needs || []) {
-      const q = await api.consent_confirm(provider, course);
-      if (!q.ok) { toast(q.error); return; }
-      if (!q.yes) return;
-      if (provider === "claude_qa") tokenQa = q.token; else tokenLive = q.token;
-    }
-    const r = await api.qa_start(course, folder, tokenQa, tokenLive);
-    if (!r.ok) { toast(r.reason || "질의응답 도우미를 켜지 못했습니다"); return; }
-    qa.last = ""; qaPanel(); toast("자료를 읽는 중입니다(약 10초)"); pollQa();
+    openQaSetup();
+  }
+  /* which presentation (P-046): packs with a digest and expected questions, made beforehand; the course comes from
+     the pack's materials folder, so consent is asked once per course and no course has to be picked here */
+  function openQaSetup() {
+    if (document.querySelector(".qa-setup")) return;
+    const scrim = document.createElement("div");
+    scrim.className = "scrim";
+    scrim.innerHTML = `<div class="dialog qa-setup" role="dialog"><h4>질의응답 도우미 — 어느 발표?</h4>
+      <p>발표마다 자료 폴더와 요약본·예상 질문을 묶어 둡니다. 예상 질문이 있으면 [HELP]를 누르는 즉시 준비한 답이 뜨고, Claude가 그 질문에 맞춘 답을 이어서 씁니다.</p>
+      <div class="qa-packs" id="qaPacks"><div class="hint">불러오는 중…</div></div>
+      <div class="acts"><button class="ghost" data-qnew="1">+ 새 발표</button><span class="sp"></span><button data-qclose="1">닫기</button></div></div>`;
+    document.body.appendChild(scrim);
+    let packs = [];
+    const close = () => { scrim.remove(); document.removeEventListener("keydown", key); };
+    const key = (e) => { if (isTop(scrim) && e.key === "Escape") close(); };
+    document.addEventListener("keydown", key);
+    const leaf = (path) => String(path || "").split(/[\\/]/).filter(Boolean).pop() || "";
+    const render = () => {
+      scrim.querySelector("#qaPacks").innerHTML = packs.map((p) => {
+        const kchars = (n) => `${Math.max(1, Math.round(n / 1000))}천 자`;
+        const bits = [p.course, p.folder ? (p.folder_ok ? `자료 ${leaf(p.folder)}${p.read_folder === false ? "(묶음 파일만 읽음)" : ""}` : "자료 폴더 없음") : "자료 폴더 없음",
+          p.digest_chars ? `요약본 ${kchars(p.digest_chars)}` : "요약본 없음", ...(p.extra_chars ? [`참고 ${kchars(p.extra_chars)}`] : []),
+          `예상 질문 ${p.questions}개`];
+        const ready = p.folder_ok || p.digest_chars || p.questions;
+        return `<div class="qa-pack"><div class="qp-main"><b>${esc(p.title)}</b><small class="${p.folder_ok ? "" : "bad"}" title="${esc(p.folder)}">${esc(bits.join(" · "))}</small></div>` +
+          `<button data-qprep="${esc(p.id)}" title="Claude Code 창에서 자료를 읽고 요약본·예상 질문을 만들거나 고칩니다">준비하기</button>` +
+          `<button data-qfolder="${esc(p.id)}" title="다음 발표의 새 자료 폴더로 바꿉니다">폴더</button>` +
+          `<button data-qopen="${esc(p.id)}" title="요약본·예상 질문 파일이 있는 폴더">파일</button>` +
+          `<button class="primary" data-qstart="${esc(p.id)}"${ready ? "" : " disabled"}>시작</button></div>`;
+      }).join("") || `<div class="hint">아직 발표가 없습니다. [+ 새 발표]에서 발표 자료 폴더를 고르세요.</div>`;
+    };
+    const load = async () => { const r = await api.qa_packs(); packs = (r && r.packs) || []; render(); };
+    const pickFolder = async (start) => {
+      const f = await api.qa_pick_folder(start || "");
+      if (!f.ok || !f.folder) { if (f.error) toast(f.error); return ""; }
+      return f.folder;
+    };
+    const start = async (p) => {
+      const check = await api.qa_check(p.course);
+      let tokenQa = null, tokenLive = null;
+      for (const provider of check.needs || []) {
+        const q = await api.consent_confirm(provider, p.course);
+        if (!q.ok) { toast(q.error); return; }
+        if (!q.yes) return;
+        if (provider === "claude_qa") tokenQa = q.token; else tokenLive = q.token;
+      }
+      const r = await api.qa_start(p.course, "", tokenQa, tokenLive, "sonnet", p.id);
+      if (!r.ok) { toast(r.reason || "질의응답 도우미를 켜지 못했습니다"); return; }
+      close(); qa.last = ""; qaPanel(); toast("자료를 읽는 중입니다(약 10초)"); pollQa();
+    };
+    scrim.addEventListener("click", async (e) => {
+      if (e.target === scrim || e.target.closest("[data-qclose]")) { close(); return; }
+      const t = e.target.closest("[data-qnew],[data-qprep],[data-qfolder],[data-qopen],[data-qstart]");
+      if (!t || t.disabled) return;
+      const d = t.dataset, p = packs.find((x) => x.id === (d.qprep || d.qfolder || d.qopen || d.qstart));
+      if (d.qnew) {
+        const course = capCourse(), hint = course ? (await api.qa_suggest_folder(course)).folder || "" : "";
+        const folder = await pickFolder(hint);
+        if (!folder) return;
+        const title = await askText({ title: "발표 이름", body: `자료 폴더: ${folder}\n과목은 폴더 위치로 정해집니다.`, value: leaf(folder), ok: "만들기" });
+        if (title === null) return;
+        const r = await api.qa_pack_create(title, folder);
+        if (!r.ok) { toast(r.error); return; }
+        toast("발표를 만들었습니다 — [준비하기]로 요약본·예상 질문을 만들 수 있습니다"); load();
+      } else if (d.qprep) {
+        const r = await api.qa_pack_prepare(p.id);
+        toast(r.ok ? "Claude Code 창을 열었습니다 — 참고할 파일을 거기서 알려 주세요" : r.reason);
+      } else if (d.qfolder) {
+        const folder = await pickFolder("");
+        if (!folder) return;
+        const r = await api.qa_pack_folder(p.id, folder);
+        if (!r.ok) { toast(r.error); return; }
+        toast("자료 폴더를 바꿨습니다"); load();
+      } else if (d.qopen) { const r = await api.qa_pack_open(p.id); if (!r.ok) toast(r.error || "폴더를 열지 못했습니다"); }
+      else if (d.qstart) { t.disabled = true; await start(p); t.disabled = false; }
+    });
+    load();
   }
 
   const hm = (ms) => { const d = new Date(ms); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
