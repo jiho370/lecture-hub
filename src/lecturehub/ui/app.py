@@ -645,9 +645,40 @@ class Api:
         except Exception:  # noqa: BLE001, S110 - the import dialog's Clova line shows it too
             pass
 
-    # exam prep: board per course, practice questions (index/exam_prep.py)
+    # exam prep: board per course (index/exam_prep.py) + per-course exam page links (exam_pages.py, P-045).
+    # The in-app practice screen was removed (P-045); quiz_items/quiz_answer stay for the CLI and old records.
     def exam_board(self):
-        return self._library.exam_board(_now().date())
+        board = self._library.exam_board(_now().date())
+        if board.get("ok", True) and isinstance(board.get("courses"), list):
+            links = self._exam_pages().pages()["courses"]
+            for course in board["courses"]:
+                course["pages"] = links.get(course.get("folder"), [])
+        return board
+
+    def _exam_pages(self):
+        from .exam_pages import ExamPages
+
+        return ExamPages(self._backend.root)
+
+    def exam_page_add(self, course, target, title=""):
+        return self._exam_pages().add(course, target, title)
+
+    def exam_page_remove(self, course, link_id):
+        return self._exam_pages().remove(course, link_id)
+
+    def exam_page_open(self, course, link_id):
+        return self._exam_pages().open(course, link_id)
+
+    def exam_page_pick(self, course):
+        """Pick an HTML file, starting in the course folder (the add step still checks it is inside the root)."""
+        import webview
+
+        root = Path(self._backend.root)
+        start = root / str(course or "")
+        picked = self._main.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=False,
+                                               directory=str(start if start.is_dir() else root),
+                                               file_types=("HTML 파일 (*.html;*.htm)",))
+        return {"ok": True, "path": str(picked[0]) if picked else ""}
 
     def quiz_items(self, course_id, mode="mix", topic="", limit=20):
         return self._library.quiz_items(course_id, mode, topic, limit)

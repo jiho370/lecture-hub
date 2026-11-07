@@ -625,29 +625,13 @@ body.html-full .html-float > button.float-trash:hover{color:var(--rec)}
 .exrow:hover{background:var(--panel-2)} .exrow p{flex-basis:100%;margin:0;color:var(--sub);font-size:12.5px;white-space:pre-line}
 .exrow small{color:var(--faint);font-size:11.5px} .exrow.cand{color:var(--warn)} .exrow.cand .link{margin-left:auto;font-size:12.5px}
 .exrow.cue b{font-weight:500;color:var(--accent);font-size:12.5px}
-.exstat{display:flex;gap:18px;font-size:13px;color:var(--sub);margin-bottom:8px} .exstat b{color:var(--ink);font-size:15px;margin-left:3px} .exstat .bad b{color:var(--rec)}
-.exam-panel .meter{height:6px;border-radius:999px;background:var(--panel-2);overflow:hidden}
+/* exam page links (P-045): open a course's own exam page in an outside window */
+.exrow.page{cursor:default;align-items:center;flex-wrap:nowrap} .exrow.page .ptarget{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.exrow.page .ghost.primary{color:var(--on-accent);white-space:nowrap;font-weight:600} .exrow.page.missing .ptarget{color:var(--warn)}
+.exrow.page .ibtn{flex:none} .page-add{margin:6px 0} .page-add .ask{flex:1;min-width:0}
 .exacts{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 6px} .exacts button:disabled{opacity:.45;cursor:default}
-.extopics{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
-.extopic{border:1px solid var(--line);border-radius:999px;padding:4px 11px;font-size:12.5px;background:var(--panel)} .extopic:hover{background:var(--panel-2)} .extopic small{color:var(--faint);margin-left:4px}
 .exam-panel .frow{display:flex;align-items:center;gap:8px;padding:7px 8px;border-radius:8px;cursor:pointer;font-size:13.5px} .exam-panel .frow:hover{background:var(--panel-2)}
 .exam-panel .frow svg{width:16px;height:16px;color:var(--faint);fill:none;stroke:currentColor;stroke-width:1.7} .exam-panel .frow .nsub{margin-left:auto;color:var(--faint);font-size:12px}
-.quiz{max-width:680px;margin:0 auto;padding-top:8px}
-.qhead{display:flex;align-items:center;gap:10px;font-size:12.5px;color:var(--sub);padding:6px 0 10px}
-.qmeta{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px} .qmeta .b{font-size:11.5px;border-radius:999px;padding:2px 9px;background:var(--panel-2);color:var(--sub)}
-.qmeta .b.cue{background:var(--warn-soft);color:var(--warn)} .qmeta .b.ok{background:var(--accent-soft);color:var(--accent)}
-.qtext{font-size:15px;line-height:1.7;white-space:pre-wrap;margin:6px 0 14px}
-.quiz .opt{width:100%;text-align:left;background:var(--panel)} .quiz .opt:not(:disabled):hover{background:var(--panel-2)}
-.quiz .opt.right{border-color:var(--accent);background:var(--accent-soft)} .quiz .opt.wrong{border-color:var(--rec);background:var(--rec-soft)}
-.oxrow{display:grid;grid-template-columns:1fr 1fr;gap:10px} .quiz .opt.ox{justify-content:center;font-size:20px;font-weight:600;padding:16px}
-.qinput{width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--panel-2);color:var(--ink);font:inherit;resize:vertical}
-.qans{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-top:12px;background:var(--panel-2)}
-.qans.right{border-color:var(--accent)} .qans.wrong{border-color:var(--rec)} .qans>b{display:block;margin-bottom:6px} .qans.right>b{color:var(--accent)} .qans.wrong>b{color:var(--rec)}
-.qa{display:grid;grid-template-columns:38px 1fr;gap:8px;margin:6px 0;font-size:13.5px} .qa small{color:var(--faint);padding-top:2px} .qa div{white-space:pre-wrap}
-.qsrc{font-size:12px;color:var(--faint);margin-top:8px}
-.qdone{text-align:center;padding:60px 0} .qdone b{font-size:17px} .qdone .exacts{justify-content:center;margin-top:18px}
-.qhead .grow{flex:1}
-.qmeta .b.past{background:var(--rec-soft);color:var(--rec);font-weight:600}
 
 /* schedule notices heard in class (user request 2026-10-30): floating, so the panes keep their layout */
 .notice-bar{position:fixed;top:58px;left:50%;transform:translateX(-50%);width:min(620px,calc(100vw - 32px));max-height:calc(100vh - 90px);overflow:auto;z-index:25;background:var(--panel);border:1px solid var(--warn);border-left:4px solid var(--warn);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.18);padding:10px 14px;font-size:13px}
