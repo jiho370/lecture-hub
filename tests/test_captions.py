@@ -245,3 +245,24 @@ def test_CAP_009_pause_sends_nothing_and_resume_goes_on_in_the_same_file(tmp_pat
     from lecturehub.transcription import qa_assist
 
     assert "일시중단" not in qa_assist.class_text_of({"file": result["file"]})  # the helper skips the marks
+
+
+def test_CAP_010_a_switch_file_still_held_by_windows_is_taken_at_the_next_check(tmp_path, monkeypatch):
+    """[일시중단]/[Gemini] flags: an unlink that fails (WinError 32) must not end the captions; the flag waits."""
+    flag = tmp_path / "pause.on"
+    flag.write_text("1", encoding="utf-8")
+    real, held = type(tmp_path).unlink, {"n": 0}
+
+    def unlink(self, missing_ok=False):
+        if self == flag and held["n"] < 1:
+            held["n"] += 1
+            raise PermissionError(32, "다른 프로세스가 파일을 사용 중")
+        return real(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(type(tmp_path), "unlink", unlink)
+    assert captions._take_flag(flag) is False and flag.exists()   # held: left for the next check
+    assert captions._take_flag(flag) is True and not flag.exists()
+    assert captions._take_flag(flag) is False                     # nothing to take
+    monkeypatch.undo()
+    captions._set_flag(tmp_path, "pause.off", "pause.on")
+    assert (tmp_path / "pause.off").read_text(encoding="utf-8") == "1" and not list(tmp_path.glob("*.tmp"))

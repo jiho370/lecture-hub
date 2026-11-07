@@ -482,14 +482,10 @@ def run(root: Path, course: str, *, source: Callable[[Callable[[bytes], None], t
         if now - live["checked"] >= 0.5:
             live["checked"] = now
             for name, on in (("pause.on", True), ("pause.off", False)):
-                flag = board.dir / name
-                if flag.exists():
-                    flag.unlink(missing_ok=True)
+                if _take_flag(board.dir / name):
                     pause_switch(on)
             for name, on in (("quick.on", True), ("quick.off", False)):
-                flag = board.dir / name
-                if flag.exists():
-                    flag.unlink(missing_ok=True)
+                if _take_flag(board.dir / name):
                     if live["paused"]:
                         live["quick_before"] = on  # applied on resume
                     else:
@@ -530,20 +526,49 @@ def run(root: Path, course: str, *, source: Callable[[Callable[[bytes], None], t
             "seconds": round(board.elapsed(), 1), "errors": board.errors}
 
 
+def _take_flag(flag: Path) -> bool:
+    """A switch file from the app, removed as it is taken. Windows can hold a fresh file a moment (being written,
+    virus scan): then it stays and is taken at the next check, instead of the error ending the captions."""
+    if not flag.exists():
+        return False
+    try:
+        flag.unlink(missing_ok=True)
+    except OSError:
+        return False
+    return True
+
+
+def _set_flag(folder: Path, name: str, opposite: str) -> None:
+    """Write a switch file for the running captions: the opposite one goes first, the new one appears whole."""
+    for _ in range(20):
+        try:
+            (folder / opposite).unlink(missing_ok=True)
+            break
+        except PermissionError:
+            time.sleep(0.05)
+    temp = folder / f"{name}.{os.getpid()}.tmp"
+    temp.write_text("1", encoding="utf-8")
+    for _ in range(20):
+        try:
+            os.replace(temp, folder / name)
+            return
+        except PermissionError:
+            time.sleep(0.05)
+    os.replace(temp, folder / name)
+
+
 def request_quick(root: Path, on: bool) -> None:
     """Switch Gemini Live on or off in the running captions (picked up within about half a second)."""
     folder = captions_dir(Path(root))
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / ("quick.off" if on else "quick.on")).unlink(missing_ok=True)
-    (folder / ("quick.on" if on else "quick.off")).write_text("1", encoding="utf-8")
+    _set_flag(folder, "quick.on" if on else "quick.off", "quick.off" if on else "quick.on")
 
 
 def request_pause(root: Path, on: bool) -> None:
     """Pause or resume the running captions (picked up within about half a second; same file, P-050)."""
     folder = captions_dir(Path(root))
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / ("pause.off" if on else "pause.on")).unlink(missing_ok=True)
-    (folder / ("pause.on" if on else "pause.off")).write_text("1", encoding="utf-8")
+    _set_flag(folder, "pause.on" if on else "pause.off", "pause.off" if on else "pause.on")
 
 
 def status(root: Path) -> dict:
