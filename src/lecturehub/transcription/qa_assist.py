@@ -347,10 +347,14 @@ def named_questions(answer: str, questions: list[dict], top: int = 2) -> list[di
     return [] if newline else None
 
 
-def question_message(transcript: str, class_text: str = "", candidates: list[dict] | None = None) -> str:
+def question_message(transcript: str, class_text: str = "", candidates: list[dict] | None = None,
+                     typed: bool = False) -> str:
     lesson = f"[그 사이 수업 전사(참고)]\n{class_text}\n\n" if class_text.strip() else ""
     near = ("\n[비슷한 예상 질문 — 맞으면 그 답을 바탕으로] " + ", ".join(f"{c['id']} {c['q']}" for c in candidates)
             if candidates else "")
+    if typed:  # the presenter typed it (P-050): exact words, one question
+        return (lesson + "[발표자가 직접 입력한 질문]\n" + transcript[-MAX_QUESTION_CHARS:] +
+                "\n[입력 끝]" + near + "\n이 질문에 정해진 형식으로 답한다.")
     return (lesson + "[질의응답 전사 — 방금까지]\n" + transcript[-MAX_QUESTION_CHARS:] +
             "\n[전사 끝]" + near + "\n위의 마지막 질문에 정해진 형식으로 답한다.")
 
@@ -407,7 +411,7 @@ class Board:
         self.lock = threading.Lock()
         self.state = {"state": "loading", "pid": os.getpid(), "course": course, "folder": str(folder or ""), "model": model,
                       "pack": ({"id": pack["id"], "title": pack["title"], "questions": len(pack.get("question_list") or []),
-                                "digest_chars": len(pack.get("digest") or "")} if pack else None),
+                                "digest_chars": len(pack.get("digest") or ""), "deck": pack.get("deck") or ""} if pack else None),
                       "started_at": datetime.now().astimezone().isoformat(timespec="seconds"), "sources": [],
                       "pack_chars": 0, "ready_s": None, "cards": [], "error": ""}
         self.save()
@@ -498,6 +502,38 @@ def run(root: Path, course: str, folder: Path | None, *, model: str = MODEL, ses
         return {"ok": False, "error": board.state["error"]}
     board.update(state="ready", ready_s=round(time.monotonic() - began, 1))
     say(f"준비됨 · 자료 {pack['chars'] + len(prepared):,}자 · {board.state['ready_s']}초")
+    def answer(transcript: str, extra: str, typed: bool = False) -> bool:
+        """One card: prepared answers by words at once, then Claude's answer (its first line may name a prepared
+        question, P-048). False when the Claude session has ended."""
+        asked = datetime.now().astimezone().isoformat(timespec="seconds")
+        near = [{**item, "via": "words"} for item in (qa_packs.match(transcript, questions) if questions else [])]
+        index = board.add_card({"asked_at": asked, "transcript": transcript, "answer": "", "done": False,
+                                "prepared": near, **({"typed": True} if typed else {})})
+        board.update(state="answering")
+        picked = {"done": not questions}
+
+        def on_text(text):
+            fields = {"answer": text}
+            if not picked["done"]:
+                chosen = named_questions(text, questions)  # Claude's first line "질문: … (Q12)" (~1.5 s, L-024)
+                if chosen is not None:
+                    picked["done"] = True
+                    if chosen:
+                        fields["prepared"] = [{**item, "via": "claude"} for item in chosen]
+            board.card(index, **fields)
+
+        result = session.ask(question_message(transcript, extra, near, typed=typed), on_text=on_text)
+        if not picked["done"] and (chosen := named_questions(result.get("text", "") + "\n", questions)):
+            board.card(index, prepared=[{**item, "via": "claude"} for item in chosen])  # no streamed text came
+        board.card(index, answer=result.get("text", ""), done=True, first_s=result.get("first_s"),
+                   total_s=result.get("total_s"), **({"error": result["error"]} if result.get("error") else {}))
+        board.update(state="ready")
+        say(result.get("text", ""))
+        if result.get("error") == "Claude 세션이 끝났습니다":
+            board.update(error="Claude 세션이 끝났습니다 — 도우미를 다시 켜세요")
+            return False
+        return True
+
     since = None
     try:
         while not stop.is_set():
@@ -507,49 +543,35 @@ def run(root: Path, course: str, folder: Path | None, *, model: str = MODEL, ses
             if not asks:
                 time.sleep(poll_s)
                 continue
-            try:  # Windows: a file still open (being written, virus scan) cannot be removed yet — try next round
+            try:  # Windows: a file still open (being written, virus scan) cannot be read or removed yet — try next round
+                typed = [str((json.loads(request.read_text(encoding="utf-8") or "{}") or {}).get("text") or "").strip()
+                         for request in asks]
                 for request in asks:
                     request.unlink(missing_ok=True)
             except OSError:
                 time.sleep(poll_s)
                 continue
-            live = live_reader() or {}
-            window = since if since is not None else float(live.get("elapsed_s") or 0) - DEFAULT_LOOKBACK_S
-            transcript, now = transcript_since(live, since)
-            extra = class_lines_new(live, class_sent, window)
-            since = now
-            asked = datetime.now().astimezone().isoformat(timespec="seconds")
-            if not transcript:
-                board.add_card({"asked_at": asked, "transcript": "", "answer": "", "done": True,
-                                "error": "받아 적힌 말이 없습니다 — [자막]이 켜져 있는지 보세요"})
-                continue
-            near = qa_packs.match(transcript, questions) if questions else []  # instant, before Claude starts
-            near = [{**item, "via": "words"} for item in near]
-            index = board.add_card({"asked_at": asked, "transcript": transcript, "answer": "", "done": False,
-                                    "prepared": near})
-            board.update(state="answering")
-            picked = {"done": not questions}
-
-            def on_text(text, index=index, picked=picked):
-                fields = {"answer": text}
-                if not picked["done"]:
-                    chosen = named_questions(text, questions)  # Claude's first line "질문: … (Q12)" (~1.5 s, L-024)
-                    if chosen is not None:
-                        picked["done"] = True
-                        if chosen:
-                            fields["prepared"] = [{**item, "via": "claude"} for item in chosen]
-                board.card(index, **fields)
-
-            result = session.ask(question_message(transcript, extra, near), on_text=on_text)
-            if not picked["done"] and (chosen := named_questions(result.get("text", "") + "\n", questions)):
-                board.card(index, prepared=[{**item, "via": "claude"} for item in chosen])  # no streamed text came
-            board.card(index, answer=result.get("text", ""), done=True, first_s=result.get("first_s"),
-                       total_s=result.get("total_s"), **({"error": result["error"]} if result.get("error") else {}))
-            board.update(state="ready")
-            say(result.get("text", ""))
-            if result.get("error") == "Claude 세션이 끝났습니다":
-                board.update(error="Claude 세션이 끝났습니다 — 도우미를 다시 켜세요")
-                break
+            except ValueError:
+                typed = [""]
+            for text in [t for t in typed if t][:5]:  # typed questions (P-050): each its own card, captions untouched
+                if not answer(text[:MAX_QUESTION_CHARS], "", typed=True):
+                    break
+            else:
+                if all(typed):
+                    continue
+                live = live_reader() or {}
+                window = since if since is not None else float(live.get("elapsed_s") or 0) - DEFAULT_LOOKBACK_S
+                transcript, now = transcript_since(live, since)
+                extra = class_lines_new(live, class_sent, window)
+                since = now
+                if not transcript:
+                    board.add_card({"asked_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+                                    "transcript": "", "answer": "", "done": True,
+                                    "error": "받아 적힌 말이 없습니다 — [자막]이 켜져 있는지 보세요(질문을 직접 쳐도 됩니다)"})
+                    continue
+                if answer(transcript, extra):
+                    continue
+            break  # the Claude session ended
     finally:
         session.close()
         board.update(state="stopped")
@@ -578,12 +600,14 @@ def status(root: Path) -> dict:
     return data
 
 
-def request_answer(root: Path) -> None:
+def request_answer(root: Path, text: str = "") -> None:
+    """A [HELP] press; with ``text``, a question the presenter typed (P-050) instead of the captions."""
     ask = qa_dir(Path(root)) / "ask"
     ask.mkdir(parents=True, exist_ok=True)
     name = f"{time.time_ns()}.json"
     temp = ask / (name + ".tmp")  # not *.json, so the helper never takes a half-written request
-    temp.write_text("{}", encoding="utf-8")
+    body = {"text": str(text)[:MAX_QUESTION_CHARS]} if str(text or "").strip() else {}
+    temp.write_text(json.dumps(body, ensure_ascii=False), encoding="utf-8")
     for attempt in range(20):  # Windows: a virus scan can hold the fresh temp file a moment (WinError 5/32)
         try:
             os.replace(temp, ask / name)

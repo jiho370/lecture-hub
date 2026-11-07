@@ -28,6 +28,7 @@ PACKS = ("_lecturehub", "qa", "packs")
 MAX_TITLE = 60
 MAX_DIGEST = 60_000
 MAX_QUESTIONS = 200
+DECKS = (".pptx", ".ppsx", ".ppt", ".pdf")
 MAX_EXTRA_FILES = 5    # more text files in the pack folder (e.g. 덱색인.md: slide numbers, titles, tables)
 MATCH_MIN = 0.35       # weighted share of a prepared phrasing heard in the last words (L-023)
 MATCH_WINDOW = 320     # letters of the transcript (newest) compared
@@ -172,6 +173,21 @@ def _extras(base: Path, meta: dict) -> list[dict]:
     return found
 
 
+def _deck(root: Path, meta: dict, folder: Path | None) -> str:
+    """The slides to show in the helper (P-050): ``"deck"`` in pack.json (relative to the root), else the newest
+    deck directly in the materials folder. Empty when there is none or it lies outside the semester root."""
+    named = str(meta.get("deck") or "")
+    if named:
+        target = (Path(root) / named).resolve()
+        ok = target.is_relative_to(Path(root).resolve()) and target.is_file() and target.suffix.lower() in DECKS
+        return str(target) if ok else ""
+    if folder and folder.is_dir():
+        decks = [p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in DECKS and not p.name.startswith("~$")]
+        if decks:
+            return str(max(decks, key=lambda p: (p.suffix.lower() != ".pdf", p.stat().st_mtime)))
+    return ""
+
+
 def _summary(root: Path, base: Path, meta: dict) -> dict:
     """``"read_folder": false`` in pack.json: the helper reads only the pack's own files, not the materials folder
     (2026-11-07 user: the digest already holds the notes, so leave out the deck and the overlapping notes)."""
@@ -182,7 +198,7 @@ def _summary(root: Path, base: Path, meta: dict) -> dict:
     questions, dropped = clean_questions(_read_json(questions_file)) if questions_file and questions_file.is_file() else ([], 0)
     return {"id": base.name, "title": str(meta.get("title") or base.name)[:MAX_TITLE], "course": str(meta.get("course") or ""),
             "folder": folder_rel, "folder_ok": bool(folder and folder.is_dir() and course_of(root, folder)),
-            "read_folder": meta.get("read_folder") is not False,
+            "read_folder": meta.get("read_folder") is not False, "deck": _deck(root, meta, folder),
             "digest_chars": len(_text(digest)), "extra_chars": sum(len(x["text"]) for x in _extras(base, meta)),
             "questions": len(questions), "dropped": dropped, "made": str(meta.get("made") or ""), "path": str(base)}
 

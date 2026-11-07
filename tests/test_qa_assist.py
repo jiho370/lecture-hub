@@ -117,7 +117,7 @@ def test_QA_003_run_loads_materials_and_class_transcript_then_answers_each_press
                                                                    live_reader=lambda: live, stop=stop, poll_s=0.02)),
                           daemon=True)
     th.start()
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 30  # upper bound only (BelowNormal full runs are slow)
     while qa_assist.status(tmp_path).get("state") != "ready" and time.monotonic() < deadline:
         time.sleep(0.02)
     assert "합성 대본: B/C 0.38" in session.sent[0] and "앞 조 발표에 대한 합성 코멘트" in session.sent[0]
@@ -271,3 +271,38 @@ def test_QA_007_status_waits_out_a_moment_when_the_file_is_being_replaced(tmp_pa
     monkeypatch.undo()
     (folder / "qa.json").unlink()
     assert qa_assist.status(tmp_path) == {"state": "none"}  # no helper: said at once
+
+
+def test_QA_009_a_typed_question_is_answered_without_the_captions(tmp_path):
+    """P-050 (user 2026-11-07: 내가 타이핑도 칠 수 있고): the typed words are the question; captions are not read."""
+    folder = tmp_path / "자료"
+    folder.mkdir()
+    (folder / "대본.md").write_text("합성 대본", encoding="utf-8")
+    reads = []
+    live = {"elapsed_s": 300.0, "engines": {"quick": "live"}, "lines": [], "quick": [{"at": 295, "text": "자막 속 말"}],
+            "interim": ""}
+    session, stop, done = FakeSession(), threading.Event(), {}
+    th = threading.Thread(target=lambda: done.update(qa_assist.run(tmp_path, "합성 과목", folder, session_factory=lambda: session,
+                                                                   live_reader=lambda: reads.append(1) or live, stop=stop,
+                                                                   poll_s=0.02)), daemon=True)
+    th.start()
+    deadline = time.monotonic() + 30
+    while qa_assist.status(tmp_path).get("state") != "ready" and time.monotonic() < deadline:
+        time.sleep(0.02)
+    before = len(reads)
+    qa_assist.request_answer(tmp_path, "  환경용수는 법적 의무인가요?  ")
+    while not (qa_assist.status(tmp_path).get("cards") and qa_assist.status(tmp_path)["cards"][0].get("done")) \
+            and time.monotonic() < deadline:
+        time.sleep(0.02)
+    card = qa_assist.status(tmp_path)["cards"][0]
+    assert card["typed"] and card["transcript"] == "환경용수는 법적 의무인가요?" and card["answer"].startswith("질문:")
+    assert "[발표자가 직접 입력한 질문]\n환경용수는 법적 의무인가요?" in session.sent[-1] and "자막 속 말" not in session.sent[-1]
+    assert len(reads) == before  # the captions were not read for a typed question
+    qa_assist.request_answer(tmp_path)  # HELP still reads the captions
+    while (len(qa_assist.status(tmp_path).get("cards") or []) < 2 or not qa_assist.status(tmp_path)["cards"][1].get("done")) \
+            and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert "자막 속 말" in session.sent[-1] and not qa_assist.status(tmp_path)["cards"][1].get("typed")
+    qa_assist.request_stop(tmp_path)
+    th.join(timeout=5)
+    assert done["ok"]

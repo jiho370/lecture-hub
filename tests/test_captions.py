@@ -204,3 +204,44 @@ def test_CAP_008_cli_does_not_reach_chirp_unless_asked(tmp_path, monkeypatch):
                                           "--root", str(tmp_path)])
     assert result.exit_code == 0, result.output
     assert seen["recognize"] is None and seen["gemini_key"] == "k"
+
+
+class CountingQuick(FakeQuick):
+    made = []
+
+    def __init__(self, key, on_event, on_error):
+        super().__init__(key, on_event, on_error)
+        CountingQuick.made.append(self)
+
+
+def test_CAP_009_pause_sends_nothing_and_resume_goes_on_in_the_same_file(tmp_path):
+    """P-050 (user 2026-11-07: 일시중단, 이어하기): no audio reaches Chirp or Gemini while paused; marks in the file."""
+    import time
+
+    CountingQuick.made = []
+    sent = []
+
+    def source(out, stop):
+        for _ in range(20):
+            out(tone(0.1).tobytes())
+        captions.request_pause(tmp_path, True)
+        time.sleep(0.6)
+        for _ in range(30):  # paused: dropped
+            out(tone(0.1).tobytes())
+        assert captions.status(tmp_path)["state"] == "paused"
+        captions.request_pause(tmp_path, False)
+        time.sleep(0.6)
+        for _ in range(20):
+            out(tone(0.1).tobytes())
+
+    result = captions.run(tmp_path, "합성 과목", source=source, recognize=lambda c: sent.append(len(c) // 2) or "합성 조각",
+                          gemini_key="k", quick_factory=CountingQuick)
+    assert sum(sent) == 40 * int(0.1 * RATE)  # 2 s before + 2 s after, none of the paused 3 s
+    assert len(sent) == 2  # the piece in progress was finished at the pause
+    assert len(CountingQuick.made) == 2 and sum(q.fed for q in CountingQuick.made) == 40  # Gemini closed, then opened again
+    body = open(result["file"], encoding="utf-8-sig").read()
+    assert "# 일시중단 00:0" in body and "# 이어서 00:0" in body and body.count("합성 조각") == 2
+    assert len(list((tmp_path / "_lecturehub" / "captions").glob("* 합성 과목.txt"))) == 1  # same file
+    from lecturehub.transcription import qa_assist
+
+    assert "일시중단" not in qa_assist.class_text_of({"file": result["file"]})  # the helper skips the marks

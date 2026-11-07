@@ -286,10 +286,14 @@
     if (!p) {
       p = document.createElement("div");
       p.className = "cap-panel";
-      p.innerHTML = `<header><b>실시간 자막</b><span id="capInfo"></span><span class="sp"></span><button class="ghost" id="capFile">파일</button><button class="primary" id="capStop">그만</button><button class="ghost" id="capClose">닫기</button></header><div class="cap-body" id="capBody"></div><div class="cap-err" id="capErr"></div>`;
+      p.innerHTML = `<header><b>실시간 자막</b><span id="capInfo"></span><span class="sp"></span><button class="ghost" id="capFile">파일</button><button class="ghost" id="capPause">일시중단</button><button class="primary" id="capStop">그만</button><button class="ghost" id="capClose">닫기</button></header><div class="cap-body" id="capBody"></div><div class="cap-err" id="capErr"></div>`;
       document.body.appendChild(p);
       p.querySelector("#capStop").onclick = async () => { await api.captions_stop(); toast("마지막 조각까지 적고 멈춥니다"); };
       p.querySelector("#capClose").onclick = () => { p.remove(); cap.shown = false; };
+      p.querySelector("#capPause").onclick = async () => {  // P-050: stop listening for a while, same file
+        const r = await api.captions_pause(!cap.paused);
+        toast(r.ok ? (r.paused ? "자막을 잠깐 멈춥니다 — 소리를 보내지 않습니다" : "자막을 이어서 적습니다") : r.reason);
+      };
       p.querySelector("#capFile").onclick = () => { if (cap.file) api.open_folder(cap.file.replace(/[\\/][^\\/]*$/, "")); };
     }
     cap.shown = true;
@@ -298,13 +302,18 @@
   function renderCaptions(s) {
     const btn = $("capBtn"), running = !!(s && s.running);
     btn.classList.toggle("on", running);
-    btn.textContent = running ? `자막 ● ${clock((s.elapsed_s || 0) * 1000)}` : "자막";
+    cap.paused = !!(s && s.paused);
+    btn.textContent = running ? `자막 ${cap.paused ? "⏸" : "●"} ${clock((s.elapsed_s || 0) * 1000)}` : "자막";
     if (!cap.shown || !s) return;
     const p = capPanel(), body = p.querySelector("#capBody");
     cap.file = s.file;
     const eng = s.engines || {};
     p.querySelector("#capStop").disabled = !running || s.state === "finishing";
-    p.querySelector("#capInfo").textContent = `${s.course || "과목 미지정"} · ${running ? (s.state === "finishing" ? "마무리 중" : "듣는 중") : "멈춤"}` +
+    const pauseBtn = p.querySelector("#capPause");
+    pauseBtn.disabled = !running || s.state === "finishing";
+    pauseBtn.textContent = cap.paused ? "이어하기" : "일시중단";
+    pauseBtn.classList.toggle("primary", cap.paused);
+    p.querySelector("#capInfo").textContent = `${s.course || "과목 미지정"} · ${running ? ({ finishing: "마무리 중", paused: "일시중단 — 듣지 않음" }[s.state] || "듣는 중") : "멈춤"}` +
       (eng.confirmed ? ` · Chirp 3 확정 줄${eng.quick ? " + Gemini Live" : ""}` : eng.quick ? " · Gemini Live" : "");
     const lines = (s.lines || []).map((l) => `<p class="cap-line${l.from === "quick" ? " quick" : ""}"><small>${clock(l.at * 1000)}</small>${l.from === "quick" ? "(빠른 줄) " : ""}${esc(l.text)}</p>`).join("");
     const html = lines + (s.interim ? `<p class="cap-interim">${esc(s.interim)}</p>` : "");
@@ -352,33 +361,64 @@
   }
 
   /* ---------- presentation Q&A helper (2026-11-07): materials + live captions → Claude answer cards, button only ---------- */
-  const qa = { timer: null, shown: false, last: "" };
+  const qa = { timer: null, shown: false, last: "", deck: "", page: 1, pages: null, shownPage: 0 };
   function qaPanel() {
     let p = document.querySelector(".qa-panel");
     if (!p) {
       p = document.createElement("div");
       p.className = "qa-panel";
       p.innerHTML = `<header><b>질의응답 도우미</b><span id="qaInfo"></span><span class="sp"></span><button class="ghost" id="qaEnd">끝내기</button><button class="ghost" id="qaClose">닫기</button></header>
+        <div class="qa-deck" id="qaDeck" hidden><div class="qa-slide"><img id="qaSlide" alt=""><p class="hint" id="qaSlideNote"></p></div>
+          <div class="qa-deck-bar"><button class="ghost" id="qaPrev" title="이전 슬라이드 (← · PageUp)">◀</button><span id="qaPage"></span><input id="qaGo" inputmode="numeric" placeholder="번호" title="슬라이드 번호로 가기 (Enter)"><button class="ghost" id="qaNext" title="다음 슬라이드 (→ · PageDown)">▶</button></div></div>
         <div class="qa-heard" id="qaHeard"></div>
-        <button class="primary qa-ask" id="qaAsk">HELP <small>F8</small></button>
+        <div class="qa-row"><button class="primary qa-ask" id="qaAsk">HELP <small>F8</small></button>
+          <form class="qa-type" id="qaTypeForm"><input id="qaType" placeholder="질문을 직접 쳐도 됩니다 — Enter" autocomplete="off"><button class="ghost">보내기</button></form></div>
         <div class="qa-cards" id="qaCards"></div><div class="cap-err" id="qaErr"></div>`;
       document.body.appendChild(p);
       p.querySelector("#qaAsk").onclick = () => qaAsk();
+      p.querySelector("#qaTypeForm").onsubmit = async (e) => {  // a typed question (P-050)
+        e.preventDefault();
+        const box = p.querySelector("#qaType"), text = box.value.trim();
+        if (!text) return;
+        const r = await api.qa_ask(text);
+        if (!r.ok) { toast(r.reason || "보내지 못했습니다"); return; }
+        box.value = "";
+      };
+      p.querySelector("#qaPrev").onclick = () => qaSlide(qa.page - 1);
+      p.querySelector("#qaNext").onclick = () => qaSlide(qa.page + 1);
+      p.querySelector("#qaGo").onkeydown = (e) => { if (e.key === "Enter") { qaSlide(parseInt(e.target.value, 10) || qa.page); e.target.value = ""; e.target.blur(); } };
+      p.querySelector("#qaCards").onclick = (e) => { const t = e.target.closest("[data-slide]"); if (t) qaSlide(+t.dataset.slide); };
       p.querySelector("#qaEnd").onclick = async () => { await api.qa_stop(); toast("질의응답 도우미를 끕니다"); };
       p.querySelector("#qaClose").onclick = () => { p.remove(); qa.shown = false; };
     }
     qa.shown = true;
     return p;
   }
+  async function qaSlide(page) {  // the deck in the panel (P-050): a cached PowerPoint→PDF page as an image
+    if (!qa.deck) return;
+    const max = qa.pages || 9999, want = Math.max(1, Math.min(page, max));
+    qa.page = want;
+    const p = qaPanel(), img = p.querySelector("#qaSlide"), note = p.querySelector("#qaSlideNote");
+    p.querySelector("#qaPage").textContent = `${want}${qa.pages ? " / " + qa.pages : ""}`;
+    const r = await api.material_preview(qa.deck, want);
+    if (qa.page !== want) return;  // flipped again meanwhile
+    if (r && r.page_count) qa.pages = r.page_count;
+    p.querySelector("#qaPage").textContent = `${want}${qa.pages ? " / " + qa.pages : ""}`;
+    if (r && r.url) { img.src = r.url; img.hidden = false; note.textContent = ""; qa.shownPage = want; return; }
+    img.hidden = true;
+    note.textContent = r && r.deferred ? "녹음 중이라 슬라이드를 PDF로 바꾸지 못했습니다 — 녹음 전에 한 번 열어 두면 됩니다"
+      : (r && r.error) || "이 슬라이드를 그리지 못했습니다";
+  }
   async function qaAsk() {
     const r = await api.qa_ask();
     if (!r.ok) toast(r.reason || "요청하지 못했습니다");
   }
+  const slideLinks = (html) => qa.deck ? html.replace(/(슬라이드|slide)\s*(\d{1,3})/gi, (m, w, n) => `<a class="qa-slide-link" data-slide="${n}" title="이 슬라이드 보기">${m}</a>`) : html;
   function qaPrepared(list) {  // prepared answers matched at once from the pack's expected questions (P-046)
     // via "words": letters heard (0 s); via "claude": Claude named it on its first line (~1.5 s, by meaning)
     return (list || []).map((x) => `<div class="qa-prep"><p class="qa-q">준비한 답 · ${esc(x.id)} · ${esc(x.q)}${x.asked ? " · 실제로 받은 질문" : ""}` +
       `${x.via === "claude" ? ` <span class="qa-via" title="Claude가 질문의 뜻을 보고 고른 예상 질문">Claude가 고름</span>` : ""}</p>` +
-      `<p class="qa-a">${esc(x.answer)}</p>${(x.basis || []).slice(0, 2).map((b) => `<p class="qa-why">${esc(b)}</p>`).join("")}` +
+      `<p class="qa-a">${esc(x.answer)}</p>${(x.basis || []).slice(0, 2).map((b) => `<p class="qa-why">${slideLinks(esc(b))}</p>`).join("")}` +
       `${x.caution ? `<p class="qa-warn">⚠ ${esc(x.caution)}</p>` : ""}</div>`).join("");
   }
   function qaCard(c) {
@@ -390,10 +430,10 @@
       if (/^답\s*:/.test(t)) return `<p class="qa-a">${esc(t.replace(/^답\s*:\s*/, ""))}</p>`;
       if (/^주의\s*:/.test(t)) return `<p class="qa-warn">⚠ ${esc(t.replace(/^주의\s*:\s*/, ""))}</p>`;
       if (/^근거\s*:?\s*$/.test(t)) return "";
-      return `<p class="qa-why">${esc(t.replace(/^[-•]\s*/, ""))}</p>`;
+      return `<p class="qa-why">${slideLinks(esc(t.replace(/^[-•]\s*/, "")))}</p>`;
     }).join("");
     const meta = c.done ? (c.first_s != null ? `${c.first_s}초 · ${c.total_s}초` : "") : "쓰는 중…";
-    return `<div class="qa-card${c.done ? "" : " live"}">${qaPrepared(c.prepared)}${(c.prepared || []).length ? `<p class="qa-q qa-claude">Claude</p>` : ""}${html || `<p class="qa-why">생각 중…</p>`}<small>${esc(meta)}${c.error ? " · " + esc(c.error) : ""}</small></div>`;
+    return `<div class="qa-card${c.done ? "" : " live"}">${c.typed ? `<p class="qa-typed">직접 입력 · ${esc(c.transcript)}</p>` : ""}${qaPrepared(c.prepared)}${(c.prepared || []).length ? `<p class="qa-q qa-claude">Claude</p>` : ""}${html || `<p class="qa-why">생각 중…</p>`}<small>${esc(meta)}${c.error ? " · " + esc(c.error) : ""}</small></div>`;
   }
   function renderQa(s) {
     if (s && s.state === "unknown") return;  // status file unreadable for a moment: keep what is on screen
@@ -402,6 +442,13 @@
     btn.textContent = running ? (s.state === "loading" ? "질의응답 ● 준비 중" : "질의응답 ●") : "질의응답";
     if (!qa.shown || !s) return;
     const p = qaPanel(), capt = s.captions || {};
+    const deck = (s.pack && s.pack.deck) || "";
+    if (deck !== qa.deck) {
+      qa.deck = deck; qa.page = 1; qa.pages = null; qa.last = "";
+      p.querySelector("#qaDeck").hidden = !deck;
+      p.classList.toggle("with-deck", !!deck);
+      if (deck) qaSlide(1);
+    }
     const n = (s.sources || []).filter((x) => x.units).length;
     p.querySelector("#qaInfo").textContent = `${s.pack ? s.pack.title + (s.pack.questions ? ` (예상 질문 ${s.pack.questions})` : "") : s.course || ""} · ${running ? ({ loading: "자료 읽는 중", ready: "준비됨", answering: "답 쓰는 중" }[s.state] || s.state) : "꺼짐"}` +
       (s.pack_chars ? ` · 자료 ${n}개 ${Math.round(s.pack_chars / 1000)}천 자` : "") + (s.class_chars ? ` · 수업 전사 ${Math.round(s.class_chars / 1000)}천 자` : "");
@@ -2428,6 +2475,12 @@
     $("qaBtn").onclick = () => onQa();
     pollQa();
     window.addEventListener("keydown", (e) => { if (e.key === "F8" && qa.shown) { e.preventDefault(); qaAsk(); } });
+    window.addEventListener("keydown", (e) => {  // slides in the Q&A panel: arrows and a presenter clicker (PageUp/Down)
+      if (!qa.shown || !qa.deck || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || "")) return;
+      if (document.querySelector(".scrim")) return;
+      const step = { ArrowRight: 1, PageDown: 1, ArrowLeft: -1, PageUp: -1 }[e.key];
+      if (step) { e.preventDefault(); qaSlide(qa.page + step); }
+    });
     $("pickPrev").onclick = () => turnPage(-1); $("pickNext").onclick = () => turnPage(1);
     $("pickOpen").onclick = openMaterial;
     $("pickMore").onclick = (e) => { e.stopPropagation(); materialMenu($("pickMore")); };

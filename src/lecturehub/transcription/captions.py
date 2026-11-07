@@ -351,6 +351,14 @@ class Board:
                 self.interim = text
         self.save()
 
+    def mark(self, text: str) -> None:
+        """A note line in the captions file, e.g. "# 일시중단 12:30" (P-050); the helper skips "#" lines."""
+        with self.lock:
+            for path in dict.fromkeys((self.text_path, self.quick_path)):
+                with path.open("a", encoding="utf-8", newline="\r\n") as out:
+                    out.write(f"# {text} {self.clock(self.elapsed())}\n")
+        self.save(force=True)
+
     def error(self, message: str) -> None:
         with self.lock:
             self.errors = (self.errors + [{"at": round(self.elapsed(), 1), "message": message}])[-5:]
@@ -393,7 +401,10 @@ def run(root: Path, course: str, *, source: Callable[[Callable[[bytes], None], t
     """Run until the source ends, ``stop`` is set, a ``stop`` file appears, or MAX_HOURS pass.
 
     With a Gemini key, Gemini Live can be switched while running: a ``quick.on`` / ``quick.off`` file in the captions
-    folder (``request_quick``) — e.g. Chirp alone through the class, Gemini Live added for the Q&A after a talk."""
+    folder (``request_quick``) — e.g. Chirp alone through the class, Gemini Live added for the Q&A after a talk.
+    ``pause.on`` / ``pause.off`` (``request_pause``, P-050) stop and resume listening into the same file: while paused
+    no audio goes to Chirp or Gemini (nothing is billed), the piece in progress is finished first, and Gemini Live
+    is closed and opened again on resume (an idle Live session would be dropped by the server)."""
     say = say or (lambda text: None)
     stop = stop or threading.Event()
     board = Board(Path(root), course, {"confirmed": f"{CHIRP_MODEL}@{CHIRP_REGION}" if recognize else None,
@@ -425,8 +436,8 @@ def run(root: Path, course: str, *, source: Callable[[Callable[[bytes], None], t
     if worker:
         worker.start()
     segmenter = Segmenter(lambda audio, a, b: pieces.put((audio, a, b)))
-    live = {"quick": None, "ended": [], "checked": 0.0}
-    for name in ("quick.on", "quick.off"):
+    live = {"quick": None, "ended": [], "checked": 0.0, "paused": False, "quick_before": False}
+    for name in ("quick.on", "quick.off", "pause.on", "pause.off"):
         (board.dir / name).unlink(missing_ok=True)
 
     def quick_switch(on: bool) -> None:
@@ -448,19 +459,46 @@ def run(root: Path, course: str, *, source: Callable[[Callable[[bytes], None], t
     quick_switch(bool(quick_on))
     deadline = time.monotonic() + MAX_HOURS * 3600
 
+    def pause_switch(on: bool) -> None:
+        if on == live["paused"]:
+            return
+        live["paused"] = on
+        if on:
+            if recognize:
+                segmenter.flush()  # what was said up to now is still recognized
+            live["quick_before"] = live["quick"] is not None
+            quick_switch(False)
+            board.state = "paused"
+            board.mark("일시중단")
+        else:
+            board.state = "running"
+            board.mark("이어서")
+            if live["quick_before"]:
+                quick_switch(True)
+        board.save(force=True)
+
     def take(piece: bytes) -> None:
-        if recognize:
-            segmenter.add(piece)
-        if live["quick"] is not None:
-            live["quick"].feed(piece)
         now = time.monotonic()
         if now - live["checked"] >= 0.5:
             live["checked"] = now
+            for name, on in (("pause.on", True), ("pause.off", False)):
+                flag = board.dir / name
+                if flag.exists():
+                    flag.unlink(missing_ok=True)
+                    pause_switch(on)
             for name, on in (("quick.on", True), ("quick.off", False)):
                 flag = board.dir / name
                 if flag.exists():
                     flag.unlink(missing_ok=True)
-                    quick_switch(on)
+                    if live["paused"]:
+                        live["quick_before"] = on  # applied on resume
+                    else:
+                        quick_switch(on)
+        if not live["paused"]:  # flags first, so a pause holds back the piece that came with it
+            if recognize:
+                segmenter.add(piece)
+            if live["quick"] is not None:
+                live["quick"].feed(piece)
         if stop_file.exists() or now > deadline:
             stop.set()
 
@@ -500,14 +538,26 @@ def request_quick(root: Path, on: bool) -> None:
     (folder / ("quick.on" if on else "quick.off")).write_text("1", encoding="utf-8")
 
 
+def request_pause(root: Path, on: bool) -> None:
+    """Pause or resume the running captions (picked up within about half a second; same file, P-050)."""
+    folder = captions_dir(Path(root))
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / ("pause.off" if on else "pause.on")).unlink(missing_ok=True)
+    (folder / ("pause.on" if on else "pause.off")).write_text("1", encoding="utf-8")
+
+
 def status(root: Path) -> dict:
     """live.json, with ``state`` corrected to ``stopped`` when its process is gone."""
     path = captions_dir(Path(root)) / "live.json"
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {"state": "none"}
-    if data.get("state") in ("running", "finishing") and not _alive(int(data.get("pid") or 0)):
+    for attempt in range(4):  # Windows: reading while the captions replace the file fails for a moment (P-050)
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            break
+        except (OSError, ValueError):
+            if attempt == 3 or not path.exists():
+                return {"state": "none"}
+            time.sleep(0.03)
+    if data.get("state") in ("running", "paused", "finishing") and not _alive(int(data.get("pid") or 0)):
         data["state"] = "stopped"
     return data
 

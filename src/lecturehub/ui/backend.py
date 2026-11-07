@@ -532,7 +532,8 @@ class Backend:
         from lecturehub.transcription import captions
 
         data = captions.status(self.root)
-        data["running"] = data.get("state") in ("running", "finishing")
+        data["running"] = data.get("state") in ("running", "paused", "finishing")
+        data["paused"] = data.get("state") == "paused"
         return data
 
     def captions_check(self, course: str) -> dict:
@@ -571,6 +572,15 @@ class Backend:
         process = spawn(args, stdout=subprocess.DEVNULL)
         self.__dict__["_captions_process"] = process
         return {"ok": True, "source": source, "course": course, "chirp": bool(chirp)}
+
+    def captions_pause(self, on: bool) -> dict:
+        """Pause or resume listening; the same captions file goes on (P-050)."""
+        from lecturehub.transcription import captions
+
+        if not self.captions_status()["running"]:
+            return {"ok": False, "reason": "실시간 자막이 꺼져 있습니다"}
+        captions.request_pause(self.root, bool(on))
+        return {"ok": True, "paused": bool(on)}
 
     def captions_stop(self) -> dict:
         from lecturehub.transcription import captions
@@ -640,6 +650,8 @@ class Backend:
             return {"ok": False, "needs_consent": True, **check}
         if self.captions_status()["running"]:
             self.__dict__["_qa_quick_was_off"] = not (self.captions_status().get("engines") or {}).get("quick")
+            if self.captions_status().get("paused"):
+                captions.request_pause(self.root, False)  # the Q&A needs to hear the questions
             captions.request_quick(self.root, True)
         else:
             started = self.captions_start(course, "mic", False, store_live)
@@ -652,12 +664,12 @@ class Backend:
         self.__dict__["_qa_process"] = spawn(args, stdout=subprocess.DEVNULL)
         return {"ok": True, "course": course, "folder": str(folder), "pack": pack}
 
-    def qa_ask(self) -> dict:
+    def qa_ask(self, text: str = "") -> dict:
         from lecturehub.transcription import qa_assist
 
         if not self.qa_status()["running"]:
             return {"ok": False, "reason": "질의응답 도우미가 꺼져 있습니다"}
-        qa_assist.request_answer(self.root)
+        qa_assist.request_answer(self.root, text)  # text: a typed question (P-050)
         return {"ok": True}
 
     def qa_stop(self) -> dict:

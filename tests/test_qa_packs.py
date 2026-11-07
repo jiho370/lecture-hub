@@ -152,7 +152,8 @@ def test_PACK_004_run_with_a_pack_puts_digest_and_questions_first_and_shows_prep
     assert first.index("[요약본") < first.index("[예상 질문과 준비한 답]") < first.index("[원자료]") < first.index("합성 대본: 총사업비 454.5억")
     state = qa_assist.status(root)
     assert state["course"] == "저수지" and state["pack"] == {"id": made["id"], "title": "저수지 2조 발표", "questions": 3,
-                                                           "digest_chars": len("# 합성 요약\n총사업비 454.5억 [합성덱.pptx · 슬라이드 3]")}
+                                                           "digest_chars": len("# 합성 요약\n총사업비 454.5억 [합성덱.pptx · 슬라이드 3]"),
+                                                           "deck": ""}
     qa_assist.request_answer(root)
     while not ((qa_assist.status(root).get("cards") or [{}])[0].get("done")) and time.monotonic() < deadline:
         time.sleep(0.02)  # one read per check: the file is replaced while the answer streams
@@ -270,3 +271,24 @@ def test_PACK_005_ui_picks_a_presentation_and_skill_describes_the_format():
     skill = (repo / ".claude" / "skills" / "qa-pack" / "SKILL.md").read_text(encoding="utf-8")
     assert skill.startswith("---\nname: qa-pack\n") and '"also"' in skill
     assert f"{round(qa_packs.MATCH_MIN * 100)} %" in skill  # the skill tells the writer the app's threshold
+
+
+def test_PACK_008_the_deck_to_flip_through_in_the_panel(root):
+    """P-050 (user 2026-11-07: 발표 ppt 내가 넘겨가며 보면서 아래에 답변): the pack names the slides the panel shows."""
+    made = make_pack(root)
+    folder = root / "저수지" / "과제" / "최종발표"
+    assert qa_packs.load(root, made["id"])["deck"] == ""  # no deck in the folder
+    (folder / "옛판.pptx").write_bytes(b"x")
+    (folder / "~$잠금.pptx").write_bytes(b"x")
+    assert qa_packs.load(root, made["id"])["deck"] == str((folder / "옛판.pptx"))  # the folder's deck, not a lock file
+    base = Path(made["path"])
+    meta = json.loads((base / "pack.json").read_text(encoding="utf-8"))
+    (folder / "최종.pdf").write_bytes(b"%PDF")
+    meta["deck"] = "저수지/과제/최종발표/최종.pdf"
+    (base / "pack.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    assert qa_packs.load(root, made["id"])["deck"] == str((folder / "최종.pdf").resolve())
+    (root.parent / "밖.pptx").write_bytes(b"x")
+    for bad in ("../밖.pptx", "저수지/과제/최종발표/대본.md", "없는.pptx"):
+        meta["deck"] = bad
+        (base / "pack.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        assert qa_packs.load(root, made["id"])["deck"] == "", bad

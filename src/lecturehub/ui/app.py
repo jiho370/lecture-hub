@@ -268,11 +268,14 @@ class Api:
     def qa_packs(self):
         return self._backend.qa_packs()
 
-    def qa_ask(self):
-        return self._backend.qa_ask()
+    def qa_ask(self, text=""):
+        return self._backend.qa_ask(str(text or ""))
 
     def qa_stop(self):
         return self._backend.qa_stop()
+
+    def captions_pause(self, on=True):
+        return self._backend.captions_pause(bool(on))
 
     def captions_stop(self):
         return self._backend.captions_stop()
