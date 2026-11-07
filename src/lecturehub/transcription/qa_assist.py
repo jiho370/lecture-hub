@@ -577,7 +577,13 @@ def request_answer(root: Path) -> None:
     name = f"{time.time_ns()}.json"
     temp = ask / (name + ".tmp")  # not *.json, so the helper never takes a half-written request
     temp.write_text("{}", encoding="utf-8")
-    os.replace(temp, ask / name)
+    for attempt in range(20):  # Windows: a virus scan can hold the fresh temp file a moment (WinError 5/32)
+        try:
+            os.replace(temp, ask / name)
+            return
+        except PermissionError:
+            time.sleep(0.05)
+    os.replace(temp, ask / name)  # still held after about a second: let the caller see the error
 
 
 def request_stop(root: Path) -> None:

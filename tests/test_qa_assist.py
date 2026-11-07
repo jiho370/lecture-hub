@@ -225,7 +225,7 @@ def test_QA_006_a_press_whose_file_is_still_open_is_answered_on_the_next_round(t
     real_unlink, held = type(tmp_path).unlink, {"n": 0}
 
     def unlink(self, missing_ok=False):
-        if self.parent.name == "ask" and self.suffix == ".json" and held["n"] < 2:
+        if self.parent.name == "ask" and self.suffix == ".json" and self.is_relative_to(tmp_path) and held["n"] < 2:
             held["n"] += 1
             raise PermissionError(32, "다른 프로세스가 파일을 사용 중")
         return real_unlink(self, missing_ok=missing_ok)
