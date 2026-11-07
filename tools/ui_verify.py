@@ -5,7 +5,7 @@
   kill    force-kill the UI process while recording → engine keeps going → reopen → stop
   lecture / s2 / s3  S1 lecture view, S2 record→link→transcribe, S3 material pick and override
   imports  a recording made outside the app: drop on the window / received-files list → lecture (P-024)
-  exam     the exam screen: dates, what was said in class, prep files, practice with wrong-only rounds (P-031)
+  exam     the exam screen: dates, what was said in class, prep files, per-course exam page links (P-031, P-045)
 
 Drives the real pywebview window over the WebView2 DevTools port (no screen control).
 Usage: .venv\\Scripts\\python.exe tools\\ui_verify.py visual|real|kill [--scratch DIR]
@@ -803,7 +803,8 @@ def notelink(scratch: Path) -> None:
 
 def exam(scratch: Path) -> None:
     """The exam screen on a synthetic library: a confirmed quiz date, a date heard in class, one cue, one prep
-    file and a bank of four questions. Answers one wrong, then does the wrong-only round."""
+    file and an old question bank (still read in, no practice screen since P-045). Adds a course exam page link
+    through the form, removes it again, then follows the cue. The page itself is not opened (no outside window)."""
     from datetime import datetime, timedelta
 
     root, config = s2_root(scratch)
@@ -817,18 +818,13 @@ def exam(scratch: Path) -> None:
     today = datetime.now().astimezone().date()
     notes = root / "수리학" / "정리본"
     notes.mkdir(parents=True, exist_ok=True)
-    (notes / "수리학_중간고사_대비 (합성).html").write_text("<!doctype html><meta charset=utf-8><p>합성</p>", encoding="utf-8")
+    prep = notes / "수리학_중간고사_대비 (합성).html"
+    prep.write_text("<!doctype html><meta charset=utf-8><p>합성</p>", encoding="utf-8")
     bank = root / "_lecturehub" / "quiz" / "수리학" / "합성.json"
     bank.parent.mkdir(parents=True, exist_ok=True)
     bank.write_text(json.dumps({"version": 1, "course": "수리학", "bank": "중간고사 대비(합성)", "generator": "synthetic", "items": [
-        {"type": "ox", "question": "정수압은 깊이에 비례한다(합성).", "answer": "O", "topic": "정수압", "explanation": "p = γh (합성)",
-         "sources": ["합성 2강 p.3"]},
-        {"type": "mcq", "question": "베르누이 식에 없는 항은(합성)?", "choices": ["압력수두", "속도수두", "위치수두", "온도수두"],
-         "answer": "온도수두", "topic": "베르누이", "origin": "class_example"},
-        {"type": "calc", "question": "γ = 9.81 kN/m³, h = 2 m일 때 압력은(합성)?", "answer": "19.62 kPa", "topic": "정수압",
-         "explanation": "p = γh = 9.81 × 2 = 19.62 kPa"},
-        {"type": "essay", "question": "동수경사선과 에너지경사선의 차이를 쓰시오(합성).", "answer": "속도수두만큼 차이(합성)",
-         "topic": "베르누이", "origin": "textbook"}]}, ensure_ascii=False), encoding="utf-8")
+        {"type": "ox", "question": "정수압은 깊이에 비례한다(합성).", "answer": "O", "topic": "정수압"}]}, ensure_ascii=False),
+        encoding="utf-8")
     with closing(db.connect(database_path(root))) as connection, connection:
         course = connection.execute("SELECT id FROM Course WHERE folder_name='수리학'").fetchone()[0]
         calendar_events.add(connection, kind="quiz", title="퀴즈 1(합성)", day=(today + timedelta(days=5)).isoformat(),
@@ -844,7 +840,7 @@ def exam(scratch: Path) -> None:
     app = launch_app({"LECTUREHUB_UI_FAKE_ENGINE": "1", "LECTUREHUB_RECORDER_CONFIG": str(config),
                       "LECTUREHUB_UI_SIZE": "1280x760"})
     text = "document.querySelector('.exam-panel').innerText"
-    stat = "[...document.querySelectorAll('.exstat b')].map((b) => +b.innerText)"
+    rows = "document.querySelectorAll('.exrow.page').length"
     try:
         page = app_page()
         page.viewport(W, H)
@@ -853,54 +849,40 @@ def exam(scratch: Path) -> None:
         log("top chip:", chip)
         assert "D-5" in chip, chip
         click(page, "#examBtn")
-        page.wait_for("!!document.querySelector('.exam-panel .exstat')", 30)
+        page.wait_for("!!document.querySelector('.exam-panel .exsec.pages')", 30)
         shown = page.eval(text)
         for needle in ("퀴즈 1(합성)", "D-5", "16:15", "범위: 1~3장(합성)", "수업 중 들린 날짜", "수리학_중간고사_대비 (합성)",
-                       "이건 그릴 수 있어야 합니다(합성)", "12:34", "저수지", "일정 미정"):
+                       "이건 그릴 수 있어야 합니다(합성)", "12:34", "저수지", "일정 미정", "시험 페이지 없음"):
             assert needle in shown, (needle, shown)
-        assert page.eval(stat) == [4, 4, 0, 0], page.eval(stat)
+        assert "문제 풀기" not in shown and not page.eval("!!document.querySelector('[data-quiz]')"), shown
         page.screenshot(DOCS / "exam_board_light.png")
-        click(page, ".exam-panel [data-quiz='mix']")
-        page.wait_for("!!document.querySelector('.quiz .qtext')", 10)
-        seen = []
-        for _ in range(4):
-            question = page.eval("document.querySelector('.quiz .qtext').innerText")
-            seen.append(question)
-            if "정수압은" in question:      # OX: answered wrong on purpose
-                click(page, ".quiz [data-ox='X']")
-                page.wait_for("!!document.querySelector('.qans.wrong')", 10)
-                assert "p = γh (합성)" in page.eval(text) and "합성 2강 p.3" in page.eval(text)
-                page.screenshot(DOCS / "exam_quiz_wrong_light.png")
-            elif "베르누이 식에" in question:  # multiple choice: right
-                assert "수업 예제" in page.eval(text)
-                page.eval("[...document.querySelectorAll('.quiz [data-pick]')].find((b) => b.innerText.includes('온도수두')).click()")
-                page.wait_for("!!document.querySelector('.qans.right')", 10)
-            else:                            # shown the answer, marked by the user
-                assert not page.eval("!!document.querySelector('.qans')")
-                page.eval("document.getElementById('qInput').value = '합성 답'; 1")
-                click(page, ".quiz [data-show]")
-                page.wait_for("!!document.querySelector('.qans')", 10)
-                click(page, ".quiz [data-mark='1']")
-                page.wait_for("!!document.querySelector('.qans.right')", 10)
-            click(page, ".quiz [data-next]")
-            time.sleep(0.3)
-        assert len(set(seen)) == 4, seen
-        done = page.eval(text)
-        log("round 1:", done.splitlines()[-4:])
-        assert "4문제 중 3문제 맞았습니다" in done, done
-        click(page, ".quiz [data-quiz='wrong']")  # only the one that went wrong comes back
-        page.wait_for("!!document.querySelector('.quiz .qtext')", 10)
-        again = page.eval(text)
-        assert "1 / 1" in again and "정수압은" in again and "지난번에 틀림" in again, again
-        click(page, ".quiz [data-ox='O']")
-        page.wait_for("!!document.querySelector('.qans.right')", 10)
-        click(page, ".quiz [data-next]")
-        time.sleep(0.3)
-        click(page, ".quiz [data-back]")
-        page.wait_for("!!document.querySelector('.exam-panel .exstat')", 10)
-        log("after both rounds (전체, 안 푼 것, 틀린 것, 익힌 것):", page.eval(stat))
-        assert page.eval(stat) == [4, 0, 1, 3], page.eval(stat)  # right once after a mistake: still to be reviewed
+        # add a link through the form: a local prep page inside the semester folder (Windows path as pasted)
+        click(page, ".exam-panel [data-page-add]")
+        page.wait_for("!!document.querySelector('[data-page-target]')", 5)
+        page.eval(f"document.querySelector('[data-page-target]').value = {json.dumps(str(prep))}; "
+                  "document.querySelector('[data-page-title]').value = '중간고사 대비(합성)'; 1")
+        click(page, ".exam-panel [data-page-save]")
+        page.wait_for("!!document.querySelector('.exrow.page [data-page-open]')", 10)
+        shown = page.eval(text)
+        assert "중간고사 대비(합성)" in shown and "시험 페이지 1" in shown, shown
+        stored = json.loads((root / "_lecturehub" / "exam" / "pages.json").read_text(encoding="utf-8"))
+        log("pages.json:", stored)
+        assert stored["courses"]["수리학"][0]["path"] == "수리학/정리본/수리학_중간고사_대비 (합성).html"
+        # a bad address is refused with a message and the form stays
+        click(page, ".exam-panel [data-page-add]")
+        page.wait_for("!!document.querySelector('[data-page-target]')", 5)
+        page.eval("document.querySelector('[data-page-target]').value = 'https://example.invalid/x'; 1")
+        click(page, ".exam-panel [data-page-save]")
+        time.sleep(0.6)
+        assert page.eval("!!document.querySelector('[data-page-target]')") and page.eval(rows) == 1
+        click(page, ".exam-panel [data-page-cancel]")
         shoot_both(page, "exam_board_after")
+        # remove the link (the page itself stays)
+        click(page, ".exam-panel [data-page-del]")
+        page.wait_for("!!document.querySelector('.scrim .dialog')", 5)
+        click(page, ".scrim .dialog .danger")
+        page.wait_for(f"{rows} === 0", 10)
+        assert prep.exists()
         # the cue leads to its lecture
         click(page, ".exam-panel .exrow.cue")
         page.wait_for("!document.querySelector('.exam-panel')", 10)
@@ -910,10 +892,9 @@ def exam(scratch: Path) -> None:
     finally:
         app.terminate()
     with closing(db.connect(database_path(root))) as connection:
-        attempts = connection.execute("SELECT correct, review_state FROM QuizAttempt ORDER BY at, rowid").fetchall()
-        log("attempts:", [tuple(a) for a in attempts])
-        assert len(attempts) == 5 and [tuple(a) for a in attempts].count((0, "wrong")) == 1
-        assert tuple(attempts[-1]) == (1, "reviewing")
+        items = connection.execute("SELECT COUNT(*) FROM QuizItem").fetchone()[0]
+        log("old bank still read in:", items)
+        assert items == 1
 
 
 def notices(scratch: Path) -> None:
