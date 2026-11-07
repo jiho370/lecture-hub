@@ -128,8 +128,7 @@ def test_QA_003_run_loads_materials_and_class_transcript_then_answers_each_press
     live["lines"].append({"at": 250, "text": "확정 줄 새로"})  # Chirp, behind, before the question window
     live["quick"] = [{"at": 395, "text": "B/C가 왜 낮죠"}]
     qa_assist.request_answer(tmp_path)
-    while not (len(qa_assist.status(tmp_path).get("cards", [])) == 2
-               and qa_assist.status(tmp_path)["cards"][1].get("done")) and time.monotonic() < deadline:
+    while not ((qa_assist.status(tmp_path).get("cards") or [{}, {}]) + [{}, {}])[1].get("done") and time.monotonic() < deadline:
         time.sleep(0.02)
     cards = qa_assist.status(tmp_path)["cards"]
     assert "말이 없습니다" in cards[0]["error"]
@@ -241,8 +240,7 @@ def test_QA_006_a_press_whose_file_is_still_open_is_answered_on_the_next_round(t
         time.sleep(0.02)
     monkeypatch.setattr(type(tmp_path), "unlink", unlink)
     qa_assist.request_answer(tmp_path)
-    while not (qa_assist.status(tmp_path).get("cards") and qa_assist.status(tmp_path)["cards"][0].get("done")) \
-            and time.monotonic() < deadline:
+    while not ((qa_assist.status(tmp_path).get("cards") or [{}])[0].get("done")) and time.monotonic() < deadline:
         time.sleep(0.02)
     assert held["n"] == 2 and th.is_alive()
     assert qa_assist.status(tmp_path)["cards"][0]["transcript"] == "합성 질문 하나"
@@ -251,3 +249,25 @@ def test_QA_006_a_press_whose_file_is_still_open_is_answered_on_the_next_round(t
     qa_assist.request_stop(tmp_path)
     th.join(timeout=5)
     assert done["ok"]
+
+
+def test_QA_007_status_waits_out_a_moment_when_the_file_is_being_replaced(tmp_path, monkeypatch):
+    """Windows: qa.json can be unreadable for a moment (os.replace); the screen must not see "off" with no cards."""
+    folder = tmp_path / "_lecturehub" / "qa"
+    folder.mkdir(parents=True)
+    (folder / "qa.json").write_text('{"state": "stopped", "cards": [{"answer": "합성"}]}', encoding="utf-8")
+    real, failures = type(tmp_path).read_text, {"n": 0}
+
+    def read_text(self, *a, **k):
+        if self.name == "qa.json" and failures["n"] < 3:
+            failures["n"] += 1
+            raise PermissionError(32, "다른 프로세스가 파일을 사용 중")
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(type(tmp_path), "read_text", read_text)
+    assert qa_assist.status(tmp_path)["cards"] == [{"answer": "합성"}] and failures["n"] == 3
+    failures["n"] = -100  # unreadable the whole time
+    assert qa_assist.status(tmp_path) == {"state": "unknown"}
+    monkeypatch.undo()
+    (folder / "qa.json").unlink()
+    assert qa_assist.status(tmp_path) == {"state": "none"}  # no helper: said at once

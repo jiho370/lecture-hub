@@ -559,10 +559,17 @@ def run(root: Path, course: str, folder: Path | None, *, model: str = MODEL, ses
 
 def status(root: Path) -> dict:
     path = qa_dir(Path(root)) / "qa.json"
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {"state": "none"}
+    data = None
+    for _ in range(10):  # Windows: the file can be unreadable for a moment while the helper replaces it
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            break
+        except FileNotFoundError:
+            return {"state": "none"}
+        except (OSError, ValueError):
+            time.sleep(0.02)
+    if not isinstance(data, dict):  # still unreadable: say so instead of flashing "off" with no cards
+        return {"state": "unknown"}
     if data.get("state") not in ("stopped", "none"):
         from .captions import _alive
 

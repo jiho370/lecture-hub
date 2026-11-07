@@ -154,8 +154,8 @@ def test_PACK_004_run_with_a_pack_puts_digest_and_questions_first_and_shows_prep
     assert state["course"] == "저수지" and state["pack"] == {"id": made["id"], "title": "저수지 2조 발표", "questions": 3,
                                                            "digest_chars": len("# 합성 요약\n총사업비 454.5억 [합성덱.pptx · 슬라이드 3]")}
     qa_assist.request_answer(root)
-    while not (qa_assist.status(root).get("cards") and qa_assist.status(root)["cards"][0].get("done")) and time.monotonic() < deadline:
-        time.sleep(0.02)
+    while not ((qa_assist.status(root).get("cards") or [{}])[0].get("done")) and time.monotonic() < deadline:
+        time.sleep(0.02)  # one read per check: the file is replaced while the answer streams
     assert session.cards_at_ask[0]["prepared"][0]["id"] == "Q01" and session.cards_at_ask[0]["answer"] == ""
     assert "[비슷한 예상 질문 — 맞으면 그 답을 바탕으로] Q01 B/C가 1보다" in session.sent[-1]
     qa_assist.request_stop(root)
@@ -244,8 +244,8 @@ def test_PACK_007_the_prepared_answer_claude_picked_goes_on_screen_before_the_an
     while qa_assist.status(root).get("state") != "ready" and time.monotonic() < deadline:
         time.sleep(0.02)
     qa_assist.request_answer(root)
-    while not (qa_assist.status(root).get("cards") and qa_assist.status(root)["cards"][0].get("done")) and time.monotonic() < deadline:
-        time.sleep(0.02)
+    while not ((qa_assist.status(root).get("cards") or [{}])[0].get("done")) and time.monotonic() < deadline:
+        time.sleep(0.02)  # one read per check: the file is replaced while the answer streams
     seen = session.cards_at_ask
     assert seen[0]["prepared"] == []                                       # the words alone found nothing
     assert [(p["id"], p["via"]) for p in seen[1]["prepared"]] == [("Q02", "claude")] and not seen[1].get("done")

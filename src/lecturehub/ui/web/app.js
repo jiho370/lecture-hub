@@ -396,6 +396,7 @@
     return `<div class="qa-card${c.done ? "" : " live"}">${qaPrepared(c.prepared)}${(c.prepared || []).length ? `<p class="qa-q qa-claude">Claude</p>` : ""}${html || `<p class="qa-why">생각 중…</p>`}<small>${esc(meta)}${c.error ? " · " + esc(c.error) : ""}</small></div>`;
   }
   function renderQa(s) {
+    if (s && s.state === "unknown") return;  // status file unreadable for a moment: keep what is on screen
     const btn = $("qaBtn"), running = !!(s && s.running);
     btn.classList.toggle("on", running);
     btn.textContent = running ? (s.state === "loading" ? "질의응답 ● 준비 중" : "질의응답 ●") : "질의응답";
