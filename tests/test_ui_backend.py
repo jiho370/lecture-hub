@@ -916,11 +916,63 @@ def test_CAP_007_api_stores_course_consent_only_with_the_native_token(semester, 
     api = Api(app)
     seen = []
     monkeypatch.setattr(app, "captions_start",
-                        lambda course, source, consent, store, chirp: seen.append((store, chirp)) or {"ok": True})
+                        lambda course, source, consent, store, chirp, quick: seen.append((store, chirp)) or {"ok": True})
     assert api.captions_start("수리학", "mic", True, "forged-token")["needs_confirm"]
     api.captions_start("수리학", "mic", True, None)
     api.captions_start("", "mic", True, None, True)
     assert seen == [(False, False), (False, True)]
+
+
+def test_QA_006_helper_needs_consent_then_starts_captions_and_the_helper(semester, monkeypatch):
+    """User 2026-11-07: presentation Q&A helper. Captions off: they start (Gemini Live) next to the helper."""
+    app = Backend(clock=tuesday, fake_engine=True)
+    spawned = []
+    monkeypatch.setattr(backend_module, "spawn", lambda args, **kw: spawned.append(args) or _Done())
+    folder = semester / "수리학" / "과제" / "합성 발표"
+    folder.mkdir(parents=True)
+    (folder / "합성덱.pptx").write_bytes(b"x")
+    assert app.qa_suggest_folder("수리학")["folder"] == str(folder)
+    assert app.qa_suggest_folder("../밖")["folder"] == ""
+    assert not app.qa_start("", str(folder))["ok"]  # consent is per course
+    first = app.qa_start("수리학", str(folder))
+    assert first["needs_consent"] and set(first["needs"]) == {"claude_qa", "google_live"} and spawned == []
+    ok = app.qa_start("수리학", str(folder), store_qa=True, store_live=True)
+    assert ok["ok"] and len(spawned) == 2
+    cap, helper = spawned
+    assert cap[cap.index("captions"):cap.index("captions") + 2] == ["captions", "start"] and "--no-quick" not in cap
+    assert helper[helper.index("qa"):helper.index("qa") + 2] == ["qa", "start"]
+    assert helper[helper.index("--folder") + 1] == str(folder)
+    consent = json.loads((semester / "_lecturehub" / "consent.json").read_text(encoding="utf-8"))
+    assert consent["claude_qa"]["수리학"]["granted_by"] == "user_app_dialog"
+
+
+def test_QA_006_running_chirp_gets_gemini_live_for_the_qa_and_back_after(semester, monkeypatch):
+    from lecturehub.transcription import captions
+
+    app = Backend(clock=tuesday, fake_engine=True)
+    spawned, switched = [], []
+    monkeypatch.setattr(backend_module, "spawn", lambda args, **kw: spawned.append(args) or _Done())
+    monkeypatch.setattr(app, "captions_status", lambda: {"running": True, "engines": {"confirmed": "chirp_3@us", "quick": None}})
+    monkeypatch.setattr(captions, "request_quick", lambda root, on: switched.append(on))
+    folder = semester / "합성 자료"
+    folder.mkdir()
+    ok = app.qa_start("수리학", str(folder), store_qa=True)
+    assert ok["ok"] and switched == [True] and len(spawned) == 1 and "qa" in spawned[0]
+    app.qa_stop()
+    assert switched == [True, False]  # Chirp alone again, as before the Q&A
+
+
+def test_QA_007_api_stores_qa_consent_only_with_the_native_token(semester, monkeypatch):
+    from lecturehub.ui.app import Api
+
+    app = Backend(clock=tuesday, fake_engine=True)
+    api = Api(app)
+    seen = []
+    monkeypatch.setattr(app, "qa_start", lambda course, folder, store_qa, store_live, model: seen.append((store_qa, store_live)) or {"ok": True})
+    assert api.qa_start("수리학", "x", "forged", None)["needs_confirm"]
+    assert api.qa_start("수리학", "x", None, "forged")["needs_confirm"]
+    api.qa_start("수리학", "x", None, None)
+    assert seen == [(False, False)]
 
 
 def test_mai_button_never_consents_for_a_blank_course(semester, monkeypatch):

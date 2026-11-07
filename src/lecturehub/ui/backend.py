@@ -545,7 +545,7 @@ class Backend:
                 "notice": NOTICES[captions.PROVIDER]}
 
     def captions_start(self, course: str, source: str = "mic", consent: bool = False, store_consent: bool = False,
-                       chirp: bool = False) -> dict:
+                       chirp: bool = False, quick: bool = True) -> dict:
         """Start ``lecturehub captions start`` in the background. Consent is stored only when the native dialog said
         yes (``store_consent``, checked by the Api); a blank course gets a yes for this run only (never stored)."""
         from lecturehub.transcription import captions
@@ -566,6 +566,8 @@ class Backend:
             args.append("--consent-once")
         if chirp:
             args.append("--confirmed")
+        if not quick and chirp:
+            args.append("--no-quick")  # Chirp alone through the class; the Q&A helper turns Gemini Live on later
         process = spawn(args, stdout=subprocess.DEVNULL)
         self.__dict__["_captions_process"] = process
         return {"ok": True, "source": source, "course": course, "chirp": bool(chirp)}
@@ -574,6 +576,90 @@ class Backend:
         from lecturehub.transcription import captions
 
         captions.request_stop(self.root)
+        return {"ok": True}
+
+    # ---------- presentation Q&A helper (user request 2026-11-07): materials + live captions → Claude answer cards
+    def qa_status(self) -> dict:
+        from lecturehub.transcription import qa_assist
+
+        data = qa_assist.status(self.root)
+        data["running"] = data.get("state") in ("loading", "ready", "answering")
+        live = self.captions_status()
+        data["captions"] = {"running": live.get("running", False), "quick": (live.get("engines") or {}).get("quick"),
+                            "confirmed": (live.get("engines") or {}).get("confirmed"),
+                            "recent": [l.get("text", "") for l in (live.get("quick") or live.get("lines") or [])[-3:]],
+                            "interim": live.get("interim", "")}
+        return data
+
+    def qa_suggest_folder(self, course: str) -> dict:
+        """The folder holding the newest deck in the course folder (presentations live under 과제), else the course."""
+        base = self.root / course if course else None
+        if not base or not base.is_dir() or not course or "/" in course or "\\" in course or course.startswith("."):
+            return {"ok": True, "folder": ""}
+        decks = [p for p in base.rglob("*.pptx") if "_lecturehub" not in p.parts and not p.name.startswith("~$")
+                 and len(p.relative_to(base).parts) <= 5]
+        if decks:
+            return {"ok": True, "folder": str(max(decks, key=lambda p: p.stat().st_mtime).parent)}
+        return {"ok": True, "folder": str(base / "과제" if (base / "과제").is_dir() else base)}
+
+    def qa_check(self, course: str) -> dict:
+        from lecturehub.transcription import captions, qa_assist
+        from lecturehub.transcription.consent import ConsentStore, named
+
+        store = ConsentStore(self.root / "_lecturehub" / "consent.json")
+        need = []
+        if not (named(course) and store.granted(qa_assist.PROVIDER, course)):
+            need.append(qa_assist.PROVIDER)
+        if not self.captions_status()["running"] and not (named(course) and store.granted(captions.PROVIDER, course)):
+            need.append(captions.PROVIDER)
+        return {"ok": True, "course": course, "needs": need, "named": named(course)}
+
+    def qa_start(self, course: str, folder: str, store_qa: bool = False, store_live: bool = False,
+                 model: str = "sonnet") -> dict:
+        """Start the helper; Gemini Live is switched on in the running captions, or captions start with it."""
+        from lecturehub.transcription import captions, qa_assist
+        from lecturehub.transcription.consent import NOTICES, ConsentStore, named
+
+        if not named(course):
+            return {"ok": False, "reason": "과목을 먼저 고르세요(동의는 과목마다 받습니다)"}
+        if self.qa_status()["running"]:
+            return {"ok": False, "reason": "질의응답 도우미가 이미 켜져 있습니다"}
+        if not folder or not Path(folder).is_dir():
+            return {"ok": False, "reason": "자료 폴더를 찾지 못했습니다"}
+        store = ConsentStore(self.root / "_lecturehub" / "consent.json")
+        if store_qa and not store.granted(qa_assist.PROVIDER, course):
+            store.grant(qa_assist.PROVIDER, course, int(time.time() * 1000), NOTICES[qa_assist.PROVIDER],
+                        by="user_app_dialog")
+        check = self.qa_check(course)
+        if qa_assist.PROVIDER in check["needs"]:
+            return {"ok": False, "needs_consent": True, **check}
+        if self.captions_status()["running"]:
+            self.__dict__["_qa_quick_was_off"] = not (self.captions_status().get("engines") or {}).get("quick")
+            captions.request_quick(self.root, True)
+        else:
+            started = self.captions_start(course, "mic", False, store_live)
+            if not started.get("ok"):
+                return started
+            self.__dict__["_qa_quick_was_off"] = False
+        args = [self.python, "-m", "lecturehub", "qa", "start", "--course", course, "--folder", str(folder),
+                "--model", model if model in ("sonnet", "opus", "haiku") else "sonnet", "--root", str(self.root)]
+        self.__dict__["_qa_process"] = spawn(args, stdout=subprocess.DEVNULL)
+        return {"ok": True, "course": course, "folder": str(folder)}
+
+    def qa_ask(self) -> dict:
+        from lecturehub.transcription import qa_assist
+
+        if not self.qa_status()["running"]:
+            return {"ok": False, "reason": "질의응답 도우미가 꺼져 있습니다"}
+        qa_assist.request_answer(self.root)
+        return {"ok": True}
+
+    def qa_stop(self) -> dict:
+        from lecturehub.transcription import captions, qa_assist
+
+        qa_assist.request_stop(self.root)
+        if self.__dict__.pop("_qa_quick_was_off", False):
+            captions.request_quick(self.root, False)  # back to Chirp alone, as before the Q&A
         return {"ok": True}
 
     def _open_claude(self, prompt: str, title: str) -> bool:

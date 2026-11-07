@@ -1,0 +1,520 @@
+"""Q&A helper for presentations (사용자 요청 2026-11-07: 발표 질의응답 때 교수님 질문을 실시간 전사로 받아 Claude가 원자료를
+보고 답할 거리를 준다).
+
+- Before: the user picks the presentation folder. ``build_pack`` reads the newest files once (pptx slides and notes,
+  pdf pages, docx, xlsx, md/txt/csv), skips copies (same bytes) and a pdf whose pptx of the same name is there, and
+  labels every unit (``[파일 · 슬라이드 12]``) so answers can cite it.
+- A warm Claude Code session (``claude -p`` with stream-json in and out, no tools, no settings, no MCP) gets the pack
+  as its first turn. Measured 2026-11-07: a cold ``claude -p`` call took 12.5 s; on a warm session the first words of
+  an answer came 1.2–1.6 s after the question was sent and the whole answer in 5–7 s.
+- Class flow (user 2026-11-07): Chirp 3 captions run through the class (accurate, 5–30 s behind); when the Q&A
+  starts, the helper switches Gemini Live on in the running captions (``captions.request_quick``). Claude gets the
+  class transcript so far with the materials, and later Chirp lines as they arrive.
+- The user presses [답 줘] (button only, user choice): Gemini's lines since the last press (or the last 90 s) go to
+  Claude, and the answer streams into ``_lecturehub\\qa\\qa.json`` as a card. Nothing else in the semester folder
+  is written.
+
+Consent: ``claude_qa`` per course (materials and the transcript go to Anthropic through Claude Code), in addition to
+``google_live`` for the audio.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import threading
+import time
+import zipfile
+from collections.abc import Callable
+from datetime import datetime
+from pathlib import Path
+
+PROVIDER = "claude_qa"
+MODEL = "sonnet"
+EFFORT = "low"                # answers must start within about a second; the reading was done when the pack loaded
+PACK_CHARS = 180_000          # about a 60-slide deck with notes plus scripts and Q&A prep notes
+CLASS_CHARS = 40_000          # the class transcript so far (newest part kept)
+FILE_CHARS = 120_000          # one file never takes the whole pack (a 79-slide deck with notes is ~100k)
+DEFAULT_LOOKBACK_S = 90.0     # first press, or nothing new since the last press
+MAX_QUESTION_CHARS = 4000
+READY_TIMEOUT_S = 120
+ANSWER_TIMEOUT_S = 90
+TYPES = (".pptx", ".pdf", ".docx", ".xlsx", ".md", ".txt", ".csv")
+
+SYSTEM = """너는 발표자의 질의응답 보조다. 발표자는 지금 청중(교수) 앞에 서 있고, 네 답을 화면에서 2~3초 안에 훑어본 뒤 자기 말로 답한다.
+근거는 첫 메시지의 [발표 자료]뿐이다.
+
+입력은 실시간 음성 전사다. 오탈자·띄어쓰기 오류·끊긴 말이 있고, 질문자와 발표자의 말이 섞여 있다. 마지막 질문(여러 개면 모두)을 찾아 답한다.
+
+형식 — 정확히 이 순서로, 마크다운 굵게·제목 없이, 짧게(전체 350자 안팎):
+질문: <질문을 20자 안팎 한 줄로>
+답: <발표자가 그대로 말할 수 있는 짧은 2문장, 합쳐 100자 안팎, 합니다체, 핵심 숫자 하나>
+근거:
+- <숫자·사실 한 가지, 40자 안팎> [파일 · 슬라이드 N]
+(근거는 최대 3줄)
+주의: <자료에 없거나 불확실한 점 한 줄 — 없으면 이 줄을 쓰지 않는다>
+
+규칙:
+- 자료에 없는 숫자·사실·이유를 만들지 않는다. 자료에 답이 없으면 '답:'에 자료 범위에서 할 수 있는 말(한계 인정, 후속 검토 등)을 쓰고 '주의: 자료에 없음'을 쓴다.
+- 일반 지식으로 보충한 문장은 끝에 (일반 지식)을 붙인다.
+- 자료끼리 숫자가 다르면 더 최신 파일 쪽을 쓰고 '주의:'에 다른 값을 적는다.
+- '교수님이 말씀하신', '수업에서' 같은 말은 쓰지 않는다.
+- 질문을 찾지 못하면 '질문: (질문을 못 찾음)' 한 줄만 쓴다."""
+
+
+# ---------------------------------------------------------------- materials
+def _xml_text(xml: str, para: str) -> list[str]:
+    out = []
+    for block in re.findall(rf"<{para}[ >].*?</{para}>", xml, flags=re.S):
+        text = "".join(re.findall(r"<(?:w|a):t(?: [^>]*)?>([^<]*)</(?:w|a):t>", block))
+        if text.strip():
+            out.append(_unescape(text))
+    return out
+
+
+def _unescape(text: str) -> str:
+    return (text.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", '"').replace("&apos;", "'")
+            .replace("&amp;", "&"))
+
+
+def _pptx(path: Path) -> list[tuple[str, str]]:
+    from pptx import Presentation
+
+    def shape_text(shape) -> list[str]:
+        if getattr(shape, "shape_type", None) == 6 and hasattr(shape, "shapes"):  # group
+            return [t for s in shape.shapes for t in shape_text(s)]
+        if getattr(shape, "has_table", False) and shape.has_table:
+            return [" | ".join(c.text.strip() for c in row.cells) for row in shape.table.rows]
+        if getattr(shape, "has_text_frame", False) and shape.has_text_frame and shape.text_frame.text.strip():
+            return [shape.text_frame.text.strip()]
+        return []
+
+    units = []
+    for n, slide in enumerate(Presentation(str(path)).slides, 1):
+        parts = [t for s in slide.shapes for t in shape_text(s)]
+        if slide.has_notes_slide and slide.notes_slide.notes_text_frame is not None:
+            notes = slide.notes_slide.notes_text_frame.text.strip()
+            if notes:
+                parts.append("(발표자 노트) " + notes)
+        if parts:
+            units.append((f"슬라이드 {n}", "\n".join(parts)))
+    return units
+
+
+def _pdf(path: Path) -> list[tuple[str, str]]:
+    import pymupdf
+
+    with pymupdf.open(str(path)) as doc:
+        return [(f"쪽 {n}", page.get_text().strip()) for n, page in enumerate(doc, 1) if page.get_text().strip()]
+
+
+def _docx(path: Path) -> list[tuple[str, str]]:
+    with zipfile.ZipFile(path) as z:
+        paras = _xml_text(z.read("word/document.xml").decode("utf-8", "replace"), "w:p")
+    return [(f"문단 {i + 1}~", "\n".join(paras[i:i + 30])) for i in range(0, len(paras), 30)]
+
+
+def _xlsx(path: Path) -> list[tuple[str, str]]:
+    with zipfile.ZipFile(path) as z:
+        shared = []
+        if "xl/sharedStrings.xml" in z.namelist():
+            xml = z.read("xl/sharedStrings.xml").decode("utf-8", "replace")
+            shared = ["".join(re.findall(r"<t(?: [^>]*)?>([^<]*)</t>", si)) for si in re.findall(r"<si>.*?</si>", xml, re.S)]
+        book = z.read("xl/workbook.xml").decode("utf-8", "replace")
+        names = re.findall(r'<sheet [^>]*name="([^"]+)"', book)
+        units = []
+        sheets = sorted((n for n in z.namelist() if re.match(r"xl/worksheets/sheet\d+\.xml$", n)),
+                        key=lambda n: int(re.search(r"(\d+)", n.rsplit("/", 1)[1]).group(1)))
+        for i, name in enumerate(sheets):
+            xml = z.read(name).decode("utf-8", "replace")
+            rows = []
+            for row in re.findall(r"<row[^>]*>(.*?)</row>", xml, re.S)[:300]:
+                cells = []
+                for attrs, body in re.findall(r"<c([^>]*)>(.*?)</c>", row, re.S):
+                    v = re.search(r"<v>([^<]*)</v>", body) or re.search(r"<t[^>]*>([^<]*)</t>", body)
+                    value = v.group(1) if v else ""
+                    if 't="s"' in attrs and value.isdigit() and int(value) < len(shared):
+                        value = shared[int(value)]
+                    cells.append(_unescape(value))
+                if any(c.strip() for c in cells):
+                    rows.append("\t".join(cells))
+            if rows:
+                units.append((f"시트 {names[i] if i < len(names) else i + 1}", "\n".join(rows)))
+        return units
+
+
+def _plain(path: Path) -> list[tuple[str, str]]:
+    raw = path.read_bytes()
+    for enc in ("utf-8-sig", "cp949"):
+        try:
+            text = raw.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    else:
+        text = raw.decode("utf-8", "replace")
+    return [("전체", text.strip())] if text.strip() else []
+
+
+READERS = {".pptx": _pptx, ".pdf": _pdf, ".docx": _docx, ".xlsx": _xlsx, ".md": _plain, ".txt": _plain, ".csv": _plain}
+
+
+def candidates(folder: Path) -> list[Path]:
+    """Files under the folder (two levels), without byte-identical copies and without a pdf whose pptx of the same
+    name is there (the deck is read with slide numbers and notes). Order: the folder itself before subfolders
+    (drafts usually live there), then notes and scripts (md/txt/docx — Q&A prep notes are small and dense), decks,
+    sheets, pdfs; newest first within each."""
+    folder = Path(folder)
+    found = [p for p in list(folder.glob("*")) + list(folder.glob("*/*"))
+             if p.is_file() and p.suffix.lower() in TYPES and not p.name.startswith(("~$", "."))]
+    rank = {".md": 0, ".txt": 0, ".docx": 0, ".pptx": 1, ".xlsx": 2, ".csv": 2, ".pdf": 3}
+    found.sort(key=lambda p: (p.parent != folder, rank[p.suffix.lower()], -p.stat().st_mtime))
+    stems = {p.with_suffix("").as_posix().lower() for p in found if p.suffix.lower() == ".pptx"}
+    seen, out = set(), []
+    for p in found:
+        if p.suffix.lower() == ".pdf" and p.with_suffix("").as_posix().lower() in stems:
+            continue
+        digest = hashlib.sha256(p.read_bytes()).hexdigest() if p.stat().st_size < 200_000_000 else str(p)
+        if digest in seen:
+            continue
+        seen.add(digest)
+        out.append(p)
+    return out
+
+
+def build_pack(folder: Path, limit: int = PACK_CHARS) -> dict:
+    """Text of the presentation materials, labelled per slide/page, newest files first, up to ``limit`` chars."""
+    blocks, sources, used = [], [], 0
+    for path in candidates(folder):
+        entry = {"file": str(Path(path).relative_to(folder)), "units": 0, "chars": 0}
+        try:
+            units = READERS[path.suffix.lower()](path)
+        except Exception as exc:  # noqa: BLE001 - one unreadable file must not stop the rest
+            entry["error"] = str(exc)[:120]
+            sources.append(entry)
+            continue
+        stamp = datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
+        head = f"=== 파일: {entry['file']} (수정 {stamp}) ==="
+        body, size = [], len(head)
+        for label, text in units:
+            piece = f"[{path.name} · {label}]\n{text}"
+            if size + len(piece) > FILE_CHARS or used + size + len(piece) > limit:
+                entry["cut"] = True
+                break
+            body.append(piece)
+            size += len(piece) + 2
+        if not body:
+            entry["skipped"] = "자리 없음" if units else "글 없음"
+            sources.append(entry)
+            continue
+        blocks.append(head + "\n" + "\n\n".join(body))
+        entry.update(units=len(body), chars=size)
+        used += size
+        sources.append(entry)
+    return {"text": "\n\n".join(blocks), "chars": used, "sources": sources}
+
+
+# ---------------------------------------------------------------- Claude
+def claude_exe() -> str | None:
+    found = os.environ.get("LECTUREHUB_CLAUDE_EXE") or shutil.which("claude")
+    local = Path.home() / ".local" / "bin" / "claude.exe"
+    return found or (str(local) if local.is_file() else None)
+
+
+def claude_args(exe: str, model: str = MODEL, effort: str | None = EFFORT) -> list[str]:
+    """A plain answering session: our system prompt only, no tools, no settings/CLAUDE.md, no MCP, not saved."""
+    return [exe, "-p", "--model", model, *(["--effort", effort] if effort else []),
+            "--input-format", "stream-json", "--output-format", "stream-json",
+            "--verbose", "--include-partial-messages", "--system-prompt", SYSTEM, "--tools", "",
+            "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence"]
+
+
+def user_message(text: str) -> str:
+    return json.dumps({"type": "user", "message": {"role": "user", "content": text}}, ensure_ascii=False) + "\n"
+
+
+def stream_delta(event: dict) -> str:
+    """Text of one partial-message event (``stream_event`` → ``content_block_delta`` → ``text_delta``)."""
+    if event.get("type") != "stream_event":
+        return ""
+    inner = event.get("event") or {}
+    delta = inner.get("delta") or {}
+    return delta.get("text", "") if inner.get("type") == "content_block_delta" and delta.get("type") == "text_delta" else ""
+
+
+class ClaudeSession:
+    """One warm ``claude -p`` process; ``ask`` sends a turn and calls ``on_text`` with the growing answer."""
+
+    def __init__(self, args: list[str], cwd: Path, popen=subprocess.Popen):
+        flags = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW
+        self.process = popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             cwd=str(cwd), text=True, encoding="utf-8", creationflags=flags)
+        self.events: list[dict] = []
+        self.consumed = 0      # events read by earlier turns; a turn reads from here, not from "now" (no lost replies)
+        self.late = 0          # turns that timed out: their results may still arrive and must not answer the next turn
+        self.cond = threading.Condition()
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self) -> None:
+        for line in self.process.stdout:
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            with self.cond:
+                self.events.append(event)
+                self.cond.notify_all()
+        with self.cond:
+            self.events.append({"type": "closed"})
+            self.cond.notify_all()
+
+    def ask(self, text: str, on_text: Callable[[str], None] | None = None, timeout: float = ANSWER_TIMEOUT_S) -> dict:
+        began = time.monotonic()
+        self.process.stdin.write(user_message(text))
+        self.process.stdin.flush()
+        answer, first = "", None
+        while True:
+            with self.cond:
+                left = timeout - (time.monotonic() - began)
+                if left <= 0:
+                    self.late += 1
+                    return {"ok": False, "text": answer, "error": "Claude 응답 시간 초과", "first_s": first}
+                if self.consumed >= len(self.events):
+                    self.cond.wait(timeout=min(left, 0.5))
+                new, self.consumed = self.events[self.consumed:], len(self.events)
+            for event in new:
+                if self.late and event.get("type") == "result":  # the reply to a turn that already timed out
+                    self.late -= 1
+                    answer, first = "", None
+                    continue
+                piece = stream_delta(event)
+                if piece:
+                    first = first if first is not None else round(time.monotonic() - began, 2)
+                    answer += piece
+                    if on_text:
+                        on_text(answer)
+                if event.get("type") == "result":
+                    final = event.get("result") or answer
+                    if on_text and final != answer:
+                        on_text(final)
+                    ok = not event.get("is_error")
+                    return {"ok": ok, "text": final, "first_s": first, "total_s": round(time.monotonic() - began, 2),
+                            **({} if ok else {"error": str(final)[:200]})}
+                if event.get("type") == "closed":
+                    return {"ok": False, "text": answer, "error": "Claude 세션이 끝났습니다", "first_s": first}
+
+    def close(self) -> None:
+        try:
+            self.process.stdin.close()
+        except OSError:
+            pass
+        try:
+            self.process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+
+
+def context_message(pack: dict, course: str, class_text: str = "") -> str:
+    lesson = (f"\n\n[오늘 수업 전사 — 지금까지, 음성 인식이라 오류가 있을 수 있음. 출처는 [수업 전사 MM:SS]]\n"
+              f"{class_text[-CLASS_CHARS:]}\n[수업 전사 끝]") if class_text.strip() else ""
+    return (f"[발표 자료] 과목: {course or '미지정'}. 아래 자료만 근거로 쓴다. 출처 표기는 대괄호 안의 이름을 그대로 쓴다.\n\n"
+            f"{pack['text']}\n\n[자료 끝]{lesson}\n\n다 읽었으면 '준비됨'만 답한다.")
+
+
+def question_message(transcript: str, class_text: str = "") -> str:
+    lesson = f"[그 사이 수업 전사(참고)]\n{class_text}\n\n" if class_text.strip() else ""
+    return (lesson + "[질의응답 전사 — 방금까지]\n" + transcript[-MAX_QUESTION_CHARS:] +
+            "\n[전사 끝] 위의 마지막 질문에 정해진 형식으로 답한다.")
+
+
+def class_text_of(live: dict) -> str:
+    """The captions text file so far (Chirp lines when Chirp is on), without its header line."""
+    path = Path(str(live.get("file") or ""))
+    if not live.get("file") or not path.is_file():
+        return ""
+    try:
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
+    except OSError:
+        return ""
+    return "\n".join(l for l in lines if not l.startswith("#")).strip()
+
+
+def class_lines_new(live: dict, sent: set, before_s: float) -> str:
+    """Chirp lines (only when Chirp is on) not sent yet that started before the question window. Chirp is 5–30 s
+    behind, so a line can arrive after a later press — lines are remembered by their start, not by the clock."""
+    if not (live.get("engines") or {}).get("confirmed"):
+        return ""
+    pick = [l for l in live.get("lines") or [] if l.get("at") not in sent and float(l.get("at", 0)) < before_s]
+    sent.update(l.get("at") for l in pick)
+    return "\n".join(f"[{int(float(l['at'])) // 60:02d}:{int(float(l['at'])) % 60:02d}] {l.get('text', '')}" for l in pick)
+
+
+# ---------------------------------------------------------------- transcript from the captions
+def transcript_since(live: dict, since_s: float | None) -> tuple[str, float]:
+    """Gemini Live's lines after ``since_s`` (captions clock) plus the grey line; nothing new → the last 90 s.
+    Without Gemini lines (Chirp alone), the caption lines are used."""
+    now = float(live.get("elapsed_s") or 0)
+    lines = live.get("quick") or live.get("lines") or []
+    pick = [l for l in lines if since_s is not None and float(l.get("at", 0)) > since_s]
+    if not pick:
+        pick = [l for l in lines if float(l.get("at", 0)) >= now - DEFAULT_LOOKBACK_S]
+    text = "\n".join(str(l.get("text", "")).strip() for l in pick if str(l.get("text", "")).strip())
+    interim = str(live.get("interim") or "").strip()
+    if interim and interim not in text:
+        text = (text + "\n" + interim).strip()
+    return text, now
+
+
+# ---------------------------------------------------------------- run (CLI process)
+def qa_dir(root: Path) -> Path:
+    return Path(root) / "_lecturehub" / "qa"
+
+
+class Board:
+    """``qa.json`` the app polls."""
+
+    def __init__(self, root: Path, course: str, folder: Path, model: str):
+        self.dir = qa_dir(root)
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.lock = threading.Lock()
+        self.state = {"state": "loading", "pid": os.getpid(), "course": course, "folder": str(folder), "model": model,
+                      "started_at": datetime.now().astimezone().isoformat(timespec="seconds"), "sources": [],
+                      "pack_chars": 0, "ready_s": None, "cards": [], "error": ""}
+        self.save()
+
+    def update(self, **fields) -> None:
+        with self.lock:
+            self.state.update(fields)
+        self.save()
+
+    def card(self, index: int, **fields) -> None:
+        with self.lock:
+            self.state["cards"][index].update(fields)
+        self.save()
+
+    def add_card(self, card: dict) -> int:
+        with self.lock:
+            self.state["cards"].append(card)
+            index = len(self.state["cards"]) - 1
+        self.save()
+        return index
+
+    def save(self) -> None:
+        with self.lock:
+            data = json.dumps(self.state, ensure_ascii=False)
+        path = self.dir / "qa.json"
+        temp = path.with_name(f"qa.{os.getpid()}.tmp")
+        temp.write_text(data, encoding="utf-8")
+        for _ in range(5):
+            try:
+                os.replace(temp, path)
+                return
+            except PermissionError:
+                time.sleep(0.02)
+
+
+def run(root: Path, course: str, folder: Path, *, model: str = MODEL, session_factory=None,
+        live_reader: Callable[[], dict] | None = None, stop: threading.Event | None = None,
+        say: Callable[[str], None] | None = None, poll_s: float = 0.15) -> dict:
+    """Load the pack into a warm session, then answer each ``ask`` request until ``stop`` (file or event)."""
+    from . import captions
+
+    say = say or (lambda text: None)
+    stop = stop or threading.Event()
+    root, folder = Path(root), Path(folder)
+    board = Board(root, course, folder, model)
+    stop_file, ask_dir = board.dir / "stop", board.dir / "ask"
+    stop_file.unlink(missing_ok=True)
+    ask_dir.mkdir(exist_ok=True)
+    for old in ask_dir.glob("*.json"):
+        old.unlink(missing_ok=True)
+    live_reader = live_reader or (lambda: captions.status(root))
+    pack = build_pack(folder)
+    first_live = live_reader() or {}
+    class_text = class_text_of(first_live)
+    class_sent = {l.get("at") for l in first_live.get("lines") or []}  # already in the class file read above
+    board.update(sources=pack["sources"], pack_chars=pack["chars"], class_chars=len(class_text[-CLASS_CHARS:]))
+    if not pack["chars"]:
+        board.update(state="stopped", error="이 폴더에서 읽을 자료를 찾지 못했습니다")
+        return {"ok": False, "error": board.state["error"]}
+    if session_factory is None:
+        exe = claude_exe()
+        if not exe:
+            board.update(state="stopped", error="Claude Code(claude)를 찾지 못했습니다")
+            return {"ok": False, "error": board.state["error"]}
+        session_factory = lambda: ClaudeSession(claude_args(exe, model), board.dir)  # noqa: E731
+    session = session_factory()
+    began = time.monotonic()
+    ready = session.ask(context_message(pack, course, class_text), timeout=READY_TIMEOUT_S)
+    if not ready.get("ok"):
+        session.close()
+        board.update(state="stopped", error=f"자료를 넣지 못했습니다: {ready.get('error', '')}")
+        return {"ok": False, "error": board.state["error"]}
+    board.update(state="ready", ready_s=round(time.monotonic() - began, 1))
+    say(f"준비됨 · 자료 {pack['chars']:,}자 · {board.state['ready_s']}초")
+    since = None
+    try:
+        while not stop.is_set():
+            if stop_file.exists():
+                break
+            asks = sorted(ask_dir.glob("*.json"))
+            if not asks:
+                time.sleep(poll_s)
+                continue
+            for request in asks:
+                request.unlink(missing_ok=True)
+            live = live_reader() or {}
+            window = since if since is not None else float(live.get("elapsed_s") or 0) - DEFAULT_LOOKBACK_S
+            transcript, now = transcript_since(live, since)
+            extra = class_lines_new(live, class_sent, window)
+            since = now
+            asked = datetime.now().astimezone().isoformat(timespec="seconds")
+            if not transcript:
+                board.add_card({"asked_at": asked, "transcript": "", "answer": "", "done": True,
+                                "error": "받아 적힌 말이 없습니다 — [자막]이 켜져 있는지 보세요"})
+                continue
+            index = board.add_card({"asked_at": asked, "transcript": transcript, "answer": "", "done": False})
+            board.update(state="answering")
+            result = session.ask(question_message(transcript, extra),
+                                 on_text=lambda text: board.card(index, answer=text))
+            board.card(index, answer=result.get("text", ""), done=True, first_s=result.get("first_s"),
+                       total_s=result.get("total_s"), **({"error": result["error"]} if result.get("error") else {}))
+            board.update(state="ready")
+            say(result.get("text", ""))
+            if result.get("error") == "Claude 세션이 끝났습니다":
+                board.update(error="Claude 세션이 끝났습니다 — 도우미를 다시 켜세요")
+                break
+    finally:
+        session.close()
+        board.update(state="stopped")
+        stop_file.unlink(missing_ok=True)
+    return {"ok": True, "cards": len(board.state["cards"])}
+
+
+def status(root: Path) -> dict:
+    path = qa_dir(Path(root)) / "qa.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"state": "none"}
+    if data.get("state") not in ("stopped", "none"):
+        from .captions import _alive
+
+        if not _alive(int(data.get("pid") or 0)):
+            data["state"] = "stopped"
+    return data
+
+
+def request_answer(root: Path) -> None:
+    ask = qa_dir(Path(root)) / "ask"
+    ask.mkdir(parents=True, exist_ok=True)
+    (ask / f"{time.time_ns()}.json").write_text("{}", encoding="utf-8")
+
+
+def request_stop(root: Path) -> None:
+    folder = qa_dir(Path(root))
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "stop").write_text("stop", encoding="utf-8")

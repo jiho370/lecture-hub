@@ -43,6 +43,11 @@ NOTICES = {
         "[Chirp 3 확정 줄]을 켜면 Google Cloud Speech-to-Text(gcloud 로그인 프로젝트, 월 60분 무료 뒤 크레딧)로도 갑니다.\n"
         "소리 파일은 남기지 않고 글만 _lecturehub\\captions에 저장합니다."
     ),
+    "claude_qa": (
+        "발표 질의응답 도우미: 고른 폴더의 발표 자료 글, 그날 수업 실시간 자막(전사), 질의응답 동안 받아 적은 말을\n"
+        "Claude Code(Anthropic, 사용자 구독 계정)로 보내 답할 거리를 받습니다. 소리는 보내지 않습니다(소리는 실시간 자막 동의).\n"
+        "보낸 전사와 받은 답은 _lecturehub\\qa에만 저장합니다."
+    ),
 }
 
 

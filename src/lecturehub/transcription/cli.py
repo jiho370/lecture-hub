@@ -18,10 +18,12 @@ def register(app: typer.Typer) -> None:
     app.add_typer(transcribe_app, name="transcribe")
     app.add_typer(mai_app, name="mai")
     app.add_typer(captions_app, name="captions")
+    app.add_typer(qa_app, name="qa")
 
 
 mai_app = typer.Typer(no_args_is_help=True, help="MAI playground: prepare → 업로드(run: Aside, 또는 Claude in Chrome 스킬) → import")
 captions_app = typer.Typer(no_args_is_help=True, help="실시간 자막: Gemini 3.5 Transcribe Live(기본) · 확정 줄 Chirp 3(선택)")
+qa_app = typer.Typer(no_args_is_help=True, help="발표 질의응답 도우미: 자료 + 실시간 자막 → Claude 답 카드")
 
 
 def _course_for(audio: Path, course: str | None) -> str:
@@ -614,14 +616,14 @@ def captions_start(
                 recognize = captions.chirp_recognizer(project)
             except Exception as exc:  # noqa: BLE001 - missing library or login: say so, go on with the quick line
                 typer.echo(f"확정 줄(Chirp 3)을 켜지 못했습니다: {str(exc)[:200]}", err=True)
-    if quick:
-        try:
-            from .gemini import load_api_key
+    try:  # loaded even with --no-quick, so Gemini Live can be switched on later (Q&A helper)
+        from .gemini import load_api_key
 
-            key = load_api_key()
-        except Exception as exc:  # noqa: BLE001
+        key = load_api_key()
+    except Exception as exc:  # noqa: BLE001
+        if quick:
             typer.echo(f"빠른 줄(Gemini Live)을 켜지 못했습니다: {str(exc)[:200]}", err=True)
-    if not recognize and not key:
+    if not recognize and not (key and quick):
         typer.echo("켤 수 있는 엔진이 없습니다.", err=True)
         raise typer.Exit(1)
     if file is not None:
@@ -632,11 +634,54 @@ def captions_start(
 
         def feed(out, stop):
             captions.device_source(mode, out, stop, device_name=device)
-    typer.echo(f"실시간 자막 시작 · Gemini Live {'켬' if key else '없음'} · 확정 줄 Chirp 3 {'켬' if recognize else '끔'}"
+    typer.echo(f"실시간 자막 시작 · Gemini Live {'켬' if key and quick else '끔'} · 확정 줄 Chirp 3 {'켬' if recognize else '끔'}"
                f" · 그만: Ctrl+C 또는 앱의 [그만]")
     result = captions.run(root, course, source=feed, recognize=recognize, gemini_key=key, stop=threading.Event(),
-                          say=typer.echo)
+                          say=typer.echo, quick_on=quick)
     typer.echo(json.dumps(result, ensure_ascii=False))
+
+
+@qa_app.command("start")
+def qa_start(
+    course: Annotated[str, typer.Option(help="과목(동의 단위)")],
+    folder: Annotated[Path, typer.Option(exists=True, file_okay=False, help="발표 자료 폴더")],
+    model: Annotated[str, typer.Option(help="Claude 모델(sonnet·opus·haiku)")] = "sonnet",
+    root: RootOption = DEFAULT_ROOT,
+):
+    """자료를 Claude 세션에 넣어 두고, [답 줘](qa ask)마다 실시간 자막의 최근 말로 답 카드를 만든다."""
+    import threading
+
+    from . import qa_assist
+    from .consent import ConsentStore, ensure_consent
+    from .store import app_dir, ensure_inside
+
+    store = ConsentStore(ensure_inside(app_dir(root) / "consent.json", root))
+    if not store.granted(qa_assist.PROVIDER, course):
+        if not ensure_consent(store, qa_assist.PROVIDER, course, _confirm, int(datetime.now().timestamp() * 1000)):
+            typer.echo("동의하지 않아 시작하지 않았습니다.", err=True)
+            raise typer.Exit(1)
+    result = qa_assist.run(root, course, folder, model=model, stop=threading.Event(), say=typer.echo)
+    typer.echo(json.dumps(result, ensure_ascii=False))
+    if not result.get("ok"):
+        raise typer.Exit(1)
+
+
+@qa_app.command("ask")
+def qa_ask(root: RootOption = DEFAULT_ROOT):
+    """방금까지 받아 적은 말로 답 카드를 하나 만든다."""
+    from . import qa_assist
+
+    qa_assist.request_answer(root)
+    typer.echo("요청을 남겼습니다")
+
+
+@qa_app.command("stop")
+def qa_stop(root: RootOption = DEFAULT_ROOT):
+    """도우미를 끝낸다."""
+    from . import qa_assist
+
+    qa_assist.request_stop(root)
+    typer.echo("멈춤 요청을 남겼습니다")
 
 
 @captions_app.command("stop")

@@ -287,6 +287,7 @@ class Board:
     started: datetime = field(default_factory=lambda: datetime.now().astimezone())
     lines: list = field(default_factory=list)
     quick_lines: list = field(default_factory=list)
+    quick_recent: list = field(default_factory=list)  # Gemini's finished lines for live.json (the Q&A helper)
     interim: str = ""
     errors: list = field(default_factory=list)
     state: str = "running"
@@ -340,6 +341,8 @@ class Board:
                 at = self.elapsed()
                 self.quick_lines.append((at, text))
                 self.quick_lines = self.quick_lines[-200:]
+                if text.strip():
+                    self.quick_recent = (self.quick_recent + [{"at": round(at, 1), "text": text.strip()}])[-60:]
                 if self.solo and text.strip():
                     self.lines.append({"at": round(at, 1), "text": text.strip()})
                 with self.quick_path.open("a", encoding="utf-8", newline="\r\n") as out:
@@ -366,6 +369,7 @@ class Board:
                       "started_at": self.started.isoformat(timespec="seconds"), "elapsed_s": round(self.elapsed(), 1),
                       "engines": self.engines, "interim": self.interim, "lines": self.lines[-60:],
                       "line_count": len(self.lines), "errors": self.errors, "file": str(self.text_path),
+                      "quick": self.quick_recent[-60:],
                       "quick_file": "" if self.solo else str(self.quick_path)}
             path = self.dir / "live.json"
             temp = path.with_name(f"live.{os.getpid()}.tmp")
@@ -385,12 +389,15 @@ def _syllables(text: str) -> int:
 # ---------------------------------------------------------------- run
 def run(root: Path, course: str, *, source: Callable[[Callable[[bytes], None], threading.Event], None],
         recognize: Callable[[bytes], str] | None, gemini_key: str | None, stop: threading.Event | None = None,
-        say: Callable[[str], None] | None = None, quick_factory=GeminiLive) -> dict:
-    """Run until the source ends, ``stop`` is set, a ``stop`` file appears, or MAX_HOURS pass."""
+        say: Callable[[str], None] | None = None, quick_factory=GeminiLive, quick_on: bool = True) -> dict:
+    """Run until the source ends, ``stop`` is set, a ``stop`` file appears, or MAX_HOURS pass.
+
+    With a Gemini key, Gemini Live can be switched while running: a ``quick.on`` / ``quick.off`` file in the captions
+    folder (``request_quick``) — e.g. Chirp alone through the class, Gemini Live added for the Q&A after a talk."""
     say = say or (lambda text: None)
     stop = stop or threading.Event()
     board = Board(Path(root), course, {"confirmed": f"{CHIRP_MODEL}@{CHIRP_REGION}" if recognize else None,
-                                       "quick": GEMINI_MODEL.split("/")[-1] if gemini_key else None})
+                                       "quick": GEMINI_MODEL.split("/")[-1] if gemini_key and quick_on else None})
     stop_file = board.dir / "stop"
     stop_file.unlink(missing_ok=True)
     pieces: queue.Queue[tuple[bytes, float, float] | None] = queue.Queue()
@@ -418,17 +425,43 @@ def run(root: Path, course: str, *, source: Callable[[Callable[[bytes], None], t
     if worker:
         worker.start()
     segmenter = Segmenter(lambda audio, a, b: pieces.put((audio, a, b)))
-    quick = quick_factory(gemini_key, board.quick, board.error) if gemini_key else None
-    if quick:
-        quick.start()
+    live = {"quick": None, "ended": [], "checked": 0.0}
+    for name in ("quick.on", "quick.off"):
+        (board.dir / name).unlink(missing_ok=True)
+
+    def quick_switch(on: bool) -> None:
+        if on and live["quick"] is None and gemini_key:
+            live["quick"] = quick_factory(gemini_key, board.quick, board.error)
+            live["quick"].start()
+            board.engines["quick"] = GEMINI_MODEL.split("/")[-1]
+        elif not on and live["quick"] is not None:
+            live["quick"].feed(None)
+            live["ended"].append(live["quick"])
+            live["quick"] = None
+            board.engines["quick"] = None
+            with board.lock:
+                board.interim = ""
+        board.save(force=True)
+
+    if not recognize and not quick_on:
+        quick_on = True  # nothing else would run
+    quick_switch(bool(quick_on))
     deadline = time.monotonic() + MAX_HOURS * 3600
 
     def take(piece: bytes) -> None:
         if recognize:
             segmenter.add(piece)
-        if quick:
-            quick.feed(piece)
-        if stop_file.exists() or time.monotonic() > deadline:
+        if live["quick"] is not None:
+            live["quick"].feed(piece)
+        now = time.monotonic()
+        if now - live["checked"] >= 0.5:
+            live["checked"] = now
+            for name, on in (("quick.on", True), ("quick.off", False)):
+                flag = board.dir / name
+                if flag.exists():
+                    flag.unlink(missing_ok=True)
+                    quick_switch(on)
+        if stop_file.exists() or now > deadline:
             stop.set()
 
     try:
@@ -443,12 +476,13 @@ def run(root: Path, course: str, *, source: Callable[[Callable[[bytes], None], t
         if recognize:
             segmenter.flush()
             pieces.put(None)
-        if quick:
-            quick.feed(None)
+        if live["quick"] is not None:
+            live["quick"].feed(None)
+            live["ended"].append(live["quick"])
         if worker:
             worker.join(timeout=60)
-        if quick:
-            quick.thread.join(timeout=10)
+        for ended in live["ended"]:
+            ended.thread.join(timeout=10)
         board.interim = ""
         board.state = "stopped"
         board.save(force=True)
@@ -456,6 +490,14 @@ def run(root: Path, course: str, *, source: Callable[[Callable[[bytes], None], t
     return {"ok": True, "file": str(board.text_path), "quick_file": "" if board.solo else str(board.quick_path),
             "lines": len(board.lines),
             "seconds": round(board.elapsed(), 1), "errors": board.errors}
+
+
+def request_quick(root: Path, on: bool) -> None:
+    """Switch Gemini Live on or off in the running captions (picked up within about half a second)."""
+    folder = captions_dir(Path(root))
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / ("quick.off" if on else "quick.on")).unlink(missing_ok=True)
+    (folder / ("quick.on" if on else "quick.off")).write_text("1", encoding="utf-8")
 
 
 def status(root: Path) -> dict:

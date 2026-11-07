@@ -28,7 +28,7 @@ CONSENT_UNCONFIRMED = "동의 확인 창을 거치지 않아 동의를 저장하
 CONSENT_TOKEN_TTL_S = 300
 ASSIGNMENT_PROVIDER = "claude_assignment"  # = index.assignment_pack.PROVIDER (D-050: no index import here)
 CONSENT_TITLES = {"gemini_transcribe": "Google로 녹음을 보낼까요?", ASSIGNMENT_PROVIDER: "과제 도우미 동의",
-                  "google_live": "실시간 자막을 켤까요?"}
+                  "google_live": "실시간 자막을 켤까요?", "claude_qa": "질의응답 도우미를 켤까요?"}
 
 
 
@@ -183,10 +183,10 @@ class Api:
             from lecturehub.transcription.consent import NOTICES
 
             return NOTICES["gemini_transcribe"]
-        if provider == "google_live":
+        if provider in ("google_live", "claude_qa"):
             from lecturehub.transcription.consent import NOTICES
 
-            return NOTICES["google_live"]
+            return NOTICES[provider]
         if provider == ASSIGNMENT_PROVIDER and self._library is not None:
             return self._library.assignment_notice()
         return None
@@ -234,12 +234,45 @@ class Api:
     def captions_check(self, course=""):
         return self._backend.captions_check(str(course or ""))
 
-    def captions_start(self, course="", source="mic", consent=False, token=None, chirp=False):
+    def captions_start(self, course="", source="mic", consent=False, token=None, chirp=False, quick=True):
         course = str(course or "")
         store = bool(token) and self._take_consent_token(token, "google_live", course)
         if token and not store:
             return {"ok": False, "reason": CONSENT_UNCONFIRMED, "needs_confirm": True}
-        return self._backend.captions_start(course, str(source or "mic"), bool(consent), store, bool(chirp))
+        return self._backend.captions_start(course, str(source or "mic"), bool(consent), store, bool(chirp),
+                                            bool(quick))
+
+    # presentation Q&A helper (2026-11-07): consents stored only with the native dialog's tokens
+    def qa_status(self):
+        return self._backend.qa_status()
+
+    def qa_suggest_folder(self, course=""):
+        return self._backend.qa_suggest_folder(str(course or ""))
+
+    def qa_check(self, course=""):
+        return self._backend.qa_check(str(course or ""))
+
+    def qa_pick_folder(self, start=""):
+        import webview
+
+        if self._main is None:
+            return {"ok": False, "error": "headless"}
+        picked = self._main.create_file_dialog(webview.FileDialog.FOLDER, directory=str(start or ""))
+        return {"ok": True, "folder": str(picked[0]) if picked else ""}
+
+    def qa_start(self, course="", folder="", token_qa=None, token_live=None, model="sonnet"):
+        course = str(course or "")
+        store_qa = bool(token_qa) and self._take_consent_token(token_qa, "claude_qa", course)
+        store_live = bool(token_live) and self._take_consent_token(token_live, "google_live", course)
+        if (token_qa and not store_qa) or (token_live and not store_live):
+            return {"ok": False, "reason": CONSENT_UNCONFIRMED, "needs_confirm": True}
+        return self._backend.qa_start(course, str(folder or ""), store_qa, store_live, str(model or "sonnet"))
+
+    def qa_ask(self):
+        return self._backend.qa_ask()
+
+    def qa_stop(self):
+        return self._backend.qa_stop()
 
     def captions_stop(self):
         return self._backend.captions_stop()
