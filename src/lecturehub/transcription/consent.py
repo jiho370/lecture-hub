@@ -34,8 +34,19 @@ NOTICES = {
     ),
     "mai_playground": (
         "이 과목의 녹음 조각(30분, 40 kbps)을 Microsoft MAI playground(playground.microsoft.ai)에 올려 전사합니다.\n"
-        "사용자 Chrome에 로그인된 세션으로 Claude가 대신 올립니다. playground의 데이터 보관·활용 조건은\n"
+        "사용자 브라우저(Aside 또는 Chrome)에 로그인된 세션으로 앱(또는 Claude)이 올립니다. playground의 데이터 보관·활용 조건은\n"
         "확인되지 않았습니다(Microsoft 정책을 따름)."
+    ),
+    "google_live": (
+        "실시간 자막: 이 과목 수업 중 마이크(또는 PC 소리)를 실시간으로 Google에 보내 글로 적습니다.\n"
+        "기본은 Gemini API(Gemini 3.5 Transcribe Live, 기존 Gemini 키 — 무료 티어면 Google 제품 개선에 쓰일 수 있음)로 갑니다.\n"
+        "[Chirp 3 확정 줄]을 켜면 Google Cloud Speech-to-Text(gcloud 로그인 프로젝트, 월 60분 무료 뒤 크레딧)로도 갑니다.\n"
+        "소리 파일은 남기지 않고 글만 _lecturehub\\captions에 저장합니다."
+    ),
+    "claude_qa": (
+        "발표 질의응답 도우미: 고른 폴더의 발표 자료 글, 그날 수업 실시간 자막(전사), 질의응답 동안 받아 적은 말을\n"
+        "Claude Code(Anthropic, 사용자 구독 계정)로 보내 답할 거리를 받습니다. 소리는 보내지 않습니다(소리는 실시간 자막 동의).\n"
+        "보낸 전사와 받은 답은 _lecturehub\\qa에만 저장합니다."
     ),
 }
 

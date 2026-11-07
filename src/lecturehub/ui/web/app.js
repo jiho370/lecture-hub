@@ -47,13 +47,16 @@
   // tone "danger": the safe button (cancel) has the focus and Enter never confirms (user 2026-09-29: a pair discard
   // taken by an extra Enter lost the lecture's transcript)
   /* resolves true (ok), false (cancel, Esc, outside) or "extra" (a third button, only when `extra` is given) */
-  function dialog({ title, body, ok = "확인", cancel = "취소", tone = "primary", extra = "" }) {
+  function dialog({ title, body, ok = "확인", cancel = "취소", tone = "primary", extra = "", check = null, checks = null }) {
     return new Promise((resolve) => {
       const scrim = document.createElement("div");
       scrim.className = "scrim";
-      scrim.innerHTML = `<div class="dialog" role="dialog"><h4>${esc(title)}</h4><p>${esc(body)}</p>
+      // check / checks: {label, value} — optional check boxes; their state is written back to .value
+      const boxes = checks || (check ? [check] : []);
+      const box = boxes.map((c) => `<label class="dlg-check"><input type="checkbox"${c.value ? " checked" : ""}> ${esc(c.label)}</label>`).join("");
+      scrim.innerHTML = `<div class="dialog" role="dialog"><h4>${esc(title)}</h4><p>${esc(body)}</p>${box}
         <div class="acts">${extra ? `<button class="ghost" data-r="x">${esc(extra)}</button>` : ""}<button data-r="0">${esc(cancel)}</button><button class="${tone}" data-r="1">${esc(ok)}</button></div></div>`;
-      const done = (r) => { scrim.remove(); document.removeEventListener("keydown", key); resolve(r); };
+      const done = (r) => { scrim.querySelectorAll(".dlg-check input").forEach((el, i) => { boxes[i].value = el.checked; }); scrim.remove(); document.removeEventListener("keydown", key); resolve(r); };
       const key = (e) => {
         if (!isTop(scrim)) return;
         if (e.key === "Escape") done(false);
@@ -168,7 +171,7 @@
     if (!E) return { text: google, bad: !(g && g.state === "ok") || (gq && gq.ok && gq.remaining === 0) };
     const w = E.whisper, m = E.mai;
     const whisper = w.state === "ok" ? `Whisper ${hours(w.usage.day_left_s)} 남음` : "Whisper 키 없음";
-    const mai = m.state === "agent" ? `MAI 오늘 ${m.usage.today_chunks}조각` : "MAI 수동";
+    const mai = m.state === "aside" || m.state === "agent" ? `MAI 오늘 ${m.usage.today_chunks}조각` : "MAI 수동";
     const bad = g.state !== "ok" || (gq && gq.ok && gq.remaining === 0) || (w.state === "ok" && w.usage.day_left_s <= 0);
     return { text: [google, whisper, mai].join(" · "), bad };
   }
@@ -194,9 +197,9 @@
     const whisper = w.state === "ok"
       ? [`오늘(24시간) 남은 오디오 ${hours(u.day_left_s)} / ${hours(u.day_limit_s)}`, `최근 1시간 남은 오디오 ${Math.floor((u.hour_left_s || 0) / 60)}분 / ${Math.floor((u.hour_limit_s || 0) / 60)}분`, u.basis || ""].join("\n")
       : "Groq API 키(GROQ_API_KEY)가 없습니다";
-    const mai = m.state === "agent"
+    const mai = m.state === "aside" || m.state === "agent"
       ? [`오늘 가져온 조각 ${mu.today_chunks}개 · 거절 ${mu.today_rejections}번`, `막히지 않았던 관찰값: 하루 ${mu.observed_ok_per_day}조각`, mu.basis || ""].join("\n")
-      : "Claude Code를 찾지 못해 수동으로만 올릴 수 있습니다";
+      : "Aside CLI·Claude Code를 찾지 못해 수동으로만 올릴 수 있습니다";
     return [["Google", E.google.note, google], ["Whisper (Groq)", w.note, whisper], ["MAI", m.note, mai]]
       .map(([t, note, body]) => `<div class="ep"><b>${esc(t)}</b><small>${esc(note || "")}</small><pre>${esc(body)}</pre></div>`).join("") +
       (E.recording ? `<div class="ep-rec">녹음 중: Google 새 시작·MAI는 녹음이 끝난 뒤, Whisper는 녹음 중에도 보냅니다</div>` : "");
@@ -268,8 +271,171 @@
       r = await api.engine_start(engine, master, L.course, true, language);
     }
     if (!r.ok) { toast(r.reason || r.error || `${label} 전사를 시작하지 못했습니다`); return; }
-    toast(engine === "mai" ? (r.hint || "MAI 조각을 만들고 Claude 창을 열었습니다") : `${label} 전사를 시작했습니다`);
+    toast(engine === "mai" ? (r.hint || "MAI 조각을 만들어 올리기 시작했습니다") : `${label} 전사를 시작했습니다`);
     setTimeout(() => { renderLectureEngines(); loadEngines(); }, 1500);
+  }
+
+  /* ---------- live captions (2026-11-06): grey quick line (Gemini Live), black confirmed lines (Chirp 3) ---------- */
+  const cap = { timer: null, shown: false, last: "" };
+  function capCourse() {
+    const st = ui.state || {}, live = ["starting", "recording", "stopping"].includes(st.phase);
+    return (live && st.status && st.status.course) || (ui.view === "lecture" && ui.lecture && ui.lecture.course) || ui.course || "";
+  }
+  function capPanel() {
+    let p = document.querySelector(".cap-panel");
+    if (!p) {
+      p = document.createElement("div");
+      p.className = "cap-panel";
+      p.innerHTML = `<header><b>실시간 자막</b><span id="capInfo"></span><span class="sp"></span><button class="ghost" id="capFile">파일</button><button class="primary" id="capStop">그만</button><button class="ghost" id="capClose">닫기</button></header><div class="cap-body" id="capBody"></div><div class="cap-err" id="capErr"></div>`;
+      document.body.appendChild(p);
+      p.querySelector("#capStop").onclick = async () => { await api.captions_stop(); toast("마지막 조각까지 적고 멈춥니다"); };
+      p.querySelector("#capClose").onclick = () => { p.remove(); cap.shown = false; };
+      p.querySelector("#capFile").onclick = () => { if (cap.file) api.open_folder(cap.file.replace(/[\\/][^\\/]*$/, "")); };
+    }
+    cap.shown = true;
+    return p;
+  }
+  function renderCaptions(s) {
+    const btn = $("capBtn"), running = !!(s && s.running);
+    btn.classList.toggle("on", running);
+    btn.textContent = running ? `자막 ● ${clock((s.elapsed_s || 0) * 1000)}` : "자막";
+    if (!cap.shown || !s) return;
+    const p = capPanel(), body = p.querySelector("#capBody");
+    cap.file = s.file;
+    const eng = s.engines || {};
+    p.querySelector("#capStop").disabled = !running || s.state === "finishing";
+    p.querySelector("#capInfo").textContent = `${s.course || "과목 미지정"} · ${running ? (s.state === "finishing" ? "마무리 중" : "듣는 중") : "멈춤"}` +
+      (eng.confirmed ? ` · Chirp 3 확정 줄${eng.quick ? " + Gemini Live" : ""}` : eng.quick ? " · Gemini Live" : "");
+    const lines = (s.lines || []).map((l) => `<p class="cap-line${l.from === "quick" ? " quick" : ""}"><small>${clock(l.at * 1000)}</small>${l.from === "quick" ? "(빠른 줄) " : ""}${esc(l.text)}</p>`).join("");
+    const html = lines + (s.interim ? `<p class="cap-interim">${esc(s.interim)}</p>` : "");
+    if (html !== cap.last) {
+      const atBottom = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
+      body.innerHTML = html || `<p class="cap-interim">${running ? "듣는 중… 첫 줄은 몇 초 뒤에 나옵니다" : "자막 없음"}</p>`;
+      cap.last = html;
+      if (atBottom) body.scrollTop = body.scrollHeight;
+    }
+    const errs = (s.errors || []).slice(-2).map((e) => e.message).join(" · ");
+    p.querySelector("#capErr").textContent = errs;
+  }
+  async function pollCaptions() {
+    let s = null;
+    try { s = await api.captions_status(); } catch (err) { /* keep polling */ }
+    renderCaptions(s);
+    const running = !!(s && s.running);
+    clearTimeout(cap.timer);
+    cap.timer = setTimeout(pollCaptions, running || cap.shown ? 700 : 5000);
+  }
+  async function onCaptions() {
+    const s = await api.captions_status();
+    if (s && s.running) { capPanel(); renderCaptions(s); return; }
+    const course = capCourse();
+    const quick = { label: "Gemini Live — 말하는 즉시 적기", value: true };
+    const chirp = { label: "Chirp 3 확정 줄 — 더 정확, 15~25초 늦음, 월 60분 넘으면 Cloud 크레딧 (수업 내내 기록해 두기 좋음)", value: false };
+    const pick = await dialog({ title: "실시간 자막", body: `${course || "과목 미지정"} — 무엇을 들을까요?\n마이크: 강의실 수업 · PC 소리: 온라인 강의·영상\n발표 날에는 Chirp만 켜 두면 [질의응답]을 켤 때 Gemini Live가 자동으로 더해집니다.`, ok: "마이크", extra: "PC 소리", cancel: "취소", checks: [quick, chirp] });
+    if (!pick) return;
+    if (!quick.value && !chirp.value) { toast("엔진을 하나 이상 고르세요"); return; }
+    const source = pick === "extra" ? "pc" : "mic";
+    const check = await api.captions_check(course);
+    let consent = false, token = null;
+    if (check.needs_consent && !check.once_only) {
+      const q = await api.consent_confirm("google_live", course);
+      if (!q.ok) { toast(q.error); return; }
+      if (!q.yes) return;
+      token = q.token;
+    } else if (check.needs_consent) {
+      consent = await dialog({ title: "실시간 자막을 켤까요?", body: `${check.notice}\n과목이 정해지지 않아 이번에만 적용합니다(저장하지 않음).`, ok: "켜기", cancel: "취소" });
+      if (!consent) return;
+    }
+    const r = await api.captions_start(course, source, consent, token, chirp.value, quick.value);
+    if (!r.ok) { toast(r.reason || "실시간 자막을 켜지 못했습니다"); return; }
+    cap.last = ""; capPanel(); toast("실시간 자막을 켰습니다"); pollCaptions();
+  }
+
+  /* ---------- presentation Q&A helper (2026-11-07): materials + live captions → Claude answer cards, button only ---------- */
+  const qa = { timer: null, shown: false, last: "" };
+  function qaPanel() {
+    let p = document.querySelector(".qa-panel");
+    if (!p) {
+      p = document.createElement("div");
+      p.className = "qa-panel";
+      p.innerHTML = `<header><b>질의응답 도우미</b><span id="qaInfo"></span><span class="sp"></span><button class="ghost" id="qaEnd">끝내기</button><button class="ghost" id="qaClose">닫기</button></header>
+        <div class="qa-heard" id="qaHeard"></div>
+        <button class="primary qa-ask" id="qaAsk">답 줘 <small>F8</small></button>
+        <div class="qa-cards" id="qaCards"></div><div class="cap-err" id="qaErr"></div>`;
+      document.body.appendChild(p);
+      p.querySelector("#qaAsk").onclick = () => qaAsk();
+      p.querySelector("#qaEnd").onclick = async () => { await api.qa_stop(); toast("질의응답 도우미를 끕니다"); };
+      p.querySelector("#qaClose").onclick = () => { p.remove(); qa.shown = false; };
+    }
+    qa.shown = true;
+    return p;
+  }
+  async function qaAsk() {
+    const r = await api.qa_ask();
+    if (!r.ok) toast(r.reason || "요청하지 못했습니다");
+  }
+  function qaCard(c) {
+    if (c.error && !c.answer) return `<div class="qa-card err">${esc(c.error)}</div>`;
+    const rows = String(c.answer || "").split(/\r?\n/).filter((l) => l.trim());
+    const html = rows.map((l) => {
+      const t = l.trim();
+      if (/^질문\s*:/.test(t)) return `<p class="qa-q">${esc(t.replace(/^질문\s*:\s*/, ""))}</p>`;
+      if (/^답\s*:/.test(t)) return `<p class="qa-a">${esc(t.replace(/^답\s*:\s*/, ""))}</p>`;
+      if (/^주의\s*:/.test(t)) return `<p class="qa-warn">⚠ ${esc(t.replace(/^주의\s*:\s*/, ""))}</p>`;
+      if (/^근거\s*:?\s*$/.test(t)) return "";
+      return `<p class="qa-why">${esc(t.replace(/^[-•]\s*/, ""))}</p>`;
+    }).join("");
+    const meta = c.done ? (c.first_s != null ? `${c.first_s}초 · ${c.total_s}초` : "") : "쓰는 중…";
+    return `<div class="qa-card${c.done ? "" : " live"}">${html || `<p class="qa-why">생각 중…</p>`}<small>${esc(meta)}${c.error ? " · " + esc(c.error) : ""}</small></div>`;
+  }
+  function renderQa(s) {
+    const btn = $("qaBtn"), running = !!(s && s.running);
+    btn.classList.toggle("on", running);
+    btn.textContent = running ? (s.state === "loading" ? "질의응답 ● 준비 중" : "질의응답 ●") : "질의응답";
+    if (!qa.shown || !s) return;
+    const p = qaPanel(), capt = s.captions || {};
+    const n = (s.sources || []).filter((x) => x.units).length;
+    p.querySelector("#qaInfo").textContent = `${s.course || ""} · ${running ? ({ loading: "자료 읽는 중", ready: "준비됨", answering: "답 쓰는 중" }[s.state] || s.state) : "꺼짐"}` +
+      (s.pack_chars ? ` · 자료 ${n}개 ${Math.round(s.pack_chars / 1000)}천 자` : "") + (s.class_chars ? ` · 수업 전사 ${Math.round(s.class_chars / 1000)}천 자` : "");
+    p.querySelector("#qaInfo").title = (s.sources || []).map((x) => `${x.units ? "✓" : "–"} ${x.file}${x.cut ? " (일부)" : ""}`).join("\n");
+    p.querySelector("#qaAsk").disabled = !running || s.state !== "ready";
+    const heard = (capt.recent || []).slice(-2).map((t) => `<p>${esc(t)}</p>`).join("") + (capt.interim ? `<p class="cap-interim">${esc(capt.interim)}</p>` : "");
+    p.querySelector("#qaHeard").innerHTML = capt.running ? (capt.quick ? heard || `<p class="cap-interim">듣는 중…</p>` : `<p class="cap-interim">Gemini Live 켜는 중…</p>`) : `<p class="cap-interim">자막이 꺼져 있습니다</p>`;
+    const html = (s.cards || []).slice().reverse().map(qaCard).join("");
+    if (html !== qa.last) { p.querySelector("#qaCards").innerHTML = html; qa.last = html; }
+    p.querySelector("#qaErr").textContent = s.error || "";
+  }
+  async function pollQa() {
+    let s = null;
+    try { s = await api.qa_status(); } catch (err) { /* keep polling */ }
+    renderQa(s);
+    clearTimeout(qa.timer);
+    qa.timer = setTimeout(pollQa, (s && s.running) || qa.shown ? 400 : 5000);
+  }
+  async function onQa() {
+    const s = await api.qa_status();
+    if (s && s.running) { qaPanel(); renderQa(s); return; }
+    const course = capCourse();
+    if (!course) { toast("과목을 먼저 고르세요 — 동의를 과목마다 받습니다"); return; }
+    let folder = (await api.qa_suggest_folder(course)).folder || "";
+    const pick = await dialog({ title: "질의응답 도우미", body: `${course} — 발표 자료 폴더:\n${folder || "(못 찾음)"}\n\n폴더의 덱·대본·질문 대비 메모를 Claude가 미리 읽고(약 10초), [답 줘]를 누르면 방금 들은 질문에 답할 거리를 줍니다. 수업 중 켜 둔 자막(Chirp)이 있으면 그 전사도 함께 봅니다.`, ok: folder ? "이 폴더로" : "폴더 고르기", extra: folder ? "다른 폴더" : "", cancel: "취소" });
+    if (!pick) return;
+    if (pick === "extra" || !folder) {
+      const f = await api.qa_pick_folder(folder);
+      if (!f.ok || !f.folder) { if (f.error) toast(f.error); return; }
+      folder = f.folder;
+    }
+    const check = await api.qa_check(course);
+    let tokenQa = null, tokenLive = null;
+    for (const provider of check.needs || []) {
+      const q = await api.consent_confirm(provider, course);
+      if (!q.ok) { toast(q.error); return; }
+      if (!q.yes) return;
+      if (provider === "claude_qa") tokenQa = q.token; else tokenLive = q.token;
+    }
+    const r = await api.qa_start(course, folder, tokenQa, tokenLive);
+    if (!r.ok) { toast(r.reason || "질의응답 도우미를 켜지 못했습니다"); return; }
+    qa.last = ""; qaPanel(); toast("자료를 읽는 중입니다(약 10초)"); pollQa();
   }
 
   const hm = (ms) => { const d = new Date(ms); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
@@ -1417,7 +1583,9 @@
     if (mai.state !== "ready") return;
     const open = await dialog({
       title: "MAI 보강 — 조각을 만들었습니다",
-      body: `${mai.chunks.length}개 조각(30분)을 만들었습니다.\n` + (mai.claude
+      body: `${mai.chunks.length}개 조각(30분)을 만들었습니다.\n` + (mai.via === "aside"
+        ? "Aside 브라우저가 조각을 MAI에 올리고, 끝나면 자동으로 전사본이 됩니다."
+        : mai.claude
         ? "Claude 창이 조각을 MAI에 올리고, 끝나면 자동으로 전사본이 됩니다."
         : "Claude Code를 찾지 못했습니다. 폴더의 조각을 MAI 플레이그라운드에 직접 올리세요.") +
         (mai.hint ? `\n${mai.hint}` : "") + `\n${mai.folder}`,
@@ -2233,6 +2401,11 @@
     $("roomBtn").onclick = () => openRoom();
     $("memBtn").onclick = () => { if (window.LHGerman) window.LHGerman.openFromRail($("memBtn"), toast, openExam); };  // 독일어 암기장 바로 열기(german.js)
     $("examChip").onclick = () => openExam();
+    $("capBtn").onclick = () => onCaptions();
+    pollCaptions();
+    $("qaBtn").onclick = () => onQa();
+    pollQa();
+    window.addEventListener("keydown", (e) => { if (e.key === "F8" && qa.shown) { e.preventDefault(); qaAsk(); } });
     $("pickPrev").onclick = () => turnPage(-1); $("pickNext").onclick = () => turnPage(1);
     $("pickOpen").onclick = openMaterial;
     $("pickMore").onclick = (e) => { e.stopPropagation(); materialMenu($("pickMore")); };
