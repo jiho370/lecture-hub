@@ -506,8 +506,12 @@ def run(root: Path, course: str, folder: Path | None, *, model: str = MODEL, ses
             if not asks:
                 time.sleep(poll_s)
                 continue
-            for request in asks:
-                request.unlink(missing_ok=True)
+            try:  # Windows: a file still open (being written, virus scan) cannot be removed yet — try next round
+                for request in asks:
+                    request.unlink(missing_ok=True)
+            except OSError:
+                time.sleep(poll_s)
+                continue
             live = live_reader() or {}
             window = since if since is not None else float(live.get("elapsed_s") or 0) - DEFAULT_LOOKBACK_S
             transcript, now = transcript_since(live, since)
@@ -569,7 +573,10 @@ def status(root: Path) -> dict:
 def request_answer(root: Path) -> None:
     ask = qa_dir(Path(root)) / "ask"
     ask.mkdir(parents=True, exist_ok=True)
-    (ask / f"{time.time_ns()}.json").write_text("{}", encoding="utf-8")
+    name = f"{time.time_ns()}.json"
+    temp = ask / (name + ".tmp")  # not *.json, so the helper never takes a half-written request
+    temp.write_text("{}", encoding="utf-8")
+    os.replace(temp, ask / name)
 
 
 def request_stop(root: Path) -> None:

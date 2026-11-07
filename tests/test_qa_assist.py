@@ -213,3 +213,41 @@ def test_CAP_009_gemini_live_can_be_switched_on_while_chirp_runs(tmp_path):
     live = json.loads((tmp_path / "_lecturehub" / "captions" / "live.json").read_text(encoding="utf-8"))
     assert live["engines"]["quick"] and [q["text"] for q in live["quick"]] == ["질의응답 질문"]
     assert live["lines"][0]["text"] == "합성 확정"  # Chirp lines stay the captions
+
+
+def test_QA_006_a_press_whose_file_is_still_open_is_answered_on_the_next_round(tmp_path, monkeypatch):
+    """Windows: the request file can be held a moment (being written, virus scan); the helper must not die (WinError 32)."""
+    folder = tmp_path / "자료"
+    folder.mkdir()
+    (folder / "대본.md").write_text("합성 대본", encoding="utf-8")
+    live = {"elapsed_s": 300.0, "engines": {"quick": "live"}, "lines": [],
+            "quick": [{"at": 295, "text": "합성 질문 하나"}], "interim": ""}
+    real_unlink, held = type(tmp_path).unlink, {"n": 0}
+
+    def unlink(self, missing_ok=False):
+        if self.parent.name == "ask" and self.suffix == ".json" and held["n"] < 2:
+            held["n"] += 1
+            raise PermissionError(32, "다른 프로세스가 파일을 사용 중")
+        return real_unlink(self, missing_ok=missing_ok)
+
+    session, stop, done = FakeSession(), threading.Event(), {}
+    th = threading.Thread(target=lambda: done.update(qa_assist.run(tmp_path, "합성 과목", folder,
+                                                                   session_factory=lambda: session,
+                                                                   live_reader=lambda: live, stop=stop, poll_s=0.02)),
+                          daemon=True)
+    th.start()
+    deadline = time.monotonic() + 30
+    while qa_assist.status(tmp_path).get("state") != "ready" and time.monotonic() < deadline:
+        time.sleep(0.02)
+    monkeypatch.setattr(type(tmp_path), "unlink", unlink)
+    qa_assist.request_answer(tmp_path)
+    while not (qa_assist.status(tmp_path).get("cards") and qa_assist.status(tmp_path)["cards"][0].get("done")) \
+            and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert held["n"] == 2 and th.is_alive()
+    assert qa_assist.status(tmp_path)["cards"][0]["transcript"] == "합성 질문 하나"
+    assert not list((tmp_path / "_lecturehub" / "qa" / "ask").glob("*"))  # no request or temp file left
+    monkeypatch.undo()
+    qa_assist.request_stop(tmp_path)
+    th.join(timeout=5)
+    assert done["ok"]
