@@ -458,3 +458,64 @@ def test_QA_012_a_stuck_answer_starts_a_fresh_session_with_the_same_class(tmp_pa
     qa_assist.request_stop(tmp_path)
     th.join(timeout=5)
     assert done["ok"] and qa_assist.status(tmp_path)["restarts"] == 1
+
+
+def test_QA_013_class_remarks_are_listed_once_and_matched_to_the_question():
+    """Loop round 3 (user 2026-11-08: 수업 맥락이 정말 중요): the ready turn lists today's class remarks; a press
+    carries the ones that share rare words with the question, or the closest ones after a cue word like '아까'."""
+    reply = ("[20:00] 앞 조 — 첨두유량이 곧 배수관 지름이냐고 물음\n"
+             "- [1:30:10] 앞 조 — 조위가 다시 올라오니 Horton식으로 다시 그려 보라\n"
+             "[05:00] 3조 — 지도에 스케일바와 방위표를 넣으라\n준비됨")
+    remarks = qa_assist.remark_lines(reply)
+    assert remarks == ["[20:00] 앞 조 — 첨두유량이 곧 배수관 지름이냐고 물음",
+                       "[1:30:10] 앞 조 — 조위가 다시 올라오니 Horton식으로 다시 그려 보라",
+                       "[05:00] 3조 — 지도에 스케일바와 방위표를 넣으라"]
+    like = qa_assist.remarks_like("발표 끝났습니다\n첨두유량이 어떻게 배수관 지름이 돼요", remarks)
+    assert like and like[0].startswith("[20:00]") and not any("스케일바" in r for r in like)
+    assert qa_assist.remarks_like("물넘이 폭은 왜 오십 미터예요", remarks) == []           # unrelated: nothing
+    assert qa_assist.remarks_like("아까 얘기한 Horton 그거 다시 그려 봤어요", remarks)[0].startswith("[1:30:10]")
+    msg = qa_assist.question_message("첨두유량이 지름이 돼요", "", None, remarks=like)
+    assert "[오늘 수업에서 나온 비슷한 지적" in msg and "[20:00] 앞 조" in msg
+    assert "[오늘 수업에서 나온" not in qa_assist.question_message("물넘이 폭", "", None, remarks=[])
+    # the answering session only says '준비됨' (a long list in its own history made every answer think first, 9 s)
+    ready = qa_assist.context_message({"text": ""}, "합성", "[00:10] 합성 수업 말", "[요약본]\n합성")
+    assert ready.endswith("'준비됨'만 답한다.") and qa_assist.REMARKS_ASK not in ready
+    assert qa_assist.class_feed_message("[06:00] 합성").endswith("'확인'만 답한다.")
+    first, more = qa_assist.remarks_message("[00:10] 합성", True), qa_assist.remarks_message("[06:00] 합성", False)
+    assert first.endswith(qa_assist.REMARKS_ASK) and "[06:00] 합성" in more and "이 추가분" in more
+
+
+class RemarkSession(FakeSession):
+    """The side session: lists one remark of the class it is given."""
+
+    def ask(self, text, on_text=None, timeout=0):
+        self.sent.append(text)
+        return {"ok": True, "text": "[00:10] 앞 조 — 합성 첨두유량이 곧 배수관 지름이냐고 물음" if "[00:10]" in text else "없음"}
+
+
+def test_QA_014_a_side_session_lists_class_remarks_and_a_press_carries_the_matching_ones(tmp_path):
+    folder = tmp_path / "자료"
+    folder.mkdir()
+    (folder / "대본.md").write_text("synthetic script", encoding="utf-8")
+    class_file = tmp_path / "class.txt"
+    class_file.write_text("# captions\n[00:10] synthetic class comment\n", encoding="utf-8-sig")
+    live = {"elapsed_s": 300.0, "file": str(class_file), "engines": {"confirmed": "chirp_3@us", "quick": "live"},
+            "lines": [], "quick": [{"at": 290, "text": "아까 그 첨두유량이 어떻게 배수관 지름이 돼요"}], "interim": ""}
+    main, side = FakeSession(), RemarkSession()
+    stop, done = threading.Event(), {}
+    th = threading.Thread(target=lambda: done.update(qa_assist.run(tmp_path, "synthetic course", folder,
+                                                                   session_factory=lambda: main, remark_factory=lambda: side,
+                                                                   live_reader=lambda: live, stop=stop, poll_s=0.02)), daemon=True)
+    th.start()
+    deadline = time.monotonic() + 30
+    while not qa_assist.status(tmp_path).get("remarks") and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert "synthetic class comment" in side.sent[0] and side.sent[0].endswith(qa_assist.REMARKS_ASK)
+    assert main.sent[0].endswith("'준비됨'만 답한다.")
+    qa_assist.request_answer(tmp_path)
+    while not ((qa_assist.status(tmp_path).get("cards") or [{}])[0].get("done")) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert "[오늘 수업에서 나온 비슷한 지적" in main.sent[-1] and "[00:10] 앞 조 — 합성 첨두유량" in main.sent[-1]
+    qa_assist.request_stop(tmp_path)
+    th.join(timeout=5)
+    assert done["ok"]

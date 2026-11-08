@@ -26,13 +26,16 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
+import queue
 import re
 import shutil
 import subprocess
 import threading
 import time
 import zipfile
+from collections import Counter
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -70,16 +73,18 @@ SYSTEM = """너는 발표자의 질의응답 보조다. 발표자는 지금 청�
 - 자료에 없는 숫자·사실·이유를 만들지 않는다. 자료에 답이 없으면 '답:'에 자료 범위에서 할 수 있는 말(한계 인정, 후속 검토 등)을 쓰고 '주의: 자료에 없음'을 쓴다.
 - 자료의 표·숫자로 보간이나 사칙연산을 하면 답이 나오는 질문(높이, 비율, 차이, 합계)은 계산해서 답하고 근거 줄 끝에 (계산)을 붙인다. 바로 맞는 값이 없으면 가장 가까운 대용값을 대고 무엇으로 대신했는지 쓴다. '확인하지 못했다'·'자료에 없음'은 계산도 대용값도 없을 때만 쓴다.
 - 비율·차이는 같은 경우끼리만 계산한다(같은 지속시간·같은 빈도·같은 운영안). 비교한 값은 '무엇 대비'인지 적는다.
+- 계산은 카드를 쓰기 전에 끝낸다. 답·근거·주의에 나오는 같은 숫자는 같은 값이어야 한다. 카드 안에서 앞 줄을 고치는 문장('답의 X는 오기')은 쓰지 않는다 — 처음부터 맞는 값을 쓴다. 계산에 정의가 필요하면(손실을 ÷0.9로 넣는지 ×1.1로 넣는지, 예비비 연동 등) 덱의 식을 따르고 그 가정을 근거 한 줄에 쓴다.
+- 정의·분모·기준을 묻는 질문(무엇으로 센 값인가, 무엇 대비인가)은 자료 안 숫자끼리 맞춰 보고(예: 일수 × 비율), 맞으면 그 정의로 답하고 (계산)을 붙인다.
 - '답:'에는 식·중간 계산을 쓰지 않고 숫자는 두 개까지 쓴다. 나머지 숫자와 식은 근거 줄로 보낸다. 두 문장을 '~이라,'·'~해서'로 이을 때는 실제 인과일 때만 잇는다. '(계산)' 표시는 근거 줄에만 붙인다.
-- 근거 줄에는 그 출처의 글에 실제로 있는 내용만 쓴다. 해석·평가('~와 맞는 수준')를 덧붙이지 않고, 다른 곳에서 본 문구면 그 출처를 단다.
+- 근거 줄에는 그 출처의 글에 실제로 있는 내용만 쓴다. 해석·평가('~와 맞는 수준')를 덧붙이지 않는다. 출처는 그 문장이 실제로 적힌 슬라이드·절이고, 준비한 답에서 온 말이면 [준비 답 Q번호]로 단다.
 - 표에서 예를 들 때는 비교하는 두 값이 다 있는 행을 고른다. 계산해도 뜻이 없는 값이면 '안 했다' 대신 왜 뜻이 없는지 한 마디로 말한다.
 - 일반 지식으로 보충한 문장은 끝에 (일반 지식)을 붙인다.
 - 자료끼리 숫자가 다르면 더 최신 파일 쪽을 쓰고 '주의:'에 다른 값을 적는다.
 - '교수님이 말씀하신', '수업에서' 같은 말은 쓰지 않는다. 요약본의 앞선 질의·강의 관점 절은 답의 방향 참고용이다 — 그 내용(지난 강의의 발언·관점)을 근거 줄에 쓰지 않는다. 근거는 기준·문헌·덱·요약본의 숫자·계산과 오늘 수업 전사로 댄다.
-- 질문에 '아까', '앞에서', '○조한테도' 같은 말이 있거나, [오늘 수업 전사]·[그 사이 수업 전사]에 이 질문과 이어지는 앞선 지적·피드백·질문(다른 조에 한 것도)이 있으면, 전사에서 그 대목을 찾아 답을 그 지적의 틀(무엇을 구분하라, 무엇을 그려 보라, 무엇을 고쳐 쓰라)에 맞춰 짜고, 근거 한 줄에 그 요지와 [수업 전사 MM:SS]를 꼭 단다. [수업 전사 MM:SS]는 오늘 전사에서 그 시각에 실제로 있는 말에만 달고, 그 말의 뜻(무엇을 하라/하지 말라)을 바꾸지 않게 옮긴다. 앞선 지적과 자료가 어긋나면 '주의:'에 적는다.
+- 질문에 '아까', '앞에서', '○조한테도' 같은 말이 있거나, [오늘 수업 전사]·[그 사이 수업 전사]에 이 질문과 이어지는 앞선 지적·피드백·질문(다른 조에 한 것도)이 있으면, 전사에서 그 대목을 찾아 답을 그 지적의 틀(무엇을 구분하라, 무엇을 그려 보라, 무엇을 고쳐 쓰라)에 맞춰 짜고, 근거 한 줄에 그 요지와 [수업 전사 MM:SS]를 꼭 단다. 다른 조에게 한 지적이면 우리 자료가 그 지적을 이미 피했는지 먼저 확인해 말한다(이미 되어 있으면 고치겠다고 하지 않는다). '전사에서 확인되지 않았다'는 [오늘 수업 전사]를 찾아본 뒤에만 쓴다. [수업 전사 MM:SS]는 오늘 전사에서 그 시각에 실제로 있는 말에만 달고, 그 말의 뜻(무엇을 하라/하지 말라)을 바꾸지 않게 옮긴다. 앞선 지적과 자료가 어긋나면 '주의:'에 적는다.
 - 질문이 짚은 약점을 자료가 뒷받침하면(예: 방류량이 커서 봄에 저수지가 안 참) 첫 문장에서 인정하고, 둘째 문장에서 고칠 방향을 무엇을 다시 계산하거나 고치는지 구체적으로 말한다(예: 둑마루 → 제체 물량·공사비 재산정, 용어 표기). '확인하겠습니다'·'보수적인 값입니다'로 끝내거나 약점을 장점처럼 다시 포장하지 않는다. 약점을 '주의:'로 미루지 않는다. 질문과 다른 좋은 숫자(예: '부족 0일')로 돌려 막지 않는다. 계산으로도 판단할 수 없으면 '확인하지 못했다'를 첫 문장에 쓴다.
 - 질문을 찾지 못하면 '질문: (질문을 못 찾음)' 한 줄만 쓴다.
-- [예상 질문과 준비한 답]에 같은 질문이 있으면 그 답을 바탕으로 이번 질문에 맞게 다듬고, '질문:' 줄 끝에 (Q번호)를 붙인다. 질문이 여럿이면 질문마다 맞는 번호를 모두 붙인다(예: (Q12, Q30)). 같은 것을 묻는 준비 질문이면 표현·세부가 달라도 붙이고, 주제만 비슷하고 묻는 것이 다르면 붙이지 않는다. 준비한 답과 원자료가 다르면 원자료(더 최신 파일)를 따르고 '주의:'에 적는다."""
+- [예상 질문과 준비한 답]에 같은 질문이 있으면 그 답을 바탕으로 이번 질문에 맞게 다듬고, '질문:' 줄 끝에 (Q번호)를 붙인다. 질문이 여럿이면 질문마다 맞는 번호를 모두 붙인다(예: (Q12, Q30)). 같은 것을 묻는 준비 질문이면 표현·세부가 달라도 붙이고, 주제만 비슷하고 묻는 것이 다르면 붙이지 않는다. 준비한 답이 질문 일부와만 맞으면 그 부분만 쓰고, 지금 질문과 관계없는 준비 답 내용은 옮기지 않는다. 준비한 답과 원자료가 다르면 원자료(더 최신 파일)를 따르고 '주의:'에 적는다."""
 
 
 # ---------------------------------------------------------------- materials
@@ -363,8 +368,11 @@ def named_questions(answer: str, questions: list[dict], top: int = 2) -> list[di
 
 
 def question_message(transcript: str, class_text: str = "", candidates: list[dict] | None = None,
-                     typed: bool = False) -> str:
+                     typed: bool = False, remarks: list[str] | None = None) -> str:
     lesson = f"[그 사이 수업 전사(참고)]\n{class_text}\n\n" if class_text.strip() else ""
+    if remarks:
+        lesson += ("[오늘 수업에서 나온 비슷한 지적 — 이 질문과 이어지면 답을 그 지적의 틀로 짜고 근거 한 줄에 [수업 전사 MM:SS]를 단다. "
+                   "상관없으면 쓰지 않는다]\n" + "\n".join(remarks) + "\n\n")
     near = ("\n[글자가 비슷한 예상 질문 — 뜻이 같을 때만 그 답을 바탕으로, 다르면 무시] " + ", ".join(f"{c['id']} {c['q']}" for c in candidates)
             if candidates else "")
     if typed:  # the presenter typed it (P-050): exact words, one question
@@ -414,6 +422,56 @@ def class_file_new(path: str, offset: int, before_s: float | None = None) -> tup
     return "\n".join(keep), offset + used
 
 
+REMARK_FORMAT = ("한 줄에 하나씩 '[MM:SS] 대상 — 요지(무엇을 하라·하지 말라·물었다, 핵심 낱말)' 형식(대상은 전사로 분명할 때만 "
+                 "'○조', 아니면 '앞 조')")
+REMARK_SYSTEM = "너는 수업 전사에서 지적·질문·피드백을 뽑는 정리 도우미다. 전사에 없는 말을 지어내지 않는다."
+REMARKS_ASK = ("위 수업 전사에서 나온 지적·질문·피드백(어느 조에게 한 것이든)을 " + REMARK_FORMAT +
+               "으로 시간순으로 적는다(30줄 이내, 출석·잡담 제외, 시각은 전사의 그 대목 시각). 없으면 '없음'.")
+
+
+def remark_args(exe: str, model: str = MODEL) -> list[str]:
+    """The side session that lists today's class remarks (round 3): small prompt, no tools, not saved."""
+    return [exe, "-p", "--model", model, "--effort", "low", "--input-format", "stream-json", "--output-format", "stream-json",
+            "--verbose", "--include-partial-messages", "--system-prompt", REMARK_SYSTEM, "--tools", "",
+            "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence"]
+
+
+def remarks_message(text: str, first: bool) -> str:
+    head = "[오늘 수업 전사 — 음성 인식이라 오류가 있을 수 있음]" if first else "[수업 전사 추가 — 앞에 이어서]"
+    return f"{head}\n{text[-CLASS_CHARS:]}\n[전사 끝]\n\n" + (REMARKS_ASK if first else REMARKS_ASK.replace("위 수업 전사", "이 추가분"))
+REMARK_LINE = re.compile(r"^\s*[-•*]?\s*\[((?:\d+:)?\d{1,2}:\d\d)\]\s*(.+)$")
+REMARK_CUES = ("아까", "앞에서", "앞 조", "앞조", "조한테", "조 한테", "조에게", "지난번", "지난 시간", "그때", "다른 조")
+REMARK_MIN = 0.3        # rarity-weighted share of a remark's letter pairs heard in the question (round 3 calibration:
+REMARK_CUE_MIN = 0.12   # class-linked test questions 0.40 · 0.36 · 0.17 with a cue word, all others ≤ 0.23 and none with a cue ≥ 0.12)
+
+
+def remark_lines(text: str) -> list[str]:
+    """'[MM:SS] 대상 — 요지' lines Claude listed (ready turn, class feed turns)."""
+    return [f"[{m.group(1)}] {m.group(2).strip()}" for m in map(REMARK_LINE.match, str(text or "").splitlines()) if m]
+
+
+def remarks_like(question: str, remarks: list[str], top: int = 3) -> list[str]:
+    """Remarks of today's class that share rare words with the question (loop round 2: the helper had the class
+    captions but answered a class-linked question as if they were not there). A cue word ('아까', '○조한테') brings
+    the closest ones even below the minimum. Letter pairs inside words, weighted by rarity among the remarks."""
+    from .qa_packs import _pairs
+    if not remarks or not question.strip():
+        return []
+    tail = question[-400:]
+    pairs = [_pairs(r.split("]", 1)[-1]) for r in remarks]
+    seen = Counter(p for ps in pairs for p in ps)
+    rare = {p: math.log((len(remarks) + 1) / (n + 0.5)) for p, n in seen.items()}
+    heard = _pairs(tail)
+    scored = []
+    for remark, ps in zip(remarks, pairs):
+        total = sum(rare[p] for p in ps)
+        if total > 0:
+            scored.append((sum(rare[p] for p in ps & heard) / total, remark))
+    scored.sort(key=lambda x: x[0], reverse=True)
+    cue = any(c in tail.replace(" ", "") or c in tail for c in REMARK_CUES)
+    return [r for score, r in scored[:top] if score >= REMARK_MIN or (cue and score >= REMARK_CUE_MIN)]
+
+
 def class_feed_message(text: str) -> str:
     return ("[수업 전사 추가 — 지금까지에 이어서, 음성 인식이라 오류가 있을 수 있음. 출처는 [수업 전사 MM:SS]]\n" + text +
             "\n[추가 끝]\n질문이 아니다. 기억만 하고 '확인'만 답한다.")
@@ -451,6 +509,7 @@ class Board:
         self.dir = qa_dir(root)
         self.dir.mkdir(parents=True, exist_ok=True)
         self.lock = threading.Lock()
+        self.writing = threading.Lock()
         self.state = {"state": "loading", "pid": os.getpid(), "course": course, "folder": str(folder or ""), "model": model,
                       "pack": ({"id": pack["id"], "title": pack["title"], "questions": len(pack.get("question_list") or []),
                                 "digest_chars": len(pack.get("digest") or ""), "deck": pack.get("deck") or ""} if pack else None),
@@ -476,22 +535,24 @@ class Board:
         return index
 
     def save(self) -> None:
-        with self.lock:
-            data = json.dumps(self.state, ensure_ascii=False)
-        path = self.dir / "qa.json"
-        temp = path.with_name(f"qa.{os.getpid()}.tmp")
-        temp.write_text(data, encoding="utf-8")
-        for _ in range(5):
-            try:
-                os.replace(temp, path)
-                return
-            except PermissionError:
-                time.sleep(0.02)
+        with self.writing:  # the remark thread saves too: one writer at a time (same temp file name)
+            with self.lock:
+                data = json.dumps(self.state, ensure_ascii=False)
+            path = self.dir / "qa.json"
+            temp = path.with_name(f"qa.{os.getpid()}.tmp")
+            temp.write_text(data, encoding="utf-8")
+            for _ in range(5):
+                try:
+                    os.replace(temp, path)
+                    return
+                except PermissionError:
+                    time.sleep(0.02)
 
 
 def run(root: Path, course: str, folder: Path | None, *, model: str = MODEL, session_factory=None,
         live_reader: Callable[[], dict] | None = None, stop: threading.Event | None = None,
-        say: Callable[[str], None] | None = None, poll_s: float = 0.15, pack_id: str | None = None) -> dict:
+        say: Callable[[str], None] | None = None, poll_s: float = 0.15, pack_id: str | None = None,
+        remark_factory=None) -> dict:
     """Load the materials into a warm session, then answer each ``ask`` request until ``stop`` (file or event).
     With ``pack_id`` (a presentation pack, P-046) the course and folder come from the pack, its digest and prepared
     questions go in first, and each press shows the closest prepared answers at once."""
@@ -536,6 +597,28 @@ def run(root: Path, course: str, folder: Path | None, *, model: str = MODEL, ses
             board.update(state="stopped", error="Claude Code(claude)를 찾지 못했습니다")
             return {"ok": False, "error": board.state["error"]}
         session_factory = lambda: ClaudeSession(claude_args(exe, model), board.dir)  # noqa: E731
+        remark_factory = remark_factory or (lambda: ClaudeSession(remark_args(exe, model), board.dir))  # noqa: E731
+    remarks: list[str] = []  # today's class remarks, listed by the side session (round 3)
+    jobs: queue.Queue = queue.Queue()
+
+    def remark_worker():
+        side = None
+        while (text := jobs.get()) is not None:
+            try:
+                first = side is None
+                side = side or remark_factory()
+                result = side.ask(remarks_message(text, first), timeout=READY_TIMEOUT_S)
+                remarks.extend(remark_lines(result.get("text", "")))
+                board.update(remarks=len(remarks))
+            except Exception:  # noqa: BLE001 — remarks are a help, never stop the helper
+                pass
+        if side:
+            side.close()
+
+    if remark_factory:
+        threading.Thread(target=remark_worker, daemon=True).start()
+        if class_text.strip():
+            jobs.put(class_text)
     title = (pack_info or {}).get("title", "")
     seen = [class_text]  # every class line Claude was given, to load again after a restart
     S = {"s": session_factory()}
@@ -583,7 +666,8 @@ def run(root: Path, course: str, folder: Path | None, *, model: str = MODEL, ses
                     fields["prepared"] = [{**item, "via": "claude"} for item in chosen]
             board.card(index, **fields)
 
-        result = S["s"].ask(question_message(transcript, extra, near, typed=typed), on_text=on_text)
+        like = remarks_like(transcript, list(remarks))
+        result = S["s"].ask(question_message(transcript, extra, near, typed=typed, remarks=like), on_text=on_text)
         if extra and result.get("ok"):
             seen.append(extra)
         stuck = result.get("error") == "Claude 응답 시간 초과"
@@ -633,6 +717,8 @@ def run(root: Path, course: str, folder: Path | None, *, model: str = MODEL, ses
                 return restart()
             return result.get("error") != "Claude 세션이 끝났습니다"
         seen.append(text)
+        if remark_factory:
+            jobs.put(text)
         feed["waiting"] = None
         board.update(class_chars=int(board.state.get("class_chars") or 0) + len(text), class_fed=board.state.get("class_fed", 0) + 1)
         return True
@@ -689,6 +775,7 @@ def run(root: Path, course: str, folder: Path | None, *, model: str = MODEL, ses
                     continue
             break  # the Claude session ended
     finally:
+        jobs.put(None)
         S["s"].close()
         board.update(state="stopped")
         stop_file.unlink(missing_ok=True)
