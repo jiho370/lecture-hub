@@ -158,7 +158,7 @@ def test_PACK_004_run_with_a_pack_puts_digest_and_questions_first_and_shows_prep
     while not ((qa_assist.status(root).get("cards") or [{}])[0].get("done")) and time.monotonic() < deadline:
         time.sleep(0.02)  # one read per check: the file is replaced while the answer streams
     assert session.cards_at_ask[0]["prepared"][0]["id"] == "Q01" and session.cards_at_ask[0]["answer"] == ""
-    assert "[비슷한 예상 질문 — 맞으면 그 답을 바탕으로] Q01 B/C가 1보다" in session.sent[-1]
+    assert "[글자가 비슷한 예상 질문 — 뜻이 같을 때만 그 답을 바탕으로, 다르면 무시] Q01 B/C가 1보다" in session.sent[-1]
     qa_assist.request_stop(root)
     th.join(timeout=5)
     assert done["ok"]

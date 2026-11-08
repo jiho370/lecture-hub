@@ -408,3 +408,53 @@ def test_QA_011_new_class_lines_go_in_while_nobody_asks(tmp_path, monkeypatch):
     qa_assist.request_stop(tmp_path)
     th.join(timeout=5)
     assert done["ok"]
+
+
+class StuckOnceSession(FakeSession):
+    """Answers the materials, then never answers anything else (the CLI got stuck)."""
+
+    def ask(self, text, on_text=None, timeout=0):
+        if self.sent:
+            self.sent.append(text)
+            return {"ok": False, "error": "Claude 응답 시간 초과"}
+        return super().ask(text, on_text, timeout)
+
+
+def test_QA_012_a_stuck_answer_starts_a_fresh_session_with_the_same_class(tmp_path):
+    """L-026 (loop round 0, 2026-11-08): one answer that never came made every later answer time out. Now the helper
+    starts a new session with the materials and the class lines given so far, and the next press is answered."""
+    folder = tmp_path / "자료"
+    folder.mkdir()
+    (folder / "대본.md").write_text("synthetic script", encoding="utf-8")
+    class_file = tmp_path / "class.txt"
+    class_file.write_text("# captions\n[00:10] synthetic class comment\n", encoding="utf-8-sig")
+    live = {"elapsed_s": 300.0, "file": str(class_file), "engines": {"confirmed": "chirp_3@us", "quick": "live"},
+            "lines": [], "quick": [{"at": 290, "text": "first synthetic question"}], "interim": ""}
+    first, second = StuckOnceSession(), FakeSession()
+    made = iter([first, second])
+    stop, done = threading.Event(), {}
+    th = threading.Thread(target=lambda: done.update(qa_assist.run(tmp_path, "synthetic course", folder,
+                                                                   session_factory=lambda: next(made), live_reader=lambda: live,
+                                                                   stop=stop, poll_s=0.02)), daemon=True)
+    th.start()
+    deadline = time.monotonic() + 30
+    while qa_assist.status(tmp_path).get("state") != "ready" and time.monotonic() < deadline:
+        time.sleep(0.02)
+    qa_assist.request_answer(tmp_path)
+    while not (qa_assist.status(tmp_path).get("restarts") and qa_assist.status(tmp_path).get("state") == "ready") \
+            and time.monotonic() < deadline:
+        time.sleep(0.02)
+    cards = qa_assist.status(tmp_path)["cards"]
+    assert "다시 연결" in cards[0]["error"] and "다시 눌러" in cards[0]["error"]
+    assert second.sent and "synthetic class comment" in second.sent[0] and "synthetic script" in second.sent[0]
+    live["quick"].append({"at": 320, "text": "second synthetic question"})
+    live["elapsed_s"] = 330.0
+    qa_assist.request_answer(tmp_path)
+    while not ((qa_assist.status(tmp_path).get("cards") or []) + [{}, {}])[1].get("done") and time.monotonic() < deadline:
+        time.sleep(0.02)
+    cards = qa_assist.status(tmp_path)["cards"]
+    assert cards[1]["answer"].startswith("질문: 합성 질문") and not cards[1].get("error")
+    assert "second synthetic question" in second.sent[-1]
+    qa_assist.request_stop(tmp_path)
+    th.join(timeout=5)
+    assert done["ok"] and qa_assist.status(tmp_path)["restarts"] == 1

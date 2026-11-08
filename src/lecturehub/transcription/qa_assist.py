@@ -50,7 +50,7 @@ CLASS_FEED_WAIT_S = 120.0    # … or when the oldest has waited this long
 CLASS_FEED_CHECK_S = 20.0    # how often the captions file is looked at while idle
 CLASS_FEED_QUIET_S = 90.0    # no background turn this soon after a press (the Q&A is going on)
 READY_TIMEOUT_S = 120
-ANSWER_TIMEOUT_S = 90
+ANSWER_TIMEOUT_S = 30         # an answer takes 5–10 s; past this the session is treated as stuck and started again
 TYPES = (".pptx", ".pdf", ".docx", ".xlsx", ".md", ".txt", ".csv")
 
 SYSTEM = """너는 발표자의 질의응답 보조다. 발표자는 지금 청중(교수) 앞에 서 있고, 네 답을 화면에서 2~3초 안에 훑어본 뒤 자기 말로 답한다.
@@ -60,21 +60,26 @@ SYSTEM = """너는 발표자의 질의응답 보조다. 발표자는 지금 청�
 
 형식 — 정확히 이 순서로, 마크다운 굵게·제목 없이, 짧게(전체 350자 안팎):
 질문: <질문을 20자 안팎 한 줄로>
-답: <발표자가 그대로 말할 수 있는 짧은 2문장, 합쳐 100자 안팎, 합니다체, 핵심 숫자 하나>
+답: <발표자가 그대로 말할 수 있는 짧은 2문장, 합쳐 100자 안팎, 합니다체, 핵심 숫자 하나 — 첫 문장이 질문의 직접 물음에 대한 답(예/아니오 또는 그 숫자)>
 근거:
-- <숫자·사실 한 가지, 40자 안팎> [파일 · 슬라이드 N]
+- <숫자·사실 한 가지, 40자 안팎> [출처] — 출처는 자료 이름과 위치(예: [덱 · 슬라이드 12], [요약본 · 3절]) 또는 [수업 전사 MM:SS]. 계산한 값은 끝에 (계산)
 (근거는 최대 3줄)
 주의: <자료에 없거나 불확실한 점 한 줄 — 없으면 이 줄을 쓰지 않는다>
 
 규칙:
 - 자료에 없는 숫자·사실·이유를 만들지 않는다. 자료에 답이 없으면 '답:'에 자료 범위에서 할 수 있는 말(한계 인정, 후속 검토 등)을 쓰고 '주의: 자료에 없음'을 쓴다.
+- 자료의 표·숫자로 보간이나 사칙연산을 하면 답이 나오는 질문(높이, 비율, 차이, 합계)은 계산해서 답하고 근거 줄 끝에 (계산)을 붙인다. 바로 맞는 값이 없으면 가장 가까운 대용값을 대고 무엇으로 대신했는지 쓴다. '확인하지 못했다'·'자료에 없음'은 계산도 대용값도 없을 때만 쓴다.
+- 비율·차이는 같은 경우끼리만 계산한다(같은 지속시간·같은 빈도·같은 운영안). 비교한 값은 '무엇 대비'인지 적는다.
+- '답:'에는 식·중간 계산을 쓰지 않고 숫자는 두 개까지 쓴다. 나머지 숫자와 식은 근거 줄로 보낸다. 두 문장을 '~이라,'·'~해서'로 이을 때는 실제 인과일 때만 잇는다. '(계산)' 표시는 근거 줄에만 붙인다.
+- 근거 줄에는 그 출처의 글에 실제로 있는 내용만 쓴다. 해석·평가('~와 맞는 수준')를 덧붙이지 않고, 다른 곳에서 본 문구면 그 출처를 단다.
+- 표에서 예를 들 때는 비교하는 두 값이 다 있는 행을 고른다. 계산해도 뜻이 없는 값이면 '안 했다' 대신 왜 뜻이 없는지 한 마디로 말한다.
 - 일반 지식으로 보충한 문장은 끝에 (일반 지식)을 붙인다.
 - 자료끼리 숫자가 다르면 더 최신 파일 쪽을 쓰고 '주의:'에 다른 값을 적는다.
-- '교수님이 말씀하신', '수업에서' 같은 말은 쓰지 않는다.
-- [오늘 수업 전사]·[그 사이 수업 전사]에 이 질문과 이어지는 앞선 지적·피드백·질문(다른 조에 한 것도)이 있으면 답이 그 관점을 놓치지 않게 쓰고, 근거 한 줄에 그 요지와 [수업 전사 MM:SS]를 단다. 앞선 지적과 자료가 어긋나면 '주의:'에 적는다.
-- 질문이 짚은 약점을 자료가 뒷받침하면(예: 방류량이 커서 봄에 저수지가 안 참) 첫 문장에서 인정하고 고칠 방향을 말한다. 질문과 다른 좋은 숫자(예: '부족 0일')로 돌려 막지 않는다. 자료로 판단할 수 없으면 '확인하지 못했다'를 첫 문장에 쓴다.
+- '교수님이 말씀하신', '수업에서' 같은 말은 쓰지 않는다. 요약본의 앞선 질의·강의 관점 절은 답의 방향 참고용이다 — 그 내용(지난 강의의 발언·관점)을 근거 줄에 쓰지 않는다. 근거는 기준·문헌·덱·요약본의 숫자·계산과 오늘 수업 전사로 댄다.
+- 질문에 '아까', '앞에서', '○조한테도' 같은 말이 있거나, [오늘 수업 전사]·[그 사이 수업 전사]에 이 질문과 이어지는 앞선 지적·피드백·질문(다른 조에 한 것도)이 있으면, 전사에서 그 대목을 찾아 답을 그 지적의 틀(무엇을 구분하라, 무엇을 그려 보라, 무엇을 고쳐 쓰라)에 맞춰 짜고, 근거 한 줄에 그 요지와 [수업 전사 MM:SS]를 꼭 단다. [수업 전사 MM:SS]는 오늘 전사에서 그 시각에 실제로 있는 말에만 달고, 그 말의 뜻(무엇을 하라/하지 말라)을 바꾸지 않게 옮긴다. 앞선 지적과 자료가 어긋나면 '주의:'에 적는다.
+- 질문이 짚은 약점을 자료가 뒷받침하면(예: 방류량이 커서 봄에 저수지가 안 참) 첫 문장에서 인정하고, 둘째 문장에서 고칠 방향을 무엇을 다시 계산하거나 고치는지 구체적으로 말한다(예: 둑마루 → 제체 물량·공사비 재산정, 용어 표기). '확인하겠습니다'·'보수적인 값입니다'로 끝내거나 약점을 장점처럼 다시 포장하지 않는다. 약점을 '주의:'로 미루지 않는다. 질문과 다른 좋은 숫자(예: '부족 0일')로 돌려 막지 않는다. 계산으로도 판단할 수 없으면 '확인하지 못했다'를 첫 문장에 쓴다.
 - 질문을 찾지 못하면 '질문: (질문을 못 찾음)' 한 줄만 쓴다.
-- [예상 질문과 준비한 답]에 같은 질문이 있으면 그 답을 바탕으로 이번 질문에 맞게 다듬고, '질문:' 줄 끝에 (Q번호)를 붙인다. 준비한 답과 원자료가 다르면 원자료(더 최신 파일)를 따르고 '주의:'에 적는다."""
+- [예상 질문과 준비한 답]에 같은 질문이 있으면 그 답을 바탕으로 이번 질문에 맞게 다듬고, '질문:' 줄 끝에 (Q번호)를 붙인다. 질문이 여럿이면 질문마다 맞는 번호를 모두 붙인다(예: (Q12, Q30)). 같은 것을 묻는 준비 질문이면 표현·세부가 달라도 붙이고, 주제만 비슷하고 묻는 것이 다르면 붙이지 않는다. 준비한 답과 원자료가 다르면 원자료(더 최신 파일)를 따르고 '주의:'에 적는다."""
 
 
 # ---------------------------------------------------------------- materials
@@ -360,7 +365,7 @@ def named_questions(answer: str, questions: list[dict], top: int = 2) -> list[di
 def question_message(transcript: str, class_text: str = "", candidates: list[dict] | None = None,
                      typed: bool = False) -> str:
     lesson = f"[그 사이 수업 전사(참고)]\n{class_text}\n\n" if class_text.strip() else ""
-    near = ("\n[비슷한 예상 질문 — 맞으면 그 답을 바탕으로] " + ", ".join(f"{c['id']} {c['q']}" for c in candidates)
+    near = ("\n[글자가 비슷한 예상 질문 — 뜻이 같을 때만 그 답을 바탕으로, 다르면 무시] " + ", ".join(f"{c['id']} {c['q']}" for c in candidates)
             if candidates else "")
     if typed:  # the presenter typed it (P-050): exact words, one question
         return (lesson + "[발표자가 직접 입력한 질문]\n" + transcript[-MAX_QUESTION_CHARS:] +
@@ -531,16 +536,32 @@ def run(root: Path, course: str, folder: Path | None, *, model: str = MODEL, ses
             board.update(state="stopped", error="Claude Code(claude)를 찾지 못했습니다")
             return {"ok": False, "error": board.state["error"]}
         session_factory = lambda: ClaudeSession(claude_args(exe, model), board.dir)  # noqa: E731
-    session = session_factory()
+    title = (pack_info or {}).get("title", "")
+    seen = [class_text]  # every class line Claude was given, to load again after a restart
+    S = {"s": session_factory()}
     began = time.monotonic()
-    ready = session.ask(context_message(pack, course, class_text, prepared, (pack_info or {}).get("title", "")),
-                        timeout=READY_TIMEOUT_S)
+    ready = S["s"].ask(context_message(pack, course, class_text, prepared, title), timeout=READY_TIMEOUT_S)
     if not ready.get("ok"):
-        session.close()
+        S["s"].close()
         board.update(state="stopped", error=f"자료를 넣지 못했습니다: {ready.get('error', '')}")
         return {"ok": False, "error": board.state["error"]}
     board.update(state="ready", ready_s=round(time.monotonic() - began, 1))
     say(f"준비됨 · 자료 {pack['chars'] + len(prepared):,}자 · {board.state['ready_s']}초")
+
+    def restart() -> bool:
+        """A turn got no reply in time (L-026: one stuck turn made every later answer time out, because the late
+        reply of the stuck turn swallowed the next one): start a fresh session with the same materials and class."""
+        board.update(state="loading", error="Claude가 답하지 않아 다시 연결하는 중입니다")
+        S["s"].close()
+        S["s"] = session_factory()
+        again = S["s"].ask(context_message(pack, course, "\n".join(x for x in seen if x), prepared, title),
+                           timeout=READY_TIMEOUT_S)
+        if not again.get("ok"):
+            board.update(error="다시 연결하지 못했습니다 — 도우미를 다시 켜세요")
+            return False
+        board.update(state="ready", error="", restarts=int(board.state.get("restarts") or 0) + 1)
+        return True
+
     def answer(transcript: str, extra: str, typed: bool = False) -> bool:
         """One card: prepared answers by words at once, then Claude's answer (its first line may name a prepared
         question, P-048). False when the Claude session has ended."""
@@ -557,11 +578,17 @@ def run(root: Path, course: str, folder: Path | None, *, model: str = MODEL, ses
                 chosen = named_questions(text, questions)  # Claude's first line "질문: … (Q12)" (~1.5 s, L-024)
                 if chosen is not None:
                     picked["done"] = True
-                    if chosen:
-                        fields["prepared"] = [{**item, "via": "claude"} for item in chosen]
+                    # Claude read the meaning: its pick replaces the letter guess, and naming none clears it (loop
+                    # round 0: the guess matched the presenter's sentence, not the question)
+                    fields["prepared"] = [{**item, "via": "claude"} for item in chosen]
             board.card(index, **fields)
 
-        result = session.ask(question_message(transcript, extra, near, typed=typed), on_text=on_text)
+        result = S["s"].ask(question_message(transcript, extra, near, typed=typed), on_text=on_text)
+        if extra and result.get("ok"):
+            seen.append(extra)
+        stuck = result.get("error") == "Claude 응답 시간 초과"
+        if stuck:
+            result["error"] = f"Claude가 {ANSWER_TIMEOUT_S}초 안에 답하지 않았습니다 — 다시 연결합니다. 이 질문은 다시 눌러 주세요"
         if not picked["done"] and (chosen := named_questions(result.get("text", "") + "\n", questions)):
             board.card(index, prepared=[{**item, "via": "claude"} for item in chosen])  # no streamed text came
         board.card(index, answer=result.get("text", ""), done=True, first_s=result.get("first_s"),
@@ -571,7 +598,7 @@ def run(root: Path, course: str, folder: Path | None, *, model: str = MODEL, ses
         if result.get("error") == "Claude 세션이 끝났습니다":
             board.update(error="Claude 세션이 끝났습니다 — 도우미를 다시 켜세요")
             return False
-        return True
+        return restart() if stuck else True
 
     def class_new(live: dict, before_s: float | None = None) -> str:
         """New Chirp lines of the captions file (none with Gemini alone: those are the question words)."""
@@ -599,10 +626,13 @@ def run(root: Path, course: str, folder: Path | None, *, model: str = MODEL, ses
         if len(text) < CLASS_FEED_MIN_CHARS and clock - feed["waiting"] < CLASS_FEED_WAIT_S:
             feed["file"], feed["offset"] = start  # not yet: read again next time
             return True
-        result = session.ask(class_feed_message(text), timeout=60)
+        result = S["s"].ask(class_feed_message(text), timeout=60)
         if not result.get("ok"):
             feed["file"], feed["offset"] = start
+            if result.get("error") == "Claude 응답 시간 초과":
+                return restart()
             return result.get("error") != "Claude 세션이 끝났습니다"
+        seen.append(text)
         feed["waiting"] = None
         board.update(class_chars=int(board.state.get("class_chars") or 0) + len(text), class_fed=board.state.get("class_fed", 0) + 1)
         return True
@@ -659,7 +689,7 @@ def run(root: Path, course: str, folder: Path | None, *, model: str = MODEL, ses
                     continue
             break  # the Claude session ended
     finally:
-        session.close()
+        S["s"].close()
         board.update(state="stopped")
         stop_file.unlink(missing_ok=True)
     return {"ok": True, "cards": len(board.state["cards"])}
