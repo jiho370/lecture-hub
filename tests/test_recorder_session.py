@@ -323,3 +323,23 @@ def test_stop_while_paused_closes_the_pause(tmp_path):
     result = session.stop()
     assert result["pauses"][0]["ended_by_stop"] and result["pauses"][0]["resumed_at"] is not None
     assert not session.set_paused(False)  # nothing to resume after stop
+
+
+def test_D050_start_waits_out_a_probe_holding_the_new_lock_for_an_instant(tmp_path, monkeypatch):
+    """A busy check (compact, transcribe) briefly takes another session's lock; a recording starting at that
+    instant must still start (it retries for about a second) instead of failing."""
+    real, held = SessionLock.__enter__, {"n": 0}
+
+    def enter(self):
+        if held["n"] < 3:
+            held["n"] += 1
+            raise RuntimeError("사용 중인 세션입니다.")
+        return real(self)
+
+    monkeypatch.setattr(SessionLock, "__enter__", enter)
+    source = FakeSource(sample_rate=8000, duration_seconds=0.2, realtime=True)
+    session = RecordingSession(source, tmp_path / "rec")
+    folder = session.start()
+    wait_source(source)
+    result = session.stop()
+    assert held["n"] == 3 and result["total_samples"] == 1600 and (folder / "stop.json").exists()

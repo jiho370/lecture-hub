@@ -134,7 +134,14 @@ class RecordingSession:
         # Never combine two sessions started in the same second.
         self.session_dir.mkdir(exist_ok=False)
         self._lock = SessionLock(self.session_dir)
-        self._lock.__enter__()
+        for attempt in range(40):  # D-050: a "is anyone recording?" probe (compact, transcribe) may hold the
+            try:                   # brand-new lock for an instant; this folder is ours alone, so wait it out
+                self._lock.__enter__()
+                break
+            except RuntimeError:
+                if attempt == 39:
+                    raise
+                time.sleep(0.025)
         try:
             self.writer = SegmentWriter(self.session_dir, self.source.sample_rate, self.segment_seconds)
             write_json(self.session_dir / "session.json", {
