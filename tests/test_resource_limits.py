@@ -34,6 +34,8 @@ def test_streamed_answer_is_written_at_most_every_interval_and_flushed(tmp_path,
     deadline = time.monotonic() + 3
     while board.timer is not None and time.monotonic() < deadline:
         time.sleep(0.02)
+    with board.writing:  # save() clears the timer before it writes the file: wait for that write to finish
+        pass
     saved = json.loads((tmp_path / "_lecturehub" / "qa" / "qa.json").read_text(encoding="utf-8"))
     assert saved["cards"][index]["answer"] == "합성 답 " * 60
 
