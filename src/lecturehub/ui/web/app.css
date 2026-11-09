@@ -692,67 +692,112 @@ button:focus-visible,[tabindex]:focus-visible,input:focus-visible,select:focus-v
 .cap-err{color:var(--rec);font-size:12px;padding:0 14px 8px}
 .dlg-check { display: flex; gap: 8px; align-items: flex-start; margin: 4px 0 12px; font-size: 13px; color: var(--sub); cursor: pointer; }
 .dlg-check input { margin-top: 2px; }
-/* presentation Q&A helper (2026-11-07) — left side, away from the captions panel */
-.qa-panel{position:fixed;left:16px;bottom:16px;width:min(620px,calc(100vw - 32px));max-height:min(78vh,720px);display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.18);z-index:61}
-.qa-panel header{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);font-size:12.5px;color:var(--sub)}
-.qa-panel header b{color:var(--ink)}
-.qa-panel header .sp{flex:1}
-.qa-panel header button{font-size:12px}
-.qa-heard{padding:8px 14px 0;font-size:13px;color:var(--sub);line-height:1.5;max-height:8.2em;overflow-y:auto}
-.qa-heard p{margin:0}
-.qa-line{cursor:pointer;border-radius:6px;padding:0 4px}
-.qa-line:hover{background:var(--bg)}
-.qa-line small{margin-right:6px;opacity:.7;font-size:11px}
-.qa-line.sel{color:var(--ink);background:var(--bg);box-shadow:inset 3px 0 0 var(--accent)}
-.qa-from{font-size:12px;color:var(--accent);padding:0 4px 2px}
-.qa-from a{cursor:pointer;margin-left:6px;text-decoration:none}
-.qa-ask{margin:10px 14px;padding:10px;font-size:16px;font-weight:700;border-radius:10px;background:var(--accent);border:1px solid var(--accent);color:var(--on-accent);cursor:pointer}
-.qa-ask:disabled{opacity:.45;cursor:default}
 .cap-panel header .primary{background:var(--accent);border:1px solid var(--accent);color:#fff;border-radius:999px;padding:3px 11px}
 .cap-panel header .primary:disabled{opacity:.45}
+/* presentation Q&A helper (2026-11-07; layout review 2026-11-09) — left side, away from the captions panel */
+:root{--ink-2:#6b6259;--qa-warn:#94561a;--qa-src:#776e64}  /* on --panel: 5.6:1, 5.5:1, 4.7:1 (--sub is 3.6:1) */
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--ink-2:#b5ab9e;--qa-warn:var(--warn);--qa-src:var(--sub)}}
+:root[data-theme="dark"]{--ink-2:#b5ab9e;--qa-warn:var(--warn);--qa-src:var(--sub)}
+.qa-panel{position:fixed;left:16px;bottom:16px;width:min(620px,calc(100vw - 32px));max-height:min(78vh,720px);display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.18);z-index:61}
+.qa-panel header{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);font-size:12.5px;color:var(--ink-2)}
+.qa-panel header b{color:var(--ink);flex:none;white-space:nowrap}
+.qa-panel header #qaInfo{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qa-panel header .sp{flex:1}
+.qa-panel header button{font-size:12px;flex:none}
+#qaEnd{color:var(--rec)}
+/* what was heard: whole lines (5 × 20 px), the chosen start pinned above the box */
+.qa-fromrow{padding:8px 14px 0;font-size:12.5px;color:var(--accent);font-weight:600}
+.qa-fromrow:empty{display:none}
+.qa-fromrow a{cursor:pointer;margin-left:6px;display:inline-block;padding:0 6px;border-radius:6px;border:1px solid var(--line);font-weight:400;text-decoration:none}
+.qa-heard{padding:0 14px;margin-top:8px;font-size:14px;line-height:20px;max-height:100px;overflow-y:auto;color:var(--ink)}
+.qa-heard p{margin:0}
+.qa-line{cursor:pointer;padding:0 4px;color:var(--ink-2)}
+.qa-line:hover{background:var(--panel-2);color:var(--ink)}
+.qa-line:hover::after{content:"여기부터 질문";float:right;font-size:11px;color:var(--accent);font-weight:600}
+.qa-line small{margin-right:6px;font-size:11px;line-height:1;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.qa-panel > header,.qa-fromrow,.qa-heard,.qa-row,.qa-deck{flex:none}  /* only the cards shrink: the caption box keeps 5 whole lines */
+.qa-line.sel{color:var(--ink);background:var(--accent-soft);box-shadow:inset 3px 0 0 var(--accent)}
+.qa-panel.has-from .qa-mark{border-color:var(--accent);background:var(--accent-soft);color:var(--accent);font-weight:600}
+/* controls: HELP is the biggest thing; disabled looks disabled */
+.qa-row{display:flex;align-items:stretch;flex-wrap:wrap;gap:8px;margin:10px 14px}
+.qa-ask{padding:12px 26px;min-width:136px;font-size:18px;font-weight:700;border-radius:10px;background:var(--accent);border:1px solid var(--accent);color:var(--on-accent);cursor:pointer}
+.qa-row .qa-ask{margin:0;flex:0 0 auto}
+.qa-ask:disabled{opacity:.45;cursor:default}
 .qa-ask small{font-weight:400;opacity:.7;margin-left:6px;font-size:12px}
-.qa-cards{overflow:auto;padding:0 14px 10px}
-.qa-panel.with-deck{top:16px;width:min(900px,calc(100vw - 32px));max-height:none}
-.qa-panel.with-deck .qa-cards{flex:1;min-height:0}
-.qa-deck{padding:10px 14px 0}
-.qa-slide{display:flex;align-items:center;justify-content:center;background:var(--bg);border:1px solid var(--line);border-radius:10px;min-height:120px;overflow:hidden}
-.qa-slide img{display:block;max-width:100%;max-height:44vh;object-fit:contain}
-.qa-slide .hint{margin:12px;font-size:12.5px;color:var(--sub);text-align:center}
-.qa-slide .hint:empty{display:none}
-.qa-deck-bar{display:flex;align-items:center;justify-content:center;gap:8px;padding:6px 0 0;font-size:12.5px;color:var(--sub)}
-.qa-deck-bar button{padding:2px 12px;border-radius:999px}
-.qa-deck-bar input{width:52px;padding:2px 6px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);font-size:12px;text-align:center}
-.qa-row{display:flex;align-items:stretch;gap:8px;margin:10px 14px}
-.qa-row .qa-ask{margin:0;flex:0 0 auto;padding:10px 18px}
 .qa-mark{flex:0 0 auto;border-radius:10px;padding:0 12px;font-size:13px}
 .qa-mark small{opacity:.6;font-size:11px;margin-left:4px}
-.qa-type{flex:1;display:flex;gap:6px;min-width:0}
+.qa-type{flex:1 1 220px;display:flex;gap:6px;min-width:0}
 .qa-type input{flex:1;min-width:0;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink);font-size:14px}
 .qa-type button{border-radius:10px;padding:0 12px;font-size:12.5px}
-.qa-typed{margin:0 0 6px;font-size:12px;color:var(--sub)}
-.qa-slide-link{color:var(--accent);text-decoration:underline;cursor:pointer}
+.qa-mark:disabled,.qa-type button:disabled,.qa-pack button:disabled,.qa-deck-bar button:disabled{opacity:.45;cursor:default}
+.qa-cards{overflow:auto;padding:0 14px 10px}
+.qa-cards:empty::before{content:"질문이 끝나면 HELP(F8) — 답이 여기에 나옵니다. 자막 줄을 누르면 그 줄부터를 질문으로 봅니다.";display:block;color:var(--sub);font-size:13px;padding:2px 2px 8px}
+.qa-panel .cap-err:empty{display:none}
+/* the deck: never pushes the answer out of sight */
+.qa-panel.with-deck{top:16px;width:min(900px,calc(100vw - 32px));max-height:none}
+.qa-panel.with-deck .qa-cards{flex:1;min-height:180px}
+.qa-panel.with-deck .qa-heard{max-height:60px}
+.qa-deck{padding:10px 14px 0}
+.qa-slide{display:flex;align-items:center;justify-content:center;background:var(--bg);border:1px solid var(--line);border-radius:10px;min-height:120px;overflow:hidden}
+.qa-slide img{display:block;max-width:100%;max-height:30vh;object-fit:contain}
+.qa-panel.with-deck:has(.qa-card.live) .qa-slide img{max-height:24vh}
+.qa-slide .hint{margin:12px;font-size:12.5px;color:var(--sub);text-align:center}
+.qa-slide .hint:empty{display:none}
+.qa-deck-bar{display:flex;align-items:center;justify-content:center;gap:10px;padding:6px 0 0;font-size:14px;color:var(--sub)}
+.qa-deck-bar button{padding:4px 18px;border-radius:999px}
+.qa-deck-bar input{width:52px;padding:2px 6px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);font-size:12px;text-align:center}
+#qaPage{min-width:72px;text-align:center;color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
+@media (min-width:1200px){  /* wide window: slide left, captions · buttons · answers right */
+  .qa-panel.with-deck{right:16px;bottom:16px;width:auto;display:grid;grid-template-columns:minmax(0,1.4fr) minmax(400px,1fr);grid-template-rows:auto auto auto auto minmax(0,1fr) auto}
+  .qa-panel.with-deck > header{grid-column:1/-1}
+  .qa-panel.with-deck .qa-deck{grid-column:1;grid-row:2/7;display:flex;flex-direction:column;padding-bottom:14px;min-height:0}
+  .qa-panel.with-deck .qa-slide{flex:1;min-height:0}
+  .qa-panel.with-deck .qa-slide img,.qa-panel.with-deck:has(.qa-card.live) .qa-slide img{max-height:100%}
+  .qa-panel.with-deck .qa-fromrow{grid-column:2;grid-row:2}
+  .qa-panel.with-deck .qa-heard{grid-column:2;grid-row:3;max-height:100px}
+  .qa-panel.with-deck .qa-row{grid-column:2;grid-row:4}
+  .qa-panel.with-deck .qa-type{flex:1 1 100%}
+  .qa-panel.with-deck .qa-cards{grid-column:2;grid-row:5;min-height:0}
+  .qa-panel.with-deck .cap-err{grid-column:2;grid-row:6}
+}
+/* the captions panel repeats the Q&A panel's lines and gets covered by it */
+body:has(.qa-panel.with-deck) .cap-panel{display:none}
+@media (max-width:1290px){body:has(.qa-panel) .cap-panel{display:none}}
+/* answer cards: the question on top; Claude's answer first once its 답 line is in, prepared answers below */
 .qa-card{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:10px}
-.qa-card.live{border-color:var(--accent)}
+.qa-card.live{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
 .qa-card.err{color:var(--sub);font-size:13px}
 .qa-card p{margin:0 0 4px}
-.qa-q{font-size:12.5px;color:var(--sub)}
+.qa-card + .qa-card{opacity:.7}
+.qa-card + .qa-card .qa-a{font-size:15px}
+.qa-typed{margin:0 0 6px;font-size:12px;color:var(--ink-2)}
+.qa-card p.qa-qline{font-size:15px;font-weight:600;color:var(--ink);padding-bottom:6px;margin-bottom:8px;border-bottom:1px solid var(--line)}
+.qa-qline::before{content:"Q ";color:var(--accent);font-weight:800}
+.qa-q{font-size:12.5px;color:var(--ink-2)}
 .qa-a{font-size:18px;font-weight:700;line-height:1.45;color:var(--ink)}
 .qa-why{font-size:13px;line-height:1.45}
-.qa-warn{font-size:13px;color:var(--warn)}
-.qa-card small{color:var(--faint);font-size:11px}
+.qa-src{color:var(--qa-src);font-size:12px}
+.qa-warn{font-size:13px;color:var(--qa-warn);font-weight:600}
+.qa-slide-link{color:var(--accent);text-decoration:underline;cursor:pointer}
+.qa-card small{display:block;margin-top:4px;color:var(--sub);font-size:11px}
+.qa-card.live small{color:var(--accent);font-weight:600}
+.qa-card.live small::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--accent);margin-right:6px;vertical-align:1px;animation:qa-pulse 1s ease-in-out infinite}
+@keyframes qa-pulse{50%{opacity:.25}}
+.qa-card p.qa-who{font-size:11.5px;font-weight:700;color:var(--accent);letter-spacing:.02em}
+.qa-preps.later{margin-top:8px;padding-top:8px;border-top:1px dashed var(--line)}
+.qa-preps.later .qa-a{font-size:14.5px;font-weight:600}
+.qa-prep{border-left:3px solid var(--accent);padding:2px 0 2px 10px;margin-bottom:8px}
+.qa-prep .qa-a{font-size:16px}
+.qa-via{font-size:11px;font-weight:600;padding:1px 6px;border-radius:8px;background:var(--accent);color:var(--on-accent);margin-left:4px;white-space:nowrap}
 /* presentation packs (P-046): pick a presentation, prepared answers shown at once */
 .qa-setup{width:min(600px,calc(100vw - 32px))}
 .qa-packs{display:flex;flex-direction:column;gap:8px;margin-top:10px;max-height:52vh;overflow:auto}
 .qa-pack{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
 .qa-pack .qp-main{flex:1;min-width:0} .qa-pack .qp-main b{display:block;font-size:14px}
-.qa-pack .qp-main small{display:block;color:var(--sub);font-size:12px;line-height:1.45}
-.qa-pack .qp-main small.bad{color:var(--warn)}
+.qa-pack .qp-main small{display:block;color:var(--ink-2);font-size:12px;line-height:1.45}
+.qa-pack .qp-main small.bad{color:var(--qa-warn)}
 .qa-pack button{border-radius:999px;padding:6px 12px;font-size:12.5px;border:1px solid var(--line);background:var(--panel);white-space:nowrap}
 .qa-pack button.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:600}
 .qa-setup .acts .sp{flex:1}
-.qa-setup .qa-class{margin:10px 2px 0;color:var(--sub);font-size:12.5px;line-height:1.5}
+.qa-setup .qa-class{margin:10px 2px 0;color:var(--ink-2);font-size:12.5px;line-height:1.5}
 .qa-setup .qa-class:empty{display:none}
-.qa-prep{border-left:3px solid var(--accent);padding:2px 0 2px 10px;margin-bottom:8px}
-.qa-prep .qa-a{font-size:16px}
-.qa-claude{margin-top:6px !important}
-.qa-via{font-size:11px;font-weight:600;padding:1px 6px;border-radius:8px;background:var(--accent);color:var(--on-accent);margin-left:4px;white-space:nowrap}

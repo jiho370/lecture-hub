@@ -361,24 +361,25 @@
   }
 
   /* ---------- presentation Q&A helper (2026-11-07): materials + live captions → Claude answer cards, button only ---------- */
-  const qa = { timer: null, shown: false, last: "", deck: "", page: 1, pages: null, shownPage: 0, from: null, now: null, polled: 0, heard: "" };
+  const qa = { timer: null, shown: false, last: "", deck: "", page: 1, pages: null, shownPage: 0, from: null, now: null, polled: 0, heard: "", fromHtml: "" };
   function qaPanel() {
     let p = document.querySelector(".qa-panel");
     if (!p) {
       p = document.createElement("div");
       p.className = "qa-panel";
-      p.innerHTML = `<header><b>질의응답 도우미</b><span id="qaInfo"></span><span class="sp"></span><button class="ghost" id="qaEnd">끝내기</button><button class="ghost" id="qaClose">닫기</button></header>
+      qa.last = ""; qa.heard = ""; qa.fromHtml = ""; qa.deck = "";  // a new (re-opened) panel is empty: draw everything again
+      p.innerHTML = `<header><b>질의응답 도우미</b><span id="qaInfo"></span><span class="sp"></span><button class="ghost" id="qaEnd" title="도우미를 끕니다">끝내기</button><button class="ghost" id="qaClose" title="패널만 숨깁니다 — 도우미는 켜진 채로, [질의응답]을 누르면 다시 보입니다">숨기기</button></header>
         <div class="qa-deck" id="qaDeck" hidden><div class="qa-slide"><img id="qaSlide" alt=""><p class="hint" id="qaSlideNote"></p></div>
           <div class="qa-deck-bar"><button class="ghost" id="qaPrev" title="이전 슬라이드 (← · PageUp)">◀</button><span id="qaPage"></span><input id="qaGo" inputmode="numeric" placeholder="번호" title="슬라이드 번호로 가기 (Enter)"><button class="ghost" id="qaNext" title="다음 슬라이드 (→ · PageDown)">▶</button></div></div>
-        <div class="qa-heard" id="qaHeard"></div>
+        <div class="qa-fromrow" id="qaFrom"></div><div class="qa-heard" id="qaHeard"></div>
         <div class="qa-row"><button class="ghost qa-mark" id="qaMark" title="지금부터 하는 말을 질문으로 (F7) — 위의 자막 줄을 눌러 그 줄부터로 고를 수도 있습니다">질문 시작 <small>F7</small></button><button class="primary qa-ask" id="qaAsk">HELP <small>F8</small></button>
           <form class="qa-type" id="qaTypeForm"><input id="qaType" placeholder="질문을 직접 쳐도 됩니다 — Enter" autocomplete="off"><button class="ghost">보내기</button></form></div>
         <div class="qa-cards" id="qaCards"></div><div class="cap-err" id="qaErr"></div>`;
       document.body.appendChild(p);
       p.querySelector("#qaAsk").onclick = () => qaAsk();
       p.querySelector("#qaMark").onclick = () => qaMark();
+      p.querySelector("#qaFrom").onclick = (e) => { if (e.target.closest("[data-clear]")) { qa.from = null; qa.heard = ""; pollQa(); } };
       p.querySelector("#qaHeard").onclick = (e) => {  // a heard line: the question starts there (P-051); again: off
-        if (e.target.closest("[data-clear]")) { qa.from = null; qa.heard = ""; return pollQa(); }
         const line = e.target.closest("[data-at]");
         if (!line) return;
         const at = +line.dataset.at;
@@ -431,26 +432,34 @@
     return t >= 3600 ? `${Math.floor(t / 3600)}:${mm}:${ss}` : `${mm}:${ss}`;
   };
   const slideLinks = (html) => qa.deck ? html.replace(/(슬라이드|slide)\s*(\d{1,3})/gi, (m, w, n) => `<a class="qa-slide-link" data-slide="${n}" title="이 슬라이드 보기">${m}</a>`) : html;
+  const dimSources = (html) => html.replace(/\[[^\[\]<>]{1,60}\]/g, (m) => `<span class="qa-src">${m}</span>`);  // [덱 p.12] · [수업 전사 12:34]
+  const why = (text) => `<p class="qa-why">${slideLinks(dimSources(esc(text)))}</p>`;
   function qaPrepared(list) {  // prepared answers matched at once from the pack's expected questions (P-046)
     // via "words": letters heard (0 s); via "claude": Claude named it on its first line (~1.5 s, by meaning)
     return (list || []).map((x) => `<div class="qa-prep"><p class="qa-q">준비한 답 · ${esc(x.id)} · ${esc(x.q)}${x.asked ? " · 실제로 받은 질문" : ""}` +
       `${x.via === "claude" ? ` <span class="qa-via" title="Claude가 질문의 뜻을 보고 고른 예상 질문">Claude가 고름</span>` : ""}</p>` +
-      `<p class="qa-a">${esc(x.answer)}</p>${(x.basis || []).slice(0, 2).map((b) => `<p class="qa-why">${slideLinks(esc(b))}</p>`).join("")}` +
+      `<p class="qa-a">${esc(x.answer)}</p>${(x.basis || []).slice(0, 2).map(why).join("")}` +
       `${x.caution ? `<p class="qa-warn">⚠ ${esc(x.caution)}</p>` : ""}</div>`).join("");
   }
   function qaCard(c) {
     if (c.error && !c.answer && !(c.prepared || []).length) return `<div class="qa-card err">${esc(c.error)}</div>`;
+    // layout review 2026-11-09: the question on top; once Claude's 답 line is in, its answer comes first and the
+    // prepared answers move below (smaller); before that (first 1–2 s) the prepared answers lead
     const rows = String(c.answer || "").split(/\r?\n/).filter((l) => l.trim());
-    const html = rows.map((l) => {
+    let question = "", answered = false;
+    const mine = rows.map((l) => {
       const t = l.trim();
-      if (/^질문\s*:/.test(t)) return `<p class="qa-q">${esc(t.replace(/^질문\s*:\s*/, ""))}</p>`;
-      if (/^답\s*:/.test(t)) return `<p class="qa-a">${esc(t.replace(/^답\s*:\s*/, ""))}</p>`;
+      if (/^질문\s*:/.test(t)) { question = t.replace(/^질문\s*:\s*/, ""); return ""; }
+      if (/^답\s*:/.test(t)) { answered = true; return `<p class="qa-a">${esc(t.replace(/^답\s*:\s*/, ""))}</p>`; }
       if (/^주의\s*:/.test(t)) return `<p class="qa-warn">⚠ ${esc(t.replace(/^주의\s*:\s*/, ""))}</p>`;
       if (/^근거\s*:?\s*$/.test(t)) return "";
-      return `<p class="qa-why">${slideLinks(esc(t.replace(/^[-•]\s*/, "")))}</p>`;
+      return why(t.replace(/^[-•]\s*/, ""));
     }).join("");
-    const meta = c.done ? (c.first_s != null ? `${c.first_s}초 · ${c.total_s}초` : "") : "쓰는 중…";
-    return `<div class="qa-card${c.done ? "" : " live"}">${c.typed ? `<p class="qa-typed">직접 입력 · ${esc(c.transcript)}</p>` : ""}${qaPrepared(c.prepared)}${(c.prepared || []).length ? `<p class="qa-q qa-claude">Claude</p>` : ""}${html || `<p class="qa-why">생각 중…</p>`}<small>${esc(meta)}${c.error ? " · " + esc(c.error) : ""}</small></div>`;
+    const preps = (c.prepared || []).length ? `<div class="qa-preps${answered ? " later" : ""}">${qaPrepared(c.prepared)}</div>` : "";
+    const claude = `${preps ? `<p class="qa-who">Claude</p>` : ""}${mine || `<p class="qa-why">생각 중…</p>`}`;
+    const top = (c.typed ? `<p class="qa-typed">직접 입력 · ${esc(c.transcript)}</p>` : "") + (question ? `<p class="qa-qline">${esc(question)}</p>` : "");
+    const meta = c.done ? (c.first_s != null ? `첫 줄 ${c.first_s}초 · 끝 ${c.total_s}초` : "") : "쓰는 중…";
+    return `<div class="qa-card${c.done ? "" : " live"}">${top}${answered ? claude + preps : preps + claude}<small>${esc(meta)}${c.error ? " · " + esc(c.error) : ""}</small></div>`;
   }
   function renderQa(s) {
     if (s && s.state === "unknown") return;  // status file unreadable for a moment: keep what is on screen
@@ -470,12 +479,14 @@
     p.querySelector("#qaInfo").textContent = `${s.pack ? s.pack.title + (s.pack.questions ? ` (예상 질문 ${s.pack.questions})` : "") : s.course || ""} · ${running ? ({ loading: "자료 읽는 중", ready: "준비됨", answering: "답 쓰는 중" }[s.state] || s.state) : "꺼짐"}` +
       (s.pack_chars ? ` · 자료 ${n}개 ${Math.round(s.pack_chars / 1000)}천 자` : "") + (s.class_chars ? ` · 수업 전사 ${Math.round(s.class_chars / 1000)}천 자` : "") +
       (capt.confirmed && capt.hints ? ` · 용어 힌트 ${capt.hints}` : "");
-    p.querySelector("#qaInfo").title = (s.sources || []).map((x) => `${x.units ? "✓" : "–"} ${x.file}${x.cut ? " (일부)" : ""}`).join("\n");
+    p.querySelector("#qaInfo").title = [p.querySelector("#qaInfo").textContent, ...(s.sources || []).map((x) => `${x.units ? "✓" : "–"} ${x.file}${x.cut ? " (일부)" : ""}`)].join("\n");
     p.querySelector("#qaAsk").disabled = !running || s.state !== "ready";
     qa.now = capt.running && capt.now != null ? capt.now : null; qa.polled = Date.now();
     const from = qa.from;  // the chosen question start (P-051): lines from there are marked
-    const heard = (from != null ? `<p class="qa-from">질문 시작 ${mmss(from)} — 이 뒤의 말로 답합니다 <a data-clear="1" title="시작점 지우기">✕</a></p>` : "") +
-      (capt.recent || []).slice(-6).map((l) => `<p class="qa-line${from != null && l.at >= from ? " sel" : ""}" data-at="${l.at}" title="이 줄부터를 질문으로"><small>${mmss(l.at)}</small>${esc(l.text)}</p>`).join("") +
+    const fromHtml = from != null ? `질문 시작 ${mmss(from)} — 이 뒤의 말로 답합니다 <a data-clear="1" title="시작점 지우기">✕</a>` : "";
+    if (fromHtml !== qa.fromHtml) { p.querySelector("#qaFrom").innerHTML = fromHtml; qa.fromHtml = fromHtml; }  // outside the scroll box: always seen
+    p.classList.toggle("has-from", from != null);
+    const heard = (capt.recent || []).slice(-6).map((l) => `<p class="qa-line${from != null && l.at >= from ? " sel" : ""}" data-at="${l.at}" title="이 줄부터를 질문으로"><small>${mmss(l.at)}</small>${esc(l.text)}</p>`).join("") +
       (capt.interim ? `<p class="cap-interim">${esc(capt.interim)}</p>` : "");
     const heardHtml = capt.running ? (capt.quick ? heard || `<p class="cap-interim">듣는 중…</p>` : `<p class="cap-interim">Gemini Live 켜는 중…</p>`) : `<p class="cap-interim">자막이 꺼져 있습니다</p>`;
     if (heardHtml !== qa.heard) { const box = p.querySelector("#qaHeard"); box.innerHTML = heardHtml; box.scrollTop = box.scrollHeight; qa.heard = heardHtml; }
