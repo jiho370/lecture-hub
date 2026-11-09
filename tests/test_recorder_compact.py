@@ -11,6 +11,7 @@ import pytest
 
 from lecturehub.recorder import compact
 from lecturehub.recorder.finalize import finalize_session
+from lecturehub.recorder.heartbeat import SessionLock
 from lecturehub.recorder.segments import SegmentWriter, segment_paths
 
 pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg 필요")
@@ -151,3 +152,48 @@ def test_after_finalize_never_raises(tmp_path, monkeypatch):
     folder.mkdir(parents=True)
     (folder / "finalize_x.json").write_text("{not json", encoding="utf-8")
     assert compact.after_finalize(folder, background=False)["state"] in ("skipped", "error")
+
+
+def _recording_now(root: Path, name: str = "20261109_103000_mic") -> SessionLock:
+    """Another session that is recording: its lock is held and it has no stop.json."""
+    folder = root / "_lecturehub" / "recordings" / name
+    folder.mkdir(parents=True)
+    lock = SessionLock(folder)
+    lock.__enter__()
+    return lock
+
+
+def test_another_recording_defers_everything_and_the_next_run_picks_it_up(tmp_path, monkeypatch):
+    """D-059/D-050: no PCM reading, FLAC encoding or recycling while another session records (D-065 [바꾸기])."""
+    monkeypatch.delenv("LECTUREHUB_NO_AUTO_COMPACT")
+    session = _session(tmp_path)
+    before = _hashes(session)
+    names = sorted(p.name for p in session.iterdir())
+    lock = _recording_now(tmp_path)
+    trash = Bin(tmp_path / "bin")
+    try:
+        assert compact.after_finalize(session, trash=trash, background=False)["state"] == "deferred_recording"
+        assert compact.compact_session(session, trash=trash)["state"] == "deferred_recording"
+    finally:
+        lock.__exit__()
+    assert _hashes(session) == before and list(session.glob("master_*.wav")) and trash.items == []
+    assert sorted(p.name for p in session.iterdir()) == sorted([*names, "compact.json"])
+    assert json.loads((session / "compact.json").read_text(encoding="utf-8"))["pending"] == "recording"
+    # the recording ended; the next session that finishes takes the deferred one along
+    later = _session(tmp_path, "20261109_120000")
+    result = compact.after_finalize(later, trash=trash, background=False)
+    assert result["state"] == "compacted" and [p["state"] for p in result["pending"]] == ["compacted"]
+    assert not list(session.glob("*.wav")) and (session / "segments.flac").is_file()
+    assert json.loads((session / "compact.json").read_text(encoding="utf-8"))["pending"] is None
+
+
+def test_recording_that_starts_during_the_encode_stops_it(tmp_path, monkeypatch):
+    session = _session(tmp_path)
+    before = _hashes(session)
+    calls = []
+    monkeypatch.setattr(compact, "BLOCK", 1024)  # many small blocks, so the encode asks several times
+    result = compact.compact_session(session, trash=Bin(tmp_path / "bin"),
+                                     busy=lambda: calls.append(1) or len(calls) > 1)
+    assert result["state"] == "deferred_recording" and len(calls) >= 2
+    assert _hashes(session) == before and list(session.glob("master_*.wav"))
+    assert not list(session.glob("segments.flac*"))

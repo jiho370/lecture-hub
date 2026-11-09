@@ -134,15 +134,44 @@ def _segment_pcm(infos):
                 yield chunk
 
 
-def _encode(ffmpeg: str, infos, rate: int, out: Path) -> tuple[str, int]:
-    """PCM of the segments → FLAC; returns (sha256, bytes) of the PCM that went in."""
+class RecordingStarted(Exception):
+    """Another session started recording: stop at once, the WAVs stay (D-050, D-059)."""
+
+
+def recording_elsewhere(session_dir: Path) -> str | None:
+    """Another session next to this one that is recording now (its lock held, no stop.json), else None."""
+    from .heartbeat import SessionLock as Lock
+
+    me = Path(session_dir).resolve()
+    try:
+        folders = list(me.parent.iterdir())
+    except OSError:
+        return None
+    for folder in folders:
+        if folder.resolve() == me or not (folder / ".recording.lock").exists() or (folder / "stop.json").exists():
+            continue
+        try:
+            with Lock(folder):
+                pass
+        except RuntimeError:
+            return folder.name
+        except OSError:
+            continue
+    return None
+
+
+def _encode(ffmpeg: str, infos, rate: int, out: Path, busy=None) -> tuple[str, int]:
+    """PCM of the segments → FLAC; returns (sha256, bytes) of the PCM that went in.
+    ``busy()`` is asked every 32 MB: a recording that starts meanwhile stops the encode."""
     digest, count = hashlib.sha256(), 0
     process = subprocess.Popen(
         [ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-y", "-f", "s16le", "-ar", str(rate), "-ac", "1",
          "-i", "pipe:0", "-c:a", "flac", "-compression_level", "5", "-threads", "1", "-f", "flac", str(out)],
         stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, creationflags=_flags())
     try:
-        for chunk in _segment_pcm(infos):
+        for n, chunk in enumerate(_segment_pcm(infos)):
+            if busy and n % 32 == 31 and busy():
+                raise RecordingStarted
             digest.update(chunk)
             count += len(chunk)
             process.stdin.write(chunk)
@@ -188,10 +217,34 @@ def _wav_pcm_sha(path: Path) -> tuple[str, int]:
     return digest.hexdigest(), count
 
 
-def compact_session(session_dir: Path, *, ffmpeg: str | None = None, trash=_trash,
-                    ignore_job: str | None = None, dry_run: bool = False) -> dict:
-    """Master WAV → Recycle Bin; segment WAVs → one verified FLAC, then Recycle Bin. Returns what happened."""
+def compact_session(session_dir: Path, *, busy=None, **kwargs) -> dict:
+    """Master WAV → Recycle Bin; segment WAVs → one verified FLAC, then Recycle Bin. Returns what happened.
+
+    Never while another session records (D-059: no heavy local work during a recording): checked before
+    starting, during the encode and before each later step; the session is then marked ``pending`` in
+    compact.json and ``after_finalize`` picks it up after the next recording that ends with nothing else
+    recording (or ``recorder compact --all``)."""
     session_dir = ensure_writable(Path(session_dir))
+    busy = busy or (lambda: recording_elsewhere(session_dir))
+    try:
+        result = _compact(session_dir, busy=busy, **kwargs)
+    except RecordingStarted:
+        result = {"session": session_dir.name, "bytes_freed": 0, "state": "deferred_recording",
+                  "reason": "다른 녹음이 진행 중이라 미룸"}
+    if result["state"] == "deferred_recording":
+        _record(session_dir, pending="recording")
+    elif result["state"] in ("compacted", "masters_only", "done") and read_json(session_dir / COMPACT).get("pending"):
+        _record(session_dir, pending=None)
+    return result
+
+
+def _check(busy) -> None:
+    if busy():
+        raise RecordingStarted
+
+
+def _compact(session_dir: Path, *, busy, ffmpeg: str | None = None, trash=_trash,
+             ignore_job: str | None = None, dry_run: bool = False) -> dict:
     out = {"session": session_dir.name, "bytes_freed": 0}
     report = verified_report(session_dir)
     if report is None:
@@ -209,6 +262,7 @@ def compact_session(session_dir: Path, *, ffmpeg: str | None = None, trash=_tras
     if dry_run:
         return {**out, "state": "would_compact", "segments": len(segments), "masters": len(masters),
                 "wav_bytes": wav_bytes}
+    _check(busy)
     if not segments:  # FLAC made earlier: only the master WAV is left
         if not (session_dir / FLAC).is_file():
             return {**out, "state": "skipped", "reason": "세그먼트도 FLAC도 없어 병합 WAV를 남김"}
@@ -231,20 +285,24 @@ def compact_session(session_dir: Path, *, ffmpeg: str | None = None, trash=_tras
             sha = hashlib.sha256()
             for chunk in _segment_pcm(infos):
                 sha.update(chunk)
+            _check(busy)
             if (record.get("pcm_sha256") != sha.hexdigest() or record.get("samples") != samples
                     or _decode(tool, flac, rate)[0] != record["pcm_sha256"]):
                 return {**out, "state": "skipped", "reason": f"{FLAC}가 남은 세그먼트와 맞지 않음(확인 필요)"}
             for master in masters:
+                _check(busy)
                 if _wav_pcm_sha(master)[0] != record["pcm_sha256"]:
                     raise RuntimeError(f"병합 WAV가 세그먼트와 다릅니다: {master.name}")
         else:
             part = ensure_writable(session_dir / (FLAC + ".part"))
             try:
-                sha, size = _encode(tool, infos, rate, part)
+                sha, size = _encode(tool, infos, rate, part, busy)
+                _check(busy)
                 back_sha, back_size = _decode(tool, part, rate)
                 if (back_sha, back_size) != (sha, size):
                     raise RuntimeError("FLAC을 풀어 본 PCM이 원본 세그먼트와 다릅니다.")
                 for master in masters:  # the merged WAV must be the same PCM, or something else is going on
+                    _check(busy)
                     if _wav_pcm_sha(master) != (sha, size):
                         raise RuntimeError(f"병합 WAV가 세그먼트와 다릅니다: {master.name}")
                 os.replace(part, flac)
@@ -257,6 +315,7 @@ def compact_session(session_dir: Path, *, ffmpeg: str | None = None, trash=_tras
                              compacted_at=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
                              seconds=round(time.monotonic() - started, 1))
     names = [p.name for p in segments + masters]
+    _check(busy)  # the FLAC is kept and checked again next time
     try:
         trash(segments + masters)
     except OSError as exc:  # the FLAC is verified; the WAVs simply stay until the next run
@@ -269,7 +328,8 @@ def compact_session(session_dir: Path, *, ffmpeg: str | None = None, trash=_tras
 
 
 def _background_mode() -> None:
-    """Low CPU and disk priority for the rest of this process (a new recording may already be running)."""
+    """Low CPU and disk priority for the rest of this process (the app may start another recording later;
+    compaction then stops at its next check, see ``compact_session``)."""
     if os.name != "nt":
         return
     try:
@@ -291,12 +351,36 @@ def after_finalize(session_dir: Path, *, ignore_job: str | None = None, backgrou
     try:
         if background:
             _background_mode()
+        if recording_elsewhere(session_dir):  # e.g. D-065 [바꾸기] started the next course at once
+            _record(session_dir, pending="recording")
+            return {"state": "deferred_recording", "reason": "다른 녹음이 진행 중이라 미룸"}
         if open_live_jobs(session_dir, ignore=ignore_job):
             result = recycle_master_wav(session_dir, **{k: v for k, v in kwargs.items() if k == "trash"})
             return {"state": "deferred", "master": result}
-        return compact_session(session_dir, ignore_job=ignore_job, **kwargs)
+        result = compact_session(session_dir, ignore_job=ignore_job, **kwargs)
+        if result["state"] != "deferred_recording":
+            result["pending"] = compact_pending(Path(session_dir).parent, skip=session_dir,
+                                                **{k: v for k, v in kwargs.items() if k in ("trash", "ffmpeg")})
+        return result
     except Exception as exc:  # noqa: BLE001 - shrinking is optional; the WAVs stay
         return {"state": "error", "error": str(exc)[-500:]}
+
+
+def compact_pending(recordings: Path, *, skip: Path | None = None, **kwargs) -> list[dict]:
+    """Sessions an earlier run put off because something was recording (compact.json ``pending``)."""
+    done = []
+    skip_path = Path(skip).resolve() if skip else None
+    for folder in sorted(Path(recordings).iterdir()):
+        try:
+            if folder.resolve() == skip_path or not folder.is_dir() or not read_json(folder / COMPACT).get("pending"):
+                continue
+            result = compact_session(folder, **kwargs)
+        except (OSError, RuntimeError, ValueError) as exc:  # one broken session does not stop the others
+            result = {"session": folder.name, "state": "error", "error": str(exc)[-300:]}
+        done.append(result)
+        if result["state"] == "deferred_recording":
+            break
+    return done
 
 
 def restore_segments(session_dir: Path, *, ffmpeg: str | None = None) -> dict:
