@@ -814,6 +814,7 @@ class Api:
                 "녹음을 끝내려면 [취소]를 누르고 녹음 버튼으로 종료하세요.\n\n창을 닫을까요?")
             if not keep_going:
                 return False
+        self._backend.stop_live_helpers()  # P-053: the Q&A helper and captions do not outlive the app
         self._quitting = True
         return True
 

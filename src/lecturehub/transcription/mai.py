@@ -248,6 +248,10 @@ def finish(job: Job, *, allow_partial: bool = False) -> dict:
                      runs_completed=runs)
     job.event("completed", int(time.time() * 1000), outputs=outputs)
     job.save()
+    if len(runs) == job.state["runs"]:  # a --partial finish keeps the chunks: missing runs may still be uploaded
+        from .chunk_cleanup import prune_after_finish
+
+        prune_after_finish(job)
     return job.state
 
 

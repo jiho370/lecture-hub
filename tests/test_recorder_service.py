@@ -52,7 +52,9 @@ def test_STOP_001_engine_protocol_bookmark_stop_finalize(tmp_path):
     assert process.wait(30) == 0
     thread.join(5)
     kinds = [e["type"] for e in events if e["type"] != "status"]
-    assert kinds == ["started", "bookmark", "stopped", "finalizing", "finalized"]
+    assert kinds == ["started", "bookmark", "stopped", "finalizing", "finalized", "compacted"]
+    assert events[-1]["result"] == {"state": "off"}  # P-053 compaction is off in tests (conftest)
+    events = events[:-1]
     statuses = [e for e in events if e["type"] == "status"]
     assert statuses and all(isinstance(s["elapsed_ms"], int) for s in statuses)
     stop = json.loads((folder / "stop.json").read_text(encoding="utf-8"))

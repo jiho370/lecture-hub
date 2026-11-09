@@ -6,6 +6,7 @@ import json
 import re
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 import pytest
 
@@ -47,11 +48,12 @@ def test_MAI_ASIDE_001_each_chunk_once_saved_unchanged_then_imported(semester): 
     seen = []
     answers = [ok(), ok(((0, 5), (12, 0))), ok(((0, 0), (16, 40)))]
     texts = [a["text"] for a in answers]
+    chunk_bytes = [Path(entry["path"]).read_bytes() for entry in job.state["chunks"]]
     result = mai_aside.run(job, deps(), execute=browser(answers, seen), sleep=no_sleep)
     assert result["ok"] and result["state"] == "done" and result["sent"] == 3
     assert [s["name"] for s in seen] == ["chunk_01.mp3", "chunk_02.mp3", "chunk_03.mp3"]
-    for s, entry in zip(seen, job.state["chunks"]):
-        assert s["url"].startswith("http://127.0.0.1:") and s["bytes"] == open(entry["path"], "rb").read()
+    for s, data in zip(seen, chunk_bytes):  # (the chunk files are pruned once every run is in, 2026-11-09)
+        assert s["url"].startswith("http://127.0.0.1:") and s["bytes"] == data
     inbox = job.dir / "inbox"
     for index, text in enumerate(texts):  # the page's text, byte for byte
         assert (inbox / mai.result_name(job, index, 1)).read_text(encoding="utf-8") == text

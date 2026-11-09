@@ -273,6 +273,10 @@ def _finish(job: Job, deps: Deps) -> dict:
                             qa_warning_rate=round(len(warned) / len(state["chunks"]), 3))
     job.event("completed", _now_ms(deps), output=state["output"])
     job.save()
+    # Upload chunks are never read again once every chunk is done (2026-11-09); covers run, reparse, live.
+    from .chunk_cleanup import prune_after_finish
+
+    prune_after_finish(job)
     return state
 
 

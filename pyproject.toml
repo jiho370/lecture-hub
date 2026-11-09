@@ -54,6 +54,7 @@ packages = ["src/lecturehub"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+tmp_path_retention_policy = "failed"  # keep tmp dirs only for failed tests (pytest >= 7.3; disk review 2026-11-09)
 
 [tool.ruff]
 line-length = 110

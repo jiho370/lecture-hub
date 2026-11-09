@@ -133,6 +133,11 @@ def test_closing_the_window_while_recording_asks_first():
 
     class FakeBackend:
         recording = True
+        helpers_stopped = 0
+
+        def stop_live_helpers(self):  # P-053: the Q&A helper and captions stop with the app
+            FakeBackend.helpers_stopped += 1
+            return []
 
     class FakeWindow:
         def __init__(self, answer):
@@ -156,11 +161,12 @@ def test_closing_the_window_while_recording_asks_first():
     api._mini = None  # no mini window (older setups): ask as before
     api._main = FakeWindow(False)
     assert api._on_main_closing() is False and "녹음은 계속" in api._main.asked[0]
+    assert FakeBackend.helpers_stopped == 0  # stayed open: helpers keep going
     api._main = FakeWindow(True)
-    assert api._on_main_closing() is True
+    assert api._on_main_closing() is True and FakeBackend.helpers_stopped == 1
     FakeBackend.recording = False
     api._main = FakeWindow(False)
-    assert api._on_main_closing() is True and api._main.asked == []
+    assert api._on_main_closing() is True and api._main.asked == [] and FakeBackend.helpers_stopped == 2
 
 
 def test_blank_course_transcription_asks_each_time_and_passes_consent_once(semester, monkeypatch):

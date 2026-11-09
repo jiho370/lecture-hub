@@ -233,6 +233,10 @@ def class_(
                 typer.echo(f"병합 완료: {result['master']}\n"
                            f"  길이 {result['master_total_ms'] // 1000}초, 세그먼트 합과 차이 "
                            f"{result['duration_difference_ms']} ms")
+                from .compact import after_finalize
+
+                shrink = after_finalize(session.session_dir, background=False)
+                typer.echo(f"WAV 정리: {shrink.get('state')} {shrink.get('reason') or shrink.get('error') or ''}")
         except (OSError, RuntimeError, ValueError) as exc:
             typer.echo(f"\n녹음 오류: {exc}", err=True)
             exit_code = 1
@@ -277,6 +281,50 @@ def recover(session_folder: Path):
         typer.echo(json.dumps(recover_session(session_folder), ensure_ascii=False, indent=2, default=str))
     except (OSError, RuntimeError, ValueError) as exc:
         typer.echo(f"복구 실패: {exc}", err=True)
+        raise typer.Exit(1) from exc
+
+
+@recorder_app.command()
+def compact(
+    session_folder: Annotated[Path | None, typer.Argument(help="세션 폴더(생략하면 --all)")] = None,
+    all_: Annotated[bool, typer.Option("--all", help="--root의 _lecturehub\\recordings 전체")] = False,
+    root: Annotated[Path, typer.Option(help="학기 폴더")] = Path("."),
+    dry_run: Annotated[bool, typer.Option("--dry-run", help="바꾸지 않고 할 일만 보기")] = False,
+):
+    """끝난 녹음의 병합 WAV를 휴지통으로, 1분 조각 WAV를 검증한 FLAC 하나로 바꾼다(P-053). JSON 한 줄."""
+    from lecturehub.transcription.cli import _recording_in_progress
+
+    from .compact import compact_session
+
+    if session_folder is None and not all_:
+        typer.echo("세션 폴더나 --all을 주세요.", err=True)
+        raise typer.Exit(2)
+    if not dry_run and _recording_in_progress(root):
+        typer.echo("녹음 중에는 하지 않습니다. 녹음이 끝난 뒤 다시 실행하세요.", err=True)
+        raise typer.Exit(2)
+    folders = [session_folder] if session_folder else sorted(
+        p for p in (root / "_lecturehub" / "recordings").glob("*") if (p / "session.json").is_file())
+    results = []
+    for folder in folders:
+        if not dry_run and _recording_in_progress(root):
+            results.append({"session": folder.name, "state": "stopped", "reason": "녹음이 시작되어 멈춤"})
+            break
+        try:
+            results.append(compact_session(folder, dry_run=dry_run))
+        except (OSError, RuntimeError, ValueError) as exc:
+            results.append({"session": folder.name, "state": "error", "error": str(exc)[-300:]})
+    total = sum(r.get("bytes_freed", 0) for r in results)
+    typer.echo(json.dumps({"sessions": results, "bytes_freed": total}, ensure_ascii=False))
+
+
+@recorder_app.command("restore-wav")
+def restore_wav(session_folder: Path):
+    """compact로 FLAC이 된 세션의 1분 조각 WAV를 FLAC에서 그대로 되살린다."""
+    from .compact import restore_segments
+    try:
+        typer.echo(json.dumps(restore_segments(session_folder), ensure_ascii=False))
+    except (OSError, RuntimeError, ValueError) as exc:
+        typer.echo(f"되살리기 실패: {exc}", err=True)
         raise typer.Exit(1) from exc
 
 

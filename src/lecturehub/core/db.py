@@ -240,10 +240,11 @@ def migrate(connection: sqlite3.Connection) -> list[int]:
     ]
     needs_rebuild = bool(rebuilds)
     legacy_alter_table = connection.execute("PRAGMA legacy_alter_table").fetchone()[0]
+    backup_path = None
     try:
         if needs_rebuild:
             if previously_applied:
-                _backup_before_rebuild(connection, min(rebuilds))
+                backup_path = _backup_before_rebuild(connection, min(rebuilds))
             connection.execute("PRAGMA foreign_keys = OFF")
             connection.execute("PRAGMA legacy_alter_table = ON")
         connection.execute("BEGIN IMMEDIATE")
@@ -270,7 +271,6 @@ def migrate(connection: sqlite3.Connection) -> list[int]:
         if needs_rebuild and connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
             raise sqlite3.IntegrityError("Migration would leave invalid foreign key references")
         connection.commit()
-        return pending
     except BaseException:
         connection.rollback()
         raise
@@ -278,6 +278,159 @@ def migrate(connection: sqlite3.Connection) -> list[int]:
         if needs_rebuild:
             connection.execute(f"PRAGMA legacy_alter_table = {int(legacy_alter_table)}")
             connection.execute("PRAGMA foreign_keys = ON")
+    if backup_path is not None:
+        auto_prune_backups(backup_path.parent)
+    return pending
+
+
+# ---------------------------------------------------------------- backup retention (user decision 2026-11-09)
+# Keep every pre-migration backup and the newest KEEP_LATEST others; zip the rest into one archive.
+KEEP_LATEST = 5
+_SIDECARS = ("-wal", "-shm", "-journal")
+# "<stem>_before_0003_<time>_<ulid>.sqlite" (this module) and the hand-made "lecturehub_before_0005_0006_<time>.sqlite":
+# a 4-digit schema version (or several) right after "_before_". Hand-made pre-operation backups name a task instead
+# ("_before_notes_…", "_20261106_before_mai_sync").
+_PRE_MIGRATION = re.compile(r"_before_\d{4}(?:_\d{4})*_", re.IGNORECASE)
+LIVE_DATABASE = "lecturehub.sqlite"
+
+
+def is_pre_migration_backup(name: str) -> bool:
+    return bool(_PRE_MIGRATION.search(name))
+
+
+def recording_session(app_directory: Path) -> str | None:
+    """A recorder session that still holds its lock under <_lecturehub>/recordings (AGENTS §2.7), else None."""
+    recordings = Path(app_directory) / "recordings"
+    if not recordings.is_dir():
+        return None
+    from lecturehub.recorder.heartbeat import SessionLock
+
+    for folder in recordings.iterdir():
+        if (folder / ".recording.lock").exists() and not (folder / "stop.json").exists():
+            try:
+                with SessionLock(folder):
+                    pass
+            except RuntimeError:
+                return folder.name
+    return None
+
+
+def _backup_sets(backup_dir: Path) -> list[dict]:
+    """Each backup database with its -wal/-shm/-journal leftovers, newest first. Other files are not touched."""
+    sets = []
+    for path in backup_dir.iterdir():
+        if path.suffix.lower() != ".sqlite" or not path.is_file() or path.is_symlink() \
+                or path.name.lower() == LIVE_DATABASE:
+            continue
+        sidecars = [backup_dir / (path.name + suffix) for suffix in _SIDECARS]
+        files = [path] + [p for p in sidecars if p.is_file() and not p.is_symlink()]
+        stat = path.stat()
+        sets.append({"name": path.name, "files": files, "mtime": stat.st_mtime,
+                     "bytes": sum(p.stat().st_size for p in files), "pre_migration": is_pre_migration_backup(path.name)})
+    sets.sort(key=lambda item: (item["mtime"], item["name"]), reverse=True)
+    return sets
+
+
+def _zip_path(backup_dir: Path, day: str) -> Path:
+    path, n = backup_dir / f"old_backups_{day}.zip", 2
+    while path.exists() or path.with_name(path.name + ".part").exists():
+        path, n = backup_dir / f"old_backups_{day}_{n}.zip", n + 1
+    return path
+
+
+def prune_backups(backup_dir: str | Path, keep_latest: int = KEEP_LATEST, *, dry_run: bool = False,
+                  today: str | None = None) -> dict:
+    """Keep pre-migration backups and the newest ``keep_latest`` others; zip the rest, verify, then delete them.
+
+    Only ``*.sqlite`` backups (and their -wal/-shm/-journal files) in ``backup_dir`` are considered; undo CSVs,
+    earlier zips and anything else stay. The zip is written as ``.part``, checked (``testzip`` + every member's
+    size against the original), renamed, and only then are the originals removed. Never overwrites a zip.
+    """
+    import zipfile
+
+    backup_dir = Path(backup_dir)
+    if backup_dir.name.lower() != "backup" or not backup_dir.is_dir() or backup_dir.is_symlink():
+        raise ValueError(f"백업 폴더(_lecturehub\\backup)가 아닙니다: {backup_dir}")
+    sets = _backup_sets(backup_dir)
+    pre = [s for s in sets if s["pre_migration"]]
+    others = [s for s in sets if not s["pre_migration"]]
+    keep, old = others[:max(0, keep_latest)], others[max(0, keep_latest):]
+    old.sort(key=lambda item: (item["mtime"], item["name"]))
+    result = {"dry_run": dry_run, "backup_dir": str(backup_dir), "pre_migration": [s["name"] for s in pre],
+              "kept_latest": [s["name"] for s in keep], "zipped": [s["name"] for s in old],
+              "files": sum(len(s["files"]) for s in old), "bytes": sum(s["bytes"] for s in old),
+              "zip": None, "zip_bytes": 0, "bytes_freed": 0, "errors": []}
+    if dry_run or not old:
+        return result
+    day = today or datetime.now().astimezone().strftime("%Y%m%d")
+    target = _zip_path(backup_dir, day)
+    part = target.with_name(target.name + ".part")
+    expected = {p.name: p.stat().st_size for s in old for p in s["files"]}
+    try:
+        with zipfile.ZipFile(part, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=6, allowZip64=True,
+                             strict_timestamps=False) as archive:
+            for s in old:
+                for path in s["files"]:
+                    archive.write(path, arcname=path.name)
+        with zipfile.ZipFile(part) as archive:
+            bad = archive.testzip()
+            sizes = {info.filename: info.file_size for info in archive.infolist()}
+        if bad is not None or sizes != expected:
+            raise OSError(f"압축 확인 실패({bad or '크기 불일치'}) — 원본을 지우지 않았습니다")
+        part.rename(target)
+    except BaseException:
+        part.unlink(missing_ok=True)
+        raise
+    result["zip"], result["zip_bytes"] = str(target), target.stat().st_size
+    removed = 0
+    for s in old:
+        for path in s["files"]:
+            try:
+                path.unlink()
+                removed += expected[path.name]
+            except OSError as exc:  # stays on disk; it is also in the zip
+                result["errors"].append(f"{path.name}: {exc}")
+    result["bytes_freed"] = removed - result["zip_bytes"]
+    return result
+
+
+def auto_prune_backups(backup_dir: Path) -> dict | None:
+    """After a new backup: keep the folder bounded. Skipped while recording; never raises (the backup already worked)."""
+    try:
+        if recording_session(Path(backup_dir).parent):
+            return None
+        return prune_backups(backup_dir)
+    except Exception:  # noqa: BLE001 - retention must never break a migration or a backup
+        return None
+
+
+def make_backup(database: str | Path, label: str) -> Path:
+    """A hand-made recovery point before a real-DB data change: backup\\<stem>_before_<label>_<local time>.sqlite.
+
+    Same SQLite backup API and integrity check as the pre-migration backup; then the folder is pruned.
+    """
+    database = Path(database)
+    if not database.is_file() or database.is_symlink():
+        raise ValueError(f"DB 파일이 없습니다: {database}")
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,40}", label):  # a letter first: never read as a schema version
+        raise ValueError("이름표는 영문자로 시작하고 영문·숫자·_-로 41자 이내여야 합니다(예: notes1109).")
+    backup_dir = database.resolve().parent / "backup"
+    backup_dir.mkdir(exist_ok=True)
+    stamp = datetime.now().astimezone().strftime("%Y%m%d_%H%M%S")
+    destination = backup_dir / f"{database.stem}_before_{label}_{stamp}.sqlite"
+    with destination.open("xb"):
+        pass
+    source = sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True)
+    backup = sqlite3.connect(destination)
+    try:
+        source.backup(backup)
+        if backup.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+            raise sqlite3.DatabaseError("Database backup failed its integrity check")
+    finally:
+        backup.close()
+        source.close()
+    auto_prune_backups(backup_dir)
+    return destination
 
 
 def init_db(path: str | Path) -> None:
