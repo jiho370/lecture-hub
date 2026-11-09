@@ -198,6 +198,12 @@ def run_live(job: Job, deps, *, poll_s: float = 20, master_wait_s: float = 900,
         job.save()
         return state
     state.update(audio=str(master), audio_sha256=_sha256(master))
+    job.save()  # live.closed is on disk before the segments are let go
+    from lecturehub.recorder.compact import after_finalize  # P-053: every part is cut, the segments → FLAC
+
+    job.event("live_session_compacted", int(deps.clock().timestamp() * 1000),
+              **{k: v for k, v in after_finalize(session, ignore_job=state["job_id"], background=False).items()
+                 if k in ("state", "reason", "bytes_freed", "error")})
     if waiting_quota:
         state["state"] = "waiting_for_quota"
         job.save()

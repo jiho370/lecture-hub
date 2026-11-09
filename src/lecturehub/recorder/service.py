@@ -4,7 +4,7 @@ The app starts this module as its own process, so a crashed or closed window
 never stops a recording. Protocol:
 
 - stdout: one JSON object per line (``started``, ``status``, ``bookmark``,
-  ``stopped``, ``finalizing``, ``finalized``, ``finalize_error``, ``error``,
+  ``stopped``, ``finalizing``, ``finalized``, ``compacted`` (P-053), ``finalize_error``, ``error``,
   ``probe``, ``probe_done``). Write failures (the app went away) are ignored.
 - commands: files in the session folder, so a restarted app can still reach a
   running engine. ``control.stop`` requests a stop; each line appended to
@@ -225,6 +225,10 @@ def record(args, emit: Emitter) -> int:
                                        "master": result["master"]})
         except Exception as exc:  # noqa: BLE001 - segments stay; the app shows the error
             emit("finalize_error", session_dir=str(folder), message=str(exc))
+        else:
+            from .compact import after_finalize  # P-053: master WAV → Recycle Bin, segments → FLAC
+
+            emit("compacted", session_dir=str(folder), result=after_finalize(folder))
     return 0
 
 

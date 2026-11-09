@@ -389,6 +389,27 @@ def reparse(job_id: str, root: RootOption = DEFAULT_ROOT):
     _report(state)
 
 
+@transcribe_app.command("prune-chunks")
+def prune_chunks(
+    root: RootOption = DEFAULT_ROOT,
+    dry_run: Annotated[bool, typer.Option("--dry-run", help="지울 조각만 보여 주고 지우지 않음")] = False,
+    show_skipped: Annotated[bool, typer.Option("--show-skipped", help="건너뛴 작업과 이유도 출력")] = False,
+):
+    """끝난 전사 작업의 업로드용 조각 MP3(chunks\\chunk_NN.mp3)를 지운다. 원본·state·원시/파싱 결과는 그대로. JSON 출력."""
+    from .chunk_cleanup import prune_root
+
+    busy = _recording_in_progress(root)
+    if busy:
+        typer.echo(f"녹음 중인 세션이 있습니다({busy}). 녹음이 끝난 뒤 실행하세요.", err=True)
+        raise typer.Exit(1)
+    summary = prune_root(root, dry_run=dry_run)
+    if not show_skipped:
+        summary["items"] = [item for item in summary["items"] if not item["reason"]]
+    typer.echo(json.dumps(summary, ensure_ascii=False, indent=2))
+    if summary["errors"]:
+        raise typer.Exit(1)
+
+
 consent_app = typer.Typer(no_args_is_help=True, help="외부 전송 동의(제공자 × 과목)")
 transcribe_app.add_typer(consent_app, name="consent")
 
@@ -588,9 +609,13 @@ def captions_start(
     root: RootOption = DEFAULT_ROOT,
     consent_once: Annotated[bool, typer.Option("--consent-once", hidden=True,
                                                help="앱이 과목 미지정에 한해 사용자 동의를 받았음(저장 안 함)")] = False,
+    parent_pid: Annotated[int | None, typer.Option("--parent-pid", hidden=True,
+                                                   help="이 프로세스가 끝나면 멈춤(앱이 넘김, P-053)")] = None,
 ):
     """말하는 것을 실시간으로 글로 적는다. 확정 줄은 _lecturehub\\captions\\<날짜 시각> <과목>.txt, 화면용 상태는 live.json."""
     import threading
+
+    from lecturehub.core.parent_watch import watch
 
     from . import captions
     from .consent import SYNTHETIC, ConsentStore, ensure_consent, named
@@ -643,7 +668,9 @@ def captions_start(
             captions.device_source(mode, out, stop, device_name=device)
     typer.echo(f"실시간 자막 시작 · Gemini Live {'켬' if key and quick else '끔'} · 확정 줄 Chirp 3 {'켬' if recognize else '끔'}"
                f"{f' (용어 힌트 {len(hints)}개)' if recognize and hints else ''} · 그만: Ctrl+C 또는 앱의 [그만]")
-    result = captions.run(root, course, source=feed, recognize=recognize, gemini_key=key, stop=threading.Event(),
+    stop = threading.Event()
+    watch(parent_pid, stop, say=typer.echo)
+    result = captions.run(root, course, source=feed, recognize=recognize, gemini_key=key, stop=stop,
                           say=typer.echo, quick_on=quick, hints=len(hints) if recognize else 0)
     typer.echo(json.dumps(result, ensure_ascii=False))
 
@@ -655,9 +682,13 @@ def qa_start(
     pack: Annotated[str, typer.Option(help="발표 묶음 id(_lecturehub\\qa\\packs\\<id>, P-046)")] = "",
     model: Annotated[str, typer.Option(help="Claude 모델(sonnet·opus·haiku)")] = "sonnet",
     root: RootOption = DEFAULT_ROOT,
+    parent_pid: Annotated[int | None, typer.Option("--parent-pid", hidden=True,
+                                                   help="이 프로세스가 끝나면 멈춤(앱이 넘김, P-053)")] = None,
 ):
     """자료를 Claude 세션에 넣어 두고, [HELP](qa ask)마다 실시간 자막의 최근 말로 답 카드를 만든다."""
     import threading
+
+    from lecturehub.core.parent_watch import watch
 
     from . import qa_assist, qa_packs
     from .consent import ConsentStore, ensure_consent
@@ -677,7 +708,9 @@ def qa_start(
         if not ensure_consent(store, qa_assist.PROVIDER, course, _confirm, int(datetime.now().timestamp() * 1000)):
             typer.echo("동의하지 않아 시작하지 않았습니다.", err=True)
             raise typer.Exit(1)
-    result = qa_assist.run(root, course, folder, model=model, stop=threading.Event(), say=typer.echo, pack_id=pack or None)
+    stop = threading.Event()
+    watch(parent_pid, stop, say=typer.echo)
+    result = qa_assist.run(root, course, folder, model=model, stop=stop, say=typer.echo, pack_id=pack or None)
     typer.echo(json.dumps(result, ensure_ascii=False))
     if not result.get("ok"):
         raise typer.Exit(1)

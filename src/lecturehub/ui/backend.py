@@ -562,7 +562,8 @@ class Backend:
             elif not (check["once_only"] and consent):
                 return {"ok": False, "needs_consent": True, **check}
         args = [self.python, "-m", "lecturehub", "captions", "start", "--course", course or "",
-                "--source", "pc" if source in ("pc", "loopback") else "mic", "--root", str(self.root)]
+                "--source", "pc" if source in ("pc", "loopback") else "mic", "--root", str(self.root),
+                "--parent-pid", str(os.getpid())]  # P-053: stops when the app is gone
         if check["once_only"]:
             args.append("--consent-once")
         if chirp:
@@ -667,7 +668,8 @@ class Backend:
             self.__dict__["_qa_quick_was_off"] = False
         where = ["--pack", pack] if pack else ["--course", course, "--folder", str(folder)]
         args = [self.python, "-m", "lecturehub", "qa", "start", *where,
-                "--model", model if model in ("sonnet", "opus", "haiku") else "sonnet", "--root", str(self.root)]
+                "--model", model if model in ("sonnet", "opus", "haiku") else "sonnet", "--root", str(self.root),
+                "--parent-pid", str(os.getpid())]
         self.__dict__["_qa_process"] = spawn(args, stdout=subprocess.DEVNULL)
         return {"ok": True, "course": course, "folder": str(folder), "pack": pack}
 
@@ -686,6 +688,23 @@ class Backend:
         if self.__dict__.pop("_qa_quick_was_off", False):
             captions.request_quick(self.root, False)  # back to Chirp alone, as before the Q&A
         return {"ok": True}
+
+    def stop_live_helpers(self) -> list[str]:
+        """The app is closing (user decision 2026-11-09, P-053): the Q&A helper and live captions stop with it.
+        A recording goes on as before. Never raises — closing must not be blocked."""
+        from lecturehub.transcription import captions, qa_assist
+
+        stopped = []
+        for name, running, stop in (
+                ("qa", lambda: self.qa_status()["running"], lambda: qa_assist.request_stop(self.root)),
+                ("captions", lambda: self.captions_status()["running"], lambda: captions.request_stop(self.root))):
+            try:
+                if running():
+                    stop()
+                    stopped.append(name)
+            except Exception:  # noqa: BLE001, S112 - the helper's own parent watch stops it anyway
+                continue
+        return stopped
 
     def _open_claude(self, prompt: str, title: str) -> bool:
         """A console with Claude Code in this app's repository (same way as the assignment helper)."""

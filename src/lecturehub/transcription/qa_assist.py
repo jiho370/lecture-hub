@@ -48,6 +48,8 @@ CLASS_CHARS = 40_000          # the class transcript so far (newest part kept)
 FILE_CHARS = 120_000          # one file never takes the whole pack (a 79-slide deck with notes is ~100k)
 DEFAULT_LOOKBACK_S = 90.0     # first press, or nothing new since the last press
 MAX_QUESTION_CHARS = 4000
+STREAM_SAVE_S = 0.2  # qa.json rewrites while an answer streams in (the app polls every 0.4 s)
+MAX_HOURS = 4  # a forgotten helper (two Claude sessions) stops by itself (user decision 2026-11-09, P-053)
 CLASS_FEED_MIN_CHARS = 600   # new class lines go to Claude in the background from this much (P-051) …
 CLASS_FEED_WAIT_S = 120.0    # … or when the oldest has waited this long
 CLASS_FEED_CHECK_S = 20.0    # how often the captions file is looked at while idle
@@ -510,6 +512,8 @@ class Board:
         self.dir.mkdir(parents=True, exist_ok=True)
         self.lock = threading.Lock()
         self.writing = threading.Lock()
+        self.saved_at = 0.0
+        self.timer: threading.Timer | None = None
         self.state = {"state": "loading", "pid": os.getpid(), "course": course, "folder": str(folder or ""), "model": model,
                       "pack": ({"id": pack["id"], "title": pack["title"], "questions": len(pack.get("question_list") or []),
                                 "digest_chars": len(pack.get("digest") or ""), "deck": pack.get("deck") or ""} if pack else None),
@@ -527,6 +531,19 @@ class Board:
             self.state["cards"][index].update(fields)
         self.save()
 
+    def stream(self, index: int, **fields) -> None:
+        """A streamed piece of an answer: written at most every STREAM_SAVE_S (the rest is flushed by a timer).
+        The whole file used to be rewritten for every piece (1.5–4 MB/s, resource review 2026-11-09)."""
+        with self.lock:
+            self.state["cards"][index].update(fields)
+            due = time.monotonic() - self.saved_at >= STREAM_SAVE_S
+            if not due and self.timer is None:
+                self.timer = threading.Timer(STREAM_SAVE_S, self.save)
+                self.timer.daemon = True
+                self.timer.start()
+        if due:
+            self.save()
+
     def add_card(self, card: dict) -> int:
         with self.lock:
             self.state["cards"].append(card)
@@ -538,6 +555,10 @@ class Board:
         with self.writing:  # the remark thread saves too: one writer at a time (same temp file name)
             with self.lock:
                 data = json.dumps(self.state, ensure_ascii=False)
+                self.saved_at = time.monotonic()
+                timer, self.timer = self.timer, None
+            if timer is not None:
+                timer.cancel()  # this write carries what the timer would have written
             path = self.dir / "qa.json"
             temp = path.with_name(f"qa.{os.getpid()}.tmp")
             temp.write_text(data, encoding="utf-8")
@@ -552,7 +573,7 @@ class Board:
 def run(root: Path, course: str, folder: Path | None, *, model: str = MODEL, session_factory=None,
         live_reader: Callable[[], dict] | None = None, stop: threading.Event | None = None,
         say: Callable[[str], None] | None = None, poll_s: float = 0.15, pack_id: str | None = None,
-        remark_factory=None) -> dict:
+        remark_factory=None, max_hours: float = MAX_HOURS) -> dict:
     """Load the materials into a warm session, then answer each ``ask`` request until ``stop`` (file or event).
     With ``pack_id`` (a presentation pack, P-046) the course and folder come from the pack, its digest and prepared
     questions go in first, and each press shows the closest prepared answers at once."""
@@ -664,7 +685,7 @@ def run(root: Path, course: str, folder: Path | None, *, model: str = MODEL, ses
                     # Claude read the meaning: its pick replaces the letter guess, and naming none clears it (loop
                     # round 0: the guess matched the presenter's sentence, not the question)
                     fields["prepared"] = [{**item, "via": "claude"} for item in chosen]
-            board.card(index, **fields)
+            (board.card if "prepared" in fields else board.stream)(index, **fields)
 
         like = remarks_like(transcript, list(remarks))
         result = S["s"].ask(question_message(transcript, extra, near, typed=typed, remarks=like), on_text=on_text)
@@ -724,9 +745,13 @@ def run(root: Path, course: str, folder: Path | None, *, model: str = MODEL, ses
         return True
 
     since = None
+    deadline = time.monotonic() + max_hours * 3600
     try:
         while not stop.is_set():
             if stop_file.exists():
+                break
+            if time.monotonic() > deadline:  # a forgotten helper stops by itself (P-053)
+                board.update(error=f"{max_hours:g}시간이 지나 도우미를 멈췄습니다 — 필요하면 다시 켜세요")
                 break
             asks = sorted(ask_dir.glob("*.json"))
             if not asks:
