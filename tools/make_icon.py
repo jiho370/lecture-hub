@@ -1,39 +1,40 @@
-"""Draw the app icon (sound → text: waveform bars turning into note lines) → src/lecturehub/ui/assets/app.ico + app.png.
+"""Build the app icon → src/lecturehub/ui/assets/app.ico + app.png from the drawings in tools/icon/.
 
-Chosen by the user on 2026-09-29 (candidate "A · 소리→글"): cream waveform on deep green, amber lines.
-Drawn on a 256-unit grid at 4x and downsampled per size. Requires Pillow (dev tool only).
-Usage: .venv\\Scripts\\python.exe tools\\make_icon.py
+2026-11-09 (user: "로고도 구림", picked "노트" after an independent review): a note page with a folded corner on
+deep green; a waveform at the top, then note lines, the first one marked with an amber highlighter (lecture voice →
+study notes). Colours follow the app (accent #3c6e47/#2f5a39, panel paper #fbf7f1, amber #e2ad48).
+- tools/icon/make_svgs.py writes the SVGs: note_256.svg (the art) and note_40/32/24/20/16.svg, drawn per size with
+  every edge on a pixel (the art turns to mush below 48 px). 24/20/16 use a flat tile.
+- The PNGs are VectorCraft exports of those SVGs (note_1024.png = note_256.svg at 4x; the others at 1x).
+  After changing an SVG, export it again (VectorCraft: open the .svg, export png, transparent).
+- 48 px and up are downsampled from note_1024.png; 40 px and below are the hand-placed PNGs.
+Requires Pillow (dev tool only). Usage: .venv\\Scripts\\python.exe tools\\make_icon.py
 """
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image
 
+HERE = Path(__file__).resolve().parent / "icon"
 OUT = Path(__file__).resolve().parents[1] / "src" / "lecturehub" / "ui" / "assets"
-K = 4  # px per grid unit (256-unit grid → 1024 px)
-S = 256 * K
-GREEN, CREAM, AMBER = (31, 77, 58, 255), (245, 240, 232, 255), (232, 176, 74, 255)
-BARS = ((44, 112, 32), (68, 86, 84), (92, 62, 132), (116, 96, 64))  # x, y, height; width 14
-LINES = ((148, 84, 64), (148, 121, 52), (148, 158, 60))  # x, y, width; height 14
+HAND = (16, 20, 24, 32, 40)  # exported at that exact size
 SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
 
 
-def draw() -> Image.Image:
-    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    d.rounded_rectangle([8 * K, 8 * K, 248 * K, 248 * K], radius=56 * K, fill=GREEN)
-    for x, y, h in BARS:
-        d.rounded_rectangle([x * K, y * K, (x + 14) * K, (y + h) * K], radius=7 * K, fill=CREAM)
-    for x, y, w in LINES:
-        d.rounded_rectangle([x * K, y * K, (x + w) * K, (y + 14) * K], radius=7 * K, fill=AMBER)
-    return img
+def frames() -> dict[int, Image.Image]:
+    big = Image.open(HERE / "note_1024.png").convert("RGBA")
+    out = {n: Image.open(HERE / f"note_{n}.png").convert("RGBA") for n in HAND}
+    out.update({n: big.resize((n, n), Image.LANCZOS) for n in SIZES if n not in HAND})
+    for n, im in out.items():
+        if im.size != (n, n):
+            raise SystemExit(f"note_{n}.png is {im.size}, expected {n}x{n}")
+    return out
 
 
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
-    big = draw()
-    big.resize((256, 256), Image.LANCZOS).save(OUT / "app.png")
-    frames = [big.resize((n, n), Image.LANCZOS) for n in SIZES]  # each size straight from the large drawing
-    frames[-1].save(OUT / "app.ico", sizes=[(n, n) for n in SIZES], append_images=frames[:-1])
+    f = frames()
+    f[256].save(OUT / "app.png", optimize=True)
+    f[256].save(OUT / "app.ico", sizes=[(n, n) for n in SIZES], append_images=[f[n] for n in SIZES if n != 256])
     print(OUT / "app.ico")
 
 
