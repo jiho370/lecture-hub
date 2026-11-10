@@ -16,9 +16,13 @@ RootOption = Annotated[Path, typer.Option("--root", callback=root_option_callbac
 
 def register(app: typer.Typer) -> None:
     app.add_typer(transcribe_app, name="transcribe")
-    app.add_typer(mai_app, name="mai")
+    from lecturehub.core import edition
+
+    if edition.has("mai"):
+        app.add_typer(mai_app, name="mai")
     app.add_typer(captions_app, name="captions")
-    app.add_typer(qa_app, name="qa")
+    if edition.has("qa"):
+        app.add_typer(qa_app, name="qa")
 
 
 mai_app = typer.Typer(no_args_is_help=True, help="MAI playground: prepare → 업로드(run: Aside, 또는 Claude in Chrome 스킬) → import")

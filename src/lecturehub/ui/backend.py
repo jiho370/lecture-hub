@@ -321,9 +321,15 @@ class Backend:
             "needs_setup": self.needs_setup,
             "labs": self._labs(),
             "features": self._features(),
+            "edition": self._edition(),
             "engines": self.engine_status(),
             "prefs": self.prefs(),
         }
+
+    def _edition(self) -> dict:
+        from lecturehub.core import edition
+
+        return {"name": edition.name(), **edition.flags()}
 
     def _labs(self) -> dict:
         from lecturehub.core import settings

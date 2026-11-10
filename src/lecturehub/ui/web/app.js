@@ -173,7 +173,7 @@
     const whisper = w.state === "ok" ? `Whisper ${hours(w.usage.day_left_s)} 남음` : "Whisper 키 없음";
     const mai = m.state === "aside" || m.state === "agent" ? `MAI 오늘 ${m.usage.today_chunks}조각` : "MAI 수동";
     const bad = g.state !== "ok" || (gq && gq.ok && gq.remaining === 0) || (w.state === "ok" && w.usage.day_left_s <= 0);
-    return { text: [google, whisper, mai].join(" · "), bad };
+    return { text: (ed("mai") ? [google, whisper, mai] : [google, whisper]).join(" · "), bad };
   }
   function renderEnginesChip() {
     const s = engineSummary();
@@ -218,7 +218,8 @@
   }
 
   /* per recording: which engines ran, what they are doing, and [실행]/[다시] (why a button is off in its tooltip) */
-  const ENGINES = [["gemini_transcribe", "google", "Google"], ["whisper", "whisper", "Whisper"], ["mai", "mai", "MAI"]];
+  const ENGINES_ALL = [["gemini_transcribe", "google", "Google"], ["whisper", "whisper", "Whisper"], ["mai", "mai", "MAI"]];
+  const enginesNow = () => ENGINES_ALL.filter((e) => e[1] !== "mai" || ed("mai"));
   // speech language per recording (2026-10-19: a German video sent as Korean came back as two lines)
   const LANGS = { ko: "한국어", de: "독일어", en: "영어", ja: "일본어", zh: "중국어", fr: "프랑스어", es: "스페인어", auto: "자동(Whisper)" };
   const engLang = {};  // recording path → picked language, kept across the panel's re-renders
@@ -234,7 +235,7 @@
       const name = rec.origin === "app_loopback" ? "PC 소리" : rec.origin === "app_mic" ? "녹음" : "가져온 녹음";
       // a transcript can exist without an app job (imported files, older runs): show it as done
       const have = new Set(L.transcripts.filter((t) => t.media_id === rec.id || !t.media_id).map((t) => t.engine));
-      const cells = ENGINES.map(([key, arg, label]) => {
+      const cells = enginesNow().map(([key, arg, label]) => {
         const x = r.engines[key] || {}, j = x.job, exists = !j && have.has(key);
         let st = j ? j.label || j.state : exists ? "전사본 있음" : "없음";
         if (j && j.language && j.language !== "ko") st += ` · ${LANGS[j.language] || j.language}`;
@@ -653,7 +654,7 @@
     const soon = r ? r.upcoming.filter((e) => e.d_day >= 0 && e.d_day <= 21) : [];
     const due = soon.map((e) => `<div class="td" data-ev="${e.id}" data-date="${e.date}"><span class="dd${e.d_day <= 2 ? " urgent" : ""}">${dday(e.d_day)}</span>` +
       `<span class="what">${e.course ? esc(e.course) + " · " : ""}${esc(e.title)}<small>${mdText(e.date)}${e.start_ms !== null ? " " + hhmm(e.start_ms) : ""} · ${esc(e.kind_label)}</small></span>` +
-      (e.kind === "assignment" ? `<span class="hw-acts"><button class="mini" data-hw="${e.id}" title="과제 파일·작성요령·관련 수업 노트를 모아 Claude Code로 과제를 시작합니다">과제 준비</button><button class="mini" data-hwopen="${e.id}" title="모아 둔 과제 폴더 열기">폴더</button></span>` : "") + `</div>`).join("");
+      (e.kind === "assignment" && ed("assignment") ? `<span class="hw-acts"><button class="mini" data-hw="${e.id}" title="과제 파일·작성요령·관련 수업 노트를 모아 Claude Code로 과제를 시작합니다">과제 준비</button><button class="mini" data-hwopen="${e.id}" title="모아 둔 과제 폴더 열기">폴더</button></span>` : "") + `</div>`).join("");
     const holds = side ? side.holds : 0, cands = r ? r.candidates.length : 0;
     const checks = (holds ? `<div class="td" data-inbox="1"><span class="dd">${holds}건</span><span class="what">확인함 — 앱이 확신하지 못한 것</span></div>` : "") +
       (cands ? `<div class="td" data-cands="1"><span class="dd">${cands}건</span><span class="what">달력 후보 — 수업 중 언급된 날짜</span></div>` : "") + etlTodo();
@@ -1963,7 +1964,7 @@
       }
       scrim.querySelector("#calGrid").innerHTML = html;
       const masked = document.body.classList.contains("masked");
-      const hw = (e) => (e.kind === "assignment" && e.d_day >= 0 ? `<span class="hw-acts"><button class="mini" data-hw="${e.id}" title="과제 파일·작성요령·관련 수업 노트를 모아 Claude Code로 과제를 시작합니다">과제 준비</button><button class="mini" data-hwopen="${e.id}" title="모아 둔 과제 폴더 열기">폴더</button></span>` : "");
+      const hw = (e) => (e.kind === "assignment" && ed("assignment") && e.d_day >= 0 ? `<span class="hw-acts"><button class="mini" data-hw="${e.id}" title="과제 파일·작성요령·관련 수업 노트를 모아 Claude Code로 과제를 시작합니다">과제 준비</button><button class="mini" data-hwopen="${e.id}" title="모아 둔 과제 폴더 열기">폴더</button></span>` : "");
       const up = r.upcoming.map((e) => `<div class="up" data-edit="${e.id}"><span class="dd">${dday(e.d_day)}</span><span>${e.course ? esc(e.course) + " · " : ""}${esc(e.title)}<small>${mdText(e.date)}${e.start_ms !== null ? " " + hhmm(e.start_ms) : ""}${e.source === "etl" ? " · eTL" : ""}${e.note && e.source !== "etl" ? " · " + esc(e.note) : ""}</small>${hw(e)}</span></div>`).join("") || `<div class="hint">60일 안에 잡힌 일정이 없습니다.</div>`;
       const cand = r.candidates.map((c) => {
         const ev = c.evidence || {};
@@ -2631,7 +2632,7 @@
       const st = ui.lecture && ui.lecture.state; if (!st) return;
       if (st.action === "open_transcript") { selectTab("r", "r-tr"); $("lvList").scrollTop = 0; }
       if (st.action === "transcribe") transcribeLecture();
-      if (st.action === "mai_prepare") {
+      if (st.action === "mai_prepare" && ed("mai")) {
         const rec = ui.lecture.recordings.find((r) => r.exists);
         if (!rec) { toast("연결된 녹음 파일을 찾지 못했습니다"); return; }
         ui.maiShown = "running"; api.mai_prepare(rec.path); toast("MAI용 조각을 만드는 중…");
@@ -2743,12 +2744,15 @@
   const FEATURE_BADGE = { ready: ["on", "사용 가능"], fallback: ["mid", "대체 방법으로"], missing: ["off", "연결 필요"] };
 
   /* optional features: hidden until switched on in settings; greyed (with the reason) while the program they need is missing */
+  const ed = (k) => !(ui.info && ui.info.edition && ui.info.edition[k] === false);  // public edition: no assignment / mai / qa
+
   function applyLabs() {
+    { const qa = $("qaBtn"); if (qa) qa.hidden = !ed("qa"); }
     const labs = (ui.info && ui.info.labs) || {}, feats = (ui.info && ui.info.features) || {};
     const rules = [["roomBtn", "gsr", "gsr"], ["memBtn", "memorizer", null]];
     rules.forEach(([id, lab, feat]) => {
       const el = $(id); if (!el) return;
-      el.hidden = !labs[lab];
+      el.hidden = !labs[lab] || !ed(lab);
       const f = feat && feats[feat];
       el.classList.toggle("needs", !!(f && f.state === "missing"));
       if (f && f.state === "missing") el.title = f.hint;
