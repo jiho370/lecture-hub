@@ -119,3 +119,38 @@ def set_lab(name: str, on: bool) -> dict[str, bool]:
     current[name] = bool(on)
     save({"labs": current})
     return current
+
+
+def gsr_companions() -> list[list[str]]:
+    """``[[name, student_no], ...]`` the owner typed in settings (kept on this PC only, never in the code)."""
+    rows = (load().get("gsr") or {}).get("companions") if isinstance(load().get("gsr"), dict) else None
+    out = []
+    for row in rows if isinstance(rows, list) else []:
+        if isinstance(row, (list, tuple)) and len(row) == 2 and str(row[0]).strip() and str(row[1]).strip().isdigit():
+            out.append([str(row[0]).strip(), str(row[1]).strip()])
+    return out
+
+
+def parse_companions(text: str) -> list[list[str]]:
+    """Lines like ``이름 20xx12345`` or ``이름,20xx12345`` → rows. Raises ValueError naming the bad line."""
+    rows = []
+    for number, line in enumerate((text or "").splitlines(), 1):
+        line = line.strip()
+        if not line:
+            continue
+        parts = [p for p in line.replace(",", " ").replace("\t", " ").split(" ") if p]
+        if len(parts) < 2 or not parts[-1].isdigit() or not 6 <= len(parts[-1]) <= 12:
+            raise ValueError(f"{number}번째 줄: '이름 학번' 모양으로 적어 주세요")
+        rows.append([" ".join(parts[:-1]), parts[-1]])
+    if len(rows) > 8:
+        raise ValueError("동반 이용자는 8명까지 넣을 수 있습니다")
+    return rows
+
+
+def set_gsr_companions(text: str) -> list[list[str]]:
+    rows = parse_companions(text)
+    gsr = load().get("gsr")
+    gsr = dict(gsr) if isinstance(gsr, dict) else {}
+    gsr["companions"] = rows
+    save({"gsr": gsr})
+    return rows

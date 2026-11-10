@@ -573,6 +573,7 @@ console.log(JSON.stringify({ ranked: names(GSR.rankRooms(rooms, '1000', null)) }
 
 # ---------------------------------------------------------------- any length, any start the site allows (2026-10-17)
 BOOKING_STUBS = """
+const CREW = [['가나', '20200001'], ['다라', '20200002'], ['마바', '20200003']];  // 합성 동반 이용자(실제 값은 앱 설정에서 온다)
 const sent = [];
 const freeAt = (from, to) => { const out = []; for (let m = from * 60; m < to * 60; m += 30)
   out.push('2026-10-19 ' + String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0')); return out; };
@@ -599,9 +600,9 @@ def test_GSR_016_any_length_in_half_hours_is_sent_to_the_site_with_the_right_uni
     out = run_core(tmp_path, BOOKING_STUBS + """
 rooms4 = listing(['G416'], 9, 23);
 (async () => {
-  const one = await GSR.run({ date: '20261019', start: '1000', hours: 1.5 });
-  const late = await GSR.run({ date: '20261019', start: '2100', hours: 2 });
-  const bad = await GSR.run({ date: '20261019', start: '1000', hours: 0.25 }).catch((e) => ({ error: e.message }));
+  const one = await GSR.run({ companions: CREW, date: '20261019', start: '1000', hours: 1.5 });
+  const late = await GSR.run({ companions: CREW, date: '20261019', start: '2100', hours: 2 });
+  const bad = await GSR.run({ companions: CREW, date: '20261019', start: '1000', hours: 0.25 }).catch((e) => ({ error: e.message }));
   console.log(JSON.stringify({ one: [one.ok, one.start, one.end], late: [late.ok, late.start, late.end], bad, sent }));
 })();
 """, raw_fetch=True)
@@ -614,10 +615,10 @@ def test_GSR_016_a_long_booking_ends_with_a_shorter_block_and_a_missing_block_st
     out = run_core(tmp_path, BOOKING_STUBS + """
 rooms4 = listing(['G416'], 9, 23);
 (async () => {
-  const chain = await GSR.run({ date: '20261019', start: '1000', hours: 4.5 });
+  const chain = await GSR.run({ companions: CREW, date: '20261019', start: '1000', hours: 4.5 });
   const first = sent.splice(0).map((s) => s.time + '/' + s.unit);
   rooms4 = listing(['G416'], 9, 14).concat(listing(['G417'], 9, 12).map((r) => ({ ...r, SEATNO: '7' })));   // nothing is free from 13:00 on a 3-hour block
-  const none = await GSR.run({ date: '20261019', start: '1000', hours: 6 });
+  const none = await GSR.run({ companions: CREW, date: '20261019', start: '1000', hours: 6 });
   console.log(JSON.stringify({ chain: [chain.ok, chain.hours, chain.end, chain.blocks.length], first, none: [none.ok, none.why], booked: sent.length }));
 })();
 """, raw_fetch=True)
@@ -629,7 +630,7 @@ def test_GSR_016_a_shortened_booking_names_the_requested_length(tmp_path):
     out = run_core(tmp_path, BOOKING_STUBS + """
 rooms4 = listing(['G416'], 9, 11);        // only 2 hours are free from 09:00
 (async () => {
-  const r = await GSR.run({ date: '20261019', start: '0900', hours: 3 });
+  const r = await GSR.run({ companions: CREW, date: '20261019', start: '0900', hours: 3 });
   console.log(JSON.stringify({ ok: r.ok, shortened: r.shortened, minutes: r.minutes, requested: r.requested, sent }));
 })();
 """, raw_fetch=True)

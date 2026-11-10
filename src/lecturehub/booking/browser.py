@@ -23,6 +23,9 @@ def choice() -> str:
 
 
 def run(action: dict, *, stop=None, which: str | None = None) -> dict:
+    from lecturehub.core import settings
+
+    action = {**action, "companions": settings.gsr_companions()}  # typed in settings; never stored in the code or the log
     name = which or choice()
     module = aside_cli if name == "aside" else claude_cli
     started = time.monotonic()

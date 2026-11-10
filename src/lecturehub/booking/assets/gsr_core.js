@@ -9,11 +9,7 @@
 // 호출: JSON.stringify(await GSR.act({action: 'list' | 'book' | 'return' | 'cancel', ...}))
 (() => {
   const CFG = {
-    companions: [            // 신청인(로그인 계정)은 자동으로 맨 앞에 들어간다
-      ['가나다', '202000011'],
-      ['라마바', '202000012'],
-      ['사아자', '202000013'],
-    ],
+    companions: [],          // [이름, 학번] 목록은 앱 설정에서 와서 호출마다 req.companions로 들어온다(코드에는 개인 정보를 두지 않는다). 신청인(로그인 계정)은 자동으로 맨 앞에 들어간다
     // 구역(sector) 목록: 4층 우선, 2층은 보조(4명 가능한 12103만. 12101 G201 최소 11명·12102 G203/207/208 최소 7명은 제외)
     sectors: [
       { roomNo: '141', sectorNo: '14103', sectorName: '6인실', floor: 4 },   // 4층 6인실 (14101 = 402/403/423/425, 14102 = 401은 제외)
@@ -172,7 +168,7 @@
       if (j.successYN !== 'Y') throw new Error(`동반이용자 확인 실패: ${n} (${j.msg || '사유 미상'})`);
       members.push([j.useCheckInfo.NAME, j.useCheckInfo.SCHOOLNO]);
     }
-    if (members.length < 4) throw new Error(`최소 4명 필요 (현재 ${members.length}명)`);
+    if (members.length < 4) throw new Error(`최소 4명 필요 (현재 ${members.length}명) — 설정의 '그스룸 동반 이용자'에 이름과 학번을 넣어 주세요`);
 
     // 3) 예약
     const end = toHHMM(toMin(start) + dur);
@@ -231,7 +227,9 @@
   }
 
   // 조건(날짜·시작·길이, 선택: 방)에 맞는 빈 방 중 고르는 순서(orderRooms)의 첫 방을 예약. 없으면 가장 길게 비는 방을 그 길이만큼
-  async function run({ date, start, useDesc = '과제', room: want, hours = 3 } = {}) {
+  async function run(req = {}) {
+    useCompanions(req);
+    const { date, start, useDesc = '과제', room: want, hours = 3 } = req;
     const minutes = Math.round(Number(hours) * 60);
     if (!(minutes >= CFG.minDur && minutes <= 720 && minutes % 30 === 0)) throw new Error(`길이는 30분 단위로 30분~12시간입니다 (${hours})`);
     const rooms = await getRooms(date);
@@ -297,9 +295,16 @@
       .map((b) => [b.id, b.seat, b.start.slice(0, 16), b.end.slice(0, 16), b.status, b.returnable ? 1 : 0, b.statusName]);
   }
 
+  function useCompanions(req) {
+    if (!req || !Array.isArray(req.companions)) return;
+    CFG.companions = req.companions.filter((c) => Array.isArray(c) && c.length === 2 && c[0] && /^\d{6,12}$/.test(String(c[1])))
+      .map((c) => [String(c[0]), String(c[1])]);
+  }
+
   // 한 번의 호출로 작업 + 최신 예약 목록을 돌려준다(앱의 status.json 갱신용)
   async function act(req = {}) {
     let out = { ok: false, action: req.action };
+    useCompanions(req);
     try {
       if (req.action === 'list') {
         out.ok = true;

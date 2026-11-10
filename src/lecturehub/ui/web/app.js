@@ -2779,8 +2779,12 @@
         <h5>계정 연결</h5>${keys}
         <h5>프로그램</h5><table class="tools">${tools}</table>
         <h5>실험실 (선택 기능)</h5><div class="labs">${Object.entries(s.lab_names).map(([k, name]) => `<label class="dlg-check"><input type="checkbox" data-lab="${esc(k)}"${s.labs[k] ? " checked" : ""}> ${esc(name)}</label>`).join("")}
-          <small>켜면 왼쪽 메뉴에 나타납니다. 필요한 프로그램이 없으면 위 '기능 상태'에 안내가 나옵니다.</small></div>
+          <small>켜면 왼쪽 메뉴에 나타납니다. 필요한 프로그램이 없으면 위 '기능 상태'에 안내가 나옵니다.</small>
+          ${s.labs.gsr ? `<div class="gsrc"><b>그스룸 동반 이용자</b> <small>한 줄에 한 명: 이름 학번 (최소 4명 중 나를 뺀 3명). 이 PC 설정 파일에만 저장되고 앱 코드나 기록에는 들어가지 않습니다. 본인이 직접 아는 사람의 정보만 넣으세요.</small>
+            <textarea id="gsr-comp" rows="3" class="ask" placeholder="홍길동 2020xxxxx"></textarea><div class="ca"><button data-a="gsrsave">저장</button><span class="cmsg" id="cm-gsr"></span></div></div>` : ""}</div>
         <div class="acts"><button data-a="refind">프로그램 다시 찾기</button><button class="primary" data-a="done">닫기</button></div></div>`;
+      const box = scrim.querySelector("#gsr-comp");
+      if (box) api.gsr_companions_get().then((r) => { if (r.ok) box.value = r.text; });
     }
     scrim.addEventListener("change", async (e) => {
       const box = e.target.closest("[data-lab]"); if (!box) return;
@@ -2793,6 +2797,7 @@
       const a = b.dataset.a, row = b.closest(".conn"), id = row ? row.dataset.id : b.dataset.id;
       const say = (m) => { const el = scrim.querySelector("#cm-" + id); if (el) el.textContent = m; };
       if (a === "done") { scrim.remove(); loadEngines(); return; }
+      if (a === "gsrsave") { const r = await api.gsr_companions_set(scrim.querySelector("#gsr-comp").value); const m = scrim.querySelector("#cm-gsr"); if (m) m.textContent = r.ok ? `저장했습니다(${r.count}명)` : r.error; return; }
       if (a === "refind") { await load(true); return; }
       if (a === "help" || a === "thelp") { await api.conn_open_help(id); return; }
       if (a === "remove") {

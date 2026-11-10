@@ -99,6 +99,12 @@ class Api:
     def state(self):
         return self._backend.state()
 
+    def gsr_companions_get(self):
+        return self._backend.gsr_companions_get()
+
+    def gsr_companions_set(self, text):
+        return self._backend.gsr_companions_set(str(text))
+
     def lab_set(self, name, on):
         return self._backend.lab_set(str(name), bool(on))
 
