@@ -61,12 +61,12 @@
 - 구조: `src/lecturehub/ai/` 신설 — `Engine` 프로토콜(`available`, `run_json`, `run_text`, `open_console`, `session`), `ClaudeEngine`(기존 인자 목록을 그대로 옮김), `CodexEngine`. 설정은 `settings.json`의 `ai_engine`(기본/기능별), 환경변수 `LECTUREHUB_AI_ENGINE`. `core/tools.py`가 이미 exe를 찾는다(`LECTUREHUB_CODEX_EXE` 지원).
 - 먼저 붙일 기능: **[정리본 만들기]**(`study/note_job.py`의 `claude_executor` → `Engine.run_json`; 실행기 이름은 DB가 이미 허용하는 `codex_cli`). `--output-schema`는 모든 속성이 required + `additionalProperties:false`여야 하므로 Codex용 스키마 변형(nullable)을 만들고 `notes.validate`를 진짜 관문으로 유지한다.
 - 도우미 콘솔: `ui/library.py`의 `note_claude`(이미 `agent_workspace` 사용) → `Engine.open_console`. Codex는 `cmd /c start ... cmd /k codex -C <workspace> --add-dir <학기 폴더> "$lecture-note <id>"`, 스킬은 `.agents/skills`(이미 `agent_workspace.ensure()`가 `.claude/skills`와 함께 복사). 워크스페이스는 git 폴더여야 한다(`git init` 이미 함).
-- 동의: 제공자별 키 `codex_note` 등을 추가하고 문구에 OpenAI Edu 작업 공간 정책을 쓴다(engines.md §4.3). `codex login status`는 작업 공간(Edu 여부)을 알려 주지 않으므로 **정직하게 그렇게 표시**한다. **SNU가 Codex Local을 켰는지는 미확인 — 사용자가 ChatGPT 설정에서 확인해야 한다**(공모전 서술에 "Codex를 앱 엔진으로 쓴다"고 쓰려면 이 확인이 필요).
+- 동의: 제공자별 키 `codex_note` 등을 추가하고 문구에 OpenAI Edu 작업 공간 정책을 쓴다(engines.md §4.3). `codex login status`는 작업 공간(Edu 여부)을 알려 주지 않으므로 **정직하게 그렇게 표시**한다. **사용자가 2026-11-10에 "codex 됨"이라고 확인했다**(이 PC의 Codex가 SNU ChatGPT Edu 계정으로 동작). 다만 CLI는 작업 공간 종류를 알려 주지 않으므로 앱은 그 점을 정직하게 표시한다. 공모전 서술에는 사용자가 확인한 사실만 쓴다.
 - Q&A 도우미는 공개판에 없으므로 Codex 대상이 아니다. GSR 채팅 파싱(`booking/chat.py`)은 어느 엔진이든 `run_json`으로 바꿀 수 있다(선택).
 - 샌드박스: 일회성 호출은 `read-only` + 빈 작업 폴더(`-C`). 콘솔만 `workspace-write`.
 - 테스트: 가짜 엔진(FakeText 방식), 두 엔진의 스키마 호환 테스트, 스킬 복사본 동기 테스트. 실제 호출은 합성 입력으로 1회만 수동 확인.
 
-## 6. 공개 GPT (앱 설치 없이 낼 수 있는 제출물)
+## 6. 공개 GPT (앱 설치 없이 낼 수 있는 제출물) — 붙여 넣을 글은 `tools/public_docs/docs/gpt/lecture_note_gpt.md`(공개 저장소에도 들어감), 프롬프트 카드는 `prompt_card.md`. Codex에게 줄 프롬프트는 `docs/handoff/codex_takeover_prompt.md`.
 engines.md §5.1에 지침 초안이 있다: `lecture-note` 스킬을 바탕으로 "전사 + 슬라이드를 올리면 근거 달린 정리본 HTML". 지식 파일은 **합성 전사·슬라이드·노트만**, 코드 해석 켜고 웹 브라우징 끄기. SNU 작업 공간에서 조직 공개로 공유(사용자가 직접 만든다 — 이 PC에서 계정 설정을 대신하지 않는다).
 
 ## 7. 합칠 때 (병합 세션 몫)
