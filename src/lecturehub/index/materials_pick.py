@@ -68,11 +68,11 @@ _PAGE_CACHE: dict[str, tuple[tuple[int, int], int | None]] = {}
 
 def _read_page_count(path: str) -> int | None:
     try:
-        import pymupdf
+        from lecturehub.materials.pdfdoc import PdfDoc
     except ImportError:
         return None
     try:
-        with pymupdf.open(path) as document:
+        with PdfDoc(path) as document:
             return document.page_count
     except Exception:  # noqa: BLE001 - unreadable file: page count unknown
         return None

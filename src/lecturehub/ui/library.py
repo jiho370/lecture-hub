@@ -344,9 +344,10 @@ class Library:
         """[클로바노트 확인] or the weekly check: new notes go to Downloads (1~2 minutes, network only: allowed while
         recording). One check at a time; the weekly one runs only when ``clova_fetch.due`` and Aside CLI is there."""
         from lecturehub.booking import aside_cli
+        from lecturehub.core import settings
         from lecturehub.index import clova_fetch
 
-        if auto and (not aside_cli.find_aside() or not clova_fetch.due(self.root)):
+        if auto and (not settings.labs()["clova"] or not aside_cli.find_aside() or not clova_fetch.due(self.root)):
             return {"result": None, "clova": self._clova_status()}
         if not _CLOVA_LOCK.acquire(blocking=False):
             return {"result": {"ok": False, "message": "이미 확인하는 중입니다"}, "clova": self._clova_status()}
@@ -765,15 +766,18 @@ class Library:
             found = note_pack.pack(connection, self.root, lecture_id)
         if not found["ready"]:
             raise ValueError("전사가 아직 없습니다. 전사를 먼저 만든 뒤 눌러 주세요.")
-        repo = Path(__file__).resolve().parents[3]  # src/lecturehub/ui/library.py → repository
-        claude = shutil.which("claude") or str(Path.home() / ".local" / "bin" / "claude.exe")
+        from lecturehub.core import agent_workspace, tools
+
+        repo = agent_workspace.ensure()  # the packaged skills in a per-user folder, not a source checkout
+        claude = tools.find("claude") or shutil.which("claude") or str(Path.home() / ".local" / "bin" / "claude.exe")
         command = ["cmd", "/c", "start", "Lecture Hub 정리본", "cmd", "/k", claude, f"/lecture-note {lecture_id}"]
         if launcher:
             launcher(command, repo)
         else:
             if not Path(claude).is_file():
-                raise ValueError("Claude Code(claude)를 찾지 못했습니다. 터미널에서 claude를 설치했는지 확인하세요.")
-            subprocess.Popen(command, cwd=str(repo), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                raise ValueError("Claude Code(claude)를 찾지 못했습니다. 설정 화면의 '프로그램'에서 설치 안내를 확인하세요.")
+            subprocess.Popen(command, cwd=str(repo), env=agent_workspace.launch_env(self.root),
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         return {"target": found["target"], "revise": bool(found["attached_notes"]), "transcripts": len(found["transcripts"])}
 
     @_safe

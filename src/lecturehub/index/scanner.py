@@ -3,11 +3,12 @@
 from dataclasses import dataclass
 from pathlib import Path
 
+from lecturehub.core import settings
 from lecturehub.parsers.dedupe import sha256_file
 
 AUDIO_EXTENSIONS = {".m4a", ".mp3", ".wav", ".flac", ".aac", ".ogg", ".wma"}
 MATERIAL_EXTENSIONS = {".pdf", ".ppt", ".pptx", ".pps", ".ppsx", ".hwp", ".hwpx"}
-NOTE_FOLDERS = {"정리본", "수업정리html"}  # compared without spaces ("수업 정리 html" is the older name)
+NOTE_FOLDERS = {"정리본"}  # compared without spaces; older names come from settings (legacy_note_folders)
 
 
 def _walk(folder: Path):
@@ -57,7 +58,7 @@ def scan_sources(root: Path, folders: list[str], *, explicit_transcripts: list[P
             if path.is_dir():
                 # sorted course folders (index/organize.py): slides and handouts at any depth; notes only
                 # in the notes folder, so an html inside an assignment or a manual is not taken for one
-                notes = path.name.replace(" ", "") in NOTE_FOLDERS
+                notes = path.name.replace(" ", "") in NOTE_FOLDERS | settings.legacy_note_folders()
                 if not path.name.startswith(("_", ".")):
                     for child in _walk(path):
                         if child.suffix.lower() in MATERIAL_EXTENSIONS:

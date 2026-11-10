@@ -1,11 +1,11 @@
-"""Provider presets from presets/*.yaml (§8.3). Changes need LOOP-002 records."""
+"""Provider presets from lecturehub/presets/*.yaml (§8.3). Changes need LOOP-002 records."""
 from __future__ import annotations
 
 from pathlib import Path
 
 import yaml
 
-PRESET_DIR = Path(__file__).resolve().parents[3] / "presets"
+PRESET_DIR = Path(__file__).resolve().parents[1] / "presets"  # package data (inside the wheel)
 ALIASES = {"gemini": "gemini_transcribe", "google": "gemini_transcribe", "mai": "mai_playground",
            "whisper": "whisper_groq", "groq": "whisper_groq"}
 

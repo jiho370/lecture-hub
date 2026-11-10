@@ -127,9 +127,27 @@ def make_api(config: Path):
     return api
 
 
-def serve(port: int, scratch: Path) -> None:
-    root, config = build_root(scratch)
-    api = make_api(config)
+def serve(port: int, scratch: Path, first_run: bool = False) -> None:
+    if first_run:  # a brand-new PC: no settings file, no recorder.toml, nothing chosen yet (all inside the scratch folder)
+        fresh = scratch / "first-run-appdata"
+        fresh.mkdir(parents=True, exist_ok=True)
+        os.environ["LECTUREHUB_SETTINGS"] = str(fresh / "settings.json")
+        os.environ["LECTUREHUB_RECORDER_CONFIG"] = str(fresh / "recorder.toml")
+        os.environ["LECTUREHUB_AGENT_WORKSPACE"] = str(fresh / "agent-workspace")
+        os.environ.pop("LECTUREHUB_ROOT", None)
+        os.environ["LECTUREHUB_FAKE_GEMINI"] = "1"
+        sys.path.insert(0, str(REPO / "src"))
+        from lecturehub.ui.app import Api
+        from lecturehub.ui.backend import Backend
+        from lecturehub.ui.media_server import MediaServer
+
+        root = scratch / "first-run-docs"
+        api = Api(Backend(fake_engine=True), None, MediaServer(), None)
+        api.setup_pick_folder = lambda: {"ok": True, "path": str(root)}  # no native dialog in a browser
+        api.setup_close = lambda: {"ok": True}
+    else:
+        root, config = build_root(scratch)
+        api = make_api(config)
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -198,9 +216,10 @@ def main() -> None:
     parser.add_argument("command", choices=["serve"])
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--scratch", type=Path, default=None)
+    parser.add_argument("--first-run", action="store_true", help="serve the first-run wizard on an empty, scratch-only profile")
     args = parser.parse_args()
     scratch = args.scratch or Path(tempfile.mkdtemp(prefix="lh-headless-"))
-    serve(args.port, scratch)
+    serve(args.port, scratch, args.first_run)
 
 
 if __name__ == "__main__":

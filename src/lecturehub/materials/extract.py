@@ -1,6 +1,6 @@
 """S4-0: page text of indexed materials into MaterialPage (search, note evidence, number checks).
 
-- PDF: text per page with PyMuPDF.
+- PDF: text per page with pypdfium2.
 - PPTX/PPSX/PPT: the PowerPoint export already cached by S3 when there is one, so page N is
   the same page Chrome opens at ``#page=N``; otherwise the slide XML with python-pptx,
   skipping hidden slides the way PowerPoint's PDF export does. PowerPoint is never started here.
@@ -54,10 +54,10 @@ def clean(text: str) -> str:
 
 
 def pdf_pages(path: Path) -> list[str]:
-    import pymupdf
+    from .pdfdoc import PdfDoc
 
-    with pymupdf.open(path) as document:
-        return [clean(page.get_text("text")) for page in document]
+    with PdfDoc(path) as document:
+        return [clean(text) for text in document.texts()]
 
 
 def slide_pages(path: Path) -> list[str]:

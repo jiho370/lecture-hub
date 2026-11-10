@@ -9,9 +9,9 @@ from typing import Annotated
 
 import typer
 
-DEFAULT_ROOT = Path(os.environ.get("LECTUREHUB_ROOT", r"C:\Users\JH\Documents\대학\26-2"))
+from lecturehub.core.settings import root_option_callback
 transcribe_app = typer.Typer(no_args_is_help=True, help="전사(Google 원클릭, MAI 조각 준비)")
-RootOption = Annotated[Path, typer.Option("--root", help="학기 루트(쓰기는 _lecturehub 안에만)")]
+RootOption = Annotated[Path, typer.Option("--root", callback=root_option_callback, help="학기 루트(비우면 설정의 학기 폴더, 쓰기는 _lecturehub 안에만)")]
 
 
 def register(app: typer.Typer) -> None:
@@ -177,7 +177,7 @@ def run(
     provider: Annotated[str, typer.Option(help="gemini | whisper(Groq)")] = "gemini",
     course: Annotated[str | None, typer.Option(help="과목(동의 단위). 없으면 폴더로 추정")] = None,
     dry_run_1min: Annotated[bool, typer.Option("--dry-run-1min", help="앞 1분만 한 조각으로 시험")] = False,
-    root: RootOption = DEFAULT_ROOT,
+    root: RootOption = None,
     force: Annotated[bool, typer.Option(help="녹음 중이어도 실행")] = False,
     consent_once: Annotated[bool, typer.Option("--consent-once", hidden=True,
                                                help="앱이 이 녹음에 한해 동의를 받았음(저장 안 함)")] = False,
@@ -233,7 +233,7 @@ def run(
 
 
 @transcribe_app.command()
-def resume(job_id: str, root: RootOption = DEFAULT_ROOT,
+def resume(job_id: str, root: RootOption = None,
            force: Annotated[bool, typer.Option("--force", help="녹음 중 확인 무시")] = False):
     """한도 대기·실패 조각을 이어서 처리한다(끝난 조각은 다시 보내지 않는다)."""
     from .gemini import GeminiError
@@ -273,7 +273,7 @@ def resume(job_id: str, root: RootOption = DEFAULT_ROOT,
 def live(
     session_dir: Annotated[Path, typer.Argument(exists=True, file_okay=False, help="녹음 중인 세션 폴더")],
     course: Annotated[str, typer.Option(help="과목(동의한 과목만)")] = "",
-    root: RootOption = DEFAULT_ROOT,
+    root: RootOption = None,
 ):
     """녹음 중 전사(D-059): 20분 조각이 찰 때마다 보내고, 녹음이 끝나면 마저 보내 작업을 마친다."""
     from .consent import ConsentStore, named
@@ -306,7 +306,7 @@ def live(
 
 @transcribe_app.command()
 def cancel(job_id: str, reason: Annotated[str, typer.Option("--reason", help="취소 이유")] = "사용자 취소",
-           root: RootOption = DEFAULT_ROOT):
+           root: RootOption = None):
     """작업을 취소한다. 끝난 조각과 원시 응답은 그대로 두고, 다시 보내지 않는다(이어하기·자동 재시작 제외)."""
     import time
 
@@ -324,7 +324,7 @@ def cancel(job_id: str, reason: Annotated[str, typer.Option("--reason", help="�
 
 
 @transcribe_app.command()
-def status(job_id: str, root: RootOption = DEFAULT_ROOT):
+def status(job_id: str, root: RootOption = None):
     """작업 상태를 보여 준다."""
     _report(_open_job(root, job_id).state)
 
@@ -333,7 +333,7 @@ def status(job_id: str, root: RootOption = DEFAULT_ROOT):
 def plan(
     audio: Annotated[Path, typer.Argument(exists=True, dir_okay=False)],
     provider: Annotated[str, typer.Option(help="mai")] = "mai",
-    root: RootOption = DEFAULT_ROOT,
+    root: RootOption = None,
 ):
     """조각만 만든다(업로드 없음). MAI 수동/에이전트 업로드용 manifest.json을 남긴다."""
     from . import audio as audio_tools
@@ -378,7 +378,7 @@ def plan(
 
 
 @transcribe_app.command()
-def reparse(job_id: str, root: RootOption = DEFAULT_ROOT):
+def reparse(job_id: str, root: RootOption = None):
     """저장된 원시 응답으로 파싱·QA·병합을 다시 한다(API 호출 없음, 한도 소모 없음)."""
     from .job import Deps
     from .job import reparse as reparse_job
@@ -391,7 +391,7 @@ def reparse(job_id: str, root: RootOption = DEFAULT_ROOT):
 
 @transcribe_app.command("prune-chunks")
 def prune_chunks(
-    root: RootOption = DEFAULT_ROOT,
+    root: RootOption = None,
     dry_run: Annotated[bool, typer.Option("--dry-run", help="지울 조각만 보여 주고 지우지 않음")] = False,
     show_skipped: Annotated[bool, typer.Option("--show-skipped", help="건너뛴 작업과 이유도 출력")] = False,
 ):
@@ -415,7 +415,7 @@ transcribe_app.add_typer(consent_app, name="consent")
 
 
 @consent_app.command("list")
-def consent_list(root: RootOption = DEFAULT_ROOT):
+def consent_list(root: RootOption = None):
     """저장된 동의와 권한(confirmed_by_user / synthetic_test / invalid)을 보여 준다."""
     from .consent import ConsentStore, authority_of
 
@@ -431,7 +431,7 @@ def consent_grant_all(
     provider: Annotated[list[str], typer.Option("--provider", help="gemini | whisper | mai (여러 번)")],
     by: Annotated[str, typer.Option("--by", help="누가 어떻게 동의했는지(예: user_chat)")],
     reason: Annotated[str, typer.Option("--reason", help="근거(결정 ID·사용자 말)")],
-    root: RootOption = DEFAULT_ROOT,
+    root: RootOption = None,
 ):
     """사용자가 모든 과목에 대해 미리 동의했을 때만 쓴다(D-062). 과목 미지정 녹음은 계속 그 녹음마다 묻는다."""
     import time
@@ -450,7 +450,7 @@ def consent_grant_all(
 
 
 @consent_app.command("audit")
-def consent_audit(root: RootOption = DEFAULT_ROOT,
+def consent_audit(root: RootOption = None,
                   apply: Annotated[bool, typer.Option(help="표시를 실제로 덧붙인다(삭제 없음)")] = False):
     """실제 과목 동의로 취급하면 안 되는 옛 항목(과목 미지정, 합성 시험)을 찾아 표시한다."""
     import time
@@ -470,7 +470,7 @@ def mai_prepare(
     audio: Annotated[Path, typer.Argument(exists=True, dir_okay=False, help="녹음 파일(읽기만 한다)")],
     course: Annotated[str | None, typer.Option(help="과목(동의 단위). 없으면 폴더로 추정")] = None,
     runs: Annotated[int | None, typer.Option(min=1, max=5, help="조각당 실행 횟수(기본: 프리셋, MAI-N-001)")] = None,
-    root: RootOption = DEFAULT_ROOT,
+    root: RootOption = None,
     again: Annotated[bool, typer.Option("--again", help="같은 녹음의 MAI 작업이 있어도 새로 만듦")] = False,
     consent_once: Annotated[bool, typer.Option("--consent-once", hidden=True,
                                                help="앱이 이 녹음(과목 미지정)에 한해 사용자 동의를 받았음(저장 안 함)")] = False,
@@ -509,7 +509,7 @@ def mai_prepare(
 @mai_app.command("import")
 def mai_import(
     job_id: str,
-    root: RootOption = DEFAULT_ROOT,
+    root: RootOption = None,
     source: Annotated[list[Path] | None, typer.Option("--from", help="결과 파일을 찾을 폴더(기본: inbox, 다운로드)")] = None,
 ):
     """다운로드된 mai_<tag>_<NN>_r<run>.txt를 가져와 오프셋·QA·병합한다(여러 번 해도 같음)."""
@@ -524,7 +524,7 @@ def mai_import(
 
 
 @mai_app.command("run")
-def mai_run(job_id: str, root: RootOption = DEFAULT_ROOT):
+def mai_run(job_id: str, root: RootOption = None):
     """Aside로 남은 조각을 MAI playground에 올리고 결과를 가져온다(Claude 없음, 2026-11-06). 여러 번 해도 같음."""
     import json
 
@@ -546,7 +546,7 @@ def mai_run(job_id: str, root: RootOption = DEFAULT_ROOT):
 
 
 @mai_app.command("finish")
-def mai_finish(job_id: str, root: RootOption = DEFAULT_ROOT,
+def mai_finish(job_id: str, root: RootOption = None,
                partial: Annotated[bool, typer.Option("--partial", help="끝난 실행만으로 마무리")] = False):
     """모든 조각이 모인 실행을 전사본으로 마무리한다."""
     from .mai import finish, status_lines
@@ -562,7 +562,7 @@ def mai_finish(job_id: str, root: RootOption = DEFAULT_ROOT,
 
 
 @mai_app.command("status")
-def mai_status(job_id: str, root: RootOption = DEFAULT_ROOT):
+def mai_status(job_id: str, root: RootOption = None):
     """조각·실행별 진행 상황."""
     from .mai import status_lines
 
@@ -583,7 +583,7 @@ def mai_window():
 @mai_app.command("reject")
 def mai_reject(job_id: str, chunk: Annotated[int, typer.Option(help="조각 번호(1부터)")],
                message: Annotated[str, typer.Option(help="화면에 뜬 거절 문구")] = "service refused this request",
-               root: RootOption = DEFAULT_ROOT):
+               root: RootOption = None):
     """스킬이 MAI 거절을 기록한다(§8.6a provider_rejection — 실제 한도를 계속 잰다)."""
     import time
 
@@ -606,7 +606,7 @@ def captions_start(
                                          help="확정 줄 Chirp 3도 켬(더 정확, 15~25초 늦음, 월 60분 넘으면 Cloud 크레딧)")] = False,
     project: Annotated[str | None, typer.Option(help="Google Cloud 프로젝트(기본: gcloud 설정)")] = None,
     device: Annotated[str | None, typer.Option(help="장치 이름 일부(기본: Windows 기본 장치)")] = None,
-    root: RootOption = DEFAULT_ROOT,
+    root: RootOption = None,
     consent_once: Annotated[bool, typer.Option("--consent-once", hidden=True,
                                                help="앱이 과목 미지정에 한해 사용자 동의를 받았음(저장 안 함)")] = False,
     parent_pid: Annotated[int | None, typer.Option("--parent-pid", hidden=True,
@@ -681,7 +681,7 @@ def qa_start(
     folder: Annotated[Path | None, typer.Option(exists=True, file_okay=False, help="발표 자료 폴더")] = None,
     pack: Annotated[str, typer.Option(help="발표 묶음 id(_lecturehub\\qa\\packs\\<id>, P-046)")] = "",
     model: Annotated[str, typer.Option(help="Claude 모델(sonnet·opus·haiku)")] = "sonnet",
-    root: RootOption = DEFAULT_ROOT,
+    root: RootOption = None,
     parent_pid: Annotated[int | None, typer.Option("--parent-pid", hidden=True,
                                                    help="이 프로세스가 끝나면 멈춤(앱이 넘김, P-053)")] = None,
 ):
@@ -717,7 +717,7 @@ def qa_start(
 
 
 @qa_app.command("ask")
-def qa_ask(root: RootOption = DEFAULT_ROOT):
+def qa_ask(root: RootOption = None):
     """방금까지 받아 적은 말로 답 카드를 하나 만든다."""
     from . import qa_assist
 
@@ -726,7 +726,7 @@ def qa_ask(root: RootOption = DEFAULT_ROOT):
 
 
 @qa_app.command("stop")
-def qa_stop(root: RootOption = DEFAULT_ROOT):
+def qa_stop(root: RootOption = None):
     """도우미를 끝낸다."""
     from . import qa_assist
 
@@ -735,7 +735,7 @@ def qa_stop(root: RootOption = DEFAULT_ROOT):
 
 
 @captions_app.command("stop")
-def captions_stop(root: RootOption = DEFAULT_ROOT):
+def captions_stop(root: RootOption = None):
     """도는 실시간 자막을 끝낸다(마지막 조각까지 보내고 멈춤)."""
     from . import captions
 
@@ -744,7 +744,7 @@ def captions_stop(root: RootOption = DEFAULT_ROOT):
 
 
 @captions_app.command("status")
-def captions_status(root: RootOption = DEFAULT_ROOT):
+def captions_status(root: RootOption = None):
     """live.json(프로세스가 없으면 stopped). JSON 한 줄."""
     from . import captions
 

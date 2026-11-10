@@ -129,10 +129,10 @@ def _pptx(path: Path) -> list[tuple[str, str]]:
 
 
 def _pdf(path: Path) -> list[tuple[str, str]]:
-    import pymupdf
+    from lecturehub.materials.pdfdoc import PdfDoc
 
-    with pymupdf.open(str(path)) as doc:
-        return [(f"쪽 {n}", page.get_text().strip()) for n, page in enumerate(doc, 1) if page.get_text().strip()]
+    with PdfDoc(path) as doc:
+        return [(f"쪽 {n}", text.strip()) for n, text in enumerate(doc.texts(), 1) if text.strip()]
 
 
 def _docx(path: Path) -> list[tuple[str, str]]:

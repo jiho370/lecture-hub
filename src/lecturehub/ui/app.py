@@ -99,6 +99,57 @@ class Api:
     def state(self):
         return self._backend.state()
 
+    def lab_set(self, name, on):
+        return self._backend.lab_set(str(name), bool(on))
+
+    # connections (settings screen)
+    def conn_status(self, check_login=False):
+        return self._backend.conn_status(bool(check_login))
+
+    def conn_connect(self, provider, key):
+        return self._backend.conn_connect(str(provider), str(key))
+
+    def conn_test(self, provider):
+        return self._backend.conn_test(str(provider))
+
+    def conn_remove(self, provider):
+        return self._backend.conn_remove(str(provider))
+
+    def conn_open_help(self, provider):
+        """Open the page that explains how to get a key / install a tool (only our own list of addresses)."""
+        from lecturehub.core import connections, tools
+
+        url = (connections.PROVIDERS.get(provider) or tools.TOOLS.get(provider) or {}).get("help_url")
+        if not url:
+            return {"ok": False, "error": "안내 페이지가 없습니다."}
+        import webbrowser
+
+        webbrowser.open(url)
+        return {"ok": True}
+
+    # first run
+    def setup_info(self):
+        return self._backend.setup_info()
+
+    def setup_pick_folder(self):
+        import webview
+
+        picked = self._main.create_file_dialog(webview.FileDialog.FOLDER)
+        return {"ok": True, "path": str(picked[0]) if picked else ""}
+
+    def setup_apply(self, parent, term, courses):
+        return self._backend.setup_apply(parent, term, courses)
+
+    def setup_close(self):
+        self._quitting = True
+        for win in (self._mini, self._main):
+            try:
+                if win:
+                    win.destroy()
+            except Exception:  # noqa: BLE001 - closing anyway
+                pass
+        return {"ok": True}
+
     # recording
     def probe(self, mode="mic", device_name=None):
         return self._backend.probe(mode, device_name)

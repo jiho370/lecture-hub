@@ -2,6 +2,8 @@
 name = "lecturehub"
 version = "0.1.0"
 description = "Lecture Hub - lecture capture, transcription and study hub (Windows-first)"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
     "typer>=0.12",
@@ -26,7 +28,8 @@ whisper = [
     "faster-whisper>=1.0.3",
 ]
 materials = [
-    "pymupdf>=1.24",
+    "pypdfium2>=4.30",  # PDF text and page images (BSD/Apache); replaces PyMuPDF (AGPL)
+    "pillow>=10",
     "python-pptx>=1.0",
     "olefile>=0.47",  # HWP 5 text for the assignment helper
 ]
@@ -39,6 +42,7 @@ ui = [
 dev = [
     "pytest>=8",
     "ruff>=0.5",
+    "pymupdf>=1.24",  # tests and tools only: builds synthetic PDFs (AGPL, never shipped)
 ]
 
 [project.scripts]

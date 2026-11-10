@@ -801,3 +801,30 @@ body:has(.qa-panel.with-deck) .cap-panel{display:none}
 .qa-setup .acts .sp{flex:1}
 .qa-setup .qa-class{margin:10px 2px 0;color:var(--ink-2);font-size:12.5px;line-height:1.5}
 .qa-setup .qa-class:empty{display:none}
+
+/* first-run setup wizard */
+.scrim.setup .dialog.wide { width: min(640px, 92vw); max-height: 88vh; overflow: auto; }
+.scrim.setup .row { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
+.scrim.setup .ask.short { width: 5.5em; }
+.scrim.setup .crs { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line, rgba(128,128,128,.25)); }
+.scrim.setup .cname { flex: 1 1 10em; min-width: 8em; }
+.scrim.setup .slot { display: inline-flex; gap: 4px; align-items: center; }
+.scrim.setup table.tools { width: 100%; border-collapse: collapse; font-size: 13px; }
+.scrim.setup table.tools td { padding: 6px 8px; border-bottom: 1px solid var(--line, rgba(128,128,128,.25)); vertical-align: top; }
+.scrim.setup .err { color: #c0392b; }
+.scrim.setup .hint { opacity: .75; font-size: 12.5px; }
+
+/* settings: connections */
+.scrim.setup h5 { margin: 14px 0 6px; font-size: 13px; opacity: .7; }
+.scrim.setup .conn { padding: 8px 0; border-bottom: 1px solid var(--line, rgba(128,128,128,.25)); }
+.scrim.setup .conn .cn { font-size: 12.5px; opacity: .75; margin: 3px 0 6px; }
+.scrim.setup .conn .ca { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.scrim.setup .cmsg { font-size: 12.5px; opacity: .85; }
+.scrim.setup .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11.5px; border: 1px solid currentColor; }
+.scrim.setup .pill.on { color: #1e8e5a; }
+.scrim.setup .pill.mid { color: #b7791f; }
+.scrim.setup .pill.off { color: #888; }
+
+.rail .rb.needs { opacity: .45; }
+.scrim.setup .labs { display: flex; flex-direction: column; gap: 4px; }
+.scrim.setup .labs small { opacity: .7; }

@@ -34,7 +34,6 @@ AUDIO_SUFFIXES = {".m4a", ".mp3", ".wav"}
 CREATE_NO_WINDOW = 0x08000000
 CREATE_BREAKAWAY_FROM_JOB = 0x01000000
 BELOW_NORMAL_PRIORITY = 0x00004000  # live transcription never competes with the recorder
-DEFAULT_ROOT = Path(os.environ.get("LECTUREHUB_ROOT", r"C:\Users\JH\Documents\대학\26-2"))
 
 
 def console_python() -> str:
@@ -269,7 +268,13 @@ class Backend:
         except ConfigError as exc:
             self.config, self.config_error = None, str(exc)
         timetable = self.config.timetable if self.config else None
-        self.root = timetable.parent if timetable else DEFAULT_ROOT
+        from lecturehub.core.settings import NEEDS_SETUP, data_root, parking_root
+
+        self.root = timetable.parent if timetable else data_root()
+        self.needs_setup = self.root is None
+        if self.needs_setup:  # inert, app-private folder until the first-run setup picks a real one
+            self.root = parking_root()
+            self.config_error = self.config_error or NEEDS_SETUP
         self.out_dir = self.config.out_dir if self.config else self.root / "_lecturehub" / "recordings"
         self.courses = load_courses(timetable, self.root)
         self._lock = threading.RLock()
@@ -313,9 +318,74 @@ class Backend:
             "device_name": self.config.device_name if self.config else None,
             "out_dir": str(self.out_dir),
             "config_error": self.config_error,
+            "needs_setup": self.needs_setup,
+            "labs": self._labs(),
+            "features": self._features(),
             "engines": self.engine_status(),
             "prefs": self.prefs(),
         }
+
+    def _labs(self) -> dict:
+        from lecturehub.core import settings
+
+        return settings.labs()
+
+    def _features(self) -> dict:
+        """feature id -> {state, via, hint}, so the window can grey out what cannot work on this PC."""
+        try:
+            from lecturehub.core import connections
+
+            return {f["id"]: f for f in connections.features()}
+        except Exception:  # noqa: BLE001 - the window still opens without it
+            return {}
+
+    def lab_set(self, name: str, on: bool) -> dict:
+        from lecturehub.core import settings
+
+        try:
+            return {"ok": True, "labs": settings.set_lab(str(name), bool(on))}
+        except KeyError:
+            return {"ok": False, "error": "알 수 없는 기능입니다."}
+
+    # ---------- first run (release prep 2026-11): folder, timetable, recorder settings
+    def setup_info(self) -> dict:
+        from lecturehub.ui import setup
+
+        return {"ok": True, **setup.info()}
+
+    def setup_apply(self, parent: str, term: str, courses: list) -> dict:
+        from lecturehub.ui import setup
+
+        if not self.needs_setup:
+            return {"ok": False, "error": "이미 설정되어 있습니다. 설정 화면에서 바꾸세요."}
+        try:
+            return setup.apply(parent, term, courses)
+        except setup.SetupError as exc:
+            return {"ok": False, "error": str(exc)}
+
+    # ---------- connections: keys, tools, what each feature needs (settings screen)
+    def conn_status(self, check_login: bool = False) -> dict:
+        from lecturehub.core import connections, settings, tools
+
+        rows = tools.status(check_login=bool(check_login))
+        keys = connections.status()
+        return {"ok": True, "keys": keys, "tools": [{"id": name, **row} for name, row in rows.items()],
+                "features": connections.features(rows, keys), "labs": self._labs(), "lab_names": settings.LABS}
+
+    def conn_connect(self, provider: str, key: str) -> dict:
+        from lecturehub.core import connections
+
+        return connections.connect(provider, key)
+
+    def conn_test(self, provider: str) -> dict:
+        from lecturehub.core import connections
+
+        return connections.test(provider)
+
+    def conn_remove(self, provider: str) -> dict:
+        from lecturehub.core import connections
+
+        return connections.remove(provider)
 
     # ---------- small UI memory (user 2026-09-30): the source each course was last recorded with
     def _prefs_path(self) -> Path:

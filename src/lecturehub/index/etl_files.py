@@ -199,10 +199,10 @@ def _pdf_made(path: Path) -> float | None:
     if path.suffix.lower() != ".pdf":
         return None
     try:
-        import pymupdf
+        from lecturehub.materials.pdfdoc import PdfDoc
 
-        with pymupdf.open(path) as document:
-            stamp = (document.metadata or {}).get("creationDate") or ""
+        with PdfDoc(path) as document:
+            stamp = document.created
         found = re.match(r"D:(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(?:([+\-Z])(\d{2})'?(\d{2})?)?", stamp)
         if not found:
             return None

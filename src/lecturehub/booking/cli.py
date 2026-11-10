@@ -13,8 +13,9 @@ from typing import Annotated
 
 import typer
 
-DEFAULT_ROOT = Path(r"C:\Users\JH\Documents\대학\26-2")
-Root = Annotated[Path, typer.Option("--root", help="학기 폴더")]
+from lecturehub.core.settings import root_option_callback
+
+Root = Annotated[Path, typer.Option("--root", callback=root_option_callback, help="학기 폴더(비우면 설정의 학기 폴더)")]
 
 
 def _service(root: Path):
@@ -33,7 +34,7 @@ def register(app: typer.Typer) -> None:
     @gsr.command("run")
     def run_command(
         action: Annotated[str, typer.Argument(help="list | book | return | cancel")],
-        root: Root = DEFAULT_ROOT,
+        root: Root = None,
         day: Annotated[str, typer.Option("--date", help="book: YYYY-MM-DD")] = "",
         start: Annotated[str, typer.Option("--start", help="book: HH:MM")] = "",
         hours: Annotated[float, typer.Option("--hours", help="book: 0.5~12(30분 단위, 3시간을 넘으면 3시간 블록을 이어서 예약)")] = 3,
@@ -69,13 +70,13 @@ def register(app: typer.Typer) -> None:
             raise typer.Exit(1)
 
     @gsr.command("due")
-    def due_command(root: Root = DEFAULT_ROOT,
+    def due_command(root: Root = None,
                     lead: Annotated[int, typer.Option("--lead", help="끝나기 몇 분 전에 반납할지")] = 5) -> None:
         """반납 작업이 필요한 예약(아직 반납 시도 없음, 끝나기 lead+1분 전보다 뒤)을 JSON 목록으로."""
         _echo(_service(root).due_returns(lead))
 
     @gsr.command("rules-for")
-    def rules_for_command(root: Root = DEFAULT_ROOT,
+    def rules_for_command(root: Root = None,
                           day: Annotated[str, typer.Option("--date", help="YYYY-MM-DD, 기본 = 오늘+3일")] = "") -> None:
         """정기 예약 규칙 중 그날 요일에 켜진 것과 그날 이미 있는 예약."""
         target = date.fromisoformat(day) if day else (datetime.now().astimezone().date() + timedelta(days=3))

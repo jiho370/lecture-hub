@@ -2447,6 +2447,7 @@
       seg.querySelectorAll("button").forEach((x) => x.classList.remove("on")); b.classList.add("on");
       seg.closest(".pane").querySelectorAll(":scope > .tab").forEach((t) => t.classList.toggle("on", t.id === b.dataset.t));
     }));
+    $("settingsBtn").onclick = () => openSettings();
     $("themeBtn").onclick = () => {
       const r = document.documentElement, d = r.getAttribute("data-theme");
       const dark = d ? d === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
@@ -2738,9 +2739,166 @@
     setTimeout(poll, 250);
   }
 
+  /* ---------- settings: account connections, outside programs, what each feature needs (release prep 2026-11) ---------- */
+  const FEATURE_BADGE = { ready: ["on", "사용 가능"], fallback: ["mid", "대체 방법으로"], missing: ["off", "연결 필요"] };
+
+  /* optional features: hidden until switched on in settings; greyed (with the reason) while the program they need is missing */
+  function applyLabs() {
+    const labs = (ui.info && ui.info.labs) || {}, feats = (ui.info && ui.info.features) || {};
+    const rules = [["roomBtn", "gsr", "gsr"], ["memBtn", "memorizer", null]];
+    rules.forEach(([id, lab, feat]) => {
+      const el = $(id); if (!el) return;
+      el.hidden = !labs[lab];
+      const f = feat && feats[feat];
+      el.classList.toggle("needs", !!(f && f.state === "missing"));
+      if (f && f.state === "missing") el.title = f.hint;
+    });
+  }
+
+  async function openSettings() {
+    const scrim = document.createElement("div");
+    scrim.className = "scrim setup";
+    document.body.appendChild(scrim);
+    let busy = "";
+    async function load(login = false) {
+      const s = await api.conn_status(login);
+      draw(s);
+    }
+    function draw(s) {
+      const features = s.features.map((f) => { const [cls, txt] = FEATURE_BADGE[f.state]; return `<tr><td>${esc(f.label)}</td><td><span class="pill ${cls}">${txt}</span></td><td>${esc(f.hint)}</td></tr>`; }).join("");
+      const keys = s.keys.map((k) => `<div class="conn" data-id="${esc(k.id)}">
+        <div class="ct"><b>${esc(k.label)}</b> <span class="pill ${k.connected ? "on" : "off"}">${k.connected ? "연결됨" + (k.source === "env" ? " (환경 변수)" : "") : "연결 안 됨"}</span></div>
+        <div class="cn">${esc(k.steps)} ${esc(k.note)}</div>
+        <div class="ca"><button data-a="connect" ${busy ? "disabled" : ""}>${k.connected ? "키 바꾸기" : "연결"}</button>
+          ${k.connected ? `<button data-a="test" ${busy ? "disabled" : ""}>테스트</button><button class="ghost" data-a="remove">연결 끊기</button>` : ""}
+          <button class="ghost" data-a="help">키 받는 곳 ↗</button><span class="cmsg" id="cm-${esc(k.id)}">${busy === k.id ? "확인하는 중…" : ""}</span></div></div>`).join("");
+      const tools = s.tools.map((t) => `<tr><td>${esc(t.label)}</td><td>${t.found ? "✔ 있음" : t.required ? "✖ 필요" : "– 없음(선택)"}${t.signed_in === true ? " · 로그인됨" : t.signed_in === false ? " · 로그인 필요" : ""}</td>
+        <td>${esc(t.needed_for)}${t.found ? "" : `<br><small>${esc(t.hint)}</small>`}</td><td>${t.help_url && !t.found ? `<button class="ghost" data-a="thelp" data-id="${esc(t.id)}">설치 안내 ↗</button>` : ""}</td></tr>`).join("");
+      scrim.innerHTML = `<div class="dialog wide" role="dialog"><h4>설정 · 연결</h4>
+        <h5>기능 상태</h5><table class="tools">${features}</table>
+        <h5>계정 연결</h5>${keys}
+        <h5>프로그램</h5><table class="tools">${tools}</table>
+        <h5>실험실 (선택 기능)</h5><div class="labs">${Object.entries(s.lab_names).map(([k, name]) => `<label class="dlg-check"><input type="checkbox" data-lab="${esc(k)}"${s.labs[k] ? " checked" : ""}> ${esc(name)}</label>`).join("")}
+          <small>켜면 왼쪽 메뉴에 나타납니다. 필요한 프로그램이 없으면 위 '기능 상태'에 안내가 나옵니다.</small></div>
+        <div class="acts"><button data-a="refind">프로그램 다시 찾기</button><button class="primary" data-a="done">닫기</button></div></div>`;
+    }
+    scrim.addEventListener("change", async (e) => {
+      const box = e.target.closest("[data-lab]"); if (!box) return;
+      const r = await api.lab_set(box.dataset.lab, box.checked);
+      if (r.ok) { ui.info.labs = r.labs; applyLabs(); await load(); } else toast(r.error);
+    });
+    scrim.addEventListener("click", async (e) => {
+      const b = e.target.closest("button[data-a]");
+      if (!b) { if (e.target === scrim) scrim.remove(); return; }
+      const a = b.dataset.a, row = b.closest(".conn"), id = row ? row.dataset.id : b.dataset.id;
+      const say = (m) => { const el = scrim.querySelector("#cm-" + id); if (el) el.textContent = m; };
+      if (a === "done") { scrim.remove(); loadEngines(); return; }
+      if (a === "refind") { await load(true); return; }
+      if (a === "help" || a === "thelp") { await api.conn_open_help(id); return; }
+      if (a === "remove") {
+        if (!(await dialog({ title: "연결 끊기", body: "이 PC에 저장된 키를 지웁니다. 서비스 쪽 키는 그대로이니 필요하면 그곳에서 지우세요.", ok: "끊기", tone: "danger" }))) return;
+        const r = await api.conn_remove(id); toast(r.ok ? (r.still_from_env ? "저장된 키를 지웠습니다. 환경 변수의 키는 남아 있습니다." : "끊었습니다") : r.error); await load(); return;
+      }
+      if (a === "connect") {
+        const key = await askText({ title: "연결", ok: "확인 후 저장", secret: true, body: "붙여 넣은 키는 이 서비스에 맞는지 확인한 뒤 이 PC의 Windows 자격 증명 관리자에만 저장합니다." });
+        if (!key || !key.trim()) return;
+        busy = id; draw(await api.conn_status()); const r = await api.conn_connect(id, key.trim()); busy = "";
+        await load(); say(r.ok ? "연결했습니다" : r.error); return;
+      }
+      if (a === "test") { busy = id; draw(await api.conn_status()); const r = await api.conn_test(id); busy = ""; await load(); say(r.ok ? "정상입니다" : r.error); }
+    });
+    await load();
+  }
+  /* ---------- first-run setup wizard (release prep 2026-11): notice -> folder -> timetable -> tools ---------- */
+  const SETUP_NOTES = [
+    "녹음하기 전에 교수님께 허락을 받았거나 강의계획서에서 녹음이 허용된 것을 확인했습니다. 허락이 없거나 금지된 수업은 녹음하지 않습니다.",
+    "녹음과 전사본은 내 공부용이며 다른 사람에게 나누거나 올리지 않습니다.",
+    "녹음에는 교수님과 다른 학생의 목소리가 담길 수 있습니다. 외부 AI 서비스로 보내기 전에 과목마다 따로 동의를 확인합니다.",
+    "슬라이드와 기출에는 저작권이 있습니다. 정리본과 시험 페이지는 내 컴퓨터 안에서만 씁니다.",
+    "개인적인 대화나 쉬는 시간에는 녹음을 멈춥니다.",
+  ];
+
+  function runSetup() {
+    return new Promise((resolve) => {
+      const st = { step: 0, parent: "", term: "", courses: [{ name: "", slots: [{ day: "월", start: "09:00", end: "10:15" }] }], tools: {}, busy: false, error: "" };
+      const scrim = document.createElement("div");
+      scrim.className = "scrim setup";
+      document.body.appendChild(scrim);
+      api.setup_info().then((info) => { st.parent = info.parent; st.term = info.term; st.tools = info.tools || {}; draw(); });
+      const days = ["월", "화", "수", "목", "금", "토", "일"];
+      const steps = ["안내", "폴더", "시간표", "도구"];
+      function body() {
+        if (st.step === 0) return `<p>처음 한 번만 확인합니다. 모두 확인해야 시작할 수 있어요.</p>` +
+          SETUP_NOTES.map((t, i) => `<label class="dlg-check"><input type="checkbox" data-note="${i}"> ${esc(t)}</label>`).join("");
+        if (st.step === 1) return `<p>녹음, 전사, 정리본이 모이는 폴더입니다. 이 앱은 이 폴더 안의 <b>_lecturehub</b>에만 새로 씁니다.</p>
+          <div class="row"><input id="su-parent" class="ask" value="${esc(st.parent)}" readonly><button data-act="pick">폴더 고르기</button></div>
+          <div class="row"><label>학기 이름 <input id="su-term" class="ask short" value="${esc(st.term)}" maxlength="24"></label></div>
+          <p class="hint">학기 폴더는 <b>${esc(st.parent)}\\${esc(st.term)}</b> 로 만들어집니다.</p>`;
+        if (st.step === 2) return `<p>수강 과목과 시간을 적으면 수업 시간에 맞춰 과목이 자동으로 골라져요. 나중에 파일로 고칠 수 있고, 지금은 비워 둬도 됩니다.</p>
+          <div class="courses">${st.courses.map((c, i) => `<div class="crs" data-i="${i}">
+            <input class="ask cname" placeholder="과목 이름" value="${esc(c.name)}">
+            ${c.slots.map((s, j) => `<span class="slot" data-j="${j}"><select class="sday">${days.map((d) => `<option${d === s.day ? " selected" : ""}>${d}</option>`).join("")}</select>
+              <input class="ask short sstart" value="${esc(s.start)}" size="5"> ~ <input class="ask short send" value="${esc(s.end)}" size="5"></span>`).join("")}
+            <button class="ghost" data-act="slot" data-i="${i}">+ 시간</button><button class="ghost" data-act="del" data-i="${i}">삭제</button></div>`).join("")}</div>
+          <button class="ghost" data-act="add">+ 과목 추가</button>`;
+        const rows = Object.values(st.tools).map((t) => `<tr><td>${esc(t.label)}</td><td>${t.found ? "✔ 있음" : t.required ? "✖ 필요" : "– 없음(선택)"}</td><td>${esc(t.needed_for)}${t.found ? "" : `<br><small>${esc(t.hint)}</small>`}</td></tr>`).join("");
+        return `<p>필요한 프로그램을 찾았는지 보여 드립니다. ✖ 표시가 있으면 설치한 뒤 앱을 다시 켜세요. 선택 항목은 없어도 녹음과 전사는 됩니다.</p><table class="tools">${rows}</table>`;
+      }
+      function draw() {
+        const last = st.step === 3;
+        scrim.innerHTML = `<div class="dialog wide" role="dialog"><h4>처음 설정 · ${st.step + 1}/4 ${esc(steps[st.step])}</h4>${body()}
+          ${st.error ? `<p class="err">${esc(st.error)}</p>` : ""}
+          <div class="acts">${st.step ? `<button data-act="back">이전</button>` : ""}<button class="primary" data-act="next"${st.busy ? " disabled" : ""}>${last ? "설정 저장" : "다음"}</button></div></div>`;
+        if (st.step === 0) scrim.querySelector('[data-act="next"]').disabled = true;
+      }
+      function readStep() {
+        if (st.step === 1) { const t = scrim.querySelector("#su-term"); if (t) st.term = t.value.trim(); }
+        if (st.step === 2) {
+          st.courses = [...scrim.querySelectorAll(".crs")].map((c) => ({
+            name: c.querySelector(".cname").value.trim(),
+            slots: [...c.querySelectorAll(".slot")].map((s) => ({ day: s.querySelector(".sday").value, start: s.querySelector(".sstart").value.trim(), end: s.querySelector(".send").value.trim() })),
+          }));
+        }
+      }
+      async function finish() {
+        st.busy = true; st.error = ""; draw();
+        const rows = st.courses.filter((c) => c.name);
+        const res = await api.setup_apply(st.parent, st.term, rows);
+        st.busy = false;
+        if (!res.ok) { st.error = res.error || "저장하지 못했습니다."; draw(); return; }
+        scrim.innerHTML = `<div class="dialog wide" role="dialog"><h4>설정을 저장했어요</h4><p>앱을 다시 켜면 바로 쓸 수 있습니다. 지금은 앱을 닫습니다.</p>
+          <div class="acts"><button class="primary" data-act="close">앱 닫기</button></div></div>`;
+      }
+      scrim.addEventListener("change", (e) => {
+        if (st.step === 0 && e.target.matches("[data-note]")) {
+          const all = [...scrim.querySelectorAll("[data-note]")].every((b) => b.checked);
+          scrim.querySelector('[data-act="next"]').disabled = !all;
+        }
+      });
+      scrim.addEventListener("click", async (e) => {
+        const b = e.target.closest("[data-act]"); if (!b) return;
+        const act = b.dataset.act, i = +b.dataset.i;
+        if (act === "close") { await api.setup_close(); resolve(true); return; }
+        readStep();
+        if (act === "pick") { const r = await api.setup_pick_folder(); if (r.path) st.parent = r.path; draw(); return; }
+        if (act === "add") st.courses.push({ name: "", slots: [{ day: "월", start: "09:00", end: "10:15" }] });
+        else if (act === "slot") st.courses[i].slots.push({ day: "수", start: "09:00", end: "10:15" });
+        else if (act === "del") st.courses.splice(i, 1);
+        else if (act === "back") st.step -= 1;
+        else if (act === "next") {
+          if (st.step === 1 && (!st.parent || !st.term)) { st.error = "폴더와 학기 이름을 정해 주세요."; draw(); return; }
+          st.error = "";
+          if (st.step === 3) { await finish(); return; }
+          st.step += 1;
+        }
+        draw();
+      });
+    });
+  }
   async function start() {
     api = window.pywebview.api;
     ui.info = await api.init();
+    if (ui.info.needs_setup) { await runSetup(); return; }  // first run: the wizard saves the folder and closes the app
     ui.course = ui.info.course || "";
     ui.courseSource = ui.course ? "timetable_auto" : "unknown";  // D-052: a timetable pre-fill is not a user pick
     { const s = ui.course && sourceFor(ui.course); if (s) { ui.mic = s.src !== "pc"; ui.pc = s.src !== "mic"; } }
@@ -2750,6 +2908,7 @@
     if (ui.info.mask) document.body.classList.add("masked");  // content hidden until "전사 보기" (this app run)
     ui.view = "home";
     bind(); renderAll();
+    applyLabs();
     loadSidebar(); loadMaterial(); loadEngines();
     bindNotices(); loadNotices();
     setInterval(loadNotices, 120000);  // the inbox file; app.py also pushes a new notice right away

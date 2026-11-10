@@ -160,11 +160,9 @@ def render_page(path: str | Path, page: int, root: Path, width: int = 1280, allo
     out = _cache(root, "pages") / f"{_key(path)}_{int(page)}_{width}.png"
     if out.is_file():
         return out
-    import pymupdf
+    from .pdfdoc import PdfDoc
 
-    with pymupdf.open(path) as document:
+    with PdfDoc(path) as document:
         index = max(0, min(int(page), document.page_count) - 1)
-        target = document[index]
-        zoom = width / target.rect.width
-        target.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False).save(out)
+        document.render_png(index, width, out)
     return out
