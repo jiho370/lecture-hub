@@ -14,6 +14,7 @@ from typing import Annotated
 import typer
 
 from lecturehub.core.settings import root_option_callback
+from . import store
 
 Root = Annotated[Path, typer.Option("--root", callback=root_option_callback, help="학기 폴더(비우면 설정의 학기 폴더)")]
 
@@ -51,6 +52,11 @@ def register(app: typer.Typer) -> None:
             started = service.refresh(by)
         elif action == "book":
             started = service.book(day, start, use, room or None, by, hours)
+            if started.get("needs_confirmation"):
+                b = started["booking"]
+                if not typer.confirm(f"{b['day']} {b['room']} {b['start']}~{b['end']} ({b['use']}) 예약할까요?"):
+                    raise typer.Exit(1)
+                started = service.book(day, start, use, room or None, by, hours, confirmed=True)
         elif action == "return":
             started = service.return_now(booking_id, by, skip_if_done)
             if started.get("skipped"):
@@ -73,12 +79,18 @@ def register(app: typer.Typer) -> None:
     def due_command(root: Root = None,
                     lead: Annotated[int, typer.Option("--lead", help="끝나기 몇 분 전에 반납할지")] = 5) -> None:
         """반납 작업이 필요한 예약(아직 반납 시도 없음, 끝나기 lead+1분 전보다 뒤)을 JSON 목록으로."""
+        if store.public_mode():
+            _echo({"ok": False, "error": "공개판에서는 자동 예약·예약 작업용 due 명령을 사용하지 않습니다"})
+            raise typer.Exit(2)
         _echo(_service(root).due_returns(lead))
 
     @gsr.command("rules-for")
     def rules_for_command(root: Root = None,
                           day: Annotated[str, typer.Option("--date", help="YYYY-MM-DD, 기본 = 오늘+3일")] = "") -> None:
         """정기 예약 규칙 중 그날 요일에 켜진 것과 그날 이미 있는 예약."""
+        if store.public_mode():
+            _echo({"ok": False, "error": "공개판에서는 정기 예약 규칙을 사용하지 않습니다"})
+            raise typer.Exit(2)
         target = date.fromisoformat(day) if day else (datetime.now().astimezone().date() + timedelta(days=3))
         _echo(_service(root).rules_for(target))
 

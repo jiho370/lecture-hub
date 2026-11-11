@@ -231,6 +231,7 @@
     useCompanions(req);
     const { date, start, useDesc = '과제', room: want, hours = 3 } = req;
     const minutes = Math.round(Number(hours) * 60);
+    if (Number(req.maxHours) === 3 && minutes > 180) throw new Error('공개판 예약은 최대 3시간입니다');
     if (!(minutes >= CFG.minDur && minutes <= 720 && minutes % 30 === 0)) throw new Error(`길이는 30분 단위로 30분~12시간입니다 (${hours})`);
     const rooms = await getRooms(date);
     const pool = rooms.filter((r) => !want || r.name === want);
@@ -238,6 +239,9 @@
     const dur = minutes;
     const cand = orderRooms(pool, start, dur); // 4층 → 양끝 방은 뒤로 → 뒤에 여유 → 모니터 → 가운데
     if (!cand.length) {
+      if (Number(req.maxHours) === 3) {
+        return { ok: false, date, start, why: '확인한 방과 시각에 예약할 수 없습니다. 다른 시각을 골라 다시 확인하세요', alternatives: alternatives(rooms, start, dur) };
+      }
       // 원하는 길이가 안 되면 같은 시작 시각에서 가장 길게 이어지는 방. 4층에서 먼저 찾고, 없을 때만 2층(동률이면 고르는 순서의 앞 방)
       let best = null, bestDur = 0;
       for (const floor of [...new Set(CFG.sectors.map((x) => x.floor))]) {

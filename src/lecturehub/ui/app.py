@@ -795,7 +795,20 @@ class Api:
         return self._room.refresh() if self._room else self.room()
 
     def room_book(self, day, start, use="과제", room=None, hours=3):
-        return self._room.book(str(day), str(start), str(use), room, hours=hours) if self._room else self.room()
+        if not self._room:
+            return self.room()
+        args = (str(day), str(start), str(use), room)
+        result = self._room.book(*args, hours=hours)
+        if not result.get("needs_confirmation"):
+            return result
+        b = result["booking"]
+        window = self._main
+        if window is None or not hasattr(window, "create_confirmation_dialog"):
+            return result  # headless / page scripts cannot manufacture native confirmation
+        message = f"방: {b['room']}\n날짜: {b['day']}\n시각: {b['start']}~{b['end']}\n용도: {b['use']}\n\n실제로 이용할 예약인가요?"
+        if not window.create_confirmation_dialog("그스룸 예약 확인", message):
+            return {"ok": False, "cancelled": True, "error": "예약하지 않았습니다"}
+        return self._room.book(*args, hours=hours, confirmed=True)
 
     def room_return(self, booking_id):
         return self._room.return_now(str(booking_id)) if self._room else self.room()
@@ -806,7 +819,10 @@ class Api:
     def room_chat(self, text):
         return self._room.chat(str(text or "")) if self._room else self.room()
 
-    def room_chat_confirm(self, intent, ids):
+    def room_chat_confirm(self, intent, ids, booking=None):
+        if str(intent) == "book" and isinstance(booking, dict):
+            return self.room_book(booking.get("day", ""), booking.get("start", ""), booking.get("use", "과제"),
+                                  booking.get("room"), booking.get("hours", 3))
         return self._room.confirm(str(intent), ids or []) if self._room else self.room()
 
     def room_stop(self):

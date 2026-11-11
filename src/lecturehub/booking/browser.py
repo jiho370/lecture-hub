@@ -24,6 +24,16 @@ def choice() -> str:
 
 def run(action: dict, *, stop=None, which: str | None = None) -> dict:
     from lecturehub.core import settings
+    from . import store
+
+    if store.public_mode() and action.get("action") == "book":
+        try:
+            store.clean_hours(action.get("hours", 3))
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        if action.get("user_confirmed") is not True:
+            return {"ok": False, "error": "공개판 예약은 방·시각의 사용자 확인이 필요합니다"}
+        action = {**action, "maxHours": 3}
 
     action = {**action, "companions": settings.gsr_companions()}  # typed in settings; never stored in the code or the log
     name = which or choice()

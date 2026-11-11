@@ -16,6 +16,12 @@ from lecturehub.ui.app import Api
 from lecturehub.ui.backend import Course
 
 
+@pytest.fixture(autouse=True)
+def _legacy_full_booking_contract(monkeypatch):
+    """These tests describe the full edition; test_booking_public covers the public gates."""
+    monkeypatch.setenv("LECTUREHUB_EDITION", "full")
+
+
 @pytest.fixture
 def root(tmp_path):
     path = tmp_path / "대학" / "26-2 (합성)"

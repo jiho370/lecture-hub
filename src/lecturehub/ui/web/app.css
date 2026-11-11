@@ -828,3 +828,6 @@ body:has(.qa-panel.with-deck) .cap-panel{display:none}
 .rail .rb.needs { opacity: .45; }
 .scrim.setup .labs { display: flex; flex-direction: column; gap: 4px; }
 .scrim.setup .labs small { opacity: .7; }
+
+/* Public booking: room is chosen before the native confirmation sheet. */
+.room-form input{font:inherit;border:1px solid var(--line);border-radius:8px;padding:5px 8px;background:var(--panel);color:var(--ink)}

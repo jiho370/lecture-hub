@@ -71,7 +71,8 @@ class RoomService:
             "days": [{"date": d.isoformat(), "label": _label(d)} for d in days],
             "starts": [slots.hm(m) for m in range(open_min, close_min - store.STEP_MIN + 1, store.STEP_MIN)],
             "site_hours": status["site_hours"],
-            "uses": list(store.USES), "hours": list(store.HOURS), "weekdays": list(store.WEEKDAYS),
+            "uses": list(store.USES), "hours": [h for h in store.HOURS if not store.public_mode() or h <= 3],
+            "weekdays": list(store.WEEKDAYS), "public": store.public_mode(),
             "suggest": slots.suggestions(days, classes, now, {date.fromisoformat(d) for d in booked}),
             "log": list(reversed(store.read_log(self.root, 12))),
             "auto_lead_min": AUTO_LEAD_MIN, "monitor_rooms": list(store.MONITOR_ROOMS),
@@ -113,7 +114,7 @@ class RoomService:
         return self._begin("예약 목록 확인", {"action": "list"}, by)
 
     def book(self, day: str, start: str, use: str = "과제", room: str | None = None, by: str = "app",
-             hours=3) -> dict:
+             hours=3, *, confirmed: bool = False) -> dict:
         now = self.clock()
         open_min, close_min = store.site_bounds(self.root)
         try:
@@ -134,7 +135,30 @@ class RoomService:
             return {"ok": False, "error": f"{start}부터 {store.hours_text(hours)}은 {slots.hm(close_min)}을 넘습니다"}
         if use not in store.USES:
             return {"ok": False, "error": "용도를 고르세요"}
+        if store.public_mode():
+            if by == "task":
+                return {"ok": False, "error": "공개판에서는 자동 예약을 실행하지 않습니다"}
+            if not room or len(str(room)) != 4 or not str(room).startswith("G") or not str(room)[1:].isdigit():
+                return {"ok": False, "error": "예약할 방 번호를 고르세요(예: G405)"}
+            begin = datetime.combine(target, datetime.strptime(start, "%H:%M").time(), tzinfo=now.tzinfo)
+            end = begin + timedelta(minutes=int(hours * 60))
+            ranges = [(_parse(b.get("start"), now.tzinfo), _parse(b.get("end"), now.tzinfo))
+                      for b in store.load_status(self.root)["bookings"] if b.get("status") in ACTIVE]
+            while True:
+                joined = [(a, b) for a, b in ranges if a and b and a <= end and b >= begin]
+                if not joined:
+                    break
+                begin, end = min(begin, *(a for a, _ in joined)), max(end, *(b for _, b in joined))
+                ranges = [span for span in ranges if span not in joined]
+            if end - begin > timedelta(hours=3):
+                return {"ok": False, "error": "기존 예약에 이어 3시간을 넘는 체인 예약은 할 수 없습니다"}
+            if not confirmed:
+                return {"ok": False, "needs_confirmation": True, "error": "방과 시각을 확인한 뒤 예약해 주세요",
+                        "booking": {"day": day, "start": start, "end": slots.hm(slots.to_min(start) + int(hours * 60)),
+                                    "use": use, "room": str(room), "hours": hours}}
         action = {"action": "book", "date": target.strftime("%Y%m%d"), "start": start.replace(":", ""), "useDesc": use}
+        if store.public_mode():
+            action.update(user_confirmed=True, maxHours=3)
         if room:
             action["room"] = str(room)
         if hours != 3:
@@ -214,6 +238,11 @@ class RoomService:
             room = str(plan.get("room") or "")
             room = room if len(room) == 4 and room[0] == "G" and room[1:].isdigit() else None
             started = self.book(target.isoformat(), start, use, room, by, hours)
+            if started.get("needs_confirmation"):
+                b = started["booking"]
+                return {"ok": True, "intent": "book", "started": False,
+                        "say": f"{b['day']} {b['room']} {b['start']}~{b['end']} 예약을 확인해 주세요.",
+                        "confirm": {"intent": "book", "ids": [], "booking": b}}
             if not started.get("ok"):
                 return {"ok": True, "intent": "book", "started": False, "say": started.get("error", "예약을 시작하지 못했습니다")}
             end = slots.hm(slots.to_min(start) + round(hours * 60))
@@ -243,6 +272,8 @@ class RoomService:
 
     def due_returns(self, lead_min: int = 5) -> list[dict]:
         """반납 작업을 걸어야 할 예약: 예약완료·사용중이고, 끝나기 lead_min+1분 전보다 뒤에 끝나며, 아직 반납 시도가 없는 것."""
+        if store.public_mode():
+            return []
         now = self.clock()
         out = []
         for b in store.load_status(self.root)["bookings"]:
@@ -256,6 +287,8 @@ class RoomService:
     def rules_for(self, day: date) -> dict:
         """정기 예약: 그날 요일의 켜진 규칙, 그날 이미 있는 예약(있으면 정기 예약은 건너뜀 — 00:05·09:05 두 번 돌아도 겹치지 않게)."""
         weekday = store.WEEKDAYS[day.weekday()]
+        if store.public_mode():
+            return {"date": day.isoformat(), "weekday": weekday, "rules": [], "existing": [], "disabled": True}
         rules = [r for r in store.load_settings(self.root)["rules"] if r.get("enabled") and r.get("weekday") == weekday]
         existing = [b for b in store.load_status(self.root)["bookings"]
                     if b.get("status") in ACTIVE and str(b.get("start", "")).startswith(day.isoformat())]

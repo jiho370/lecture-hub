@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from datetime import datetime
 from pathlib import Path
@@ -25,6 +26,12 @@ HOURS = tuple(m // 60 if m % 60 == 0 else m / 60 for m in range(30, 12 * 60 + 1,
 # 확인하지 못했다. 2층 방은 모르므로 순서를 바꾸지 않는다. gsr_core.js의 CFG.monitorRooms와 같아야 한다(테스트가 비교).
 MONITOR_ROOMS = ("G405", "G407", "G411", "G413")
 _TIME = re.compile(r"^([01]\d|2[0-3]):(00|30)$")
+
+
+def public_mode() -> bool:
+    from lecturehub.core import edition
+
+    return edition.name() == "public"
 
 
 def folder(root: Path) -> Path:
@@ -67,8 +74,9 @@ def clean_hours(hours):
         value = float(3 if hours in (None, "") else hours)
     except (TypeError, ValueError):
         value = 0.0
-    if value * 2 != int(value * 2) or not 0.5 <= value <= 12:
-        raise ValueError("길이는 30분 단위로 30분~12시간입니다")
+    limit = 3 if public_mode() else 12
+    if not math.isfinite(value) or not 0.5 <= value <= limit or value * 2 != int(value * 2):
+        raise ValueError(f"길이는 30분 단위로 30분~{limit}시간입니다")
     return int(value) if value == int(value) else value
 
 
@@ -109,8 +117,8 @@ def site_bounds(root: Path) -> tuple[int, int]:
 def load_settings(root: Path) -> dict:
     data = _read_json(folder(root) / "rules.json", {})
     rules = [r for r in data.get("rules", []) if isinstance(r, dict)] if isinstance(data, dict) else []
-    auto = data.get("auto_return", True) if isinstance(data, dict) else True
-    return {"rules": rules, "auto_return": bool(auto)}
+    auto = data.get("auto_return", not public_mode()) if isinstance(data, dict) else not public_mode()
+    return {"rules": [] if public_mode() else rules, "auto_return": bool(auto)}
 
 
 def clean_rule(rule: dict, open_min: int = DEFAULT_OPEN_MIN, close_min: int = DEFAULT_CLOSE_MIN) -> dict:
@@ -131,13 +139,16 @@ def clean_rule(rule: dict, open_min: int = DEFAULT_OPEN_MIN, close_min: int = DE
 
 
 def save_settings(root: Path, rules: list[dict], auto_return: bool) -> dict:
+    if public_mode() and rules:
+        raise ValueError("공개판은 정기·자동 예약을 지원하지 않습니다. 예약마다 직접 확인해 주세요.")
     open_min, close_min = site_bounds(root)
     cleaned = [clean_rule(r, open_min, close_min) for r in rules]
     keys = [(r["weekday"], r["start"]) for r in cleaned]
     if len(keys) != len(set(keys)):
         raise ValueError("같은 요일·시작 규칙이 두 번 있습니다")
     data = {"rules": cleaned, "auto_return": bool(auto_return),
-            "note": "정기 예약: Claude 예약 작업(gsr-weekly-book)이 매일 오늘+3일 요일에 맞는 enabled 규칙을 hours시간(3시간 블록 연속) 예약한다"}
+            "note": "공개판: 예약마다 사용자 확인, 최대 3시간" if public_mode() else
+                    "정기 예약: 예약 작업이 매일 오늘+3일 요일에 맞는 enabled 규칙을 hours시간(3시간 블록 연속) 예약한다"}
     _write_json(folder(root) / "rules.json", data)
     return {"rules": cleaned, "auto_return": bool(auto_return)}
 
