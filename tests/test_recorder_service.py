@@ -44,6 +44,7 @@ def test_STOP_001_engine_protocol_bookmark_stop_finalize(tmp_path):
     started = _wait(events, "started")
     folder = Path(started["session_dir"])
     assert started["course"] == "수리학" and started["mode"] == "mic"
+    assert any(e["type"] == "warning" and "허락" in e["message"] for e in events)
     time.sleep(0.8)
     (folder / service.BOOKMARK_FILE).write_text("1\n", encoding="utf-8")
     bookmark = _wait(events, "bookmark")
@@ -51,7 +52,7 @@ def test_STOP_001_engine_protocol_bookmark_stop_finalize(tmp_path):
     (folder / service.STOP_FILE).write_text("stop", encoding="utf-8")
     assert process.wait(30) == 0
     thread.join(5)
-    kinds = [e["type"] for e in events if e["type"] != "status"]
+    kinds = [e["type"] for e in events if e["type"] not in ("status", "warning")]
     assert kinds == ["started", "bookmark", "stopped", "finalizing", "finalized", "compacted"]
     assert events[-1]["result"] == {"state": "off"}  # P-053 compaction is off in tests (conftest)
     events = events[:-1]
@@ -114,7 +115,7 @@ def test_discard_while_recording_stops_without_a_master(tmp_path):
     (folder / service.DISCARD_FILE).write_text("discard", encoding="utf-8")
     assert process.wait(30) == 0
     thread.join(5)
-    kinds = [e["type"] for e in events if e["type"] != "status"]
+    kinds = [e["type"] for e in events if e["type"] not in ("status", "warning")]
     assert kinds == ["started", "discarded"]
     stop = json.loads((folder / "stop.json").read_text(encoding="utf-8"))
     assert (stop["cause"], stop["trigger"]) == ("user_discard", "app_discard")

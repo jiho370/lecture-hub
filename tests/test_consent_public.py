@@ -42,7 +42,9 @@ def test_CONSENT_002_no_public_standing_grant_or_synthetic_authority(tmp_path):
 
 def test_CONSENT_002_public_cli_cannot_write_wildcard(tmp_path):
     from typer.testing import CliRunner
-    from lecturehub.cli import app
+    from lecturehub.cli import app, _register_all
+
+    _register_all()
 
     result = CliRunner().invoke(app, ["transcribe", "consent", "grant-all", "--provider", "google",
                                      "--by", "user", "--reason", "synthetic", "--root", str(tmp_path)])

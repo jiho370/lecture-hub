@@ -630,6 +630,14 @@ def captions_start(
     from .consent import SYNTHETIC, ConsentStore, ensure_consent, named
     from .store import app_dir, ensure_inside
 
+    from lecturehub.core.recording_permission import check as recording_permission
+
+    permission = recording_permission(root, course)
+    if not permission["allowed"]:
+        typer.echo(permission["reason"], err=True)
+        raise typer.Exit(1)
+    if permission["warning"]:
+        typer.echo(permission["warning"], err=True)
     store = ConsentStore(ensure_inside(app_dir(root) / "consent.json", root))
     now = int(datetime.now().timestamp() * 1000)
     if file is not None and is_synthetic_root(root) and "합성" in course and not store.granted(

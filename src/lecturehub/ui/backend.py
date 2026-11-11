@@ -443,6 +443,22 @@ class Backend:
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
 
+    def recording_permissions(self) -> dict:
+        from lecturehub.core import recording_permission as permission
+
+        courses = list(dict.fromkeys([c.folder for c in self.courses] + self.extras()))
+        return {"ok": True, "states": permission.STATES,
+                "courses": [permission.check(self.root, c) for c in courses]}
+
+    def recording_permission(self, course: str, state: str | None = None) -> dict:
+        from lecturehub.core import recording_permission as permission
+
+        try:
+            value = permission.set_state(self.root, course, state) if state is not None else permission.check(self.root, course)
+            return {"ok": True, **value}
+        except (OSError, ValueError) as exc:
+            return {"ok": False, "error": str(exc)}
+
     def devices(self) -> dict:
         if self.fake_engine:
             return {"mic": [{"name": "FakeSource (synthetic sine)", "default": True}], "loopback": []}
@@ -643,6 +659,9 @@ class Backend:
         from lecturehub.transcription import captions
         from lecturehub.transcription.consent import NOTICES, ConsentStore, named
 
+        permission = self.recording_permission(course)
+        if not permission.get("allowed"):
+            return {"ok": False, "reason": permission.get("reason")}
         if self.captions_status()["running"]:
             return {"ok": False, "reason": "실시간 자막이 이미 돌고 있습니다"}
         check = self.captions_check(course)
@@ -1262,6 +1281,9 @@ class Backend:
             course_source = "timetable_auto" if course else "unknown"
         elif not course:
             course_source = "unknown"  # "no course" is not a course choice (D-052)
+        permission = self.recording_permission(course)
+        if not permission.get("allowed"):
+            return {"ok": False, "reason": permission.get("reason")}
         with_pc = bool(with_pc) and mode == "mic"
         with self._lock:
             if self._companion_active():
@@ -1299,7 +1321,7 @@ class Backend:
             time.sleep(0.3)  # distinct session folder names (one per second)
             self.pc_engine = EngineLink(self._on_pc_event)
             self.pc_engine.spawn(self._engine_args("loopback", None) + common)
-        return {"ok": True}
+        return {"ok": True, "warning": permission.get("warning", "")}
 
     FINALIZE_LIMIT_S = 600  # the most a merge may hold back the next recording (recorder/finalize.py)
 
@@ -1338,6 +1360,9 @@ class Backend:
             if self._companion_active():
                 return {"ok": False, "reason": "이미 함께 녹음 중입니다."}
             status = self._state.get("status") or {}
+            permission = self.recording_permission(status.get("course") or "")
+            if not permission.get("allowed"):
+                return {"ok": False, "reason": permission.get("reason")}
             main_mode = status.get("mode") or "mic"
             mode = "loopback" if main_mode == "mic" else "mic"
             main_session = status.get("session_dir")

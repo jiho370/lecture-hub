@@ -2369,6 +2369,9 @@
       if (picked === null) return;  // closed the question: nothing starts
       if (picked) { ui.course = picked; ui.courseSource = "user_pick"; applySourceFor(picked, true); loadMaterial(); }
     }
+    const permission = await api.recording_permission(ui.course);
+    if (!permission.allowed) { toast(permission.reason || permission.error); return; }
+    if (permission.warning && !(await dialog({ title: "녹음 허락 확인", body: permission.warning, ok: "확인하고 시작", cancel: "취소" }))) return;
     const m2 = recMode();
     ui.levels = []; ui.view = "live"; renderTop(); renderSide(); loadMaterial();
     setHtmlSize("pane"); document.querySelector(".center").classList.remove("has-html");
@@ -2767,6 +2770,7 @@
     let busy = "";
     async function load(login = false) {
       const s = await api.conn_status(login);
+      s.permissions = await api.recording_permissions();
       draw(s);
     }
     function draw(s) {
@@ -2781,6 +2785,8 @@
         <td>${esc(t.needed_for)}${t.found ? "" : `<br><small>${esc(t.hint)}</small>`}</td><td>${t.help_url && !t.found ? `<button class="ghost" data-a="thelp" data-id="${esc(t.id)}">설치 안내 ↗</button>` : ""}</td></tr>`).join("");
       scrim.innerHTML = `<div class="dialog wide" role="dialog"><h4>설정 · 연결</h4>
         <h5>기능 상태</h5><table class="tools">${features}</table>
+        <h5>과목별 녹음 허락</h5><p>녹음 허락과 외부 AI 전송 동의는 따로 확인합니다. 허락 상태는 이 학기 폴더에 저장합니다.</p>
+        ${(s.permissions?.courses || []).map((c) => `<label class="permission-row">${esc(c.course)} <select data-permission="${esc(c.course)}">${Object.entries(s.permissions.states).map(([key, label]) => `<option value="${key}"${c.state === key ? " selected" : ""}>${esc(label)}</option>`).join("")}</select></label>`).join("") || "<small>시간표에 과목을 먼저 추가하세요.</small>"}
         <h5>계정 연결</h5>${keys}
         <h5>프로그램</h5><table class="tools">${tools}</table>
         <h5>실험실 (선택 기능)</h5><div class="labs">${Object.entries(s.lab_names).map(([k, name]) => `<label class="dlg-check"><input type="checkbox" data-lab="${esc(k)}"${s.labs[k] ? " checked" : ""}> ${esc(name)}</label>`).join("")}
@@ -2792,6 +2798,8 @@
       if (box) api.gsr_companions_get().then((r) => { if (r.ok) box.value = r.text; });
     }
     scrim.addEventListener("change", async (e) => {
+      const permission = e.target.closest("[data-permission]");
+      if (permission) { const r = await api.recording_permission(permission.dataset.permission, permission.value); if (!r.ok) { toast(r.error); await load(); } return; }
       const box = e.target.closest("[data-lab]"); if (!box) return;
       const r = await api.lab_set(box.dataset.lab, box.checked);
       if (r.ok) { ui.info.labs = r.labs; applyLabs(); await load(); } else toast(r.error);

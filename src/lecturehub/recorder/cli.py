@@ -134,6 +134,16 @@ def _run_session(source, session, *, duration: float | None, title: str | None =
             signal.signal(signum, handler)
 
 
+def _check_permission(out: Path, course: str) -> None:
+    from lecturehub.core.recording_permission import for_output
+
+    permission = for_output(out, course)
+    if not permission["allowed"]:
+        raise PermissionError(permission["reason"])
+    if permission.get("warning"):
+        typer.echo(permission["warning"], err=True)
+
+
 @recorder_app.command()
 def record(
     mode: Annotated[Mode, typer.Option(help="mic 또는 loopback")] = Mode.mic,
@@ -153,6 +163,7 @@ def record(
         typer.echo("--device와 --device-name 중 하나만 쓰세요.", err=True)
         raise typer.Exit(2)
     try:
+        _check_permission(out, course)
         source = WasapiSource(mode.value, device, device_name=device_name)
         session = RecordingSession(source, out, mode=mode.value, course=course, quiet_dbfs=quiet_dbfs,
                                    course_source="user_pick" if course else "unknown")
@@ -197,6 +208,7 @@ def class_(
                                                 settings.lead_minutes)
                     except (OSError, ValueError) as exc:
                         typer.echo(f"시간표를 읽지 못해 과목을 비워 둡니다: {exc}", err=True)
+            _check_permission(settings.out_dir, course)
             _recover_interrupted(settings.out_dir)
             try:
                 source = WasapiSource(settings.mode, device_name=settings.device_name)

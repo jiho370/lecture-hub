@@ -168,10 +168,24 @@ class Api:
     def start(self, course, mode="mic", device_name=None, course_source="unknown", with_pc=False):
         return self._backend.start(course, mode, device_name, course_source, bool(with_pc))
 
+    def recording_permissions(self):
+        return self._backend.recording_permissions()
+
+    def recording_permission(self, course, state=None):
+        return self._backend.recording_permission(str(course or ""), state)
+
     def set_selection(self, course, mode="mic", device_name=None, course_source="unknown", with_pc=False):
         return self._backend.set_selection(course, mode, device_name, course_source, bool(with_pc))
 
     def start_selected(self):
+        selected = self._backend.selection
+        course = selected.get("course") if selected.get("course_source") == "user_pick" else self._backend.suggest_course()
+        permission = self._backend.recording_permission(course or "")
+        if not permission.get("allowed"):
+            return {"ok": False, "reason": permission.get("reason")}
+        if permission.get("warning"):
+            if not self._main or not self._main.create_confirmation_dialog("녹음 허락 확인", permission["warning"]):
+                return {"ok": False, "reason": "녹음 허락을 확인한 뒤 시작하세요."}
         return self._backend.start_selected()
 
     def discard_recording(self):
