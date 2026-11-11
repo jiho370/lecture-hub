@@ -34,7 +34,7 @@ def test_REC_PERM_001_backend_blocks_recording_and_captions_before_spawn(tmp_pat
 
 
 def test_REC_PERM_001_service_and_cli_cannot_bypass_forbidden(tmp_path, monkeypatch):
-    from lecturehub.recorder import service, cli
+    from lecturehub.recorder import cli, service
 
     permission.set_state(tmp_path, "가상 과목", "forbidden")
     out = tmp_path / "_lecturehub" / "recordings"
@@ -50,7 +50,8 @@ def test_REC_PERM_001_service_and_cli_cannot_bypass_forbidden(tmp_path, monkeypa
 
 def test_REC_PERM_001_caption_cli_stops_before_consent_or_network(tmp_path):
     from typer.testing import CliRunner
-    from lecturehub.cli import app, _register_all
+
+    from lecturehub.cli import _register_all, app
 
     _register_all()
 

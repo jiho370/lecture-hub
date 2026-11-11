@@ -115,7 +115,7 @@ def claude_executor(prompt_text: str, schema: dict, timeout: float = 900) -> dic
 
 def consent_info(connection: sqlite3.Connection, root: Path, lecture_id: str) -> dict:
     from lecturehub.ai import selected
-    from lecturehub.transcription.consent import ConsentStore, NOTICES, named
+    from lecturehub.transcription.consent import NOTICES, ConsentStore, named
 
     row = connection.execute("SELECT c.folder_name FROM Lecture l JOIN Course c ON c.id=l.course_id WHERE l.id=?",
                              (lecture_id,)).fetchone()

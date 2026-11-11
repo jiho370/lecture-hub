@@ -1,10 +1,13 @@
 """AI-003: fake engines still pass through provider consent and the real evidence validator."""
 import pytest
+from test_note_job import BLOCKS
+from test_note_job import library as _library_fixture
 
-from test_note_job import library, BLOCKS
+from lecturehub import ai
 from lecturehub.study import note_job, notes
 from lecturehub.transcription.consent import ConsentStore
-from lecturehub import ai
+
+library = _library_fixture
 
 
 class FakeEngine:
@@ -50,7 +53,7 @@ def test_AI_003_invalid_cites_cannot_replace_existing_note(library):
 def test_AI_003_native_consent_tokens_cannot_be_forged_or_reused(library):
     from lecturehub.ui.app import Api
     from lecturehub.ui.library import Library
-    root, connection = library
+    root, _connection = library
     api = Api(object(), Library(root))
     assert not api._authorize_note("l2", "fake")["ok"]
     class Window:

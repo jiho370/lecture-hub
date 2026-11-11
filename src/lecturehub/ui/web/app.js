@@ -2882,7 +2882,7 @@
       function body() {
         if (st.step === 0) return `<p>처음 한 번만 확인합니다. 모두 확인해야 시작할 수 있어요.</p>` +
           SETUP_NOTES.map((t, i) => `<label class="dlg-check"><input type="checkbox" data-note="${i}"> ${esc(t)}</label>`).join("");
-        if (st.step === 1) return `<p>녹음, 전사, 정리본이 모이는 폴더입니다. 이 앱은 이 폴더 안의 <b>_lecturehub</b>에만 새로 씁니다.</p>
+        if (st.step === 1) return `<p>녹음, 전사, 정리본이 모이는 폴더입니다. 주 작업은 <b>_lecturehub</b>에 저장합니다. 녹음 보관용 복사본과 과목 정리본도 해당 학기 폴더에 추가할 수 있습니다.</p>
           <div class="row"><input id="su-parent" class="ask" value="${esc(st.parent)}" readonly><button data-act="pick">폴더 고르기</button></div>
           <div class="row"><label>학기 이름 <input id="su-term" class="ask short" value="${esc(st.term)}" maxlength="24"></label></div>
           <p class="hint">학기 폴더는 <b>${esc(st.parent)}\\${esc(st.term)}</b> 로 만들어집니다.</p>`;

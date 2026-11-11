@@ -50,12 +50,12 @@ NOTICES = {
         "소리 파일은 남기지 않고 자막 글만 이 PC에 저장합니다. 자리를 비우거나 사담이 나오면 멈추세요.\n"
         "정책: https://aistudio.google.com/docs/terms · https://cloud.google.com/speech-to-text/docs/data-usage-faq"),
     "codex_note": TEXT_RIGHTS + (
-        "이 과목의 전사본·강의자료 글을 Codex(OpenAI)로 보내 노트를 만듭니다. 소리는 보내지 않습니다.\n"
+        "이 과목의 전사본·강의자료 글을 Codex(OpenAI)로 보내 노트를 만듭니다. HTML 도우미에서는 자료 파일·그림도 읽을 수 있습니다. 소리는 보내지 않습니다.\n"
         "로그인한 ChatGPT 계정과 작업 공간 정책을 따릅니다. ChatGPT Edu는 기본적으로 업무 데이터를 모델 학습에 쓰지 않습니다. "
         "개인 계정은 해당 계정의 데이터 설정을 확인하세요. 보관 기간도 작업 공간의 정책을 따릅니다.\n"
         "CLI 로그인 상태만으로는 Edu 작업 공간인지 알 수 없습니다. 계정에서 직접 확인하세요.\n"
         "정책: https://learn.chatgpt.com/docs/pricing"),
-    "claude_note": TEXT_RIGHTS + "이 과목의 전사본·강의자료 글을 Claude Code(Anthropic)로 보내 노트를 만듭니다.\n" + CLAUDE_POLICY,
+    "claude_note": TEXT_RIGHTS + "이 과목의 전사본·강의자료 글을 Claude Code(Anthropic)로 보내 노트를 만듭니다. HTML 도우미에서는 자료 파일·그림도 읽을 수 있습니다.\n" + CLAUDE_POLICY,
     "claude_qa": TEXT_RIGHTS + "발표 자료 글과 실시간 자막 글을 Claude Code(Anthropic)로 보내 답할 거리를 받습니다.\n" + CLAUDE_POLICY,
     "claude_assignment": TEXT_RIGHTS + "과제 파일·강의계획서·노트·슬라이드 글과 전사를 Claude Code(Anthropic)로 보냅니다.\n" + CLAUDE_POLICY,
 }

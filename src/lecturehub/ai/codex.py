@@ -68,7 +68,7 @@ class CodexEngine:
             except (OSError, ValueError) as exc:
                 raise RuntimeError("Codex가 올바른 JSON 결과를 남기지 않았습니다.") from exc
             if not isinstance(value, dict):
-                raise RuntimeError("Codex 결과는 JSON 객체여야 합니다.")
+                raise RuntimeError("Codex 결과는 JSON 객체여야 합니다.")  # noqa: TRY004 - invalid provider output is an execution failure
             usage = None
             for line in events.splitlines():
                 try:

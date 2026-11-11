@@ -1,6 +1,6 @@
 """UX-001: appearance persists across app instances in the isolated user settings."""
-from lecturehub.ui.backend import Backend
 from lecturehub.core import settings
+from lecturehub.ui.backend import Backend
 
 
 def test_UX_001_appearance_persists_and_rejects_invalid_values():

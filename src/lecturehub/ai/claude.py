@@ -29,7 +29,7 @@ class ClaudeEngine:
             if value is None:
                 value = json.loads(envelope.get("result") or "{}")
             if not isinstance(value, dict):
-                raise ValueError("not an object")
+                raise ValueError("not an object")  # noqa: TRY004 - invalid provider output is an execution failure
             return {**value, "model": ",".join(envelope.get("modelUsage", {}) or []), "cost_usd": envelope.get("total_cost_usd")}
         except (ValueError, AttributeError) as exc:
             raise RuntimeError("Claude 응답을 읽지 못했습니다. 로그인·사용 한도를 확인하세요.") from exc

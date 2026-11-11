@@ -4,7 +4,6 @@ import json
 import os
 import subprocess
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -12,7 +11,7 @@ from lecturehub import ai
 from lecturehub.ai import process
 from lecturehub.ai.claude import ClaudeEngine
 from lecturehub.ai.codex import CodexEngine, strict_schema, without_nulls
-from lecturehub.core import agent_workspace, settings, tools
+from lecturehub.core import agent_workspace, tools
 from lecturehub.study.note_job import SCHEMA
 
 
