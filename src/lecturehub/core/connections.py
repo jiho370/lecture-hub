@@ -174,8 +174,15 @@ def features(tool_rows: dict[str, dict] | None = None, keys: list[dict] | None =
         {"state": "ready", "via": "gemini", "hint": "Gemini 키로 켜집니다(선택 기능)."} if connected.get("gemini") else
         {"state": "missing", "via": None, "hint": "Gemini 키가 필요합니다(선택 기능)."})})
 
-    ai = [name for name in ("codex", "claude") if have(name)]
-    out.append({"id": "notes", "label": "정리본·시험 준비(AI)", **(
-        {"state": "ready", "via": ai[0], "hint": "사용 가능: " + ", ".join(ai)} if ai else
-        {"state": "missing", "via": None, "hint": "Codex(ChatGPT Edu) 또는 Claude Code를 설치하면 정리본을 만들 수 있어요."})})
+    from lecturehub.ai import selected
+
+    try:
+        ai = selected("notes")
+    except ValueError:
+        ai = "off"
+    ready = ai != "off" and have(ai)
+    out.append({"id": "notes", "label": "정리본(AI)", "state": "ready" if ready else "missing",
+                "via": ai if ready else None,
+                "hint": f"선택한 {ai} 프로그램이 있습니다. 로그인·사용 한도는 별도 확인하세요." if ready else
+                "AI 사용이 꺼져 있습니다." if ai == "off" else f"선택한 {ai} 프로그램을 설치하고 로그인하세요."})
     return out

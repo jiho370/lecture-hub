@@ -175,12 +175,12 @@ class Library:
         return {"artifact_id": artifact_id}
 
     @_safe
-    def make_note(self, lecture_id: str, block: str | None, busy) -> dict:
+    def make_note(self, lecture_id: str, block: str | None, busy, consent_provider=None) -> dict:
         """Run the note job (minutes; the app calls this off the UI thread)."""
         from lecturehub.study import note_job
 
         with self._open() as connection:
-            return note_job.run(connection, self.root, lecture_id, only_key=block or None, busy=busy)
+            return note_job.run(connection, self.root, lecture_id, only_key=block or None, busy=busy, consent_provider=consent_provider)
 
     @_safe
     def transcript(self, transcript_id: str) -> dict:
@@ -755,30 +755,51 @@ class Library:
         return {"ref": ref, "repo": str(repo)}
 
     @_safe
-    def note_claude(self, lecture_id: str, launcher=None) -> dict:
-        """[정리본 만들기]: open a console with Claude Code running /lecture-note for this lecture (index/note_pack.py)."""
-        import shutil
-        import subprocess
-
-        from lecturehub.index import note_pack
+    def note_check(self, lecture_id: str) -> dict:
+        from lecturehub.study.note_job import consent_info
 
         with self._open() as connection:
+            return consent_info(connection, self.root, lecture_id)
+
+    @_safe
+    def note_grant(self, lecture_id: str, provider: str) -> dict:
+        from lecturehub.study.note_job import consent_info
+        from lecturehub.transcription.consent import ConsentStore
+        import time
+
+        with self._open() as connection:
+            info = consent_info(connection, self.root, lecture_id)
+        if provider != info["provider"]:
+            raise PermissionError("AI 엔진이 바뀌었습니다. 동의를 다시 확인하세요.")
+        if not info["once_only"]:
+            ConsentStore(self.root / "_lecturehub" / "consent.json").grant(
+                provider, info["course"], time.time_ns() // 1_000_000, info["notice"], by="user_app_dialog")
+        return info
+
+    @_safe
+    def note_claude(self, lecture_id: str, launcher=None, consent_provider=None) -> dict:
+        """Compatibility API name; opens the selected engine's packaged lecture-note skill."""
+        from lecturehub.ai import get_engine
+        from lecturehub.core import agent_workspace
+        from lecturehub.index import note_pack
+        from lecturehub.study.note_job import consent_info
+
+        with self._open() as connection:
+            info = consent_info(connection, self.root, lecture_id)
+            if info["needs_consent"] and not (info["once_only"] and consent_provider == info["provider"]):
+                raise PermissionError("전사본·자료 글을 보내기 전에 제공자·과목별 동의를 확인하세요.")
             found = note_pack.pack(connection, self.root, lecture_id)
         if not found["ready"]:
             raise ValueError("전사가 아직 없습니다. 전사를 먼저 만든 뒤 눌러 주세요.")
-        from lecturehub.core import agent_workspace, tools
-
-        repo = agent_workspace.ensure()  # the packaged skills in a per-user folder, not a source checkout
-        claude = tools.find("claude") or shutil.which("claude") or str(Path.home() / ".local" / "bin" / "claude.exe")
-        command = ["cmd", "/c", "start", "Lecture Hub 정리본", "cmd", "/k", claude, f"/lecture-note {lecture_id}"]
-        if launcher:
-            launcher(command, repo)
-        else:
-            if not Path(claude).is_file():
-                raise ValueError("Claude Code(claude)를 찾지 못했습니다. 설정 화면의 '프로그램'에서 설치 안내를 확인하세요.")
-            subprocess.Popen(command, cwd=str(repo), env=agent_workspace.launch_env(self.root),
-                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        return {"target": found["target"], "revise": bool(found["attached_notes"]), "transcripts": len(found["transcripts"])}
+        if found["recording_now"]:
+            raise RuntimeError("녹음 중에는 정리본 도우미를 열지 않습니다.")
+        engine = get_engine("notes")
+        if f"{engine.name}_note" != info["provider"]:
+            raise PermissionError("AI 엔진이 바뀌었습니다. 다시 확인하세요.")
+        repo = agent_workspace.ensure()
+        engine.open_console(repo, self.root, lecture_id, launcher=launcher)
+        return {"engine": engine.name, "target": found["target"], "revise": bool(found["attached_notes"]),
+                "transcripts": len(found["transcripts"])}
 
     @_safe
     def calendar_status(self, event_id: str, status: str) -> dict:

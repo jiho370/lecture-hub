@@ -724,25 +724,26 @@ def test_GSR_015_plan_is_read_from_the_claude_json_even_inside_a_code_fence():
     assert not gsr_chat.parse_plan(cli_json('{"intent": "book", "date": ', is_error=False))["ok"]
 
 
-def test_GSR_015_interpret_runs_claude_without_tools_chrome_or_a_window(monkeypatch):
+def test_GSR_015_interpret_uses_selected_json_engine(monkeypatch):
+    from lecturehub import ai
     seen = {}
-
-    def execute(args, **kwargs):
-        seen["args"], seen["kwargs"] = args, kwargs
-        return cli_json('{"intent":"list","say":"확인"}'), "", 0
-
-    monkeypatch.setattr(claude_cli, "find_claude", lambda: "claude.exe")
-    monkeypatch.setattr(claude_cli, "execute", execute)
+    class Fake:
+        def run_json(self, prompt, schema, **kw):
+            seen.update(prompt=prompt, schema=schema, kw=kw)
+            return {"intent": "list", "say": "확인"}
+    monkeypatch.setattr(ai, "get_engine", lambda feature: Fake())
     got = gsr_chat.interpret("목록 보여줘", datetime(2026, 10, 17, 13, 5), [], [], [])
     assert got["ok"] and got["plan"]["intent"] == "list"
-    args = seen["args"]
-    assert "--chrome" not in args and args[args.index("--tools") + 1] == "" and "--no-session-persistence" in args
-    assert args[args.index("--model") + 1] == gsr_chat.DEFAULT_MODEL and seen["kwargs"]["timeout"] == gsr_chat.TIMEOUT_S
+    assert "목록 보여줘" in seen["prompt"] and seen["schema"] == gsr_chat.SCHEMA
+    assert seen["kw"]["timeout"] == gsr_chat.TIMEOUT_S
 
 
-def test_GSR_015_interpret_reports_a_missing_claude(monkeypatch):
-    monkeypatch.setattr(claude_cli, "find_claude", lambda: None)
-    assert "claude.exe" in gsr_chat.interpret("목록", datetime(2026, 10, 17), [], [], [])["error"]
+def test_GSR_015_interpret_reports_a_missing_engine(monkeypatch):
+    from lecturehub import ai
+    class Missing:
+        def run_json(self, *args, **kw): raise FileNotFoundError("Codex 없음")
+    monkeypatch.setattr(ai, "get_engine", lambda feature: Missing())
+    assert "Codex" in gsr_chat.interpret("목록", datetime(2026, 10, 17), [], [], [])["error"]
 
 
 def test_GSR_015_a_booking_sentence_starts_the_booking_with_the_checked_values(root):
@@ -813,6 +814,8 @@ def test_GSR_015_list_sentence_refreshes_and_api_exposes_chat(root):
         recording = False
 
     api = Api(FakeBackend(), room=svc)
+    assert not api.room_chat("예약 목록 보여줘")["ok"] and not runner.calls
+    api._main = type("Window", (), {"create_confirmation_dialog": lambda *args: True})()
     reply = api.room_chat("예약 목록 보여줘")
     assert reply["started"] and runner.calls == [{"action": "list"}]
     assert api.room_chat_confirm("cancel", ["1"])["ok"] is False

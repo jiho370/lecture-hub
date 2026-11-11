@@ -21,7 +21,7 @@ GUIDE = """# Lecture Hub 도우미 작업 폴더
 
 - 환경 변수 `LECTUREHUB_PY`(앱 파이썬)와 `LECTUREHUB_ROOT`(학기 폴더)를 앱이 넣어 줍니다.
 - 학기 폴더는 읽기 전용입니다. 스킬이 허용한 파일만 새로 씁니다.
-- 실제 강의 내용은 이 폴더나 외부에 올리지 않습니다.
+- 강의 내용은 이 작업 폴더에 복사하지 않습니다. 사용자가 동의한 전사·자료 글만 선택한 AI 제공자에게 보냅니다.
 """
 
 
@@ -42,6 +42,8 @@ def ensure(target: Path | None = None) -> Path:
         base = target / engine_dir
         for name in skill_names():
             dest = base / name
+            if not dest.resolve().is_relative_to(target.resolve()) or dest.is_symlink() or base.is_symlink():
+                raise ValueError("도우미 스킬 경로가 작업 폴더 밖을 가리킵니다.")
             if dest.exists():
                 shutil.rmtree(dest)
             shutil.copytree(SKILLS_SRC / name, dest)

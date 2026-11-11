@@ -117,6 +117,19 @@ class Api:
     def appearance(self, theme=None, text_size=None):
         return self._backend.appearance(theme, text_size)
 
+    def ai_status(self, check_login=False):
+        from lecturehub.ai import status
+
+        return {"ok": True, **status(bool(check_login))}
+
+    def ai_select(self, name, feature="default"):
+        from lecturehub.ai import set_choice
+
+        try:
+            return {"ok": True, **set_choice(str(name), str(feature))}
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+
     def conn_connect(self, provider, key):
         return self._backend.conn_connect(str(provider), str(key))
 
@@ -547,7 +560,20 @@ class Api:
     def edit_note_block(self, lecture_id, key, text):
         return self._library.edit_note_block(lecture_id, key, text)
 
-    def make_note(self, lecture_id, block=None):
+    def note_check(self, lecture_id):
+        return self._library.note_check(lecture_id)
+
+    def _authorize_note(self, lecture_id, token=None):
+        info = self._library.note_check(lecture_id)
+        if not info.get("ok"):
+            return info
+        if info["needs_consent"]:
+            if not self._take_consent_token(token, info["provider"], info["course"]):
+                return {"ok": False, "error": "외부 전송 동의를 먼저 확인하세요."}
+            return self._library.note_grant(lecture_id, info["provider"])
+        return info
+
+    def make_note(self, lecture_id, block=None, token=None):
         """Start the note job off the UI thread; poll note_status(). Never while recording (AGENTS rule 7)."""
         import threading
 
@@ -556,11 +582,14 @@ class Api:
         job = getattr(self, "_note_job", None)
         if job and job.get("state") == "running":
             return {"ok": False, "error": "노트를 만드는 중입니다."}
+        auth = self._authorize_note(lecture_id, token)
+        if not auth.get("ok"):
+            return auth
         self._note_job = {"state": "running", "lecture_id": lecture_id, "block": block}
 
         def work():
             busy = lambda: "recording" if self._busy() else None
-            result = self._library.make_note(lecture_id, block, busy)
+            result = self._library.make_note(lecture_id, block, busy, consent_provider=auth["provider"])
             self._note_job = {**result, "lecture_id": lecture_id, "block": block,
                               "state": result.get("state") if result.get("ok") else "failed"}
 
@@ -799,10 +828,13 @@ class Api:
     def assignment_claude(self, event_id):
         return self._library.assignment_claude(event_id)
 
-    def note_claude(self, lecture_id):
+    def note_claude(self, lecture_id, token=None):
         if self._busy():  # the note session renders slides: not next to a recording (AGENTS §2.7)
             return {"ok": False, "error": "녹음 중에는 정리본을 만들지 않습니다. 녹음이 끝난 뒤 다시 누르세요."}
-        return self._library.note_claude(lecture_id)
+        auth = self._authorize_note(lecture_id, token)
+        if not auth.get("ok"):
+            return auth
+        return self._library.note_claude(lecture_id, consent_provider=auth["provider"])
     # 그스룸 (P-019): Claude in Chrome 외부 어댑터(D-003)로 예약·반납. 네트워크 작업이라 녹음 중에도 허용
     def room(self):
         return self._room.state() if self._room else {"ok": False, "error": "그스룸 기능을 불러오지 못했습니다"}
@@ -833,6 +865,18 @@ class Api:
         return self._room.cancel(ids) if self._room else self.room()
 
     def room_chat(self, text):
+        from lecturehub.ai import selected
+
+        try:
+            engine = selected("gsr_chat")
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        if engine == "off":
+            return {"ok": False, "error": "AI 사용이 꺼져 있습니다. 예약 입력칸을 이용하세요."}
+        notice = (f"입력한 지시, 최근 대화와 내 예약의 날짜·방·번호를 {engine}에 보내 해석합니다. "
+                  "동반자의 이름·학번은 해석기에 보내지 않습니다. 개인정보를 적지 마세요.\n\n보내시겠습니까?")
+        if not self._main or not self._main.create_confirmation_dialog("그스룸 지시 외부 전송", notice):
+            return {"ok": False, "error": "지시를 보내지 않았습니다."}
         return self._room.chat(str(text or "")) if self._room else self.room()
 
     def room_chat_confirm(self, intent, ids, booking=None):

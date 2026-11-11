@@ -969,8 +969,8 @@
     const fileNotes = L.notes.map((n) => `<div class="item" data-open="${esc(n.path)}"><svg><use href="#i-file"/></svg>${esc(n.path.split("\\").pop())}<span class="meta">${n.exists ? esc(n.kind) : "파일 없음"}</span></div>`).join("");
     // the organized note (slides as the frame, transcripts for what was said) is written by Claude Code (/lecture-note)
     const hasText = L.transcripts.some((t) => t.segments), hasNote = L.notes.some((n) => n.exists && /\.html?$/i.test(n.path));
-    const claudeRow = hasText ? `<div class="nhead"><div><b>강의 정리본</b><div class="nsub">강의자료(슬라이드)를 뼈대로, 전사 ${L.transcripts.filter((t) => t.segments).length}개를 대조해 Claude가 HTML로 만듭니다. 새 창(Claude Code)이 열립니다.</div></div>` +
-      `<button class="ghost" data-note="claude">${hasNote ? "정리본 고치기" : "정리본 만들기"}</button></div>` : "";
+    const claudeRow = hasText ? `<div class="nhead"><div><b>강의 정리본</b><div class="nsub">강의자료(슬라이드)를 뼈대로, 전사와 자료 글을 ${esc(ui.ai?.features?.notes?.label || "AI")}로 정리합니다. 근거를 확인한 노트가 앱에 저장됩니다. HTML 도우미는 별도 창에서 자료를 읽고 씁니다.</div></div>` +
+      `<button class="ghost" data-note="make">정리본 만들기</button><button class="ghost" data-note="claude">HTML 도우미 열기</button></div>` : "";
     const noteHtml = claudeRow + renderNote(L) + (fileNotes ? `<div class="nfiles"><div class="nlabel">노트 파일</div>${fileNotes}</div>` : "");
     $("noteList").innerHTML = noteHtml; $("noteList").style.display = noteHtml ? "" : "none"; $("noteEmpty").style.display = noteHtml ? "none" : "";
     const fileHtml = L.materials.map((m) => `<div class="item" data-open="${esc(m.path)}"><svg><use href="#i-file"/></svg>${esc(m.title)}<span class="meta num">${m.page_from ? `${m.page_from}–${m.page_to}쪽` : ""}${m.decided_by === "user" ? "" : " · 추정"}</span></div>`).join("")
@@ -1013,13 +1013,23 @@
   }
   async function noteAction(el) {
     const L = ui.lecture, act = el.dataset.note;
+    let token = null;
+    if (["claude", "make", "regen"].includes(act)) {
+      const check = await api.note_check(L.id);
+      if (!check.ok) { toast(check.error); return; }
+      if (check.needs_consent) {
+        const yes = await api.consent_confirm(check.provider, check.course);
+        if (!yes.yes) return;
+        token = yes.token;
+      }
+    }
     if (act === "claude") {
-      const r = await api.note_claude(L.id);
-      toast(r.ok ? `Claude Code 창을 열었습니다 · 끝나면 이 회차를 다시 열어 보세요${r.revise ? " (있는 정리본을 고칩니다)" : ""}` : r.error);
+      const r = await api.note_claude(L.id, token);
+      toast(r.ok ? `${r.engine === "codex" ? "Codex" : "Claude Code"} 창을 열었습니다 · 끝나면 이 회차를 다시 열어 보세요${r.revise ? " (있는 정리본을 고칩니다)" : ""}` : r.error);
       return;
     }
     if (act === "make" || act === "regen") {
-      const r = await api.make_note(L.id, act === "regen" ? el.dataset.key : null);
+      const r = await api.make_note(L.id, act === "regen" ? el.dataset.key : null, token);
       if (!r.ok) { toast(r.error); return; }
       ui.noteJob = { state: "running", lecture_id: L.id }; renderLectureCenter();
       toast(act === "regen" ? "이 블록을 다시 만드는 중입니다" : "노트를 만드는 중입니다 · 몇 분 걸릴 수 있습니다");
@@ -2780,6 +2790,8 @@
       const s = await api.conn_status(login);
       s.permissions = await api.recording_permissions();
       s.appearance = await api.appearance();
+      s.ai = await api.ai_status(login);
+      ui.ai = s.ai;
       draw(s);
     }
     function draw(s) {
@@ -2795,6 +2807,9 @@
       scrim.innerHTML = `<div class="dialog wide" role="dialog"><h4>설정 · 연결</h4>
         <h5>화면</h5><div class="appearance-row"><label>테마 <select data-appearance="theme">${[["system", "시스템"], ["light", "밝게"], ["dark", "어둡게"]].map(([k,v]) => `<option value="${k}"${s.appearance?.theme === k ? " selected" : ""}>${v}</option>`).join("")}</select></label>
         <label>본문 글자 크기 <select data-appearance="text_size">${[["normal", "보통"], ["large", "크게"], ["larger", "더 크게"]].map(([k,v]) => `<option value="${k}"${s.appearance?.text_size === k ? " selected" : ""}>${v}</option>`).join("")}</select></label></div>
+        <h5>AI 엔진</h5><p>전사·자료 글의 정리와 그스룸 지시 해석에 쓸 엔진입니다. 녹음 전사는 별도 Google/Groq 연결을 씁니다.</p>
+        ${[["default", "기본"], ["notes", "정리본·HTML 도우미"], ["gsr_chat", "그스룸 지시 해석"]].map(([key,label]) => `<label class="permission-row">${label}<select data-ai-feature="${key}">${(key === "default" ? [] : [["inherit", "기본값 따름"]]).concat(Object.entries(s.ai.choices)).map(([k,v]) => `<option value="${k}"${(s.ai.settings[key] || (key === "default" ? "codex" : "inherit")) === k ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`).join("")}
+        <small>${s.ai.env_override ? "환경 변수로 엔진이 고정되어 있습니다. " : ""}${esc(s.ai.account_notice)}<br>Codex 로그인: ${s.ai.codex_signed_in === true ? "확인됨" : s.ai.codex_signed_in === false ? "로그인 필요" : "확인하지 않음 (프로그램 다시 찾기로 확인)"}</small>
         <h5>기능 상태</h5><table class="tools">${features}</table>
         <h5>과목별 녹음 허락</h5><p>녹음 허락과 외부 AI 전송 동의는 따로 확인합니다. 허락 상태는 이 학기 폴더에 저장합니다.</p>
         ${(s.permissions?.courses || []).map((c) => `<label class="permission-row">${esc(c.course)} <select data-permission="${esc(c.course)}">${Object.entries(s.permissions.states).map(([key, label]) => `<option value="${key}"${c.state === key ? " selected" : ""}>${esc(label)}</option>`).join("")}</select></label>`).join("") || "<small>시간표에 과목을 먼저 추가하세요.</small>"}
@@ -2809,6 +2824,8 @@
       if (box) api.gsr_companions_get().then((r) => { if (r.ok) box.value = r.text; });
     }
     scrim.addEventListener("change", async (e) => {
+      const engine = e.target.closest("[data-ai-feature]");
+      if (engine) { const r = await api.ai_select(engine.value, engine.dataset.aiFeature); if (!r.ok) toast(r.error); await load(); return; }
       const appearance = e.target.closest("[data-appearance]");
       if (appearance) {
         const theme = scrim.querySelector('[data-appearance="theme"]').value;
@@ -2934,6 +2951,7 @@
     api = window.pywebview.api;
     ui.info = await api.init();
     applyAppearance(await api.appearance());
+    ui.ai = await api.ai_status();
     if (matchMedia("(max-width: 1180px)").matches) { ui.sideHidden = true; ui.sideInHome = false; }
     if (ui.info.needs_setup) { await runSetup(); return; }  // first run: the wizard saves the folder and closes the app
     ui.course = ui.info.course || "";

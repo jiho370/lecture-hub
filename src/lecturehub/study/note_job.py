@@ -1,16 +1,10 @@
-"""Note Job (§8.11, small): one lecture's in-use transcript + linked material pages → Claude → validated note.
+"""AI-003: provider-consented transcript/material text → selected engine → deterministic note validation.
 
-The user's button press is the request for that lecture (S4-P2: no separate per-course consent
-for claude_cli; nothing runs automatically). Claude gets no tools and must answer in the
-block schema; only what passes the deterministic validator is stored. Everything the run
-needs is written to a job folder first, so when the CLI is missing or out of quota the user
-can run it by hand (JOB.md) and import the result.
+Codex is the default. Synthetic tests inject a local executor without opening an external engine.
 """
 from __future__ import annotations
 
 import json
-import os
-import shutil
 import sqlite3
 import subprocess
 import time
@@ -22,7 +16,6 @@ from lecturehub.core.ids import new_ulid
 
 from . import corrections, notes
 
-CREATE_NO_WINDOW = 0x08000000
 PAGE_CHARS = 1500
 
 SCHEMA = {
@@ -114,26 +107,27 @@ def prompt(data: dict) -> str:
 
 
 def claude_executor(prompt_text: str, schema: dict, timeout: float = 900) -> dict:
-    """``claude -p`` with no tools and a JSON schema; returns {"blocks": [...], "model": ..., "cost_usd": ...}."""
-    exe = shutil.which("claude")
-    if exe is None:
-        raise FileNotFoundError("claude 명령을 찾지 못했습니다")
-    result = subprocess.run(
-        [exe, "-p", "--output-format", "json", "--json-schema", json.dumps(schema), "--tools", "",
-         "--strict-mcp-config", "--no-session-persistence"],
-        input=prompt_text, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
-        check=False, creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0)
-    try:
-        envelope = json.loads(result.stdout)
-    except json.JSONDecodeError as exc:
-        raise RuntimeError("Claude 응답을 읽지 못했습니다: " + (result.stderr or result.stdout)[-300:]) from exc
-    if envelope.get("is_error"):
-        raise RuntimeError("Claude 오류: " + str(envelope.get("result") or envelope.get("api_error_status"))[:300])
-    data = envelope.get("structured_output")
-    if data is None:
-        data = json.loads(envelope.get("result") or "{}")
-    return {"blocks": data.get("blocks", []), "model": ",".join(envelope.get("modelUsage", {}) or []),
-            "cost_usd": envelope.get("total_cost_usd")}
+    """Compatibility entry point. Engine selection is used by normal jobs."""
+    from lecturehub.ai.claude import ClaudeEngine
+
+    return ClaudeEngine().run_json(prompt_text, schema, timeout=timeout)
+
+
+def consent_info(connection: sqlite3.Connection, root: Path, lecture_id: str) -> dict:
+    from lecturehub.ai import selected
+    from lecturehub.transcription.consent import ConsentStore, NOTICES, named
+
+    row = connection.execute("SELECT c.folder_name FROM Lecture l JOIN Course c ON c.id=l.course_id WHERE l.id=?",
+                             (lecture_id,)).fetchone()
+    if row is None:
+        raise ValueError("회차가 없습니다.")
+    engine = selected("notes")
+    if engine == "off":
+        raise RuntimeError("AI 사용이 꺼져 있습니다. 설정에서 엔진을 고르세요.")
+    course, provider = row[0], f"{engine}_note"
+    store = ConsentStore(Path(root) / "_lecturehub" / "consent.json")
+    return {"course": course, "provider": provider, "engine": engine, "notice": NOTICES[provider],
+            "needs_consent": not (named(course) and store.granted(provider, course)), "once_only": not named(course)}
 
 
 def job_dir(root: Path, lecture_id: str) -> Path:
@@ -149,7 +143,8 @@ def _state(folder: Path, **values) -> None:
     path.write_text(json.dumps(current, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
-def prepare(connection: sqlite3.Connection, root: Path, lecture_id: str, only_key: str | None = None) -> Path:
+def prepare(connection: sqlite3.Connection, root: Path, lecture_id: str, only_key: str | None = None,
+            *, executor_name: str = "codex_cli") -> Path:
     data = build_input(connection, lecture_id, only_key)
     folder = job_dir(root, lecture_id)
     (folder / "prompt.txt").write_text(prompt(data), encoding="utf-8")
@@ -157,17 +152,19 @@ def prepare(connection: sqlite3.Connection, root: Path, lecture_id: str, only_ke
     (folder / "JOB.md").write_text(
         "# 노트 작업\n\n"
         f"- 회차: {lecture_id}\n- 입력: prompt.txt(사용본 전사 {len(data['segments'])}구간, 자료 {len(data['pages'])}쪽)\n"
-        "- 자동 실행이 안 됐을 때 직접 실행:\n\n"
-        "```\nclaude -p --output-format json --json-schema (schema.json 내용) --tools \"\" --strict-mcp-config "
-        "< prompt.txt > output.json\nlecturehub note import <이 폴더>\n```\n", encoding="utf-8")
+        f"- 엔진: {executor_name}\n"
+        "- 자동 실행이 안 되면 로그인·한도를 확인한 뒤 앱에서 다시 실행하세요.\n"
+        "- 직접 만든 {\"blocks\": [...]} 결과는 이 폴더의 output.json에 UTF-8로 저장하고,\n"
+        "  lecturehub note import <이 폴더> --root <학기 폴더> 로 가져올 수 있습니다.\n"
+        "- 가져온 결과도 근거 검증을 통과해야 저장됩니다.\n", encoding="utf-8")
     processing_id = new_ulid()
     _state(folder, job_id=folder.name, processing_id=processing_id, lecture_id=lecture_id, only_key=only_key,
-           transcript_id=data["transcript_id"], state="queued", executor="claude_cli",
+           transcript_id=data["transcript_id"], state="queued", executor=executor_name,
            created_at=time.time_ns() // 1_000_000)
     connection.execute(
         "INSERT INTO ProcessingJob (id, kind, executor, lecture_id, state, attempts, manifest_path, log_path, "
-        "next_eligible_at) VALUES (?, 'note', 'claude_cli', ?, 'queued', 0, ?, ?, NULL)",
-        (processing_id, lecture_id, str(folder / "state.json"), str(folder / "state.json")))
+        "next_eligible_at) VALUES (?, 'note', ?, ?, 'queued', 0, ?, ?, NULL)",
+        (processing_id, executor_name, lecture_id, str(folder / "state.json"), str(folder / "state.json")))
     connection.commit()
     return folder
 
@@ -180,38 +177,62 @@ def _job_state(connection: sqlite3.Connection, folder: Path, state: str) -> None
 
 
 def import_result(connection: sqlite3.Connection, folder: Path, output: dict) -> dict:
-    """Validate Claude's blocks and store them as a new note version. Caller commits."""
+    """Validate the selected engine's blocks and store them as a new note version. Caller commits."""
     state = json.loads((folder / "state.json").read_text(encoding="utf-8"))
     lecture_id, only_key = state["lecture_id"], state.get("only_key")
-    blocks = output.get("blocks", [])
+    from lecturehub.ai.codex import without_nulls
+
+    blocks = without_nulls(output.get("blocks", []))
+    if not isinstance(blocks, list) or any(not isinstance(b, dict) for b in blocks):
+        raise ValueError("노트 블록 형식이 잘못됐습니다.")
     if only_key:
         blocks = [dict(b, key=only_key) for b in blocks[:1]]
     validation = notes.validate(blocks, notes.Sources(connection), lecture_id)
+    if not validation.blocks:
+        raise ValueError("근거 검증을 통과한 블록이 없어 저장하지 않았습니다.")
     inputs = {"transcript_id": state["transcript_id"], "job": folder.name, "model": output.get("model"),
-              "cost_usd": output.get("cost_usd")}
+              "cost_usd": output.get("cost_usd"), "usage": output.get("usage")}
     artifact_id = notes.replace_blocks(connection, lecture_id, validation, {only_key} if only_key else None,
-                                       created_by="claude_cli", inputs=inputs)
+                                       created_by=state.get("executor", "claude_cli"), inputs=inputs)
     _job_state(connection, folder, "qa_warning" if validation.rejected else "done")
     return {"artifact_id": artifact_id, "blocks": len(validation.blocks), "rejected": len(validation.rejected)}
 
 
 def run(connection: sqlite3.Connection, root: Path, lecture_id: str, *, only_key: str | None = None,
-        executor: Callable[[str, dict], dict] = claude_executor, busy: Callable[[], str | None] = lambda: None) -> dict:
+        executor: Callable[[str, dict], dict] | None = None, busy: Callable[[], str | None] = lambda: None,
+        engine=None, consent_provider: str | None = None) -> dict:
     """Prepare, run and import one note job. Never while recording (AGENTS 7)."""
     session = busy()
     if session:
         raise RuntimeError(f"녹음 중({session})에는 노트를 만들지 않습니다. 녹음이 끝난 뒤 다시 누르세요.")
-    folder = prepare(connection, root, lecture_id, only_key)
+    executor_name = "claude_cli"  # injected legacy executors are local test/manual adapters
+    if executor is None:
+        from lecturehub.ai import get_engine
+
+        info = consent_info(connection, root, lecture_id)
+        engine = engine or get_engine("notes")
+        if engine.name != info["engine"]:
+            raise PermissionError("AI 엔진이 바뀌었습니다. 전송 동의를 다시 확인하세요.")
+        if info["needs_consent"] and not (info["once_only"] and consent_provider == info["provider"]):
+            raise PermissionError("전사본·자료 글을 보내기 전에 제공자·과목별 동의를 확인하세요.")
+        executor, executor_name = engine.run_json, f"{engine.name}_cli"
+    folder = prepare(connection, root, lecture_id, only_key, executor_name=executor_name)
     _state(folder, state="running")
     try:
         output = executor((folder / "prompt.txt").read_text(encoding="utf-8"), SCHEMA)
-    except (FileNotFoundError, subprocess.TimeoutExpired, RuntimeError, json.JSONDecodeError) as exc:
+    except (OSError, subprocess.TimeoutExpired, RuntimeError, ValueError) as exc:
         _state(folder, state="waiting_user", error=str(exc))
         with connection:
             _job_state(connection, folder, "waiting_user")
         return {"state": "waiting_user", "job": str(folder), "error": str(exc)}
-    (folder / "output.json").write_text(json.dumps(output, ensure_ascii=False, indent=1), encoding="utf-8")
-    with connection:
-        result = import_result(connection, folder, output)
+    try:
+        (folder / "output.json").write_text(json.dumps(output, ensure_ascii=False, indent=1), encoding="utf-8")
+        with connection:
+            result = import_result(connection, folder, output)
+    except (OSError, ValueError, TypeError, AttributeError) as exc:
+        _state(folder, state="waiting_user", error=str(exc))
+        with connection:
+            _job_state(connection, folder, "waiting_user")
+        return {"state": "waiting_user", "job": str(folder), "error": str(exc)}
     _state(folder, state="done", **result)
     return {"state": "done", "job": str(folder), **result}

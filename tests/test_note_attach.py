@@ -180,7 +180,7 @@ def test_restoring_the_mai_window_finds_nothing_when_there_is_none():
     assert mai_window.restore("이런 제목의 창은 없음 9f3c") == []
 
 
-def test_the_note_button_opens_claude_code_with_the_lecture(library):
+def test_the_note_button_opens_selected_codex_with_the_lecture(library, monkeypatch):
     from lecturehub.ui.library import Library
 
     root, connection = library
@@ -191,9 +191,15 @@ def test_the_note_button_opens_claude_code_with_the_lecture(library):
     assert Library(root).note_claude("a1", launcher=lambda command, repo: opened.append(command))["ok"] is False  # no transcript yet
     note_attach.attach_transcript(connection, root, "a1", text, engine="clova")
     connection.commit()
+    from lecturehub.transcription.consent import ConsentStore
+    from lecturehub.ai.codex import CodexEngine
+
+    info = Library(root).note_check("a1")
+    ConsentStore(root / "_lecturehub" / "consent.json").grant(info["provider"], info["course"], 0, "synthetic test")
+    monkeypatch.setattr(CodexEngine, "executable", lambda self: "codex.cmd")
     made = Library(root).note_claude("a1", launcher=lambda command, repo: opened.append(command))
     assert made["ok"] and made["transcripts"] == 1 and not made["revise"]
-    assert len(opened) == 1 and opened[0][-1] == "/lecture-note a1"
+    assert len(opened) == 1 and "$lecture-note a1" in opened[0] and "workspace-write" in opened[0]
 
     from lecturehub.ui.app import Api
 
