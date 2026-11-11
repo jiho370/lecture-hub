@@ -191,7 +191,8 @@ def test_D064_one_run_early_stop_is_caught_against_other_engines(semester):
     assert flagged == [2]
 
 
-def test_D062_standing_consent_covers_named_courses_but_never_a_blank_one(tmp_path):
+def test_D062_standing_consent_covers_named_courses_but_never_a_blank_one(tmp_path, monkeypatch):
+    monkeypatch.setenv("LECTUREHUB_EDITION", "full")
     from lecturehub.transcription.consent import ConsentStore, ensure_consent
 
     store = ConsentStore(tmp_path / "consent.json")
@@ -205,7 +206,8 @@ def test_D062_standing_consent_covers_named_courses_but_never_a_blank_one(tmp_pa
     assert len(asked) == 1  # a blank course is still asked, per recording
 
 
-def test_D062_cli_grant_all_only_for_a_user(tmp_path):
+def test_D062_cli_grant_all_only_for_a_user(tmp_path, monkeypatch):
+    monkeypatch.setenv("LECTUREHUB_EDITION", "full")
     from typer.testing import CliRunner
 
     from lecturehub import cli

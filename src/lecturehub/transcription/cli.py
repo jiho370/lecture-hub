@@ -439,6 +439,11 @@ def consent_grant_all(
 ):
     """사용자가 모든 과목에 대해 미리 동의했을 때만 쓴다(D-062). 과목 미지정 녹음은 계속 그 녹음마다 묻는다."""
     import time
+    from lecturehub.core import edition
+
+    if edition.name() == "public":
+        typer.echo("공개판에서는 상시 동의를 사용하지 않습니다. 제공자·과목마다 확인하세요.", err=True)
+        raise typer.Exit(1)
 
     from .consent import ConsentStore
     from .presets import ALIASES

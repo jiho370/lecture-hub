@@ -28,7 +28,9 @@ CONSENT_UNCONFIRMED = "동의 확인 창을 거치지 않아 동의를 저장하
 CONSENT_TOKEN_TTL_S = 300
 ASSIGNMENT_PROVIDER = "claude_assignment"  # = index.assignment_pack.PROVIDER (D-050: no index import here)
 CONSENT_TITLES = {"gemini_transcribe": "Google로 녹음을 보낼까요?", ASSIGNMENT_PROVIDER: "과제 도우미 동의",
-                  "google_live": "실시간 자막을 켤까요?", "claude_qa": "질의응답 도우미를 켤까요?"}
+                  "google_live": "Google로 수업 소리를 보낼까요?", "claude_qa": "Anthropic으로 자료 글을 보낼까요?",
+                  "whisper_groq": "Groq로 녹음을 보낼까요?", "mai_playground": "Microsoft로 녹음을 보낼까요?",
+                  "codex_note": "OpenAI Codex로 자료 글을 보낼까요?", "claude_note": "Anthropic으로 자료 글을 보낼까요?"}
 
 
 
@@ -223,7 +225,10 @@ class Api:
         if window is None or not hasattr(window, "create_confirmation_dialog"):
             return {"ok": False, "error": "동의 확인 창을 띄우지 못했습니다."}
         title = CONSENT_TITLES.get(provider, "동의")
-        message = f"{notice}\n\n과목: {course}\n동의하면 이 과목은 다음부터 묻지 않습니다."
+        from lecturehub.transcription.consent import named
+
+        scope = "이 제공자·이 과목에만 적용합니다." if named(course) else "이번 작업에만 적용하며 저장하지 않습니다."
+        message = f"{notice}\n\n과목: {course}\n{scope}"
         if not window.create_confirmation_dialog(f"{course} · {title}", message):
             return {"ok": True, "yes": False}
         import secrets
@@ -236,17 +241,11 @@ class Api:
         return {"ok": True, "yes": True, "token": token}
 
     def _consent_notice(self, provider: str) -> str | None:
-        if provider == "gemini_transcribe":
-            from lecturehub.transcription.consent import NOTICES
+        from lecturehub.transcription.consent import NOTICES
 
-            return NOTICES["gemini_transcribe"]
-        if provider in ("google_live", "claude_qa"):
-            from lecturehub.transcription.consent import NOTICES
-
-            return NOTICES[provider]
         if provider == ASSIGNMENT_PROVIDER and self._library is not None:
             return self._library.assignment_notice()
-        return None
+        return NOTICES.get(provider)
 
     def _take_consent_token(self, token, provider, course) -> bool:
         import time

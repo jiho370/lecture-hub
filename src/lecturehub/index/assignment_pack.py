@@ -38,8 +38,9 @@ from lecturehub.core.textio import read_text_any
 from lecturehub.materials.doc_text import extract, pdf_pages
 
 PROVIDER = "claude_assignment"
-CONSENT_NOTICE = ("과제 도우미: 이 과목의 과제 파일·강의계획서·강의 노트·슬라이드 글자와 전사 파일을 "
-                  "Claude(Anthropic)에 보내 과제 초안을 만듭니다.")
+from lecturehub.transcription.consent import NOTICES
+
+CONSENT_NOTICE = NOTICES[PROVIDER]
 SKIP_DIRS = {"_lecturehub", "녹음본", "전사본"}
 GUIDE = re.compile(r"작성\s*요령|작성\s*예시|양식|규정|template|guide", re.IGNORECASE)
 SYLLABUS = re.compile(r"강의\s*계획|syllabus", re.IGNORECASE)
