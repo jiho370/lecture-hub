@@ -128,7 +128,8 @@ def test_SEC_004_open_path_refuses_programs_and_shortcuts(tmp_path, monkeypatch)
     assert api.open_path(str(tmp_path / "slides.pdf"))["ok"] and len(opened) == 1
 
 
-def test_SEC_005_assignment_consent_is_stored_only_with_the_native_dialog_token(tmp_path):
+def test_SEC_005_assignment_consent_is_stored_only_with_the_native_dialog_token(tmp_path, monkeypatch):
+    monkeypatch.setenv("LECTUREHUB_EDITION", "full")  # mock-only legacy consent contract
     library = _Library(tmp_path)
     api = Api(object(), library)
     assert api.assignment_consent("그지계")["ok"] is False  # straight from page JS: refused

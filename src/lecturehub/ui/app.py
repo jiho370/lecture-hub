@@ -271,8 +271,12 @@ class Api:
         return {"ok": True, "yes": True, "token": token}
 
     def _consent_notice(self, provider: str) -> str | None:
+        from lecturehub.core import edition
         from lecturehub.transcription.consent import NOTICES
 
+        feature = {ASSIGNMENT_PROVIDER: "assignment", "claude_qa": "qa", "mai_playground": "mai"}.get(provider)
+        if feature and not edition.has(feature):
+            return None
         if provider == ASSIGNMENT_PROVIDER and self._library is not None:
             return self._library.assignment_notice()
         return NOTICES.get(provider)
@@ -330,12 +334,24 @@ class Api:
 
     # presentation Q&A helper (2026-11-07): consents stored only with the native dialog's tokens
     def qa_status(self):
+        from lecturehub.core import edition
+
+        if not edition.has("qa"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         return self._backend.qa_status()
 
     def qa_check(self, course=""):
+        from lecturehub.core import edition
+
+        if not edition.has("qa"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         return self._backend.qa_check(str(course or ""))
 
     def qa_start(self, course="", folder="", token_qa=None, token_live=None, model="sonnet", pack=""):
+        from lecturehub.core import edition
+
+        if not edition.has("qa"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         course, pack = str(course or ""), str(pack or "")
         if pack:  # a presentation pack (P-046): its course is the consent unit, whatever the page sent
             from lecturehub.transcription import qa_packs
@@ -352,9 +368,17 @@ class Api:
 
     # presentation packs (P-046); made and edited in Claude Code (P-049), the app only lists and starts them
     def qa_packs(self):
+        from lecturehub.core import edition
+
+        if not edition.has("qa"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         return self._backend.qa_packs()
 
     def qa_ask(self, text="", start=None):
+        from lecturehub.core import edition
+
+        if not edition.has("qa"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         try:
             start = None if start is None else float(start)
         except (TypeError, ValueError):
@@ -362,6 +386,10 @@ class Api:
         return self._backend.qa_ask(str(text or ""), start)
 
     def qa_stop(self):
+        from lecturehub.core import edition
+
+        if not edition.has("qa"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         return self._backend.qa_stop()
 
     def captions_pause(self, on=True):
@@ -412,6 +440,10 @@ class Api:
         return self._backend.confirm_pending(ingest_id, course)
 
     def mai_prepare(self, master):
+        from lecturehub.core import edition
+
+        if not edition.has("mai"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         return self._backend.mai_prepare(master)
 
     def choose_transcript(self, lecture_id, transcript_id):
@@ -813,19 +845,35 @@ class Api:
         return self._library.etl_file_keep(file_id)
 
     def assignment_prepare(self, event_id):
+        from lecturehub.core import edition
+
+        if not edition.has("assignment"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         if self._busy():  # reading PDFs/HWP is kept away from a running recording (AGENTS §2.7)
             return {"ok": False, "error": "녹음 중에는 과제 자료를 모으지 않습니다. 녹음이 끝난 뒤 눌러 주세요."}
         return self._library.assignment_prepare(event_id)
 
     def assignment_consent(self, course, token=None):
+        from lecturehub.core import edition
+
+        if not edition.has("assignment"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         if not self._take_consent_token(token, ASSIGNMENT_PROVIDER, str(course or "")):
             return {"ok": False, "error": CONSENT_UNCONFIRMED}
         return self._library.assignment_consent(course)
 
     def assignment_open(self, event_id):
+        from lecturehub.core import edition
+
+        if not edition.has("assignment"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         return self._library.assignment_open(event_id)
 
     def assignment_claude(self, event_id):
+        from lecturehub.core import edition
+
+        if not edition.has("assignment"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         return self._library.assignment_claude(event_id)
 
     def note_claude(self, lecture_id, token=None):
@@ -903,17 +951,33 @@ class Api:
 
     # 독일어 암기장 아티팩트 창 (P-037 제안): claude.ai 주소를 바깥 브라우저 앱 창으로 연다. 코드는 memorizer_link.py
     def _memorizer(self):
+        from lecturehub.core import edition
+
+        if not edition.has("memorizer"):
+            raise ValueError("공개판에 포함되지 않은 기능입니다.")
         from .memorizer_link import MemorizerLink
 
         return MemorizerLink(self._backend.root)
 
     def memorizer_status(self):
+        from lecturehub.core import edition
+
+        if not edition.has("memorizer"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         return self._memorizer().status()
 
     def memorizer_config(self, url=None, browser=None, course=None):
+        from lecturehub.core import edition
+
+        if not edition.has("memorizer"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         return self._memorizer().configure(url=url, browser=browser, course=course)
 
     def memorizer_open(self):
+        from lecturehub.core import edition
+
+        if not edition.has("memorizer"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         return self._memorizer().open()
 
     # windows

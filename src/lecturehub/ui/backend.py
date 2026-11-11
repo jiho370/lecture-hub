@@ -619,6 +619,10 @@ class Backend:
 
     def _mai_start(self, master: str, course: str, extra: list[str]) -> dict:
         """mai prepare (chunks + manifest), then a console with Claude Code running /mai-transcribe for it."""
+        from lecturehub.core import edition
+
+        if not edition.has("mai"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         try:
             result = subprocess.run(
                 [self.python, "-m", "lecturehub", "mai", "prepare", master, "--course", course or "",
@@ -714,6 +718,10 @@ class Backend:
 
     # ---------- presentation Q&A helper (user request 2026-11-07): materials + live captions → Claude answer cards
     def qa_status(self) -> dict:
+        from lecturehub.core import edition
+
+        if not edition.has("qa"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         from lecturehub.transcription import qa_assist
 
         data = qa_assist.status(self.root)
@@ -733,6 +741,10 @@ class Backend:
         return data
 
     def qa_check(self, course: str) -> dict:
+        from lecturehub.core import edition
+
+        if not edition.has("qa"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         from lecturehub.transcription import captions, qa_assist
         from lecturehub.transcription.consent import ConsentStore, named
 
@@ -747,6 +759,10 @@ class Backend:
     # presentation packs (P-046): the helper is set up per presentation, the course comes from its materials folder;
     # packs are made and edited in Claude Code (skill qa-pack, P-049), so the app only lists them
     def qa_packs(self) -> dict:
+        from lecturehub.core import edition
+
+        if not edition.has("qa"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         from lecturehub.transcription import qa_packs
 
         return {"ok": True, "packs": qa_packs.list_packs(self.root)}
@@ -755,6 +771,10 @@ class Backend:
                  model: str = "sonnet", pack: str = "") -> dict:
         """Start the helper; Gemini Live is switched on in the running captions, or captions start with it.
         With ``pack`` the course and folder come from the presentation pack."""
+        from lecturehub.core import edition
+
+        if not edition.has("qa"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         from lecturehub.transcription import captions, qa_assist, qa_packs
         from lecturehub.transcription.consent import NOTICES, ConsentStore, named
 
@@ -797,6 +817,10 @@ class Backend:
         return {"ok": True, "course": course, "folder": str(folder), "pack": pack}
 
     def qa_ask(self, text: str = "", start: float | None = None) -> dict:
+        from lecturehub.core import edition
+
+        if not edition.has("qa"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         from lecturehub.transcription import qa_assist
 
         if not self.qa_status()["running"]:
@@ -805,6 +829,10 @@ class Backend:
         return {"ok": True}
 
     def qa_stop(self) -> dict:
+        from lecturehub.core import edition
+
+        if not edition.has("qa"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         from lecturehub.transcription import captions, qa_assist
 
         qa_assist.request_stop(self.root)
@@ -1821,6 +1849,10 @@ class Backend:
 
     def mai_prepare(self, master: str) -> dict:
         """[MAI 보강]: chunks + manifest (mai prepare), then Claude Code runs /mai-transcribe (§8.6, D-064)."""
+        from lecturehub.core import edition
+
+        if not edition.has("mai"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         self._set(mai={"state": "running", "master": master})
 
         def work():

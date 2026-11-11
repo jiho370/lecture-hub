@@ -687,6 +687,10 @@ class Library:
     @_safe
     def assignment_prepare(self, event_id: str) -> dict:
         """Build the pack. Returns {"need_consent": course, "notice": ...} when the course is not agreed yet."""
+        from lecturehub.core import edition
+
+        if not edition.has("assignment"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         from lecturehub.index import assignment_pack
 
         try:
@@ -703,12 +707,20 @@ class Library:
 
     def assignment_notice(self) -> str:
         """The consent text the native confirmation window shows (ui/app.py consent_confirm)."""
+        from lecturehub.core import edition
+
+        if not edition.has("assignment"):
+            raise ValueError("공개판에 포함되지 않은 기능입니다.")
         from lecturehub.index import assignment_pack
 
         return assignment_pack.CONSENT_NOTICE
 
     @_safe
     def assignment_consent(self, course: str) -> dict:
+        from lecturehub.core import edition
+
+        if not edition.has("assignment"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         import time
 
         from lecturehub.index import assignment_pack
@@ -730,6 +742,10 @@ class Library:
 
     @_safe
     def assignment_open(self, event_id: str, opener=None) -> dict:
+        from lecturehub.core import edition
+
+        if not edition.has("assignment"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         import os
 
         pack, _ref = self._pack_of(event_id)
@@ -739,6 +755,10 @@ class Library:
     @_safe
     def assignment_claude(self, event_id: str, launcher=None) -> dict:
         """Open a console with Claude Code in this app's repository, running /assignment for this pack."""
+        from lecturehub.core import edition
+
+        if not edition.has("assignment"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         import shutil
         import subprocess
 

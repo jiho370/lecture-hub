@@ -225,7 +225,7 @@ def serve(port: int, scratch: Path, first_run: bool = False, demo: bool = False)
             offline = {"conn_connect", "conn_test", "conn_remove", "make_note", "note_claude", "note_agent",
                        "room_refresh", "room_book", "room_chat", "room_chat_confirm", "room_cancel", "room_return",
                        "captions_start", "qa_start", "engine_start", "transcription_start", "etl_sync", "etl_files_sync",
-                       "clova_fetch", "clova_check"}
+                       "clova_fetch", "clova_check", "clova_sync", "etl_file_take"}
             if name in offline:
                 return self._send(200, json.dumps({"ok": False, "error": "가상 데모에서는 외부 서비스를 실행하지 않습니다."}, ensure_ascii=False).encode(), "application/json")
             method = getattr(api, name, None)
