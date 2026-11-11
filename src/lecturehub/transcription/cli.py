@@ -644,9 +644,13 @@ def captions_start(
         else:
             try:
                 try:  # the course's presentation words (pack "terms", P-051) as Chirp phrase hints
-                    from .qa_packs import terms_for
+                    from lecturehub.core import edition
 
-                    hints = terms_for(root, course)
+                    hints = []
+                    if edition.has("qa"):
+                        from .qa_packs import terms_for
+
+                        hints = terms_for(root, course)
                 except Exception:  # noqa: BLE001 - a broken pack must not stop the captions
                     hints = []
                 recognize = captions.chirp_recognizer(project, hints)

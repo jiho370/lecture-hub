@@ -2,6 +2,7 @@
 
 import json
 import re
+import shutil
 import sqlite3
 from contextlib import closing
 from importlib import resources
@@ -54,17 +55,27 @@ def seed_legacy(connection):
     connection.commit()
 
 
-@pytest.fixture
-def legacy(tmp_path, monkeypatch):
-    # Keep the v0 -> v2 contract independent of later migrations.
-    monkeypatch.setattr(db, "_MIGRATION_NAME", re.compile(r"(000[12])_.+\.sql\Z"))
-    with closing(db.connect(tmp_path / "마이그레이션 (합성).sqlite")) as connection:
+@pytest.fixture(scope="module")
+def legacy_template(tmp_path_factory):
+    path = tmp_path_factory.mktemp("legacy_template") / "synthetic.sqlite"
+    with closing(db.connect(path)) as connection:
+        connection.execute("BEGIN")  # build the synthetic old schema in one transaction, not one fsync per DDL
         connection.execute("CREATE TABLE schema_version(version INTEGER PRIMARY KEY)")
         script = resources.files("lecturehub.core").joinpath("migrations/0001_init.sql").read_text(encoding="utf-8")
         for statement in db._statements(script):
             connection.execute(statement)
         connection.execute("INSERT INTO schema_version VALUES (1)")
         seed_legacy(connection)
+    return path
+
+
+@pytest.fixture
+def legacy(tmp_path, monkeypatch, legacy_template):
+    # Each migration still runs against its own populated database and backup directory.
+    monkeypatch.setattr(db, "_MIGRATION_NAME", re.compile(r"(000[12])_.+\.sql\Z"))
+    path = tmp_path / "마이그레이션 (합성).sqlite"
+    shutil.copyfile(legacy_template, path)
+    with closing(db.connect(path)) as connection:
         yield connection
 
 

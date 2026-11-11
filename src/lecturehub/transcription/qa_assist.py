@@ -803,7 +803,10 @@ def run(root: Path, course: str, folder: Path | None, *, model: str = MODEL, ses
         jobs.put(None)
         S["s"].close()
         board.update(state="stopped")
-        stop_file.unlink(missing_ok=True)
+        try:
+            stop_file.unlink(missing_ok=True)
+        except PermissionError:
+            pass  # Windows may still hold the signal writer; already stopped, cleared on the next start.
     return {"ok": True, "cards": len(board.state["cards"])}
 
 

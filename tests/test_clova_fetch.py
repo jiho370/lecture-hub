@@ -199,6 +199,7 @@ def test_CLOVA_006_weekly_check_is_due_after_seven_days_or_a_day_after_a_failure
 
 def test_CLOVA_006_app_weekly_check_runs_only_when_due_and_one_at_a_time(tmp_path, monkeypatch):
     from lecturehub.booking import aside_cli
+    from lecturehub.core import settings
     from lecturehub.ui import library as library_module
     from lecturehub.ui.app import Api
 
@@ -209,6 +210,8 @@ def test_CLOVA_006_app_weekly_check_runs_only_when_due_and_one_at_a_time(tmp_pat
     monkeypatch.setattr(clova_fetch, "sync", lambda c, r, **k: calls.append(k) or {"ok": True, "staged": 2,
                                                                                     "message": "새 노트 2개"})
     lib = library_module.Library(root)
+    assert lib.clova_sync(auto=True)["result"] is None and calls == []  # optional feature is off on a new install
+    settings.set_lab("clova", True)  # this test exercises the user's explicit opt-in
     monkeypatch.setattr(aside_cli, "find_aside", lambda: None)
     assert lib.clova_sync(auto=True)["result"] is None and calls == []  # no Aside CLI: the timer stays quiet
     monkeypatch.setattr(aside_cli, "find_aside", lambda: "aside.exe")

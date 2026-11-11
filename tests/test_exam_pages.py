@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from lecturehub.ui import exam_pages as ep
-from lecturehub.ui import memorizer_link as ml
+from lecturehub.ui import browser_links as ml
 from lecturehub.ui.app import Api
 from lecturehub.ui.exam_pages import ExamPages
 

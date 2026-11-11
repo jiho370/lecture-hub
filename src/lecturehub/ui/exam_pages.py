@@ -24,7 +24,7 @@ from pathlib import Path, PureWindowsPath
 
 from lecturehub.core.textio import EncodingSuspectError, read_text_any
 
-from .memorizer_link import MemorizerLink, is_allowed_url
+from .browser_links import BrowserFinder, is_allowed_url
 
 FOLDER = ("_lecturehub", "exam")
 FILE = "pages.json"
@@ -45,8 +45,7 @@ class ExamPages:
         self._popen = popen or subprocess.Popen
         self._open_default = open_default or webbrowser.open
         self._new_id = new_id or (lambda: uuid.uuid4().hex[:10])
-        # the memorizer link already knows where Edge/Chrome live; only its browser search is used
-        self._browsers = MemorizerLink(root, env=env, which=which, isfile=isfile)
+        self._browsers = BrowserFinder(env=env, which=which, isfile=isfile)
 
     @property
     def path(self) -> Path:

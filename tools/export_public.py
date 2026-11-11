@@ -18,6 +18,7 @@ Nothing is written outside OUT_DIR. Run the tests of the export afterwards (the 
 from __future__ import annotations
 
 import argparse
+import codecs
 import csv
 import io
 import json
@@ -41,6 +42,7 @@ DROP = [
     "src/lecturehub/ui/memorizer_link.py", "src/lecturehub/ui/web/german.js",
     "tests/test_assignment*.py", "tests/test_mai_aside.py", "tests/test_qa_*.py", "tests/test_memorizer_link.py",
     "tools/ui_verify.py", "tools/shortcut_app_id.py", "tools/export_public.py",
+    "tests/test_export_public.py",
 ]
 
 # Course names that point at one person's timetable become neutral (longest first). Generic subject words stay.
@@ -96,7 +98,11 @@ def copy_tree(out: Path) -> list[str]:
         source = REPO / rel
         if source.suffix.lower() in TEXT:
             try:
-                dest.write_text(sanitize(source.read_text(encoding="utf-8-sig")), encoding="utf-8", newline="\n")
+                # The parsers identify formats by BOM/CRLF. Sanitize content without
+                # erasing those bytes, including in the synthetic test fixtures.
+                raw = source.read_bytes()
+                encoded = sanitize(raw.decode("utf-8-sig")).encode("utf-8")
+                dest.write_bytes((codecs.BOM_UTF8 if raw.startswith(codecs.BOM_UTF8) else b"") + encoded)
                 copied.append(rel.as_posix())
                 continue
             except UnicodeDecodeError:

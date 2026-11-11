@@ -783,11 +783,18 @@ class Backend:
     def stop_live_helpers(self) -> list[str]:
         """The app is closing (user decision 2026-11-09, P-053): the Q&A helper and live captions stop with it.
         A recording goes on as before. Never raises — closing must not be blocked."""
-        from lecturehub.transcription import captions, qa_assist
+        from lecturehub.core import edition
+        from lecturehub.transcription import captions
+
+        def stop_qa():
+            if edition.has("qa"):
+                from lecturehub.transcription import qa_assist
+
+                qa_assist.request_stop(self.root)
 
         stopped = []
         for name, running, stop in (
-                ("qa", lambda: self.qa_status()["running"], lambda: qa_assist.request_stop(self.root)),
+                ("qa", lambda: edition.has("qa") and self.qa_status()["running"], stop_qa),
                 ("captions", lambda: self.captions_status()["running"], lambda: captions.request_stop(self.root))):
             try:
                 if running():

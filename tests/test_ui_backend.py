@@ -9,6 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
+from lecturehub.core import edition
 
 from lecturehub.ui import backend as backend_module
 from lecturehub.ui.backend import Backend, find_running_session, load_courses, today_slots
@@ -861,6 +862,7 @@ def test_engine_start_whisper_blank_course_needs_the_users_yes(semester, monkeyp
     assert "--consent-once" in spawned[0] and "whisper" in spawned[0]
 
 
+@pytest.mark.skipif(not edition.has("mai"), reason="MAI automation is excluded from the public edition")
 def test_MAI_ASIDE_006_mai_button_uploads_through_aside_without_claude(semester, monkeypatch):
     """[MAI 실행] with the Aside CLI: prepare, then `mai run` in the background — no Claude window (2026-11-06)."""
     app = Backend(clock=tuesday, fake_engine=True)
@@ -880,6 +882,7 @@ def test_MAI_ASIDE_006_mai_button_uploads_through_aside_without_claude(semester,
     assert app.engine_status()["mai"] in ("agent", "manual")
 
 
+@pytest.mark.skipif(not edition.has("mai"), reason="MAI automation is excluded from the public edition")
 def test_MAI_ASIDE_006_again_after_a_stopped_aside_run_resumes_the_same_job(semester, monkeypatch):
     app = Backend(clock=tuesday, fake_engine=True)
     master = semester / "_lecturehub" / "recordings" / "s" / "master.m4a"
@@ -929,6 +932,7 @@ def test_CAP_007_api_stores_course_consent_only_with_the_native_token(semester, 
     assert seen == [(False, False), (False, True)]
 
 
+@pytest.mark.skipif(not edition.has("qa"), reason="Q&A is excluded from the public edition")
 def test_QA_006_helper_needs_consent_then_starts_captions_and_the_helper(semester, monkeypatch):
     """User 2026-11-07: presentation Q&A helper. Captions off: they start (Gemini Live) next to the helper."""
     app = Backend(clock=tuesday, fake_engine=True)
@@ -950,6 +954,7 @@ def test_QA_006_helper_needs_consent_then_starts_captions_and_the_helper(semeste
     assert consent["claude_qa"]["수리학"]["granted_by"] == "user_app_dialog"
 
 
+@pytest.mark.skipif(not edition.has("qa"), reason="Q&A is excluded from the public edition")
 def test_QA_006_running_chirp_gets_gemini_live_for_the_qa_and_back_after(semester, monkeypatch):
     from lecturehub.transcription import captions
 
@@ -966,6 +971,7 @@ def test_QA_006_running_chirp_gets_gemini_live_for_the_qa_and_back_after(semeste
     assert switched == [True, False]  # Chirp alone again, as before the Q&A
 
 
+@pytest.mark.skipif(not edition.has("qa"), reason="Q&A is excluded from the public edition")
 def test_QA_007_api_stores_qa_consent_only_with_the_native_token(semester, monkeypatch):
     from lecturehub.ui.app import Api
 
@@ -979,6 +985,7 @@ def test_QA_007_api_stores_qa_consent_only_with_the_native_token(semester, monke
     assert seen == [(False, False)]
 
 
+@pytest.mark.skipif(not edition.has("qa"), reason="Q&A is excluded from the public edition")
 def test_QA_008_helper_starts_from_a_presentation_pack_with_its_course(semester, monkeypatch):
     """P-046: the user picks a presentation, not a course; consent and captions use the pack's course."""
     from lecturehub.transcription import qa_packs
@@ -1009,6 +1016,7 @@ def test_QA_008_helper_starts_from_a_presentation_pack_with_its_course(semester,
         assert not hasattr(api, gone) and not hasattr(app, gone), gone  # P-049: edited in Claude Code only
 
 
+@pytest.mark.skipif(not edition.has("mai"), reason="MAI automation is excluded from the public edition")
 def test_mai_button_never_consents_for_a_blank_course(semester, monkeypatch):
     app = Backend(clock=tuesday, fake_engine=True)
     master = semester / "_lecturehub" / "recordings" / "s" / "master.m4a"

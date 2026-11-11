@@ -19,7 +19,7 @@ from lecturehub.transcription.job import Job, run
 from test_mai import deps as mai_deps
 from test_mai import make_job as make_mai_job
 from test_mai import result_text
-from test_migration_v3 import install_candidate, version_two  # noqa: F401 - pytest fixture
+from test_migration_v3 import install_candidate, version_two, version_two_template  # noqa: F401 - pytest fixtures
 from test_transcription import FakeClient, make_deps, new_job
 from test_transcription import semester  # noqa: F401 - pytest fixture
 

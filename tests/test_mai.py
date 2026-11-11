@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from lecturehub.core import edition
 from lecturehub.parsers import detect_engine, parse_file
 from lecturehub.parsers.mai import parse as parse_mai
 from lecturehub.transcription import mai
@@ -161,7 +162,10 @@ def test_cli_mai_prepare_refuses_a_second_job_for_the_same_recording(semester):
     root, source = semester
     job = make_job(root, source)
     result = CliRunner().invoke(cli.app, ["mai", "prepare", str(source), "--course", "그지계", "--root", str(root)])
-    assert result.exit_code == 1 and job.id in result.output
+    if edition.has("mai"):
+        assert result.exit_code == 1 and job.id in result.output
+    else:
+        assert result.exit_code == 2 and "No such command" in result.output
 
 
 def test_D064_one_run_early_stop_is_caught_against_other_engines(semester):

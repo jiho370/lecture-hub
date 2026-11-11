@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from lecturehub.core import edition
 from lecturehub.ui import app as app_module
 from lecturehub.ui.app import Api
 
@@ -182,6 +183,7 @@ def test_SEC_006_stored_transcription_consent_needs_the_token_but_once_only_and_
     assert Api(agreed, _Library(tmp_path)).transcription_start(False)["ok"]
 
 
+@pytest.mark.skipif(not edition.has("assignment"), reason="Assignment helper is excluded from the public edition")
 def test_SEC_007_assignment_provider_matches_the_pack():
     from lecturehub.index import assignment_pack
 
