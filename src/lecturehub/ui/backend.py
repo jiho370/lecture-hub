@@ -391,7 +391,7 @@ class Backend:
         rows = tools.status(check_login=bool(check_login))
         keys = connections.status()
         return {"ok": True, "keys": keys, "tools": [{"id": name, **row} for name, row in rows.items()],
-                "features": connections.features(rows, keys), "labs": self._labs(), "lab_names": settings.LABS}
+                "features": connections.features(rows, keys), "labs": self._labs(), "lab_names": {key: label for key, label in settings.LABS.items() if self._edition().get(key, True)}}
 
     def conn_connect(self, provider: str, key: str) -> dict:
         from lecturehub.core import connections
@@ -415,6 +415,19 @@ class Backend:
     def prefs(self) -> dict:
         data = _read_json(self._prefs_path()) or {}
         return {"source_by_course": data.get("source_by_course") or {}, "last_extra": data.get("last_extra")}
+
+    def appearance(self, theme=None, text_size=None) -> dict:
+        from lecturehub.core import settings
+
+        current = settings.get("appearance", {})
+        current = current if isinstance(current, dict) else {}
+        value = {"theme": current.get("theme", "system"), "text_size": current.get("text_size", "normal")}
+        if theme is not None or text_size is not None:
+            value.update({k: v for k, v in (("theme", theme), ("text_size", text_size)) if v is not None})
+            if value["theme"] not in ("system", "light", "dark") or value["text_size"] not in ("normal", "large", "larger"):
+                return {"ok": False, "error": "테마와 글자 크기를 확인하세요."}
+            settings.save({"appearance": value})
+        return {"ok": True, **value}
 
     def _remember_source(self, course: str, mode: str, with_pc: bool) -> None:
         """Remembered from a recording that actually started, not from menu clicks; never blocks a recording."""

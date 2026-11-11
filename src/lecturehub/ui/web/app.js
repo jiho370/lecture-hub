@@ -2161,7 +2161,7 @@
       const days = r.days.map((d) => `<button class="chipbtn${d.date === st.day ? " on" : ""}" data-day="${d.date}">${esc(d.label)}</button>`).join("");
       const sug = r.suggest.length ? r.suggest.map((s) => `<button class="chipbtn sug" data-sday="${s.date}" data-sstart="${s.start}" title="시간표 공강 ${esc(s.gap)}">${esc(dayLabel(s.date))} ${s.start}~${s.end}</button>`).join("")
         : `<span class="hint">예약 가능한 날에 3시간 공강이 없거나, 그날 이미 예약이 있습니다.</span>`;
-      const alts = st.alts && st.alts.length ? `<div class="sl">3시간 가능한 다른 시각 — 누르면 예약 확인</div><div class="chips">${st.alts.map((a) => `<button class="chipbtn" data-alt-room="${esc(a.room)}" data-alt-start="${hm(a.start)}"${dis}>${esc(a.room)} · ${hm(a.start)}~${hm(a.end)}</button>`).join("")}</div>` : "";
+      const alts = st.alts && st.alts.length ? `<div class="sl">${r.public ? st.hours : 3}시간 가능한 다른 시각 — 누르면 예약 확인</div><div class="chips">${st.alts.map((a) => `<button class="chipbtn" data-alt-room="${esc(a.room)}" data-alt-start="${hm(a.start)}"${dis}>${esc(a.room)} · ${hm(a.start)}~${hm(a.end)}</button>`).join("")}</div>` : "";
       const seen = r.updated_at ? `마지막 확인 ${stamp(r.updated_at)}${r.updated_by ? " · " + (BY[r.updated_by] || r.updated_by) : ""}` : "아직 확인 안 함 — 위 [예약 목록 확인]";
       main.innerHTML = `<div class="sl">날짜 (3일 뒤까지)</div><div class="chips">${days}</div>
         <div class="room-form">${r.public ? `<label>방<input id="rRoom" value="${esc(st.room)}" maxlength="4" placeholder="G405" style="width:76px"></label>` : ""}<label>시작<select id="rStart">${opt(r.starts, st.start)}</select></label><label>길이<select id="rHours">${hopt(st.hours)}</select></label><span class="room-end">~ ${plus3h(st.start, st.hours)}</span><label>용도<select id="rUse">${opt(r.uses, st.use)}</select></label><button class="primary" data-c="book"${dis}>${hText(st.hours)} 예약</button></div>
@@ -2215,7 +2215,7 @@
       }
       if (t.dataset.day) { st.day = t.dataset.day; st.alts = null; return draw(); }
       if (t.dataset.sday) { st.day = t.dataset.sday; st.start = t.dataset.sstart; st.alts = null; return draw(); }
-      if (t.dataset.altRoom) return start(api.room_book(st.day, t.dataset.altStart, st.use, t.dataset.altRoom));
+      if (t.dataset.altRoom) return start(api.room_book(st.day, t.dataset.altStart, st.use, t.dataset.altRoom, publicRooms ? st.hours : 3));
       if (t.dataset.ret) {
         const ok = await dialog({ title: `${t.dataset.seat} 반납`, body: "지금 반납하면 이 예약이 끝납니다. 방에서 나왔을 때만 누르세요.", ok: "반납", tone: "danger" });
         if (ok) start(api.room_return(t.dataset.ret));
@@ -2453,10 +2453,12 @@
       seg.closest(".pane").querySelectorAll(":scope > .tab").forEach((t) => t.classList.toggle("on", t.id === b.dataset.t));
     }));
     $("settingsBtn").onclick = () => openSettings();
-    $("themeBtn").onclick = () => {
+    $("themeBtn").onclick = async () => {
       const r = document.documentElement, d = r.getAttribute("data-theme");
       const dark = d ? d === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
-      r.setAttribute("data-theme", dark ? "light" : "dark");
+      const theme = dark ? "light" : "dark";
+      const result = await api.appearance(theme);
+      if (result.ok) applyAppearance(result); else toast(result.error);
     };
     $("sideBtn").onclick = () => { if (ui.view === "home") ui.sideInHome = !ui.sideInHome; else ui.sideHidden = !ui.sideHidden; renderTop(); };
     $("homeBtn").onclick = goHome;
@@ -2763,6 +2765,12 @@
     });
   }
 
+  function applyAppearance(a) {
+    const root = document.documentElement;
+    if (a.theme === "system") root.removeAttribute("data-theme"); else root.setAttribute("data-theme", a.theme);
+    root.style.setProperty("--reading-size", ({ normal: "14px", large: "16px", larger: "18px" })[a.text_size] || "14px");
+  }
+
   async function openSettings() {
     const scrim = document.createElement("div");
     scrim.className = "scrim setup";
@@ -2771,6 +2779,7 @@
     async function load(login = false) {
       const s = await api.conn_status(login);
       s.permissions = await api.recording_permissions();
+      s.appearance = await api.appearance();
       draw(s);
     }
     function draw(s) {
@@ -2784,6 +2793,8 @@
       const tools = s.tools.map((t) => `<tr><td>${esc(t.label)}</td><td>${t.found ? "✔ 있음" : t.required ? "✖ 필요" : "– 없음(선택)"}${t.signed_in === true ? " · 로그인됨" : t.signed_in === false ? " · 로그인 필요" : ""}</td>
         <td>${esc(t.needed_for)}${t.found ? "" : `<br><small>${esc(t.hint)}</small>`}</td><td>${t.help_url && !t.found ? `<button class="ghost" data-a="thelp" data-id="${esc(t.id)}">설치 안내 ↗</button>` : ""}</td></tr>`).join("");
       scrim.innerHTML = `<div class="dialog wide" role="dialog"><h4>설정 · 연결</h4>
+        <h5>화면</h5><div class="appearance-row"><label>테마 <select data-appearance="theme">${[["system", "시스템"], ["light", "밝게"], ["dark", "어둡게"]].map(([k,v]) => `<option value="${k}"${s.appearance?.theme === k ? " selected" : ""}>${v}</option>`).join("")}</select></label>
+        <label>본문 글자 크기 <select data-appearance="text_size">${[["normal", "보통"], ["large", "크게"], ["larger", "더 크게"]].map(([k,v]) => `<option value="${k}"${s.appearance?.text_size === k ? " selected" : ""}>${v}</option>`).join("")}</select></label></div>
         <h5>기능 상태</h5><table class="tools">${features}</table>
         <h5>과목별 녹음 허락</h5><p>녹음 허락과 외부 AI 전송 동의는 따로 확인합니다. 허락 상태는 이 학기 폴더에 저장합니다.</p>
         ${(s.permissions?.courses || []).map((c) => `<label class="permission-row">${esc(c.course)} <select data-permission="${esc(c.course)}">${Object.entries(s.permissions.states).map(([key, label]) => `<option value="${key}"${c.state === key ? " selected" : ""}>${esc(label)}</option>`).join("")}</select></label>`).join("") || "<small>시간표에 과목을 먼저 추가하세요.</small>"}
@@ -2798,6 +2809,12 @@
       if (box) api.gsr_companions_get().then((r) => { if (r.ok) box.value = r.text; });
     }
     scrim.addEventListener("change", async (e) => {
+      const appearance = e.target.closest("[data-appearance]");
+      if (appearance) {
+        const theme = scrim.querySelector('[data-appearance="theme"]').value;
+        const size = scrim.querySelector('[data-appearance="text_size"]').value;
+        const r = await api.appearance(theme, size); if (r.ok) applyAppearance(r); else toast(r.error); return;
+      }
       const permission = e.target.closest("[data-permission]");
       if (permission) { const r = await api.recording_permission(permission.dataset.permission, permission.value); if (!r.ok) { toast(r.error); await load(); } return; }
       const box = e.target.closest("[data-lab]"); if (!box) return;
@@ -2916,6 +2933,8 @@
   async function start() {
     api = window.pywebview.api;
     ui.info = await api.init();
+    applyAppearance(await api.appearance());
+    if (matchMedia("(max-width: 1180px)").matches) { ui.sideHidden = true; ui.sideInHome = false; }
     if (ui.info.needs_setup) { await runSetup(); return; }  // first run: the wizard saves the folder and closes the app
     ui.course = ui.info.course || "";
     ui.courseSource = ui.course ? "timetable_auto" : "unknown";  // D-052: a timetable pre-fill is not a user pick

@@ -149,6 +149,16 @@ def make_api(config: Path):
 
 
 def serve(port: int, scratch: Path, first_run: bool = False, demo: bool = False) -> None:
+    # Every demo profile stays inside scratch, including credentials and agent workspace.
+    scratch.mkdir(parents=True, exist_ok=True)
+    os.environ["LECTUREHUB_SETTINGS"] = str(scratch / "settings.json")
+    os.environ["LECTUREHUB_AGENT_WORKSPACE"] = str(scratch / "agent-workspace")
+    os.environ.pop("LECTUREHUB_ROOT", None)
+    for name in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GROQ_API_KEY", "LECTUREHUB_ETL_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY"):
+        os.environ.pop(name, None)
+    import keyring
+
+    keyring.get_password = lambda *args: None
     if first_run:  # a brand-new PC: no settings file, no recorder.toml, nothing chosen yet (all inside the scratch folder)
         fresh = scratch / "first-run-appdata"
         fresh.mkdir(parents=True, exist_ok=True)
@@ -212,6 +222,12 @@ def serve(port: int, scratch: Path, first_run: bool = False, demo: bool = False)
                 result = getattr(bridge, name)(*args) if name in ("mem_load", "mem_save") else {"ok": False}
                 return self._send(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json")
             name = self.path.split("/api/", 1)[-1]
+            offline = {"conn_connect", "conn_test", "conn_remove", "make_note", "note_claude", "note_agent",
+                       "room_refresh", "room_book", "room_chat", "room_chat_confirm", "room_cancel", "room_return",
+                       "captions_start", "qa_start", "engine_start", "transcription_start", "etl_sync", "etl_files_sync",
+                       "clova_fetch", "clova_check"}
+            if name in offline:
+                return self._send(200, json.dumps({"ok": False, "error": "가상 데모에서는 외부 서비스를 실행하지 않습니다."}, ensure_ascii=False).encode(), "application/json")
             method = getattr(api, name, None)
             if name.startswith("_") or not callable(method):
                 return self._send(404, json.dumps({"ok": False, "error": f"no api {name}"}).encode(), "application/json")

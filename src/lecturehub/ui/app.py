@@ -114,6 +114,9 @@ class Api:
     def conn_status(self, check_login=False):
         return self._backend.conn_status(bool(check_login))
 
+    def appearance(self, theme=None, text_size=None):
+        return self._backend.appearance(theme, text_size)
+
     def conn_connect(self, provider, key):
         return self._backend.conn_connect(str(provider), str(key))
 
@@ -976,7 +979,7 @@ def main() -> int:
     width, height = (int(v) for v in size.split("x")) if size else (1280, 760)
     main_window = webview.create_window(
         "Lecture Hub", url=str(WEB / "index.html"), js_api=api, width=width, height=height,
-        min_size=(1100, 640), maximized=not size, background_color="#f5f0e8", text_select=True)
+        min_size=(760, 640), maximized=not size, background_color="#f5f0e8", text_select=True)
     mini = webview.create_window(
         "수업 녹음 · 미니", url=str(WEB / "mini.html"), js_api=api, width=340, height=150,
         resizable=False, hidden=True, on_top=True, background_color="#f5f0e8")
