@@ -197,11 +197,20 @@ def test_a_recording_without_a_course_outside_class_hours_opens_under_unsorted(l
     assert moved["state"] == "linked" and moved["course"] == extra_courses.UNSORTED
 
 
-def test_unsorted_is_never_a_consent_unit(tmp_path):
+@pytest.mark.parametrize("build", ["full", "public"])
+def test_unsorted_is_never_a_consent_unit(tmp_path, monkeypatch, build):
+    """CONSENT-002: full standing consent never covers unsorted; public standing consent is refused."""
+    monkeypatch.setenv("LECTUREHUB_EDITION", build)
     from lecturehub.transcription.consent import CONFIRMED, ConsentStore, named
 
     store = ConsentStore(tmp_path / "consent.json")
-    store.grant_all("whisper_groq", 1, "user", "합성")
+    if build == "public":
+        with pytest.raises(ValueError):
+            store.grant_all("whisper_groq", 1, "user", "합성")
+        assert not store.granted("whisper_groq", "저수지")
+        store.grant("whisper_groq", "저수지", 1, "합성")
+    else:
+        store.grant_all("whisper_groq", 1, "user", "합성")
     assert store.granted("whisper_groq", "저수지")
     for course in ("", "  ", extra_courses.UNSORTED, chr(0xFFFD) + "none", chr(0) + "none"):
         assert not named(course) and not store.granted("whisper_groq", course)

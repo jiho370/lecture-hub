@@ -841,7 +841,7 @@ body:has(.qa-panel.with-deck) .cap-panel{display:none}
 .center, .body > .right { min-width: 0; }
 .permission-row, .appearance-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 8px 0; }
 .permission-row select, .appearance-row select { font: inherit; color: var(--ink); background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 5px; }
-.seg-row .x, .nbody, .nbody .nblock, .notes p, .memo textarea { font-size: var(--reading-size, 14px); }
+.seg-row .x, .nbody, .nbody .nb, .notes p, .memo textarea { font-size: var(--reading-size, 14px); }
 :root[data-theme="dark"] .scrim { background: rgba(0,0,0,.65); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .scrim { background: rgba(0,0,0,.65); } }
 @media (max-width: 1180px) {
