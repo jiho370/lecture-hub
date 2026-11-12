@@ -35,7 +35,8 @@ def run(action: dict, *, stop=None, which: str | None = None) -> dict:
             return {"ok": False, "error": "공개판 예약은 방·시각의 사용자 확인이 필요합니다"}
         action = {**action, "maxHours": 3}
 
-    action = {**action, "companions": settings.gsr_companions()}  # typed in settings; never stored in the code or the log
+    # typed in settings; never stored in the code or the log. rooms: the user's room order (gsr_core.js useRoomPrefs)
+    action = {**action, "companions": settings.gsr_companions(), "rooms": settings.gsr_rooms()}
     name = which or choice()
     module = aside_cli if name == "aside" else claude_cli
     started = time.monotonic()

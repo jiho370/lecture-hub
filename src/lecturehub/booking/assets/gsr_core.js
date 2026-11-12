@@ -15,10 +15,13 @@
       { roomNo: '141', sectorNo: '14103', sectorName: '6인실', floor: 4 },   // 4층 6인실 (14101 = 402/403/423/425, 14102 = 401은 제외)
       { roomNo: '121', sectorNo: '12103', sectorName: '6인실', floor: 2 },   // 2층 G204/205/206/211 (최소 4명)
     ],
-    center: 416.5,           // 복도 중간(416~417)에 가까운 방부터
-    monitorRooms: ['G405', 'G407', 'G411', 'G413'],  // TV 모니터가 있는 4층 방(사용자 예전 스크립트 기준, 사이트로 미확인)
+    monitorRooms: ['G405', 'G407', 'G411', 'G413'],  // TV 모니터가 있는 4층 방(시설 정보, 사이트로 미확인)
     slackMin: 30,            // 예약이 끝난 뒤에도 이만큼(분) 이상 비어 있으면 '뒤에 여유 있음'
-    endRooms: ['G404', 'G405'],  // 4층 양끝 방(사용자 지정 2026-10-17): 다른 방이 있으면 뒤로 — 뒤에 여유가 있어도, 모니터 방(G405)이어도
+    // 방 고르는 취향은 사람마다 달라 앱 설정에서 호출마다 req.rooms로 들어온다(useRoomPrefs). 기본은 취향 없음.
+    preferFloor: null,       // 이 층을 먼저(예: 4)
+    endRooms: [],            // 다른 방이 있으면 뒤로 미룰 방(예: 양끝 방) — 뒤에 여유가 있어도, 모니터 방이어도
+    monitorFirst: false,     // 모니터 방을 먼저
+    center: null,            // 이 방 번호(예: 416.5)에 가까운 방부터 — 같은 층에서만
     exclude: ['G431'],       // 개방형(예약 없이 선착순)
     dur: 180,                // 기본 3시간·한 번에 최대 3시간(사이트 규정). 원하는 길이가 안 되면 같은 시작에서 가장 긴 시간으로 줄여 예약
     minDur: 30,
@@ -82,7 +85,8 @@
 
   const fits = (room, start, dur) => slotsOf(start, dur).every((s) => room.able.has(s));
 
-  // ---- 방 고르는 순서(사용자 지정 2026-10-17): 4층 우선 → (양끝 방 G404·G405는 맨 뒤) → 뒤에 여유 있는 방 → 모니터 방 → 복도 가운데에 가까운 방.
+  // ---- 방 고르는 순서: (설정한 층 먼저) → (미룰 방은 맨 뒤) → 뒤에 여유 있는 방 → (모니터 방) → (설정한 방 번호에 가까운 방) → 이름순.
+  // 괄호 안은 설정(req.rooms)이 있을 때만 쓴다. 예전 사용자 지정(2026-10-17): 4층, 양끝 G404·G405 뒤로, 모니터, 416.5.
   // 순수 함수: 방 목록·시작·길이만 보고 정한다(네트워크·시계 없음). rooms = {name, able:Set, sec:{floor}}.
   const roomNo = (name) => Number(String(name).replace(/\D/g, ''));
   // 예약이 끝난 뒤에도 slackMin분 이상 이어서 비어 있나
@@ -93,12 +97,13 @@
   };
   // dur가 null이면 '뒤에 여유'는 보지 않는다(줄여 잡을 때의 동률 정리용)
   function rankRooms(rooms, start, dur) {
+    const centerFloor = CFG.center == null ? null : Math.floor(CFG.center / 100);
     const key = (r) => [
-      r.sec.floor === 4 ? 0 : 1,
-      r.sec.floor === 4 && CFG.endRooms.includes(r.name) ? 1 : 0,
+      CFG.preferFloor == null || r.sec.floor === CFG.preferFloor ? 0 : 1,
+      CFG.endRooms.includes(r.name) ? 1 : 0,
       dur != null && hasSlack(r, start, dur) ? 0 : 1,
-      CFG.monitorRooms.includes(r.name) ? 0 : 1,
-      r.sec.floor === 4 ? Math.abs(roomNo(r.name) - CFG.center) : 0,
+      CFG.monitorFirst && CFG.monitorRooms.includes(r.name) ? 0 : 1,
+      r.sec.floor === centerFloor ? Math.abs(roomNo(r.name) - CFG.center) : 0,
     ];
     return rooms.map((r) => ({ r, k: key(r) })).sort((a, b) => {
       for (let i = 0; i < a.k.length; i++) if (a.k[i] !== b.k[i]) return a.k[i] - b.k[i];
@@ -305,10 +310,20 @@
       .map((c) => [String(c[0]), String(c[1])]);
   }
 
+  // 방 취향: {floor_first: 4 | null, avoid: ['G404'], prefer_monitor: bool, center: 416.5 | null}. 없는 칸은 그대로 둔다.
+  function useRoomPrefs(prefs) {
+    if (!prefs || typeof prefs !== 'object') return;
+    if ('floor_first' in prefs) CFG.preferFloor = Number.isInteger(prefs.floor_first) ? prefs.floor_first : null;
+    if (Array.isArray(prefs.avoid)) CFG.endRooms = prefs.avoid.filter((n) => /^G\d{3}$/.test(String(n))).map(String);
+    if ('prefer_monitor' in prefs) CFG.monitorFirst = !!prefs.prefer_monitor;
+    if ('center' in prefs) CFG.center = Number.isFinite(prefs.center) ? prefs.center : null;
+  }
+
   // 한 번의 호출로 작업 + 최신 예약 목록을 돌려준다(앱의 status.json 갱신용)
   async function act(req = {}) {
     let out = { ok: false, action: req.action };
     useCompanions(req);
+    useRoomPrefs(req.rooms);
     try {
       if (req.action === 'list') {
         out.ok = true;
@@ -333,5 +348,5 @@
     return out;
   }
 
-  window.GSR = { CFG, getRooms, fits, orderRooms, rankRooms, alternatives, durText, myList, book, run, returnBooking, cancelBookings, act };
+  window.GSR = { CFG, getRooms, fits, orderRooms, rankRooms, alternatives, durText, myList, book, run, returnBooking, cancelBookings, act, useRoomPrefs };
 })();

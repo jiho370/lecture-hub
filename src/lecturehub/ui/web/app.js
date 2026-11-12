@@ -2324,8 +2324,26 @@
       if (r.course !== ui.course) {
         ui.course = r.course; ui.courseSource = r.course ? "timetable_auto" : "unknown";
         renderAll(); await syncSelection(); applySourceFor(ui.course);
+        remindClass(ui.course);
       }
     } catch (err) { /* keep the current choice */ }
+  }
+  /* TT-001: when the timetable's class comes up, ask once (never records by itself). Off in settings; skipped for a
+     course whose recording is forbidden. */
+  async function remindClass(course) {
+    if (!course || !ui.info.class_reminder || ui.courseSource !== "timetable_auto") return;
+    const key = `${ui.info.today_iso}|${course}`;
+    if ((remindClass.done || (remindClass.done = new Set())).has(key)) return;
+    remindClass.done.add(key);
+    const st = ui.state || {};
+    if (["starting", "recording", "stopping", "finalizing"].includes(st.phase)) return;
+    const permission = await api.recording_permission(course);
+    if (!permission.ok || !permission.allowed) return;
+    const slot = (ui.info.today || []).find((s) => s.folder === course);
+    const ok = await dialog({ title: `${course} 수업 시간이에요`,
+      body: `${slot ? `시간표상 ${slot.start}~${slot.end} 수업입니다.\n` : ""}녹음을 시작할까요? 시작하지 않으면 아무것도 녹음하지 않습니다.`,
+      ok: "녹음 시작", cancel: "나중에" });
+    if (ok && ui.course === course && !["starting", "recording", "stopping", "finalizing"].includes((ui.state || {}).phase)) await onRec();
   }
   // [마이크] and [PC 소리] are separate switches (user 2026-09-29): mic only, PC sound only, or both (two files).
   function sourceFor(course) {
@@ -2807,6 +2825,8 @@
       scrim.innerHTML = `<div class="dialog wide" role="dialog"><h4>설정 · 연결</h4>
         <h5>화면</h5><div class="appearance-row"><label>테마 <select data-appearance="theme">${[["system", "시스템"], ["light", "밝게"], ["dark", "어둡게"]].map(([k,v]) => `<option value="${k}"${s.appearance?.theme === k ? " selected" : ""}>${v}</option>`).join("")}</select></label>
         <label>본문 글자 크기 <select data-appearance="text_size">${[["normal", "보통"], ["large", "크게"], ["larger", "더 크게"]].map(([k,v]) => `<option value="${k}"${s.appearance?.text_size === k ? " selected" : ""}>${v}</option>`).join("")}</select></label></div>
+        <h5>시간표 · 학기</h5><p>과목 순서, 녹음 과목 자동 선택, 수업 알림, 빠진 녹음 찾기가 이 시간표를 따릅니다.</p>
+        <div class="ca"><button data-a="tt">시간표·학기 편집</button><label class="dlg-check"><input type="checkbox" data-reminder${ui.info.class_reminder ? " checked" : ""}> 수업 시간이 되면 녹음할지 묻기</label></div>
         <h5>AI 엔진</h5><p>전사·자료 글의 정리와 그스룸 지시 해석에 쓸 엔진입니다. 녹음 전사는 별도 Google/Groq 연결을 씁니다.</p>
         ${[["default", "기본"], ["notes", "정리본·HTML 도우미"], ["gsr_chat", "그스룸 지시 해석"]].map(([key,label]) => `<label class="permission-row">${label}<select data-ai-feature="${key}">${(key === "default" ? [] : [["inherit", "기본값 따름"]]).concat(Object.entries(s.ai.choices)).map(([k,v]) => `<option value="${k}"${(s.ai.settings[key] || (key === "default" ? "codex" : "inherit")) === k ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`).join("")}
         <small>${s.ai.env_override ? "환경 변수로 엔진이 고정되어 있습니다. " : ""}${esc(s.ai.account_notice)}<br>Codex 로그인: ${s.ai.codex_signed_in === true ? "확인됨" : s.ai.codex_signed_in === false ? "로그인 필요" : "확인하지 않음 (프로그램 다시 찾기로 확인)"}</small>
@@ -2818,10 +2838,23 @@
         <h5>실험실 (선택 기능)</h5><div class="labs">${Object.entries(s.lab_names).map(([k, name]) => `<label class="dlg-check"><input type="checkbox" data-lab="${esc(k)}"${s.labs[k] ? " checked" : ""}> ${esc(name)}</label>`).join("")}
           <small>켜면 왼쪽 메뉴에 나타납니다. 필요한 프로그램이 없으면 위 '기능 상태'에 안내가 나옵니다.</small>
           ${s.labs.gsr ? `<div class="gsrc"><b>그스룸 동반 이용자</b> <small>한 줄에 한 명: 이름 학번 (최소 4명 중 나를 뺀 3명). 이 PC 설정 파일에만 저장되고 앱 코드나 기록에는 들어가지 않습니다. 본인이 직접 아는 사람의 정보만 넣으세요.</small>
-            <textarea id="gsr-comp" rows="3" class="ask" placeholder="홍길동 2020xxxxx"></textarea><div class="ca"><button data-a="gsrsave">저장</button><span class="cmsg" id="cm-gsr"></span></div></div>` : ""}</div>
+            <textarea id="gsr-comp" rows="3" class="ask" placeholder="홍길동 2020xxxxx"></textarea><div class="ca"><button data-a="gsrsave">저장</button><span class="cmsg" id="cm-gsr"></span></div>
+            <b>빈 방 고르는 순서</b> <small>여러 방이 비어 있을 때 먼저 잡을 방입니다. 비워 두면 '예약 뒤에도 비는 방 → 방 이름순'으로 고릅니다.</small>
+            <div class="appearance-row"><label>먼저 볼 층 <select id="gsr-floor"><option value="">상관없음</option><option value="4">4층</option><option value="2">2층</option></select></label>
+              <label>뒤로 미룰 방 <input id="gsr-avoid" class="ask" placeholder="G404 G405" size="14"></label>
+              <label>가까운 방 번호 <input id="gsr-center" class="ask short" placeholder="416" size="5"></label>
+              <label class="dlg-check"><input type="checkbox" id="gsr-monitor"> 모니터 있는 방 먼저</label></div>
+            <div class="ca"><button data-a="gsrrooms">순서 저장</button><span class="cmsg" id="cm-gsrrooms"></span></div></div>` : ""}</div>
         <div class="acts"><button data-a="refind">프로그램 다시 찾기</button><button class="primary" data-a="done">닫기</button></div></div>`;
       const box = scrim.querySelector("#gsr-comp");
       if (box) api.gsr_companions_get().then((r) => { if (r.ok) box.value = r.text; });
+      if (box) api.gsr_rooms_get().then((r) => {
+        if (!r.ok) return;
+        scrim.querySelector("#gsr-floor").value = r.rooms.floor_first ? String(r.rooms.floor_first) : "";
+        scrim.querySelector("#gsr-avoid").value = r.rooms.avoid.join(" ");
+        scrim.querySelector("#gsr-center").value = r.rooms.center == null ? "" : String(r.rooms.center);
+        scrim.querySelector("#gsr-monitor").checked = !!r.rooms.prefer_monitor;
+      });
     }
     scrim.addEventListener("change", async (e) => {
       const engine = e.target.closest("[data-ai-feature]");
@@ -2832,6 +2865,7 @@
         const size = scrim.querySelector('[data-appearance="text_size"]').value;
         const r = await api.appearance(theme, size); if (r.ok) applyAppearance(r); else toast(r.error); return;
       }
+      if (e.target.matches("[data-reminder]")) { const r = await api.class_reminder_set(e.target.checked); if (r.ok) ui.info.class_reminder = r.reminder; return; }
       const permission = e.target.closest("[data-permission]");
       if (permission) { const r = await api.recording_permission(permission.dataset.permission, permission.value); if (!r.ok) { toast(r.error); await load(); } return; }
       const box = e.target.closest("[data-lab]"); if (!box) return;
@@ -2844,7 +2878,13 @@
       const a = b.dataset.a, row = b.closest(".conn"), id = row ? row.dataset.id : b.dataset.id;
       const say = (m) => { const el = scrim.querySelector("#cm-" + id); if (el) el.textContent = m; };
       if (a === "done") { scrim.remove(); loadEngines(); return; }
+      if (a === "tt") { if (await openTimetable()) await load(); return; }
       if (a === "gsrsave") { const r = await api.gsr_companions_set(scrim.querySelector("#gsr-comp").value); const m = scrim.querySelector("#cm-gsr"); if (m) m.textContent = r.ok ? `저장했습니다(${r.count}명)` : r.error; return; }
+      if (a === "gsrrooms") {
+        const q = (s) => scrim.querySelector(s);
+        const r = await api.gsr_rooms_set({ floor_first: q("#gsr-floor").value, avoid: q("#gsr-avoid").value, center: q("#gsr-center").value.trim(), prefer_monitor: q("#gsr-monitor").checked });
+        const m = q("#cm-gsrrooms"); if (m) m.textContent = r.ok ? "저장했습니다" : r.error; return;
+      }
       if (a === "refind") { await load(true); return; }
       if (a === "help" || a === "thelp") { await api.conn_open_help(id); return; }
       if (a === "remove") {
@@ -2861,6 +2901,67 @@
     });
     await load();
   }
+  /* ---------- timetable and term editor (TT-001): saves 시간표.csv (old one kept in _lecturehub/backups) ---------- */
+  const TT_DAYS = ["월", "화", "수", "목", "금", "토", "일"];
+  function ttCourses(courses) {
+    return `<div class="courses">${courses.map((c, i) => `<div class="crs" data-i="${i}">
+      <input class="ask cname" placeholder="과목 이름" value="${esc(c.name)}" data-folder="${esc(c.folder || "")}">
+      ${c.slots.map((s, j) => `<span class="slot" data-j="${j}"><select class="sday">${TT_DAYS.map((d) => `<option${d === s.day ? " selected" : ""}>${d}</option>`).join("")}</select>
+        <input class="ask short sstart" value="${esc(s.start)}" size="5"> ~ <input class="ask short send" value="${esc(s.end)}" size="5"><button class="ghost" data-tt="unslot" data-i="${i}" data-j="${j}" title="이 시간 빼기">×</button></span>`).join("")}
+      <button class="ghost" data-tt="slot" data-i="${i}">+ 시간</button><button class="ghost" data-tt="del" data-i="${i}">삭제</button></div>`).join("")}</div>
+      <button class="ghost" data-tt="add">+ 과목 추가</button>`;
+  }
+  function ttRead(box) {
+    return [...box.querySelectorAll(".crs")].map((c) => {
+      const name = c.querySelector(".cname");
+      return { name: name.value.trim(), folder: name.dataset.folder || "",
+        slots: [...c.querySelectorAll(".slot")].map((s) => ({ day: s.querySelector(".sday").value, start: s.querySelector(".sstart").value.trim(), end: s.querySelector(".send").value.trim() })) };
+    });
+  }
+  function openTimetable() {
+    return new Promise(async (resolve) => {
+      const data = await api.timetable_get();
+      const st = { courses: data.courses || [], start: (data.term || {}).start || "", end: (data.term || {}).end || "", error: "", busy: false };
+      const scrim = document.createElement("div");
+      scrim.className = "scrim setup";
+      document.body.appendChild(scrim);
+      const read = () => { st.courses = ttRead(scrim); st.start = scrim.querySelector("#tt-start").value; st.end = scrim.querySelector("#tt-end").value; };
+      function draw() {
+        scrim.innerHTML = `<div class="dialog wide" role="dialog"><h4>시간표 · 학기</h4>
+          <p>과목 이름을 바꾸면 화면에 보이는 이름만 바뀌고 폴더는 그대로입니다. 새 과목은 폴더를 새로 만듭니다. 이전 시간표는 _lecturehub\\backups에 남깁니다.</p>
+          <div class="row"><label>개강 <input type="date" id="tt-start" class="ask" value="${esc(st.start)}"></label>
+            <label>종강 <input type="date" id="tt-end" class="ask" value="${esc(st.end)}"></label>
+            <small>비우면 모든 주를 수업 주로 봅니다. 공휴일·휴강은 달력에 '휴강'으로 넣으면 그날 수업에서 빠집니다.</small></div>
+          ${ttCourses(st.courses)}
+          ${st.error ? `<p class="err">${esc(st.error)}</p>` : ""}
+          <div class="acts"><button data-tt="cancel">취소</button><button class="primary" data-tt="save"${st.busy ? " disabled" : ""}>저장</button></div></div>`;
+      }
+      scrim.addEventListener("click", async (e) => {
+        const b = e.target.closest("[data-tt]"); if (!b) return;
+        const act = b.dataset.tt, i = +b.dataset.i;
+        if (act === "cancel") { scrim.remove(); resolve(false); return; }
+        read();
+        if (act === "add") st.courses.push({ name: "", folder: "", slots: [{ day: "월", start: "09:00", end: "10:15" }] });
+        else if (act === "slot") st.courses[i].slots.push({ day: "수", start: "09:00", end: "10:15" });
+        else if (act === "unslot") st.courses[i].slots.splice(+b.dataset.j, 1);
+        else if (act === "del") st.courses.splice(i, 1);
+        else if (act === "save") {
+          st.busy = true; st.error = ""; draw();
+          const r = await api.timetable_save(st.courses.filter((c) => c.name), st.start, st.end);
+          st.busy = false;
+          if (!r.ok) { st.error = r.error || "저장하지 못했습니다."; draw(); return; }
+          Object.assign(ui.info, await api.init());
+          renderAll(); refreshCourse();
+          const lib = r.library && r.library.error ? ` · ${r.library.error}` : "";
+          toast(`시간표를 저장했습니다 (${r.courses.length}과목${r.new_folders.length ? ` · 새 폴더 ${r.new_folders.length}개` : ""})${lib}`);
+          scrim.remove(); resolve(true); return;
+        }
+        draw();
+      });
+      draw();
+    });
+  }
+
   /* ---------- first-run setup wizard (release prep 2026-11): notice -> folder -> timetable -> tools ---------- */
   const SETUP_NOTES = [
     "녹음하기 전에 교수님께 허락을 받았거나 강의계획서에서 녹음이 허용된 것을 확인했습니다. 허락이 없거나 금지된 수업은 녹음하지 않습니다.",
@@ -2886,7 +2987,9 @@
           <div class="row"><input id="su-parent" class="ask" value="${esc(st.parent)}" readonly><button data-act="pick">폴더 고르기</button></div>
           <div class="row"><label>학기 이름 <input id="su-term" class="ask short" value="${esc(st.term)}" maxlength="24"></label></div>
           <p class="hint">학기 폴더는 <b>${esc(st.parent)}\\${esc(st.term)}</b> 로 만들어집니다.</p>`;
-        if (st.step === 2) return `<p>수강 과목과 시간을 적으면 수업 시간에 맞춰 과목이 자동으로 골라져요. 나중에 파일로 고칠 수 있고, 지금은 비워 둬도 됩니다.</p>
+        if (st.step === 2) return `<p>수강 과목과 시간을 적으면 수업 시간에 맞춰 과목이 골라지고 녹음할지 물어봐요. 나중에 설정의 '시간표·학기 편집'에서 고칠 수 있고, 지금은 비워 둬도 됩니다.</p>
+          <div class="row"><label>개강 <input type="date" id="su-start" class="ask" value="${esc(st.termStart || "")}"></label>
+            <label>종강 <input type="date" id="su-end" class="ask" value="${esc(st.termEnd || "")}"></label><small>(선택)</small></div>
           <div class="courses">${st.courses.map((c, i) => `<div class="crs" data-i="${i}">
             <input class="ask cname" placeholder="과목 이름" value="${esc(c.name)}">
             ${c.slots.map((s, j) => `<span class="slot" data-j="${j}"><select class="sday">${days.map((d) => `<option${d === s.day ? " selected" : ""}>${d}</option>`).join("")}</select>
@@ -2906,7 +3009,8 @@
       function readStep() {
         if (st.step === 1) { const t = scrim.querySelector("#su-term"); if (t) st.term = t.value.trim(); }
         if (st.step === 2) {
-          st.courses = [...scrim.querySelectorAll(".crs")].map((c) => ({
+          st.termStart = scrim.querySelector("#su-start").value; st.termEnd = scrim.querySelector("#su-end").value;
+          st.courses =[...scrim.querySelectorAll(".crs")].map((c) => ({
             name: c.querySelector(".cname").value.trim(),
             slots: [...c.querySelectorAll(".slot")].map((s) => ({ day: s.querySelector(".sday").value, start: s.querySelector(".sstart").value.trim(), end: s.querySelector(".send").value.trim() })),
           }));
@@ -2915,7 +3019,7 @@
       async function finish() {
         st.busy = true; st.error = ""; draw();
         const rows = st.courses.filter((c) => c.name);
-        const res = await api.setup_apply(st.parent, st.term, rows);
+        const res = await api.setup_apply(st.parent, st.term, rows, st.termStart || "", st.termEnd || "");
         st.busy = false;
         if (!res.ok) { st.error = res.error || "저장하지 못했습니다."; draw(); return; }
         scrim.innerHTML = `<div class="dialog wide" role="dialog"><h4>설정을 저장했어요</h4><p>앱을 다시 켜면 바로 쓸 수 있습니다. 지금은 앱을 닫습니다.</p>
@@ -2976,6 +3080,7 @@
     if (!["recording", "starting"].includes(ui.state.phase)) probe();
     poll();
     if (ui.info.config_error) toast(ui.info.config_error);
+    if (ui.state.phase === "idle") remindClass(ui.course);
     window.__lecturehubReady = true;  // for the verification driver
   }
 

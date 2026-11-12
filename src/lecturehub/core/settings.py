@@ -147,6 +147,53 @@ def parse_companions(text: str) -> list[list[str]]:
     return rows
 
 
+ROOMS_NEUTRAL = {"floor_first": None, "avoid": [], "prefer_monitor": False, "center": None}
+# The owner's order (2026-10-17): 4th floor, the end rooms last, monitor rooms, near the corridor middle. Full build only.
+ROOMS_OWNER = {"floor_first": 4, "avoid": ["G404", "G405"], "prefer_monitor": True, "center": 416.5}
+
+
+def gsr_rooms() -> dict:
+    """How 그스룸 picks among free rooms (gsr_core.js useRoomPrefs). Unset: no preference in the public build."""
+    from lecturehub.core import edition
+
+    saved = (load().get("gsr") or {}).get("rooms") if isinstance(load().get("gsr"), dict) else None
+    base = ROOMS_NEUTRAL if edition.name() == "public" else ROOMS_OWNER
+    try:
+        return clean_gsr_rooms({**base, **saved}) if isinstance(saved, dict) else dict(base)
+    except ValueError:
+        return dict(base)
+
+
+def clean_gsr_rooms(prefs: dict) -> dict:
+    floor = prefs.get("floor_first")
+    try:
+        floor = None if floor in (None, "", 0, "0") else int(floor)
+        center = prefs.get("center")
+        center = None if center in (None, "") else float(center)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("층과 방 번호는 숫자로 적어 주세요") from exc
+    if floor not in (None, 2, 4):
+        raise ValueError("먼저 볼 층은 2층이나 4층만 고를 수 있습니다")
+    avoid = prefs.get("avoid") or []
+    if isinstance(avoid, str):
+        avoid = avoid.replace(",", " ").split()
+    avoid = [str(a).strip().upper() for a in avoid if str(a).strip()]
+    if len(avoid) > 12 or any(not (len(a) == 4 and a[0] == "G" and a[1:].isdigit()) for a in avoid):
+        raise ValueError("미룰 방은 G404처럼 적어 주세요(12개까지)")
+    if center is not None and not 200 <= center < 500:
+        raise ValueError("가까운 방 번호는 416처럼 방 번호로 적어 주세요")
+    return {"floor_first": floor, "avoid": avoid, "prefer_monitor": bool(prefs.get("prefer_monitor")), "center": center}
+
+
+def set_gsr_rooms(prefs: dict) -> dict:
+    rows = clean_gsr_rooms(prefs if isinstance(prefs, dict) else {})
+    gsr = load().get("gsr")
+    gsr = dict(gsr) if isinstance(gsr, dict) else {}
+    gsr["rooms"] = rows
+    save({"gsr": gsr})
+    return rows
+
+
 def set_gsr_companions(text: str) -> list[list[str]]:
     rows = parse_companions(text)
     gsr = load().get("gsr")

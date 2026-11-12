@@ -7,22 +7,14 @@ folder (course folders, 시간표.csv, _lecturehub). An existing 시간표.csv o
 """
 from __future__ import annotations
 
-import csv
-import io
 import re
 from datetime import date
 from pathlib import Path
 
-from lecturehub.core import settings, tools
+from lecturehub.core import settings, timetable, tools
+from lecturehub.core.timetable import DAYS, TimetableError as SetupError  # noqa: F401 - DAYS kept for callers
 
-DAYS = "월화수목금토일"
-_BAD = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
-_TIME = re.compile(r"^([01]?\d|2[0-3]):[0-5]\d$")
 _TERM = re.compile(r"^[0-9A-Za-z가-힣 ._-]{1,24}$")
-
-
-class SetupError(ValueError):
-    """The entered setup values are not usable; the message is shown to the user."""
 
 
 def suggested_term(today: date | None = None) -> str:
@@ -36,40 +28,13 @@ def suggested_parent() -> Path:
     return Path.home() / "Documents" / "LectureHub"
 
 
-def folder_name(name: str) -> str:
-    cleaned = _BAD.sub(" ", name or "").strip().rstrip(". ")
-    cleaned = re.sub(r"\s+", " ", cleaned)
-    if not cleaned or cleaned in {".", ".."} or cleaned.startswith("_"):
-        raise SetupError(f"과목 이름을 쓸 수 없습니다: {name!r}")
-    return cleaned
+folder_name = timetable.folder_name
+timetable_csv = timetable.to_csv
 
 
 def clean_courses(courses: list[dict]) -> list[dict]:
     """Validate rows from the wizard: ``{name, slots: [{day, start, end}]}`` → same shape with a folder name."""
-    out, seen = [], set()
-    for row in courses or []:
-        folder = folder_name(str(row.get("name", "")))
-        if folder in seen:
-            raise SetupError(f"같은 과목이 두 번 있습니다: {folder}")
-        seen.add(folder)
-        slots = []
-        for slot in row.get("slots") or []:
-            day, start, end = str(slot.get("day", "")).strip(), str(slot.get("start", "")).strip(), str(slot.get("end", "")).strip()
-            if day not in tuple(DAYS) or not _TIME.match(start) or not _TIME.match(end) or start.zfill(5) >= end.zfill(5):
-                raise SetupError(f"{folder}: 시간표 칸이 올바르지 않습니다(요일 {day!r}, {start!r}~{end!r})")
-            slots.append({"day": day, "start": start.zfill(5), "end": end.zfill(5)})
-        out.append({"name": str(row.get("name", "")).strip(), "folder": folder, "slots": slots})
-    return out
-
-
-def timetable_csv(courses: list[dict]) -> str:
-    buf = io.StringIO()
-    writer = csv.writer(buf, lineterminator="\n")
-    writer.writerow(["폴더", "과목", "요일", "시작", "종료"])
-    for course in courses:
-        for slot in course["slots"]:
-            writer.writerow([course["folder"], course["name"], slot["day"], slot["start"], slot["end"]])
-    return buf.getvalue()
+    return timetable.clean([{"name": row.get("name", ""), "slots": row.get("slots")} for row in courses or []])
 
 
 def recorder_toml(out_dir: Path, timetable: Path | None) -> str:
@@ -85,7 +50,7 @@ def info() -> dict:
             "parent": str(suggested_parent()), "tools": tools.status(check_login=False)}
 
 
-def apply(parent: str, term: str, courses: list[dict]) -> dict:
+def apply(parent: str, term: str, courses: list[dict], term_start: str = "", term_end: str = "") -> dict:
     """Create ``<parent>/<term>``, its course folders and 시간표.csv, write recorder.toml and remember the folder."""
     term = (term or "").strip()
     if not _TERM.match(term):
@@ -99,6 +64,8 @@ def apply(parent: str, term: str, courses: list[dict]) -> dict:
     root = base / term
     try:
         (root / "_lecturehub" / "recordings").mkdir(parents=True, exist_ok=True)
+        if (term_start or "").strip() or (term_end or "").strip():
+            timetable.save_term(root, term_start, term_end)
         for course in rows:
             (root / course["folder"]).mkdir(exist_ok=True)
         timetable = root / "시간표.csv"

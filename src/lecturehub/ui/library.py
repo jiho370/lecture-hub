@@ -53,6 +53,13 @@ class Library:
             from lecturehub.index import holds
 
             waiting = holds.open_count(connection)
+            from datetime import datetime as _dt, time as _time
+
+            from lecturehub.core import timetable
+
+            slots = {c["folder"]: c["slots"] for c in timetable.read(self.root)}
+            noon = _dt.combine(today, _time(12))  # TT-001: today's classes first, then the week, then the rest
+            courses.sort(key=lambda c: (c["extra"], timetable.order_key(c["folder"], slots.get(c["folder"], []), noon)))
             reviewable = {r[0] for r in connection.execute(
                 "SELECT DISTINCT lecture_id FROM Transcript t WHERE EXISTS "
                 "(SELECT 1 FROM TranscriptSegment s WHERE s.transcript_id = t.id)")}
@@ -106,6 +113,18 @@ class Library:
                 if cite["kind"] == "material":
                     cite.update(materials.get(cite["material_id"], {"title": "", "path": None}))
         return note
+
+    # ---------- TT-001: after the timetable is edited in settings, weekly slots follow 시간표.csv
+    @_safe
+    def sync_timetable(self) -> dict:
+        from lecturehub.index.ingest import sync_schedule
+
+        if not self.path.is_file():
+            return {"skipped": "아직 색인된 라이브러리가 없습니다"}
+        with self._open() as connection:
+            result = sync_schedule(self.root, connection)
+            connection.commit()
+        return result
 
     # ---------- S5: hold inbox (answer once, then only that file is registered)
     @_safe

@@ -107,8 +107,31 @@ class Api:
     def gsr_companions_set(self, text):
         return self._backend.gsr_companions_set(str(text))
 
+    def gsr_rooms_get(self):
+        return self._backend.gsr_rooms_get()
+
+    def gsr_rooms_set(self, prefs):
+        return self._backend.gsr_rooms_set(prefs if isinstance(prefs, dict) else {})
+
     def lab_set(self, name, on):
         return self._backend.lab_set(str(name), bool(on))
+
+    # timetable and term (settings screen, TT-001)
+    def timetable_get(self):
+        return self._backend.timetable_get()
+
+    def timetable_save(self, courses, term_start="", term_end=""):
+        if not isinstance(courses, list):
+            return {"ok": False, "error": "시간표 형식이 올바르지 않습니다."}
+        result = self._backend.timetable_save(courses, str(term_start or ""), str(term_end or ""))
+        if result.get("ok") and self._library is not None and hasattr(self._library, "sync_timetable"):
+            synced = self._library.sync_timetable()
+            result["library"] = synced if synced.get("ok") else {
+                "error": f"시간표 파일은 저장했지만 라이브러리 반영에 실패했습니다: {synced.get('error')}"}
+        return result
+
+    def class_reminder_set(self, on):
+        return self._backend.class_reminder_set(bool(on))
 
     # connections (settings screen)
     def conn_status(self, check_login=False):
@@ -161,8 +184,8 @@ class Api:
         picked = self._main.create_file_dialog(webview.FileDialog.FOLDER)
         return {"ok": True, "path": str(picked[0]) if picked else ""}
 
-    def setup_apply(self, parent, term, courses):
-        return self._backend.setup_apply(parent, term, courses)
+    def setup_apply(self, parent, term, courses, term_start="", term_end=""):
+        return self._backend.setup_apply(parent, term, courses, str(term_start or ""), str(term_end or ""))
 
     def setup_close(self):
         self._quitting = True

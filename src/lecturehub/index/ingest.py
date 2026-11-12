@@ -227,6 +227,35 @@ def _load_schedule(root: Path, connection, report) -> dict[str, str]:
     return courses
 
 
+def sync_schedule(root: Path, connection) -> dict:
+    """TT-001: after the user edits 시간표.csv in the app, make this term's weekly slots equal the file.
+
+    Courses, lectures and recordings stay; only Schedule rows of this term's courses that the file no longer lists
+    are removed, then the file's rows are loaded as in a normal index run. The caller commits.
+    """
+    root = Path(root)
+    term_match = re.search(r"\d{2,4}-[12]", root.name)
+    term = term_match[0] if term_match else root.name
+    wanted: dict[str, set] = {}
+    for row in csv.DictReader(io.StringIO(read_text_any(root / "시간표.csv"))):
+        try:
+            day = _WEEKDAYS[(row.get("요일") or "").strip().removesuffix("요일")]
+            wanted.setdefault((row.get("폴더") or "").strip(), set()).add((day, _clock_ms(row["시작"]), _clock_ms(row["종료"])))
+        except (KeyError, ValueError, AttributeError):
+            continue
+    removed = 0
+    for course_id, folder in connection.execute("SELECT id, folder_name FROM Course WHERE term=?", (term,)).fetchall():
+        for slot in connection.execute("SELECT weekday, start, end FROM Schedule WHERE course_id=?", (course_id,)).fetchall():
+            if tuple(slot) not in wanted.get(folder, set()):
+                connection.execute("DELETE FROM Schedule WHERE course_id=? AND weekday=? AND start=? AND end=?",
+                                   (course_id, *slot))
+                removed += 1
+    report = IndexReport(str(root))
+    _load_schedule(root, connection, report)
+    return {"removed": removed, "schedules": report.schedules, "courses": report.courses,
+            "failures": [f.reason for f in report.failures]}
+
+
 def _copy_lecture(connection, path: Path) -> str | None:
     """The lecture of the app recording that this 녹음본 file is the copy of (archive_copy wrote the path down)."""
     for lecture_id, detail in connection.execute(

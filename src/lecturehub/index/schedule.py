@@ -8,7 +8,9 @@ import sqlite3
 import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from pathlib import Path
 
+from lecturehub.core import timetable
 from lecturehub.core.events import EventStore
 from lecturehub.core.ids import new_ulid
 
@@ -182,12 +184,25 @@ def _calendar_closures(connection: sqlite3.Connection, day: date) -> list[tuple[
     return [(row[0], row[1]) for row in rows]
 
 
+def _semester_root(connection: sqlite3.Connection) -> Path | None:
+    """The semester folder of a library database (<root>/_lecturehub/lecturehub.sqlite); None in memory."""
+    try:
+        file = next((row[2] for row in connection.execute("PRAGMA database_list") if row[1] == "main"), "")
+    except sqlite3.Error:
+        return None
+    path = Path(file) if file else None
+    return path.parent.parent if path and path.parent.name == "_lecturehub" else None
+
+
 def _day(connection: sqlite3.Connection, day: date) -> tuple[list[ScheduledClass], list[str]]:
     rows = connection.execute(
         "SELECT c.id, c.folder_name, s.start, s.end FROM Schedule s "
         "JOIN Course c ON c.id = s.course_id WHERE s.weekday = ? ORDER BY s.start, c.folder_name",
         (day.weekday(),),
     ).fetchall()
+    root = _semester_root(connection)
+    if root is not None and not timetable.in_term(root, day):
+        rows = []  # TT-001: before 개강 / after 종강 there are no regular classes; dated make-ups below still count
     classes = [ScheduledClass(row[0], row[1], day.isoformat(), row[2], row[3]) for row in rows]
     from .confirmation import INFERRED, schedule_exceptions
 

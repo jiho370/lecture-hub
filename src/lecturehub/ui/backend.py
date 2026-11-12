@@ -276,7 +276,9 @@ class Backend:
             self.root = parking_root()
             self.config_error = self.config_error or NEEDS_SETUP
         self.out_dir = self.config.out_dir if self.config else self.root / "_lecturehub" / "recordings"
-        self.courses = load_courses(timetable, self.root)
+        # TT-001: a recorder.toml written before the timetable existed has no path; the semester's file still counts
+        self.timetable_path = timetable or self.root / "시간표.csv"
+        self.courses = load_courses(self.timetable_path, self.root)
         self._lock = threading.RLock()
         self._state: dict = {"phase": "idle", "probe": None, "status": None, "summary": None,
                              "bookmarks": [], "error": None, "attached": False, "transcription": None,
@@ -295,20 +297,63 @@ class Backend:
     # ---------- info for the first render
     def suggest_course(self) -> str:
         """The timetable's class for right now (lead window included), or ""."""
+        from lecturehub.core import timetable
         from lecturehub.recorder.classconfig import current_course
 
-        if not (self.config and self.config.timetable):
+        now = self.clock()
+        if not self.timetable_path.is_file() or not timetable.in_term(self.root, now.date()):
             return ""
         try:
-            return current_course(self.config.timetable, self.clock(), self.config.lead_minutes) or ""
+            return current_course(self.timetable_path, now, self.config.lead_minutes if self.config else 15) or ""
         except (OSError, ValueError):
             return ""
+
+    def ordered_courses(self) -> list[Course]:
+        from lecturehub.core.timetable import order_key
+
+        now = self.clock()
+        return sorted(self.courses, key=lambda c: order_key(c.name, c.slots, now))
+
+    # ---------- timetable and term (TT-001): edited in settings, 시간표.csv stays the source
+    def timetable_get(self) -> dict:
+        from lecturehub.core import settings, timetable
+
+        return {"ok": True, "courses": timetable.read(self.root), "term": timetable.load_term(self.root),
+                "reminder": bool(settings.get("class_reminder", True)), "days": list(timetable.DAYS)}
+
+    def timetable_save(self, courses: list, term_start: str = "", term_end: str = "") -> dict:
+        """Write the file only (D-050: this module never opens the database); app.py asks the library to follow."""
+        from lecturehub.core import timetable
+
+        if self.needs_setup:
+            return {"ok": False, "error": "처음 설정을 먼저 마치세요."}
+        try:
+            timetable.save_term(self.root, term_start, term_end)  # validate dates before touching the timetable
+            result = timetable.write(self.root, list(courses or []))
+        except (OSError, ValueError) as exc:
+            return {"ok": False, "error": str(exc)}
+        self.courses = load_courses(self.timetable_path, self.root)
+        return {"ok": True, "courses": [c["folder"] for c in result["courses"]], "new_folders": result["new_folders"],
+                "backup": result["backup"], "term": timetable.load_term(self.root), "library": None}
+
+    @staticmethod
+    def _class_reminder() -> bool:
+        from lecturehub.core import settings
+
+        return bool(settings.get("class_reminder", True))
+
+    def class_reminder_set(self, on: bool) -> dict:
+        from lecturehub.core import settings
+
+        settings.save({"class_reminder": bool(on)})
+        return {"ok": True, "reminder": bool(on)}
 
     def init_info(self) -> dict:
         now = self.clock()
         guess = self.suggest_course()
         return {
-            "courses": [{"folder": c.folder, "name": c.name, "recordings": c.recordings} for c in self.courses],
+            "courses": [{"folder": c.folder, "name": c.name, "recordings": c.recordings} for c in self.ordered_courses()],
+            "class_reminder": self._class_reminder(),
             "extras": self.extras(),
             "today": today_slots(self.courses, now),
             "course": guess,
@@ -351,6 +396,19 @@ class Backend:
         rows = settings.gsr_companions()
         return {"ok": True, "text": "\n".join(f"{n} {no}" for n, no in rows), "count": len(rows)}
 
+    def gsr_rooms_get(self) -> dict:
+        from lecturehub.core import settings
+
+        return {"ok": True, "rooms": settings.gsr_rooms()}
+
+    def gsr_rooms_set(self, prefs: dict) -> dict:
+        from lecturehub.core import settings
+
+        try:
+            return {"ok": True, "rooms": settings.set_gsr_rooms(prefs)}
+        except (TypeError, ValueError) as exc:
+            return {"ok": False, "error": str(exc) if isinstance(exc, ValueError) and str(exc) else "방 순서 값을 확인하세요"}
+
     def gsr_companions_set(self, text: str) -> dict:
         from lecturehub.core import settings
 
@@ -374,13 +432,13 @@ class Backend:
 
         return {"ok": True, **setup.info()}
 
-    def setup_apply(self, parent: str, term: str, courses: list) -> dict:
+    def setup_apply(self, parent: str, term: str, courses: list, term_start: str = "", term_end: str = "") -> dict:
         from lecturehub.ui import setup
 
         if not self.needs_setup:
             return {"ok": False, "error": "이미 설정되어 있습니다. 설정 화면에서 바꾸세요."}
         try:
-            return setup.apply(parent, term, courses)
+            return setup.apply(parent, term, courses, term_start, term_end)
         except setup.SetupError as exc:
             return {"ok": False, "error": str(exc)}
 

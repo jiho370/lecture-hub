@@ -490,6 +490,35 @@ def test_GSR_014_monitor_room_list_is_the_same_in_python_and_the_core():
     assert tuple(re.findall(r"'(G\d+)'", listed)) == store.MONITOR_ROOMS
 
 
+# The order tests below were written for the owner's room preferences (2026-10-17), now passed in from settings.
+OWNER_ROOMS = "\nGSR.useRoomPrefs({floor_first: 4, avoid: ['G404', 'G405'], prefer_monitor: true, center: 416.5});\n"
+
+
+def test_GSR_room_order_without_preferences_is_slack_then_name(tmp_path):
+    out = run_core(tmp_path, FLOOR4 + """
+GSR.useRoomPrefs({floor_first: null, avoid: [], prefer_monitor: false, center: null});
+const rooms = all.map((n) => room(n, free(10, n === 'G430' ? 15 : 13))).concat([room('G204', free(10, 13), 2)]);
+console.log(JSON.stringify({ order: names(GSR.orderRooms(rooms, '1000', 180)) }));
+""")
+    assert out["order"] == ["G430", "G204", "G404", "G405", "G410", "G413", "G416", "G420"]
+
+
+def test_GSR_room_preferences_from_settings(monkeypatch):
+    from lecturehub.core import settings
+
+    monkeypatch.setenv("LECTUREHUB_EDITION", "public")
+    assert settings.gsr_rooms() == settings.ROOMS_NEUTRAL
+    monkeypatch.setenv("LECTUREHUB_EDITION", "full")
+    assert settings.gsr_rooms() == settings.ROOMS_OWNER
+    saved = settings.set_gsr_rooms({"floor_first": "2", "avoid": "g204, G211", "center": "", "prefer_monitor": False})
+    assert saved == {"floor_first": 2, "avoid": ["G204", "G211"], "prefer_monitor": False, "center": None}
+    monkeypatch.setenv("LECTUREHUB_EDITION", "public")
+    assert settings.gsr_rooms() == saved
+    for bad in [{"floor_first": 3}, {"avoid": "404"}, {"center": "abc"}, {"center": 900}]:
+        with pytest.raises(ValueError):
+            settings.set_gsr_rooms(bad)
+
+
 def run_core(tmp_path, body, raw_fetch=False):
     """gsr_core.js를 node에서 불러 body(JS)를 실행하고 console.log한 JSON을 돌려준다. 네트워크·창 없음."""
     if not shutil.which("node"):
@@ -499,7 +528,7 @@ def run_core(tmp_path, body, raw_fetch=False):
 const fs = require('fs');
 globalThis.window = globalThis;
 globalThis.fetch = async () => { throw new Error('network is not available in this test'); };
-""" + ("" if raw_fetch else "eval(fs.readFileSync(process.argv[2], 'utf8'));") + """
+""" + ("" if raw_fetch else "eval(fs.readFileSync(process.argv[2], 'utf8'));" + OWNER_ROOMS) + """
 // room(name, ableSlots, floor): able = 'HHMM' list of free 30-minute slots
 const room = (name, free, floor = 4) => ({ name, seat: name, open: '0900', close: '2300', sec: { floor },
   able: new Set(free.map((s) => s.replace(':', ''))) });
