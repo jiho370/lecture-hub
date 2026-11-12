@@ -46,7 +46,8 @@ def recorder_toml(out_dir: Path, timetable: Path | None) -> str:
 
 def info() -> dict:
     root = settings.data_root()
-    return {"needs_setup": root is None, "root": str(root) if root else "", "term": suggested_term(),
+    return {"needs_setup": root is None, "trial": bool(settings.get("trial")), "root": str(root) if root else "",
+            "term": suggested_term(),
             "parent": str(suggested_parent()), "tools": tools.status(check_login=False)}
 
 
@@ -102,7 +103,7 @@ def apply(parent: str, term: str, courses: list[dict], term_start: str = "", ter
                               encoding="utf-8")
     except OSError as exc:
         raise SetupError(f"폴더를 만들 수 없습니다: {exc}") from exc
-    settings.save({"data_root": str(root), "term": term})
+    settings.save({"data_root": str(root), "term": term, "trial": None})  # leaving the trial semester
     if layout:
         settings.set_folder_layout(layout)
     return {"ok": True, "root": str(root), "courses": [c["folder"] for c in rows], "restart": True}

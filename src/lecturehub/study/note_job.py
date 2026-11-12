@@ -210,12 +210,12 @@ def import_result(connection: sqlite3.Connection, folder: Path, output: dict) ->
 
 def run(connection: sqlite3.Connection, root: Path, lecture_id: str, *, only_key: str | None = None,
         executor: Callable[[str, dict], dict] | None = None, busy: Callable[[], str | None] = lambda: None,
-        engine=None, consent_provider: str | None = None) -> dict:
+        engine=None, consent_provider: str | None = None, executor_label: str = "claude_cli") -> dict:
     """Prepare, run and import one note job. Never while recording (AGENTS 7)."""
     session = busy()
     if session:
         raise RuntimeError(f"녹음 중({session})에는 노트를 만들지 않습니다. 녹음이 끝난 뒤 다시 누르세요.")
-    executor_name = "claude_cli"  # injected legacy executors are local test/manual adapters
+    executor_name = executor_label  # injected executors are local test/manual/demo adapters
     if executor is None:
         from lecturehub.ai import get_engine
 

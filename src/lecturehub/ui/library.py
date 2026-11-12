@@ -132,6 +132,23 @@ class Library:
             connection.commit()
         return result
 
+    # ---------- trial semester (index/demo.py): a new user tries the whole flow without their own data
+    @staticmethod
+    def make_trial() -> dict:
+        """Build the synthetic trial semester in the app's own folder and point the app at it (restart to open)."""
+        from lecturehub.core import settings
+        from lecturehub.index import demo
+
+        current = settings.data_root()
+        if current is not None and not settings.get("trial"):
+            return {"ok": False, "error": "이미 학기 폴더가 정해져 있어 체험 학기로 바꾸지 않습니다."}
+        try:
+            result = demo.make()
+        except (OSError, RuntimeError, ValueError) as exc:
+            return {"ok": False, "error": f"체험 학기를 만들지 못했습니다: {exc}"}
+        settings.save({"data_root": result["root"], "trial": True})
+        return {"ok": True, **result}
+
     # ---------- recordings to the Recycle Bin some days after the Google transcript (index/audio_cleanup.py)
     @_safe
     def audio_cleanup(self) -> dict:

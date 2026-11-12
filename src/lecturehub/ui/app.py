@@ -137,6 +137,12 @@ class Api:
     def folder_layout_set(self, style, archive_copies=None):
         return self._backend.folder_layout_set(str(style or ""), None if archive_copies is None else bool(archive_copies))
 
+    def trial_start(self):
+        """First run: open a synthetic trial semester (made in the app's own folder) instead of choosing a folder."""
+        from .library import Library
+
+        return Library.make_trial()
+
     def audio_cleanup_get(self):
         return self._backend.audio_cleanup_get()
 
