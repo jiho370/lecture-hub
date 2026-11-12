@@ -15,7 +15,17 @@ from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 
-import httpx
+
+class _LazyHttpx:
+    """httpx on first use: importing it pulls in click/rich (~1 s cold), which delayed the app's first screen."""
+
+    def __getattr__(self, name: str):
+        import httpx as module
+
+        return getattr(module, name)
+
+
+httpx = _LazyHttpx()
 
 API = "https://generativelanguage.googleapis.com"
 DEFAULT_MODEL = "gemini-3.5-transcribe"

@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 # name -> (what it enables, how to get it, required for recording/linking)
@@ -34,11 +35,31 @@ def _extra_dirs() -> list[Path]:
     return [home / ".local" / "bin", local / "Aside" / "CLI" / "current", Path(os.environ.get("APPDATA") or "") / "npm"]
 
 
+# PATH scans cost ~45 ms per tool on Windows (every PATH entry x PATHEXT) and the window asks on every start and on
+# each settings refresh; remember answers briefly. ``status(check_login=True)`` ("프로그램 다시 찾기") clears it.
+_FOUND: dict[tuple, tuple[float, str | None]] = {}
+CACHE_SECONDS = 120.0
+
+
+def clear_cache() -> None:
+    _FOUND.clear()
+
+
 def find(name: str) -> str | None:
     """Full path of ``name`` (also checks the usual per-user install folders), else ``None``."""
     override = os.environ.get(f"LECTUREHUB_{name.upper()}_EXE")
     if override and Path(override).is_file():
         return override
+    key = (name, os.environ.get("PATH", ""), os.environ.get("LOCALAPPDATA", ""), os.environ.get("APPDATA", ""))
+    hit = _FOUND.get(key)
+    if hit and time.monotonic() - hit[0] < CACHE_SECONDS:
+        return hit[1]
+    found = _scan(name)
+    _FOUND[key] = (time.monotonic(), found)
+    return found
+
+
+def _scan(name: str) -> str | None:
     found = shutil.which(name)
     if found:
         return found
@@ -63,6 +84,8 @@ def codex_signed_in(exe: str, timeout: float = 8.0) -> bool | None:
 
 def status(check_login: bool = False) -> dict[str, dict]:
     """Per tool: ``{found, path, label, needed_for, required, hint}`` (plus ``signed_in`` for Codex on request)."""
+    if check_login:  # the user asked to look again (e.g. just installed something)
+        clear_cache()
     out: dict[str, dict] = {}
     for name, meta in TOOLS.items():
         path = find(name)

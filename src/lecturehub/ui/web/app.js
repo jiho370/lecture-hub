@@ -69,6 +69,40 @@
     });
   }
 
+  /* keyboard for the big dialogs (settings, timetable, first run, panels): focus moves in, Tab stays inside, Esc closes
+     when `onEsc` is given, and focus returns to the button that opened it. Works across redraws (innerHTML). */
+  const FOCUSABLE = 'button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex="0"]';
+  function keepFocus(scrim, onEsc = null) {
+    const opener = document.activeElement;
+    const visible = () => [...scrim.querySelectorAll(FOCUSABLE)].filter((el) => el.offsetParent !== null);
+    const key = (e) => {
+      if (!isTop(scrim)) return;
+      if (e.key === "Escape" && onEsc) { e.preventDefault(); e.stopPropagation(); onEsc(); return; }
+      if (e.key !== "Tab") return;
+      const list = visible(); if (!list.length) return;
+      const first = list[0], last = list[list.length - 1], at = document.activeElement;
+      if (!scrim.contains(at)) { e.preventDefault(); first.focus(); }
+      else if (e.shiftKey && at === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && at === last) { e.preventDefault(); first.focus(); }
+    };
+    const label = () => {
+      const d = scrim.querySelector(".dialog") || scrim.firstElementChild; if (!d) return;
+      if (!d.getAttribute("role")) d.setAttribute("role", "dialog");
+      d.setAttribute("aria-modal", "true");
+      const h = d.querySelector("h4, h3, b"); if (h) { h.id = h.id || "dlg" + Math.random().toString(36).slice(2, 8); d.setAttribute("aria-labelledby", h.id); }
+      if (!scrim.contains(document.activeElement)) { const f = visible()[0]; if (f) f.focus({ preventScroll: true }); }
+    };
+    const watch = new MutationObserver(() => {
+      if (document.body.contains(scrim)) { label(); return; }
+      watch.disconnect(); document.removeEventListener("keydown", key, true);
+      if (opener && opener.focus && document.body.contains(opener)) opener.focus({ preventScroll: true });
+    });
+    watch.observe(document.body, { childList: true });
+    watch.observe(scrim, { childList: true });
+    document.addEventListener("keydown", key, true);
+    label();
+  }
+
   function askText({ title, body = "", value = "", ok = "저장", multiline = false, secret = false }) {
     return new Promise((resolve) => {
       const scrim = document.createElement("div");
@@ -176,10 +210,15 @@
     return { text: (ed("mai") ? [google, whisper, mai] : [google, whisper]).join(" · "), bad };
   }
   function renderEnginesChip() {
-    const s = engineSummary();
-    const html = `<span><i class="dot ${s.bad ? "wait" : "ok"}"></i>${esc(s.text)}</span>`;
+    // plain words on the chip (a first-time user read "Google 25/25 · Whisper 8.0시간" as noise); numbers stay in the
+    // pop-up and the tooltip
+    const s = engineSummary(), E = ui.engines, info = ui.info.engines || {}, gq = E ? E.google.quota : ui.quota;
+    const gOk = (E ? E.google.state : info.google) === "ok", wOk = (E ? E.whisper.state : info.whisper) === "ok";
+    const left = (gOk && !(gq && gq.ok && gq.remaining === 0)) || (wOk && !(E && E.whisper.usage && E.whisper.usage.day_left_s <= 0));
+    const word = !gOk && !wOk ? "전사 연결 필요" : left ? "전사 준비됨" : "전사 한도 다 씀";
+    const html = `<span><i class="dot ${left ? "ok" : "wait"}"></i>${esc(word)}</span>`;
     if ($("engines").dataset.h !== html) { $("engines").innerHTML = html; $("engines").dataset.h = html; }
-    setp($("engines"), "title", "누르면 엔진별 한도·사용량");
+    setp($("engines"), "title", `전사(녹음을 글로 바꾸기) 서비스 상태: ${s.text} — 누르면 남은 양을 자세히 봅니다`);
   }
   async function loadEngines() {
     try {
@@ -333,7 +372,7 @@
     renderCaptions(s);
     const running = !!(s && s.running);
     clearTimeout(cap.timer);
-    cap.timer = setTimeout(pollCaptions, running || cap.shown ? 700 : 5000);
+    cap.timer = setTimeout(pollCaptions, running || cap.shown ? 700 : 15000);  // idle: only notices captions started elsewhere
   }
   async function onCaptions() {
     const s = await api.captions_status();
@@ -497,11 +536,12 @@
     p.querySelector("#qaErr").textContent = s.error || "";
   }
   async function pollQa() {
+    if (!ed("qa") && !qa.shown) return;  // edition without the Q&A helper: nothing to watch
     let s = null;
     try { s = await api.qa_status(); } catch (err) { /* keep polling */ }
     renderQa(s);
     clearTimeout(qa.timer);
-    qa.timer = setTimeout(pollQa, (s && s.running) || qa.shown ? 400 : 5000);
+    qa.timer = setTimeout(pollQa, (s && s.running) || qa.shown ? 400 : 15000);
   }
   async function onQa() {
     const s = await api.qa_status();
@@ -1160,7 +1200,7 @@
     const scrim = document.createElement("div");
     scrim.className = "scrim top";
     scrim.innerHTML = `<div class="hold-panel"><div class="hhead"><b>녹음 정리</b><span class="nsub">실수 녹음·시험 녹음을 휴지통으로 보냅니다. 완전히 지우지 않습니다.</span><button class="ibtn" data-close="1" title="닫기">✕</button></div><div class="hlist" id="slist"><div class="hint">불러오는 중…</div></div></div>`;
-    document.body.appendChild(scrim);
+    document.body.appendChild(scrim); keepFocus(scrim);
     const close = () => { scrim.remove(); document.removeEventListener("keydown", key); loadSidebar(); };
     const key = (e) => { if (e.key === "Escape" && isTop(scrim)) close(); };
     document.addEventListener("keydown", key);
@@ -1202,7 +1242,7 @@
     const scrim = document.createElement("div");
     scrim.className = "scrim top";
     scrim.innerHTML = `<div class="hold-panel"><div class="hhead"><b>${esc(course)} 자료</b><span class="nsub">누르면 열립니다. 폴더가 곧 분류입니다.</span><button class="ibtn" data-close="1" title="닫기">✕</button></div><div class="hlist" id="flist"><div class="hint">불러오는 중…</div></div></div>`;
-    document.body.appendChild(scrim);
+    document.body.appendChild(scrim); keepFocus(scrim);
     const close = () => { scrim.remove(); document.removeEventListener("keydown", key); closeMenu(); };
     const key = (e) => { if (e.key === "Escape" && isTop(scrim)) close(); };
     document.addEventListener("keydown", key);
@@ -1334,7 +1374,7 @@
       scrim.innerHTML = `<div class="hold-panel"><div class="hhead"><b>녹음 가져오기</b><span class="nsub">휴대폰 등 앱 밖에서 녹음한 파일 · 원본은 그대로 두고 앱 안에 복사합니다</span><button class="ibtn" data-close="1" title="닫기">✕</button></div>` +
         `<div class="hlist"><div class="idrop"><svg><use href="#i-import"/></svg><div><b>녹음 파일을 이 창에 끌어다 놓으세요</b><div class="nsub">탐색기나 카카오톡 대화창에서 바로 끌어올 수 있습니다 (m4a · mp3 · wav 등)</div></div><button class="ghost" id="impPick">파일 고르기…</button></div>` +
         `<div id="impList"></div><div class="iacts"><button class="ghost primary" id="impGo" hidden>가져오기</button></div><div id="impRecent"></div></div></div>`;
-      document.body.appendChild(scrim);
+      document.body.appendChild(scrim); keepFocus(scrim);
       imp.open = true; imp.recent = null;
       document.addEventListener("keydown", importKey);
       scrim.addEventListener("click", async (e) => {
@@ -1462,7 +1502,7 @@
     const scrim = document.createElement("div");
     scrim.className = "scrim top";
     scrim.innerHTML = `<div class="hold-panel"><div class="hhead"><b>확인함</b><span class="nsub">한 번 답하면 그 파일만 회차에 연결합니다. 파일은 옮기거나 지우지 않습니다.</span><button class="ibtn" data-close="1" title="닫기">✕</button></div><div class="hlist" id="hlist"><div class="hint">불러오는 중…</div></div></div>`;
-    document.body.appendChild(scrim);
+    document.body.appendChild(scrim); keepFocus(scrim);
     const close = () => { scrim.remove(); document.removeEventListener("keydown", key); loadSidebar(); };
     const key = (e) => { if (e.key === "Escape" && isTop(scrim)) close(); };
     document.addEventListener("keydown", key);
@@ -1762,7 +1802,7 @@
     const scrim = document.createElement("div");
     scrim.className = "scrim";
     scrim.innerHTML = `<div class="exam-panel"><div class="hhead"><b>시험 대비</b><span class="nsub">달력에서 확정한 일정만 날짜로 셉니다. 수업 중 들린 날짜는 확인 전까지 후보입니다.</span><button class="ibtn" data-close="1" title="닫기">✕</button></div><div class="exam-body"><div class="exam-courses" id="exCourses"></div><div class="exam-main" id="exMain"></div></div></div>`;
-    document.body.appendChild(scrim);
+    document.body.appendChild(scrim); keepFocus(scrim);
     const S = { data: null, course: folder || null, adding: false };
     const close = () => { scrim.remove(); document.removeEventListener("keydown", key); loadExamChip(); };
     const course = () => S.data.courses.find((c) => c.folder === S.course);
@@ -1889,7 +1929,7 @@
     const scrim = document.createElement("div");
     scrim.className = "scrim cal-scrim";
     scrim.innerHTML = `<div class="cal-panel compact"><div class="cal-head"><b id="calTitle">일정</b><span class="grow"></span><button class="ghost" data-c="add">+ 일정 추가</button><button class="ibtn" data-c="close" title="닫기">✕</button></div><div class="cal-body"><div class="cal-grid" id="calGrid"></div><div class="cal-side" id="calSide"></div></div></div>`;
-    document.body.appendChild(scrim);
+    document.body.appendChild(scrim); keepFocus(scrim);
     const close = () => { scrim.remove(); document.removeEventListener("keydown", key); loadNotices(); if (ui.view === "home") renderHome(); else loadExamChip(); };
     const key = (e) => { if (e.key === "Escape" && isTop(scrim)) close(); };
     document.addEventListener("keydown", key);
@@ -2052,7 +2092,7 @@
     scrim.innerHTML = rulesOnly
       ? `<div class="cal-panel room-panel room-rules"><div class="cal-head"><b>그스룸 정기 예약</b><small class="room-sub">매주 같은 요일·시각에 자동 예약 (30분~12시간)</small><span class="grow"></span><button class="ghost" data-c="full">그스룸 창</button><button class="ibtn" data-c="close" title="닫기">✕</button></div><div class="room-job" id="roomJob" hidden></div><div class="room-main room-rules-body" id="roomMain"></div></div>`
       : `<div class="cal-panel room-panel"><div class="cal-head"><b>그스룸 예약</b><small class="room-sub">관정관 4층 6인실 · ${publicRooms ? "최대 3시간 · 예약마다 확인" : "30분~12시간(3시간을 넘으면 이어서)"} · 신청인+동반 3명</small><span class="grow"></span>${publicRooms ? "" : `<button class="ghost" data-c="rules">정기 예약</button>`}<button class="ghost" data-c="refresh">예약 목록 확인</button><button class="ibtn" data-c="close" title="닫기">✕</button></div><div class="room-job" id="roomJob" hidden></div><div class="room-chat"><div class="room-chat-log" id="roomChatLog" hidden></div><div class="room-chat-in"><input id="rChat" autocomplete="off" maxlength="300" placeholder="${publicRooms ? "예: 내일 G405 2시부터 2시간 예약" : "말로 지시하세요 — 내일 2시부터 6시간 예약 · 수요일 거 취소"}"><button class="primary" data-c="chat" id="rChatGo">보내기</button></div></div><div class="cal-body"><div class="room-main" id="roomMain"></div><div class="cal-side" id="roomSide"></div></div></div>`;
-    document.body.appendChild(scrim);
+    document.body.appendChild(scrim); keepFocus(scrim);
     const main = scrim.querySelector("#roomMain"), side = scrim.querySelector("#roomSide"), banner = scrim.querySelector("#roomJob");
     let timer = null;
     const close = () => { clearTimeout(timer); scrim.remove(); document.removeEventListener("keydown", key); };
@@ -2264,7 +2304,7 @@
     const scrim = document.createElement("div");
     scrim.className = "scrim top";
     scrim.innerHTML = `<div class="search-panel"><input id="q" placeholder="전사·자료 검색 — 결과를 누르면 그 회차의 그 시각으로 이동" autocomplete="off"><div class="results" id="qr"><div class="hint">두 글자 이상 입력하세요.</div></div></div>`;
-    document.body.appendChild(scrim);
+    document.body.appendChild(scrim); keepFocus(scrim);
     const input = scrim.querySelector("#q"), box = scrim.querySelector("#qr");
     let results = [], on = 0, timer = null, seq = 0;
     const close = () => { scrim.remove(); document.removeEventListener("keydown", key, true); };
@@ -2728,9 +2768,29 @@
   }
   function renderAll() { renderTop(); renderSide(); renderMic(); sett($("courseName"), ui.course || "과목 없음"); renderDock(); renderTranscript(); }
 
+  /* State poll: every 250 ms while recording (timer, levels) and for 5 s after the user clicks or types; once a second
+     otherwise, every 5 s while the window is hidden (was 250 ms always: ~240 calls a minute on an idle window).
+     Backs off when the backend does not answer instead of retrying four times a second. */
+  const POLL_ACTIVE = ["starting", "recording", "stopping", "finalizing"];
+  let pollTimer = 0, pollFails = 0, polling = false;
+  function schedulePoll() {
+    const active = POLL_ACTIVE.includes(ui.state && ui.state.phase) || Date.now() < (ui.fastUntil || 0);
+    const wait = pollFails ? Math.min(500 * 2 ** pollFails, 10000) : active ? 250 : document.hidden ? 5000 : 1000;
+    clearTimeout(pollTimer); pollTimer = setTimeout(poll, wait);
+  }
+  function pollSoon() {
+    ui.fastUntil = Date.now() + 5000;
+    if (!polling && !pollFails) { clearTimeout(pollTimer); pollTimer = setTimeout(poll, 250); }
+  }
   async function poll() {
+    polling = true;
     try {
-      ui.state = await api.state();
+      try { ui.state = await api.state(); } catch (err) {
+        pollFails += 1;
+        if (pollFails === 4) toast("앱 내부 연결이 잠시 끊겼습니다 · 다시 연결하는 중…");
+        return;
+      }
+      pollFails = 0;
       const sd = ui.state.status && ui.state.status.session_dir;
       if (ui.state.phase === "recording" && sd && ui.awakeShown !== sd && ui.state.keep_awake !== undefined && ui.state.keep_awake !== null) {
         ui.awakeShown = sd;  // K6: once per recording
@@ -2770,8 +2830,7 @@
       if (ui.state.mai && ui.state.mai.state !== ui.maiShown) { ui.maiShown = ui.state.mai.state; showMai(ui.state.mai); }
       renderSide(); renderDock(); renderTranscript();
       sett($("courseName"), ui.course || "과목 없음");
-    } catch (err) { /* keep polling */ }
-    setTimeout(poll, 250);
+    } catch (err) { /* keep polling */ } finally { polling = false; schedulePoll(); }
   }
 
   /* ---------- settings: account connections, outside programs, what each feature needs (release prep 2026-11) ---------- */
@@ -2802,7 +2861,7 @@
   async function openSettings() {
     const scrim = document.createElement("div");
     scrim.className = "scrim setup";
-    document.body.appendChild(scrim);
+    document.body.appendChild(scrim); keepFocus(scrim, () => { scrim.remove(); loadEngines(); });
     let busy = "";
     async function load(login = false) {
       const s = await api.conn_status(login);
@@ -2924,7 +2983,7 @@
       const st = { courses: data.courses || [], start: (data.term || {}).start || "", end: (data.term || {}).end || "", error: "", busy: false };
       const scrim = document.createElement("div");
       scrim.className = "scrim setup";
-      document.body.appendChild(scrim);
+      document.body.appendChild(scrim); keepFocus(scrim, () => { scrim.remove(); resolve(false); });
       const read = () => { st.courses = ttRead(scrim); st.start = scrim.querySelector("#tt-start").value; st.end = scrim.querySelector("#tt-end").value; };
       function draw() {
         scrim.innerHTML = `<div class="dialog wide" role="dialog"><h4>시간표 · 학기</h4>
@@ -2976,7 +3035,7 @@
       const st = { step: 0, parent: "", term: "", courses: [{ name: "", slots: [{ day: "월", start: "09:00", end: "10:15" }] }], tools: {}, busy: false, error: "" };
       const scrim = document.createElement("div");
       scrim.className = "scrim setup";
-      document.body.appendChild(scrim);
+      document.body.appendChild(scrim); keepFocus(scrim);  // no Esc: the first-run notices must be confirmed
       api.setup_info().then((info) => { st.parent = info.parent; st.term = info.term; st.tools = info.tools || {}; draw(); });
       const days = ["월", "화", "수", "목", "금", "토", "일"];
       const steps = ["안내", "폴더", "시간표", "도구"];
@@ -2996,8 +3055,13 @@
               <input class="ask short sstart" value="${esc(s.start)}" size="5"> ~ <input class="ask short send" value="${esc(s.end)}" size="5"></span>`).join("")}
             <button class="ghost" data-act="slot" data-i="${i}">+ 시간</button><button class="ghost" data-act="del" data-i="${i}">삭제</button></div>`).join("")}</div>
           <button class="ghost" data-act="add">+ 과목 추가</button>`;
-        const rows = Object.values(st.tools).map((t) => `<tr><td>${esc(t.label)}</td><td>${t.found ? "✔ 있음" : t.required ? "✖ 필요" : "– 없음(선택)"}</td><td>${esc(t.needed_for)}${t.found ? "" : `<br><small>${esc(t.hint)}</small>`}</td></tr>`).join("");
-        return `<p>필요한 프로그램을 찾았는지 보여 드립니다. ✖ 표시가 있으면 설치한 뒤 앱을 다시 켜세요. 선택 항목은 없어도 녹음과 전사는 됩니다.</p><table class="tools">${rows}</table>`;
+        const row = (t) => `<tr><td>${esc(t.label)}</td><td>${t.found ? "✔ 있음" : t.required ? "✖ 필요" : "– 없음"}</td><td>${esc(t.needed_for)}${t.found ? "" : `<br><small>${esc(t.hint)}</small>`}</td></tr>`;
+        const all = Object.values(st.tools), need = all.filter((t) => t.required), lack = need.filter((t) => !t.found);
+        const head = lack.length
+          ? `<p class="err">녹음 파일을 마무리하는 데 필요한 프로그램(${lack.map((t) => esc(t.label)).join(", ")})이 없습니다. 아래 안내대로 설치한 뒤 앱을 다시 켜세요. 설정은 지금 저장해 둘 수 있습니다.</p>`
+          : `<p class="ok-line">✔ 녹음에 필요한 프로그램이 모두 있습니다. 바로 시작할 수 있어요.</p>`;
+        return `${head}<table class="tools">${need.map(row).join("")}</table>
+          <details class="opt-tools"><summary>선택 프로그램 보기 — 없어도 녹음과 전사는 됩니다</summary><table class="tools">${all.filter((t) => !t.required).map(row).join("")}</table></details>`;
       }
       function draw() {
         const last = st.step === 3;
@@ -3051,11 +3115,26 @@
       });
     });
   }
+  function startFailed(err) {
+    const box = document.createElement("div");
+    box.className = "scrim setup";
+    box.innerHTML = `<div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="bootErrT"><h4 id="bootErrT">화면을 준비하지 못했습니다</h4>
+      <p>앱 내부에서 정보를 읽지 못했습니다. 다시 시도해도 같으면 앱을 껐다 켜 주세요.</p><p class="err">${esc(String((err && err.message) || err || ""))}</p>
+      <div class="acts"><button class="primary" id="bootRetry">다시 시도</button></div></div>`;
+    document.body.appendChild(box);
+    const retry = box.querySelector("#bootRetry");
+    retry.onclick = () => location.reload();
+    retry.focus();
+  }
   async function start() {
+    try { await startApp(); } catch (err) { startFailed(err); }
+  }
+  async function startApp() {
     api = window.pywebview.api;
-    ui.info = await api.init();
-    applyAppearance(await api.appearance());
-    ui.ai = await api.ai_status();
+    const [info, appearance, ai] = await Promise.all([api.init(), api.appearance(), api.ai_status()]);
+    ui.info = info;
+    applyAppearance(appearance);
+    ui.ai = ai;
     if (matchMedia("(max-width: 1180px)").matches) { ui.sideHidden = true; ui.sideInHome = false; }
     if (ui.info.needs_setup) { await runSetup(); return; }  // first run: the wizard saves the folder and closes the app
     ui.course = ui.info.course || "";
@@ -3078,7 +3157,10 @@
     ui.state = await api.state();
     if (["starting", "recording", "stopping", "finalizing"].includes(ui.state.phase)) { ui.view = "live"; renderAll(); loadExamChip(); } else renderHome();  // renderHome fills the exam chip too
     if (!["recording", "starting"].includes(ui.state.phase)) probe();
-    poll();
+    schedulePoll();  // the state was just read above; the first poll follows
+    document.addEventListener("pointerdown", pollSoon, true);  // react quickly to what the user just did
+    document.addEventListener("keydown", pollSoon, true);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) pollSoon(); });
     if (ui.info.config_error) toast(ui.info.config_error);
     if (ui.state.phase === "idle") remindClass(ui.course);
     window.__lecturehubReady = true;  // for the verification driver

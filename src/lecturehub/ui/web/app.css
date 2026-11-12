@@ -6,7 +6,7 @@
 /* ===== 1부: 시안 ===== */
 :root{
   --bg:#f5f0e8; --panel:#fbf7f1; --panel-2:#f3ece2; --line:#e6ddd0; --line-2:#efe7dc;
-  --ink:#2a2622; --sub:#8a8177; --faint:#b3aa9f;
+  --ink:#2a2622; --sub:#675f55; --faint:#776e63;  /* AA on panels (was 3.6:1 and 2.2:1) */
   --accent:#3c6e47; --accent-2:#2f5a39; --accent-soft:#e3ece2;
   --rec:#c2453b; --rec-soft:#f6e1dc; --warn:#a8641f; --warn-soft:#f6e8d6;
   --chip:#ece4d8; --sel:#e9dfd1; --shadow:0 1px 2px rgba(60,40,20,.05),0 6px 20px rgba(60,40,20,.06);
@@ -15,7 +15,7 @@
 @media (prefers-color-scheme: dark){
   :root:not([data-theme="light"]){
     --bg:#1b1916; --panel:#221f1b; --panel-2:#2a2621; --line:#38332c; --line-2:#2f2b25;
-    --ink:#ece6dd; --sub:#a39a8e; --faint:#766e64;
+    --ink:#ece6dd; --sub:#a39a8e; --faint:#8f867a;
     --accent:#7fb78b; --accent-2:#9ccaa6; --accent-soft:#26352a;
     --rec:#e27a6f; --rec-soft:#3a2522; --warn:#d9a06c; --warn-soft:#3a2d1f;
     --chip:#302b25; --sel:#34302a; --shadow:0 1px 2px rgba(0,0,0,.3),0 6px 20px rgba(0,0,0,.25);
@@ -23,7 +23,7 @@
 }
 :root[data-theme="dark"]{
   --bg:#1b1916; --panel:#221f1b; --panel-2:#2a2621; --line:#38332c; --line-2:#2f2b25;
-  --ink:#ece6dd; --sub:#a39a8e; --faint:#766e64;
+  --ink:#ece6dd; --sub:#a39a8e; --faint:#8f867a;
   --accent:#7fb78b; --accent-2:#9ccaa6; --accent-soft:#26352a;
   --rec:#e27a6f; --rec-soft:#3a2522; --warn:#d9a06c; --warn-soft:#3a2d1f;
   --chip:#302b25; --sel:#34302a; --shadow:0 1px 2px rgba(0,0,0,.3),0 6px 20px rgba(0,0,0,.25);
@@ -663,6 +663,9 @@ body.html-full .html-float > button.float-trash:hover{color:var(--rec)}
 /* 어두운 테마의 초록은 밝아서 흰 글자가 안 읽힌다(2.3:1) → 짙은 글자 */
 .dialog .acts .primary,.tb#pauseBtn.on,.fixbtn,.ghost.primary,.cal-side .primary,.cal-form .primary,
 .over-card .primary,.room-chat .primary,.chipbtn.on,.room-main .primary,.memo-ready .primary{color:var(--on-accent)}
+/* dark theme: white on the light green accent was 2.3:1 */
+.recbtn,.recbtn.paused .timer,.dialog .acts .primary,.ghost.primary,.cal-side .primary,.cal-form .primary,.fixbtn,.tb#pauseBtn.on,.cap-panel header .primary{color:var(--on-accent)}
+.recbtn svg{stroke:var(--on-accent)}
 /* 작은 머리글은 --faint로는 대비가 모자란다(2.2:1) */
 .slabel,.cal-grid .dow,.side-head{color:var(--sub)}
 /* 상태 줄: 링크·짧은 안내는 단어 중간에서 접히지 않고 통째로 다음 줄로 */
@@ -811,23 +814,32 @@ body:has(.qa-panel.with-deck) .cap-panel{display:none}
 .scrim.setup .slot { display: inline-flex; gap: 4px; align-items: center; }
 .scrim.setup table.tools { width: 100%; border-collapse: collapse; font-size: 13px; }
 .scrim.setup table.tools td { padding: 6px 8px; border-bottom: 1px solid var(--line, rgba(128,128,128,.25)); vertical-align: top; }
-.scrim.setup .err { color: #c0392b; }
-.scrim.setup .hint { opacity: .75; font-size: 12.5px; }
+.scrim.setup .err { color: var(--rec); font-weight: 600; }
+.scrim.setup .hint { color: var(--sub); font-size: 12.5px; }
+.scrim.setup .ok-line { color: var(--accent); font-weight: 600; }
+/* buttons inside settings / first run looked like plain text */
+.scrim.setup .ca button, .scrim.setup .row button, .scrim.setup .crs button, .scrim.setup .dialog > .ghost, .scrim.setup table.tools button {
+  border: 1px solid var(--line); background: var(--panel-2); border-radius: 8px; padding: 5px 12px; min-height: 30px; font-size: 13px; }
+.scrim.setup .ca button:hover, .scrim.setup .row button:hover, .scrim.setup .crs button:hover, .scrim.setup .dialog > .ghost:hover { background: var(--chip); }
+.scrim.setup .dlg-check { min-height: 28px; display: flex; align-items: flex-start; gap: 8px; padding: 3px 0; }
+.scrim.setup .dlg-check input { width: 18px; height: 18px; flex: none; margin-top: 2px; }
+.scrim.setup details.opt-tools { margin-top: 10px; }
+.scrim.setup details.opt-tools summary { cursor: pointer; color: var(--sub); font-size: 13px; padding: 6px 0; }
 
 /* settings: connections */
-.scrim.setup h5 { margin: 14px 0 6px; font-size: 13px; opacity: .7; }
+.scrim.setup h5 { margin: 14px 0 6px; font-size: 13px; color: var(--sub); }
 .scrim.setup .conn { padding: 8px 0; border-bottom: 1px solid var(--line, rgba(128,128,128,.25)); }
-.scrim.setup .conn .cn { font-size: 12.5px; opacity: .75; margin: 3px 0 6px; }
+.scrim.setup .conn .cn { font-size: 12.5px; color: var(--sub); margin: 3px 0 6px; }
 .scrim.setup .conn .ca { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .scrim.setup .cmsg { font-size: 12.5px; opacity: .85; }
 .scrim.setup .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11.5px; border: 1px solid currentColor; }
-.scrim.setup .pill.on { color: #1e8e5a; }
-.scrim.setup .pill.mid { color: #b7791f; }
-.scrim.setup .pill.off { color: #888; }
+.scrim.setup .pill.on { color: var(--accent); }
+.scrim.setup .pill.mid { color: var(--warn); }
+.scrim.setup .pill.off { color: var(--sub); }
 
-.rail .rb.needs { opacity: .45; }
+.rail .rb.needs { opacity: .7; }
 .scrim.setup .labs { display: flex; flex-direction: column; gap: 4px; }
-.scrim.setup .labs small { opacity: .7; }
+.scrim.setup .labs small { color: var(--sub); }
 
 /* Public booking: room is chosen before the native confirmation sheet. */
 .room-form input{font:inherit;border:1px solid var(--line);border-radius:8px;padding:5px 8px;background:var(--panel);color:var(--ink)}
@@ -851,6 +863,26 @@ body:has(.qa-panel.with-deck) .cap-panel{display:none}
   .toolbar, .health { flex-wrap: wrap; }
   .phead { flex-wrap: wrap; }
   .seg button { padding: 6px 8px; }
+}
+/* phone-width window (390 px): one column that scrolls — calendar or slides first, then the to-do / transcript
+   pane with the record button; the left rail stays as a narrow strip (it was a squeezed three-column desktop). */
+@media (max-width: 720px) {
+  .app { min-width: 0; height: auto; min-height: 100vh; grid-template-columns: 56px minmax(0, 1fr); }
+  .rail { position: sticky; top: 0; height: 100vh; overflow-y: auto; padding: 6px 0; }
+  .rb { width: 50px; }
+  .top { min-width: 0; overflow: hidden; padding-right: 8px; }
+  .top .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .status-chip { max-width: 38vw; overflow: hidden; white-space: nowrap; }
+  .body, .body.noside { grid-template-columns: minmax(0, 1fr); overflow: visible; padding: 0 8px 8px 0; }
+  .body:not(.noside) .side { left: 56px; width: min(300px, calc(100vw - 64px)); }
+  .center, body.home-view .center { grid-template-rows: auto; }
+  .center > .pane { min-height: 58vh; }
+  .center > .pane.memo { min-height: 150px; }
+  body.home-view .center > .home { min-height: 0; }
+  .home-grid { grid-auto-rows: minmax(54px, auto); padding: 4px 6px 10px; }
+  .home-grid .day { min-height: 54px; }
+  .body > .right { height: 88vh; }
+  .vnav { flex-wrap: wrap; justify-content: center; }
 }
 
 [hidden] { display: none !important; }

@@ -166,7 +166,7 @@ def features(tool_rows: dict[str, dict] | None = None, keys: list[dict] | None =
         {"state": "missing", "via": None, "hint": "eTL 토큰을 연결하면 공지와 과제가 들어옵니다."})})
 
     transcribe = [name for name in ("gemini", "groq") if connected.get(name)]
-    out.append({"id": "transcribe", "label": "원격 전사", **(
+    out.append({"id": "transcribe", "label": "녹음 전사(글로 바꾸기)", **(
         {"state": "ready", "via": ",".join(transcribe), "hint": "연결됨: " + ", ".join(transcribe)} if transcribe else
         {"state": "missing", "via": None, "hint": "Gemini 또는 Groq 키를 연결하면 녹음을 글로 바꿀 수 있어요."})})
 

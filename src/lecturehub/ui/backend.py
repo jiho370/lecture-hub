@@ -711,6 +711,10 @@ class Backend:
 
     # ---------- live captions (user request 2026-11-06): Gemini 3.5 Transcribe Live; Chirp 3 confirmed line opt-in
     def captions_status(self) -> dict:
+        from lecturehub.transcription.store import app_dir
+
+        if not (app_dir(self.root) / "captions" / "live.json").exists():  # never started: skip importing numpy (~0.6 s)
+            return {"state": "none", "running": False, "paused": False}
         from lecturehub.transcription import captions
 
         data = captions.status(self.root)

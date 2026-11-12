@@ -16,14 +16,13 @@ import os
 import re
 from pathlib import Path
 
-import httpx
-
 from .gemini import (
     DailyQuotaExhausted,
     PermanentError,
     RateLimited,
     TranscribeResult,
     TransientError,
+    httpx,  # imported on first use (see gemini._LazyHttpx)
 )
 from .qa import QAIssue
 
