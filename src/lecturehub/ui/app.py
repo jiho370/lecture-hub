@@ -449,6 +449,10 @@ class Api:
                 note["url"] = self._media.url_for(note["path"])
         return result
 
+    def note_collection(self):
+        """The rail's 정리본 button: per course, lectures by date with their HTML 정리본 (2026-11-13)."""
+        return self._library.note_collection()
+
     def transcript(self, transcript_id):
         result = self._library.transcript(transcript_id)
         self._attach_media(result.get("media"))

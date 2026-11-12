@@ -107,6 +107,43 @@ class Library:
                                 "decided": media_range.decided_range(connection, master)} if master else None)
         return {"lecture": detail}
 
+    @_safe
+    def note_collection(self) -> dict:
+        """Per course, its lectures by date with the HTML 정리본 attached to each (the rail's 정리본 button, 2026-11-13).
+        A lecture can get one with [정리본 만들기] once it has a transcript with text."""
+        import json
+
+        from lecturehub.index import lectures
+
+        with self._open() as connection:
+            items = lectures.lecture_list(connection)
+            courses = [{"id": r[0], "folder": r[1]} for r in connection.execute(
+                "SELECT id, folder_name FROM Course ORDER BY rowid")]
+            readable = {r[0] for r in connection.execute(
+                "SELECT DISTINCT lecture_id FROM Transcript t WHERE EXISTS "
+                "(SELECT 1 FROM TranscriptSegment s WHERE s.transcript_id = t.id)")}
+            attached: dict[str, list[dict]] = {}
+            for artifact_id, path, ids in connection.execute(
+                    "SELECT id, path, lecture_ids FROM StudyArtifact WHERE kind != 'lecture_note' ORDER BY rowid"):
+                if not str(path).lower().endswith((".html", ".htm")):
+                    continue
+                try:
+                    linked = json.loads(ids or "[]")
+                except ValueError:
+                    linked = []
+                for lecture_id in linked if isinstance(linked, list) else []:
+                    attached.setdefault(lecture_id, []).append(
+                        {"id": artifact_id, "path": path, "name": Path(path).name, "exists": Path(path).is_file()})
+        by_course: dict[str, list[dict]] = {}
+        for item in sorted(items, key=lambda x: (x["date"], x["session_index"] or 0)):
+            by_course.setdefault(item["course_id"], []).append({
+                "id": item["id"], "date": item["date"], "label": item["label"],
+                "notes": attached.get(item["id"], []), "can_make": item["id"] in readable})
+        out = [{**c, "lectures": by_course.get(c["id"], [])} for c in courses]
+        for course in out:
+            course["with_notes"] = sum(1 for x in course["lectures"] if any(n["exists"] for n in x["notes"]))
+        return {"courses": [c for c in out if c["lectures"]]}
+
     @staticmethod
     def _note(connection, lecture_id: str, notes) -> dict | None:
         """The latest evidence-linked note, with material titles/paths so chips can open the page (D-056)."""

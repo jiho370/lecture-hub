@@ -204,6 +204,7 @@ def questions(connection: sqlite3.Connection, *, now_ms: int | None = None, year
                 evidence.append({"label": "이름에서 읽은 후보", "value":
                                  f"{guesses['course'] or '과목 불명'} · {guesses['date'] or '날짜 불명'} (추정)"})
             card = {"id": group, "question": question, "text": QUESTION[question], "kind": source_kind,
+                    "file": path.name, "reason_ko": reason_ko(reason),
                     "evidence": evidence, "options": options, "guesses": guesses, "folders": folders,
                     "items": [], "preview": _preview(path, source_kind), "answered": None}
             cards[group] = card
