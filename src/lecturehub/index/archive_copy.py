@@ -100,6 +100,14 @@ def _register(connection, media_id: str, dest: Path, digest: str) -> None:
 
 
 def copy_media(connection: sqlite3.Connection, root: Path, media_id: str) -> dict:
+    from lecturehub.core import settings
+
+    if not settings.folder_layout()["archive_copies"]:  # 기본 layout: the recording stays in _lecturehub only
+        return {"state": "skipped", "reason": "폴더 방식 설정에서 녹음본 복사가 꺼져 있습니다"}
+    return _copy_media(connection, root, media_id)
+
+
+def _copy_media(connection: sqlite3.Connection, root: Path, media_id: str) -> dict:
     """Copy one linked app recording; the caller commits."""
     row = connection.execute(
         "SELECT m.path, m.sha256, m.origin, l.date, c.folder_name, m.duration_ms FROM MediaAsset m "
@@ -158,7 +166,11 @@ def copy_media(connection: sqlite3.Connection, root: Path, media_id: str) -> dic
 
 
 def pending(connection: sqlite3.Connection) -> list[str]:
-    """Linked app recordings without an archive copy yet."""
+    """Linked app recordings without an archive copy yet (none while the folder layout turns copies off)."""
+    from lecturehub.core import settings
+
+    if not settings.folder_layout()["archive_copies"]:
+        return []
     rows = connection.execute(
         "SELECT id FROM MediaAsset WHERE lecture_id IS NOT NULL AND is_master = 1 AND origin IN (?, ?) "
         f"AND duration_ms >= {MIN_COPY_MS} ORDER BY recorded_start",

@@ -14,6 +14,13 @@ from lecturehub.index.scanner import scan_sources
 from lecturehub.parsers.dedupe import sha256_file
 
 
+@pytest.fixture(autouse=True)
+def six_categories():
+    from lecturehub.core import settings
+
+    settings.set_folder_layout("detailed")  # written for the six-category layout (the public default is 기본)
+
+
 @pytest.fixture
 def library(tmp_path):
     root = tmp_path / "26-2"

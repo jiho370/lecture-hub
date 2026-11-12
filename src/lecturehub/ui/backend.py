@@ -336,6 +336,25 @@ class Backend:
         return {"ok": True, "courses": [c["folder"] for c in result["courses"]], "new_folders": result["new_folders"],
                 "backup": result["backup"], "term": timetable.load_term(self.root), "library": None}
 
+    # ---------- course folder layout (2026-11-13): 기본 · 자세히 · 이미 쓰는 폴더
+    def folder_layout_get(self, term: str = "", courses: list | None = None) -> dict:
+        from lecturehub.core import settings
+        from lecturehub.ui import setup
+
+        current = settings.folder_layout()
+        names = courses if courses is not None else [c.folder for c in self.courses]
+        return {"ok": True, **current, "choices": settings.LAYOUT_NAMES,
+                "previews": {style: setup.layout_preview(term or self.root.name, names, style)["lines"]
+                             for style in settings.LAYOUTS}}
+
+    def folder_layout_set(self, style: str, archive_copies=None) -> dict:
+        from lecturehub.core import settings
+
+        try:
+            return {"ok": True, **settings.set_folder_layout(style, archive_copies)}
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+
     @staticmethod
     def _class_reminder() -> bool:
         from lecturehub.core import settings
@@ -432,13 +451,14 @@ class Backend:
 
         return {"ok": True, **setup.info()}
 
-    def setup_apply(self, parent: str, term: str, courses: list, term_start: str = "", term_end: str = "") -> dict:
+    def setup_apply(self, parent: str, term: str, courses: list, term_start: str = "", term_end: str = "",
+                    layout: str = "") -> dict:
         from lecturehub.ui import setup
 
         if not self.needs_setup:
             return {"ok": False, "error": "이미 설정되어 있습니다. 설정 화면에서 바꾸세요."}
         try:
-            return setup.apply(parent, term, courses, term_start, term_end)
+            return setup.apply(parent, term, courses, term_start, term_end, layout)
         except setup.SetupError as exc:
             return {"ok": False, "error": str(exc)}
 

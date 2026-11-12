@@ -65,13 +65,20 @@ def folder_for(course_dir: Path, category: str) -> Path:
     return Path(course_dir) / category
 
 
+def active_categories() -> tuple[str, ...]:
+    """The categories the chosen folder layout uses (기본: 강의자료·과제·정리본). All of CATEGORIES are still read."""
+    return tuple(settings.folder_layout()["categories"])
+
+
 def guess(name: str) -> str | None:
-    """Where an unsorted file or folder probably belongs, from its name alone. A suggestion, never applied by itself."""
+    """Where an unsorted file or folder probably belongs, from its name alone. A suggestion, never applied by itself.
+
+    A category the layout does not use folds into 강의자료 (기본 has no 실습자료·참고자료·교재 folders)."""
     if _STAYS.search(name):
         return None
     for category, pattern in _GUESS:
         if pattern.search(name):
-            return category
+            return category if category in active_categories() else "강의자료"
     return "강의자료" if Path(name).suffix.lower() in MATERIAL_EXTENSIONS else None
 
 

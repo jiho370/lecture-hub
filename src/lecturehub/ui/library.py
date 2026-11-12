@@ -28,6 +28,12 @@ def _safe(method):
     return wrapper
 
 
+def _move_targets(organize, course_dir: Path) -> list[str]:
+    """Categories offered as move targets: the layout's own, plus any other category folder that already exists."""
+    active = organize.active_categories()
+    return [c for c in organize.CATEGORIES if c in active or (course_dir / c).is_dir()]
+
+
 class Library:
     def __init__(self, root: Path):
         self.root = Path(root)
@@ -579,7 +585,7 @@ class Library:
         from lecturehub.index import organize
 
         with self._open() as connection:
-            return {**organize.inventory(connection, self.root, course), "categories": list(organize.CATEGORIES),
+            return {**organize.inventory(connection, self.root, course), "categories": _move_targets(organize, self.root / course),
                     "undo": (organize.batches(connection) or [None])[0]}
 
     @_safe

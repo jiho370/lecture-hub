@@ -147,6 +147,38 @@ def parse_companions(text: str) -> list[list[str]]:
     return rows
 
 
+# ---------- course folder layout (2026-11-13): chosen at first run, changeable in settings
+# Every category folder below is always *read*; the layout only decides which ones the app suggests and creates
+# (on first use, never ahead of time) and whether a recording is also copied to <학기>\녹음본.
+LAYOUTS = {
+    "basic": ("강의자료", "과제", "정리본"),
+    "detailed": ("강의자료", "실습자료", "과제", "정리본", "참고자료", "교재"),
+    "existing": ("강의자료", "실습자료", "과제", "정리본", "참고자료", "교재"),  # the user's own folders, read as they are
+}
+LAYOUT_NAMES = {"basic": "기본", "detailed": "자세히", "existing": "이미 쓰는 폴더"}
+
+
+def folder_layout() -> dict:
+    """{"style", "categories", "archive_copies"}. Unset: 기본 in the public build, the owner's 자세히 in the full one."""
+    from lecturehub.core import edition
+
+    saved = load().get("folders") if isinstance(load().get("folders"), dict) else {}
+    style = saved.get("style") if saved.get("style") in LAYOUTS else ("basic" if edition.name() == "public" else "detailed")
+    archive = saved.get("archive_copies")
+    archive = bool(archive) if isinstance(archive, bool) else style == "detailed"
+    return {"style": style, "label": LAYOUT_NAMES[style], "categories": list(LAYOUTS[style]), "archive_copies": archive}
+
+
+def set_folder_layout(style: str, archive_copies: bool | None = None) -> dict:
+    if style not in LAYOUTS:
+        raise ValueError("폴더 방식은 기본·자세히·이미 쓰는 폴더 중에서 고르세요")
+    value = {"style": style}
+    if archive_copies is not None:
+        value["archive_copies"] = bool(archive_copies)
+    save({"folders": value})
+    return folder_layout()
+
+
 ROOMS_NEUTRAL = {"floor_first": None, "avoid": [], "prefer_monitor": False, "center": None}
 # The owner's order (2026-10-17): 4th floor, the end rooms last, monitor rooms, near the corridor middle. Full build only.
 ROOMS_OWNER = {"floor_first": 4, "avoid": ["G404", "G405"], "prefer_monitor": True, "center": 416.5}

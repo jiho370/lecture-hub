@@ -9,6 +9,7 @@ from lecturehub.index import organize
 def isolated(tmp_path, monkeypatch):
     monkeypatch.setenv("LECTUREHUB_SETTINGS", str(tmp_path / "appdata" / "settings.json"))
     monkeypatch.delenv("LECTUREHUB_ROOT", raising=False)
+    settings.set_folder_layout("detailed")  # these cases cover the six-category classifier (기본 folds three of them)
 
 
 @pytest.mark.parametrize("name,expected", [

@@ -50,7 +50,25 @@ def info() -> dict:
             "parent": str(suggested_parent()), "tools": tools.status(check_login=False)}
 
 
-def apply(parent: str, term: str, courses: list[dict], term_start: str = "", term_end: str = "") -> dict:
+def layout_preview(term: str, courses: list[str], style: str) -> dict:
+    """The folder tree the wizard shows beside the layout choice. Category folders appear on first use only."""
+    if style not in settings.LAYOUTS:
+        raise SetupError("폴더 방식을 고르세요")
+    names = [n for n in (str(c).strip() for c in courses or []) if n][:4] or ["과목 이름"]
+    cats = " · ".join(settings.LAYOUTS[style])
+    lines = [f"{term or '학기'}\\"]
+    if style == "existing":
+        lines += ["  (고른 폴더를 그대로 읽습니다. 옮기지 않고, 정리는 제안 → 확인 → 되돌리기로만 합니다)"]
+    else:
+        lines += [f"  {name}\\   {cats}  (파일이 생길 때 만듦)" for name in names]
+        if style == "detailed":
+            lines += ["  녹음본\\과목\\   녹음 보관용 복사본", "  전사본\\과목\\"]
+    lines += ["  시간표.csv", "  _lecturehub\\   앱이 쓰는 폴더 (녹음 원본·전사·기록)"]
+    return {"style": style, "label": settings.LAYOUT_NAMES[style], "lines": lines}
+
+
+def apply(parent: str, term: str, courses: list[dict], term_start: str = "", term_end: str = "",
+          layout: str = "") -> dict:
     """Create ``<parent>/<term>``, its course folders and 시간표.csv, write recorder.toml and remember the folder."""
     term = (term or "").strip()
     if not _TERM.match(term):
@@ -61,24 +79,32 @@ def apply(parent: str, term: str, courses: list[dict], term_start: str = "", ter
     if not base.is_absolute():
         raise SetupError("폴더는 전체 경로여야 합니다.")
     rows = clean_courses(courses)
-    root = base / term
+    if layout and layout not in settings.LAYOUTS:
+        raise SetupError("폴더 방식을 고르세요")
+    existing = layout == "existing"  # the picked folder *is* the semester folder; only _lecturehub is added
+    if existing and not base.is_dir():
+        raise SetupError("이미 쓰는 학기 폴더를 고르세요.")
+    root = base if existing else base / term
     try:
         (root / "_lecturehub" / "recordings").mkdir(parents=True, exist_ok=True)
         if (term_start or "").strip() or (term_end or "").strip():
             timetable.save_term(root, term_start, term_end)
-        for course in rows:
-            (root / course["folder"]).mkdir(exist_ok=True)
-        timetable = root / "시간표.csv"
-        if rows and not timetable.exists():
-            timetable.write_text(timetable_csv(rows), encoding="utf-8-sig", newline="")
+        if not existing:
+            for course in rows:
+                (root / course["folder"]).mkdir(exist_ok=True)
+        table = root / "시간표.csv"
+        if rows and not table.exists():
+            table.write_text(timetable_csv(rows), encoding="utf-8-sig", newline="")
         config = _recorder_config_path()
         if not config.exists():
             config.parent.mkdir(parents=True, exist_ok=True)
-            config.write_text(recorder_toml(root / "_lecturehub" / "recordings", timetable if timetable.exists() else None),
+            config.write_text(recorder_toml(root / "_lecturehub" / "recordings", table if table.exists() else None),
                               encoding="utf-8")
     except OSError as exc:
         raise SetupError(f"폴더를 만들 수 없습니다: {exc}") from exc
     settings.save({"data_root": str(root), "term": term})
+    if layout:
+        settings.set_folder_layout(layout)
     return {"ok": True, "root": str(root), "courses": [c["folder"] for c in rows], "restart": True}
 
 

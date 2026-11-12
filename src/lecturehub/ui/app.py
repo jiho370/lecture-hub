@@ -130,6 +130,13 @@ class Api:
                 "error": f"시간표 파일은 저장했지만 라이브러리 반영에 실패했습니다: {synced.get('error')}"}
         return result
 
+    def folder_layout_get(self, term="", courses=None):
+        names = [str(c) for c in courses] if isinstance(courses, list) else None
+        return self._backend.folder_layout_get(str(term or ""), names)
+
+    def folder_layout_set(self, style, archive_copies=None):
+        return self._backend.folder_layout_set(str(style or ""), None if archive_copies is None else bool(archive_copies))
+
     def class_reminder_set(self, on):
         return self._backend.class_reminder_set(bool(on))
 
@@ -184,8 +191,9 @@ class Api:
         picked = self._main.create_file_dialog(webview.FileDialog.FOLDER)
         return {"ok": True, "path": str(picked[0]) if picked else ""}
 
-    def setup_apply(self, parent, term, courses, term_start="", term_end=""):
-        return self._backend.setup_apply(parent, term, courses, str(term_start or ""), str(term_end or ""))
+    def setup_apply(self, parent, term, courses, term_start="", term_end="", layout=""):
+        return self._backend.setup_apply(parent, term, courses, str(term_start or ""), str(term_end or ""),
+                                         str(layout or ""))
 
     def setup_close(self):
         self._quitting = True
