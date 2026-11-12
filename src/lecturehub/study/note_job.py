@@ -41,7 +41,8 @@ SCHEMA = {
 
 RULES = """너는 대학 강의 복습 노트를 만든다. 아래 전사(녹음)와 강의자료 쪽만이 1차 출처다.
 규칙:
-1. 강의 흐름 순서대로 heading(소제목)과 paragraph·item(요점)을 만든다. 짧고 명확하게 쓴다.
+1. 강의 흐름 순서대로 heading(소제목)과 paragraph(본문)를 만든다. 본문은 공부하는 사람이 읽기 쉬운 문장으로 이어 쓴다.
+   목록이 꼭 필요한 곳(단계·조건 나열)만 item으로 쓴다. 근거(cites)는 정리본에서 각주(녹음 시각·원문)로 붙는다.
 2. 모든 paragraph·item에는 cites가 1개 이상 있어야 한다. 전사 근거는 {"t": 전사ID, "s": 구간번호, "q": 원문 그대로 짧은 인용(선택)},
    자료 근거는 {"m": 자료ID, "p": 쪽}. 근거가 없는 문장은 쓰지 않는다. 지어내지 않는다.
 3. 숫자·기호·고유명사는 근거에 있는 그대로 쓴다. 말한 수치와 자료 수치가 다르면 둘 다 적고 다르다고 밝힌다.
@@ -195,7 +196,16 @@ def import_result(connection: sqlite3.Connection, folder: Path, output: dict) ->
     artifact_id = notes.replace_blocks(connection, lecture_id, validation, {only_key} if only_key else None,
                                        created_by=state.get("executor", "claude_cli"), inputs=inputs)
     _job_state(connection, folder, "qa_warning" if validation.rejected else "done")
-    return {"artifact_id": artifact_id, "blocks": len(validation.blocks), "rejected": len(validation.rejected)}
+    result = {"artifact_id": artifact_id, "blocks": len(validation.blocks), "rejected": len(validation.rejected)}
+    from . import note_html
+
+    try:  # the readable 정리본: body + transcript footnotes, attached to the lecture (2026-11-13)
+        page = note_html.publish(connection, folder.parents[2], lecture_id,
+                                 created_by=state.get("executor", "claude_cli"))
+        result.update(html=page["path"], footnotes=page["footnotes"])
+    except (OSError, ValueError, KeyError) as exc:
+        result["html_error"] = f"정리본 HTML을 쓰지 못했습니다: {exc}"
+    return result
 
 
 def run(connection: sqlite3.Connection, root: Path, lecture_id: str, *, only_key: str | None = None,
