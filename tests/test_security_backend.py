@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from lecturehub.core import recycle_bin
 from lecturehub.index import assignment_pack, etl_sync, wav_cleanup
 
 
@@ -43,7 +44,49 @@ def test_SEC_recycle_reports_failure_when_the_item_is_not_in_the_bin(tmp_path):
     item.write_bytes(b"RIFF synthetic")
     seen = {"paths": [item.resolve()]}
     with pytest.raises(OSError, match="영구 삭제"):  # gone, but not in the Recycle Bin → not success
-        wav_cleanup.to_recycle_bin([item], shell=_fake_shell(seen), entries=lambda drive: [])
+        wav_cleanup.to_recycle_bin([item], shell=_fake_shell(seen), entries=lambda drive: [],
+                                   sleep=lambda s: None)
+
+
+def test_SEC_recycle_waits_for_a_bin_record_that_shows_up_late(tmp_path):
+    # 2026-11-12: 6 of 44 session folders were reported as permanently deleted although Explorer showed
+    # them in the bin a moment later; the record appears ~0.1 s after SHFileOperationW returns.
+    folder = tmp_path / "20261019_093513_mic"
+    folder.mkdir()
+    (folder / "segment_000001.flac").write_bytes(b"fLaC")
+    seen = {"paths": []}
+
+    def shell(pointer):
+        import shutil
+        shutil.rmtree(folder)
+        return 0
+
+    looks, naps = [], []
+
+    def entries(drive):  # empty on the first two looks, then the folder (stored with a trailing slash)
+        looks.append(drive)
+        return [] if len(looks) < 3 else [{"original": str(folder.resolve()) + "\\"}]
+
+    wav_cleanup.to_recycle_bin([folder], shell=shell, entries=entries, sleep=naps.append)
+    assert len(looks) == 3 and len(naps) == 2
+
+
+def test_SEC_recycle_still_raises_when_the_record_never_shows_up(tmp_path):
+    item = tmp_path / "20261111_100413_mic"
+    item.mkdir()
+    looks, naps = [], []
+
+    def shell(pointer):
+        item.rmdir()
+        return 0
+
+    def entries(drive):
+        looks.append(drive)
+        return [{"original": str(tmp_path / "other_folder")}]
+
+    with pytest.raises(OSError, match="영구 삭제"):
+        wav_cleanup.to_recycle_bin([item], shell=shell, entries=entries, sleep=naps.append)
+    assert len(looks) == recycle_bin.BIN_CHECK_TRIES and len(naps) == recycle_bin.BIN_CHECK_TRIES - 1
 
 
 def test_SEC_recycle_reports_failure_when_items_are_left_or_aborted(tmp_path):

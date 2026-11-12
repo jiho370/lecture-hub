@@ -14,30 +14,55 @@ FOF_WANTNUKEWARNING = 0x4000  # overrides NOCONFIRMATION when an item would be d
 RECYCLE_FLAGS = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_WANTNUKEWARNING
 
 
-def _in_recycle_bin(paths: list[Path], entries=None) -> list[Path]:
-    """The paths that are NOT found in their drive's Recycle Bin (by original path, case-insensitive)."""
+# Seen 2026-11-12: for some folders the bin record shows up ~0.1 s after SHFileOperationW returns,
+# so one look right away missed 6 of 44 session folders. Look again for up to ~3 s before calling it
+# a permanent delete; an item that never shows up still raises.
+BIN_CHECK_TRIES, BIN_CHECK_STEP_S = 30, 0.1
+
+
+def _bin_key(path) -> str:
+    return os.path.normpath(str(path)).rstrip("\\/").casefold()
+
+
+def _in_recycle_bin(paths: list[Path], entries=None, *, tries: int = BIN_CHECK_TRIES,
+                    sleep=None) -> list[Path]:
+    """The paths that are NOT found in their drive's Recycle Bin (by original path, case-insensitive).
+
+    Re-reads the bin up to ``tries`` times (``BIN_CHECK_STEP_S`` apart) while something is missing,
+    since Windows can write the record a moment after the move. ``sleep`` is a test seam."""
+    import time
+
     entries = entries or recycle_bin_entries
-    missing, by_drive = [], {}
-    for path in paths:
-        anchor = path.anchor or Path.home().anchor
-        if anchor not in by_drive:
-            try:
-                by_drive[anchor] = {str(e["original"]).casefold() for e in entries(Path(anchor))}
-            except OSError:
-                by_drive[anchor] = set()
-        if str(path).casefold() not in by_drive[anchor]:
-            missing.append(path)
+    sleep = sleep or time.sleep
+    missing = list(paths)
+    for attempt in range(max(1, tries)):
+        if attempt:
+            sleep(BIN_CHECK_STEP_S)
+        by_drive = {}
+        still = []
+        for path in missing:
+            anchor = path.anchor or Path.home().anchor
+            if anchor not in by_drive:
+                try:
+                    by_drive[anchor] = {_bin_key(e["original"]) for e in entries(Path(anchor))}
+                except OSError:
+                    by_drive[anchor] = set()
+            if _bin_key(path) not in by_drive[anchor]:
+                still.append(path)
+        missing = still
+        if not missing:
+            break
     return missing
 
 
-def to_recycle_bin(paths: list[Path], shell=None, entries=None) -> None:
+def to_recycle_bin(paths: list[Path], shell=None, entries=None, sleep=None) -> None:
     """Windows Recycle Bin (undo possible) via SHFileOperationW with FOF_ALLOWUNDO.
 
     Security review 2026-11-05: with NOCONFIRMATION alone, items that cannot be recycled (bigger
     than the bin, bin off, no bin on that volume, path too long) are deleted outright and 0 comes
     back. FOF_WANTNUKEWARNING makes Windows ask first, and afterwards every item must still be gone
     from its place *and* be in the Recycle Bin, or this raises instead of reporting success.
-    ``shell``/``entries`` are test seams (SHFileOperationW, recycle_bin_entries)."""
+    ``shell``/``entries``/``sleep`` are test seams (SHFileOperationW, recycle_bin_entries, time.sleep)."""
     if os.name != "nt" and shell is None:
         raise OSError("휴지통 이동은 Windows에서만 지원합니다")
     import ctypes
@@ -57,7 +82,7 @@ def to_recycle_bin(paths: list[Path], shell=None, entries=None) -> None:
     left = [p for p in resolved if p.exists()]
     if left:
         raise OSError(f"휴지통으로 옮기지 못한 항목이 있습니다: {left[0].name} 외 {len(left) - 1}개")
-    gone = _in_recycle_bin(resolved, entries)
+    gone = _in_recycle_bin(resolved, entries, sleep=sleep)
     if gone:
         raise OSError(f"휴지통에서 찾을 수 없습니다(영구 삭제되었을 수 있음): {gone[0].name} 외 {len(gone) - 1}개")
 
