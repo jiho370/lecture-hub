@@ -183,13 +183,26 @@ class EngineLink:
 AUTO_MIN_MS = 60_000  # a recording shorter than a minute (a mis-press) is never sent automatically
 
 
+_UPLOADER: dict[tuple, tuple[float, str]] = {}
+
+
 def _mai_uploader() -> str:
-    """Who uploads MAI chunks: the app through Aside (default when the CLI is there), a Claude window, or the user."""
+    """Who uploads MAI chunks: the app through Aside (default when the CLI is there), a Claude window, or the user.
+
+    Remembered for two minutes: each answer costs two PATH scans (~60 ms) and init/engines ask on every call."""
     from lecturehub.booking import aside_cli
 
+    key = (aside_cli.find_aside, *(os.environ.get(name, "") for name in (
+        "LECTUREHUB_MAI_BROWSER", "LECTUREHUB_ASIDE_EXE", "LECTUREHUB_CLAUDE_EXE", "PATH", "PYTEST_CURRENT_TEST")))
+    hit = _UPLOADER.get(key)
+    if hit and time.monotonic() - hit[0] < 120:
+        return hit[1]
     if os.environ.get("LECTUREHUB_MAI_BROWSER", "").lower() != "chrome" and aside_cli.find_aside():
-        return "aside"
-    return "agent" if _claude_exe() else "manual"
+        answer = "aside"
+    else:
+        answer = "agent" if _claude_exe() else "manual"
+    _UPLOADER[key] = (time.monotonic(), answer)
+    return answer
 
 
 def _claude_exe() -> str | None:
@@ -749,6 +762,10 @@ class Backend:
 
     # ---------- live captions (user request 2026-11-06): Gemini 3.5 Transcribe Live; Chirp 3 confirmed line opt-in
     def captions_status(self) -> dict:
+        from lecturehub.transcription.store import app_dir
+
+        if not (app_dir(self.root) / "captions" / "live.json").exists():  # never started: skip importing numpy (~0.6 s)
+            return {"state": "none", "running": False, "paused": False}
         from lecturehub.transcription import captions
 
         data = captions.status(self.root)

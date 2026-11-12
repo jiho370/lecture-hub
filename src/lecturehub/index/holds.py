@@ -42,6 +42,8 @@ REASON_KO = {
     "same transcript hash has a different lecture identity": "같은 전사본이 이미 다른 회차에 연결돼 있습니다",
     "registered transcript bytes changed; original record preserved": "이미 등록된 전사본의 내용이 바뀌었습니다(처음 기록은 그대로 둠)",
     "original audio is missing or ambiguous; no_media requires migration 0003": "이 전사본의 원래 녹음을 찾지 못했거나 여러 개입니다",
+    "no_media import requires user-confirmed lecture linkage; filename alone is insufficient":
+        "원래 녹음이 없는 전사본입니다 — 어느 수업 것인지 직접 골라 주세요(파일 이름만으로는 정하지 않습니다)",
     "same material hash belongs to another course": "같은 자료가 이미 다른 과목에 있습니다",
     "registered material bytes changed; source review required": "이미 등록된 자료의 내용이 바뀌었습니다",
     "note lecture is unconfirmed": "이 정리본이 어느 회차 것인지 모릅니다",
