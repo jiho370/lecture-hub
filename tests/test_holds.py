@@ -51,6 +51,11 @@ def test_S5_questions_explain_each_hold_with_evidence_and_choices(semester):
     assert [o["value"]["engine"] for o in cards["engine"]["options"]] == ["gemini_transcribe", "mai", "daglo", "clova"]
     assert cards["identity"]["preview"]["type"] == "text" and cards["identity"]["preview"]["lines"][0] == "00:01 "
     assert cards["device"]["preview"] == {"type": "audio", "path": cards["device"]["items"][0]["path"]}
+    # the redesigned 확인 card (2026-11-13) names the file and says why in plain Korean
+    for card in cards.values():
+        assert card["file"] == card["items"][0]["name"]
+        assert card["reason_ko"] in holds.REASON_KO.values()
+    assert cards["device"]["reason_ko"] == "녹음한 기기나 시작 시각을 모릅니다"
 
 
 def test_HOLD_001_002_answer_is_appended_and_rejoin_registers_only_that_file_idempotently(semester):
