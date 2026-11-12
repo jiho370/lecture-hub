@@ -132,6 +132,18 @@ class Library:
             connection.commit()
         return result
 
+    # ---------- recordings to the Recycle Bin some days after the Google transcript (index/audio_cleanup.py)
+    @_safe
+    def audio_cleanup(self) -> dict:
+        from lecturehub.index import audio_cleanup
+
+        if not self.path.is_file():
+            return {"state": "no_library", "recycled": 0, "bytes": 0}
+        with self._open() as connection:
+            result = audio_cleanup.run(connection, self.root)
+            connection.commit()
+        return result
+
     # ---------- S5: hold inbox (answer once, then only that file is registered)
     @_safe
     def holds(self) -> dict:

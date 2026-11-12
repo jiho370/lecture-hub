@@ -17,6 +17,25 @@ from lecturehub.recorder.segments import SegmentWriter, segment_paths
 pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg 필요")
 
 
+@pytest.fixture(autouse=True)
+def lossless(request):
+    """These cases cover the lossless FLAC path (kept on request); the MP3-only default has its own test."""
+    from lecturehub.core import settings
+
+    if "mp3_only" not in request.node.name:
+        settings.save({"keep_lossless": True})
+
+
+def test_mp3_only_default_recycles_the_wavs_without_a_flac(tmp_path):
+    folder = _session(tmp_path)
+    finalize_session(folder)
+    trash = Bin(tmp_path / "bin")
+    result = compact.compact_session(folder, trash=trash)
+    assert result["state"] == "compacted" and result.get("mp3_only") is True
+    assert not (folder / compact.FLAC).exists() and not segment_paths(folder) and not list(folder.glob("master_*.wav"))
+    assert compact.verified_report(folder) is not None  # the MP3 master stays
+
+
 class Bin:
     """Stand-in for the Recycle Bin: moves the files aside and remembers them."""
 

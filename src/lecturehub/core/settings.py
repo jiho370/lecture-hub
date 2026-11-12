@@ -179,6 +179,34 @@ def set_folder_layout(style: str, archive_copies: bool | None = None) -> dict:
     return folder_layout()
 
 
+# ---------- recordings to the Recycle Bin after the Google transcript (2026-11-13, index/audio_cleanup.py)
+AUDIO_CLEANUP_DAYS = 7
+
+
+def audio_cleanup() -> dict:
+    """{"enabled", "days"}. Unset: on in the owner's full build, off (opt-in) in the public one."""
+    from lecturehub.core import edition
+
+    saved = load().get("audio_cleanup") if isinstance(load().get("audio_cleanup"), dict) else {}
+    enabled = saved.get("enabled")
+    enabled = enabled if isinstance(enabled, bool) else edition.name() != "public"
+    days = saved.get("days")
+    days = days if isinstance(days, int) and not isinstance(days, bool) and 1 <= days <= 365 else AUDIO_CLEANUP_DAYS
+    return {"enabled": enabled, "days": days}
+
+
+def set_audio_cleanup(enabled: bool, days: int = AUDIO_CLEANUP_DAYS) -> dict:
+    if not isinstance(days, int) or isinstance(days, bool) or not 1 <= days <= 365:
+        raise ValueError("며칠 뒤에 정리할지 1~365 사이로 고르세요")
+    save({"audio_cleanup": {"enabled": bool(enabled), "days": days}})
+    return audio_cleanup()
+
+
+def keep_lossless() -> bool:
+    """Keep the segments' lossless FLAC next to the MP3 master (off: MP3 only, user decision 2026-11-13)."""
+    return load().get("keep_lossless") is True
+
+
 ROOMS_NEUTRAL = {"floor_first": None, "avoid": [], "prefer_monitor": False, "center": None}
 # The owner's order (2026-10-17): 4th floor, the end rooms last, monitor rooms, near the corridor middle. Full build only.
 ROOMS_OWNER = {"floor_first": 4, "avoid": ["G404", "G405"], "prefer_monitor": True, "center": 416.5}

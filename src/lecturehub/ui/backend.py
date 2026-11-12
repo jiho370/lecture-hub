@@ -355,6 +355,24 @@ class Backend:
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
 
+    # ---------- recordings to the Recycle Bin after the Google transcript (index/audio_cleanup.py runs it)
+    @staticmethod
+    def audio_cleanup_get() -> dict:
+        from lecturehub.core import settings
+
+        return {"ok": True, **settings.audio_cleanup(), "keep_lossless": settings.keep_lossless()}
+
+    @staticmethod
+    def audio_cleanup_set(enabled: bool, days=None) -> dict:
+        from lecturehub.core import settings
+
+        try:
+            days = settings.AUDIO_CLEANUP_DAYS if days in (None, "") else int(days)
+            return {"ok": True, **settings.set_audio_cleanup(bool(enabled), days)}
+        except (TypeError, ValueError) as exc:
+            return {"ok": False, "error": str(exc) if isinstance(exc, ValueError) and "1~365" in str(exc)
+                    else "며칠 뒤에 정리할지 1~365 사이로 고르세요"}
+
     @staticmethod
     def _class_reminder() -> bool:
         from lecturehub.core import settings

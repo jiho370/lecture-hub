@@ -137,6 +137,12 @@ class Api:
     def folder_layout_set(self, style, archive_copies=None):
         return self._backend.folder_layout_set(str(style or ""), None if archive_copies is None else bool(archive_copies))
 
+    def audio_cleanup_get(self):
+        return self._backend.audio_cleanup_get()
+
+    def audio_cleanup_set(self, enabled, days=None):
+        return self._backend.audio_cleanup_set(bool(enabled), days)
+
     def class_reminder_set(self, on):
         return self._backend.class_reminder_set(bool(on))
 
@@ -731,6 +737,8 @@ class Api:
             if not self._busy() and hasattr(self._library, "calendar_refresh"):
                 refreshed = self._library.calendar_refresh()  # eTL deadlines + notices heard in class (candidates)
                 self._announce((refreshed or {}).get("notices"))
+            if not self._busy() and hasattr(self._library, "audio_cleanup"):
+                self._library.audio_cleanup()  # recordings whose Google transcript is N days old → Recycle Bin
             if not self._busy() and hasattr(self._library, "prewarm"):
                 self._library.prewarm(_now(), self._busy)
         except Exception:  # noqa: BLE001, S110 - a failed warm-up only means the preview is made later
