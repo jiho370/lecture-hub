@@ -30,7 +30,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 
-KEEP = ["src", "tests", "tools", "pyproject.toml", "LICENSE", "THIRD_PARTY_NOTICES.md", ".gitignore"]
+KEEP = ["src", "tests", "tools", "packaging", "pyproject.toml", "LICENSE", "THIRD_PARTY_NOTICES.md", ".gitignore"]
 TEXT = {".py", ".js", ".html", ".css", ".md", ".txt", ".toml", ".yaml", ".yml", ".json", ".csv", ".svg"}
 
 # Removed from the public edition (user decision 2026-11-10). Patterns are repo-relative globs.

@@ -39,6 +39,8 @@ BELOW_NORMAL_PRIORITY = 0x00004000  # live transcription never competes with the
 def console_python() -> str:
     """python.exe next to the running interpreter (the app itself runs under pythonw)."""
     exe = Path(sys.executable)
+    if getattr(sys, "frozen", False):  # installed build: the console helper takes the same "-m module" arguments
+        return str(exe.with_name("LectureHubWorker.exe"))
     candidate = exe.with_name("python.exe")
     return str(candidate if candidate.exists() else exe)
 
