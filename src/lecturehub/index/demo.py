@@ -125,7 +125,7 @@ def make(dest: Path | None = None, *, now: datetime | None = None) -> dict:
         with closing(db.connect(database)) as connection:
             done = connection.execute("SELECT count(*) FROM StudyArtifact WHERE kind = 'note'").fetchone()[0]
         if done:
-            return {"root": str(dest), "state": "ready"}
+            return {"root": str(dest), "state": "ready", "course": COURSE}
     started = (now - timedelta(days=1)).replace(hour=9, minute=5, second=0, microsecond=0)
     weekday = timetable.DAYS[started.weekday()]
     dest.mkdir(parents=True, exist_ok=True)
@@ -147,5 +147,11 @@ def make(dest: Path | None = None, *, now: datetime | None = None) -> dict:
         connection.commit()
         note = note_job.run(connection, dest, linked["lecture_id"], executor=_answer, executor_label="app")
         connection.commit()
-    return {"root": str(dest), "state": "made", "lecture_id": linked["lecture_id"], "note": note.get("html"),
+    return {"root": str(dest), "state": "made", "course": COURSE, "lecture_id": linked["lecture_id"], "note": note.get("html"),
             "rejected": note.get("rejected")}
+
+
+if __name__ == "__main__":  # python -m lecturehub.index.demo  (checks the installed build without the window)
+    import json
+
+    print(json.dumps(make(), ensure_ascii=False))

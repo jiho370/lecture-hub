@@ -1001,3 +1001,8 @@ body:has(.qa-panel.with-deck) .cap-panel{display:none}
 }
 
 [hidden] { display: none !important; }
+
+/* trial semester: offer in the first-run wizard, one line on top while it is open */
+.scrim.setup .trial-offer { margin-top: 14px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 10px; background: var(--accent-soft); }
+.scrim.setup .trial-offer p { margin: 0 0 8px; }
+.trial-bar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; padding: 6px 16px; background: var(--accent-soft); border-bottom: 1px solid var(--line); font-size: 13px; }

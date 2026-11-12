@@ -3211,7 +3211,7 @@
       const scrim = document.createElement("div");
       scrim.className = "scrim setup";
       document.body.appendChild(scrim); keepFocus(scrim);  // no Esc: the first-run notices must be confirmed
-      api.setup_info().then((info) => { st.parent = info.parent; st.term = info.term; st.tools = info.tools || {}; draw(); });
+      api.setup_info().then((info) => { st.parent = info.parent; st.term = info.term; st.tools = info.tools || {}; st.trialOffer = info.needs_setup || info.trial; draw(); });
       const days = ["월", "화", "수", "목", "금", "토", "일"];
       const steps = ["안내", "폴더", "시간표", "폴더 구성", "도구"];
       function body() {
@@ -3220,7 +3220,9 @@
         if (st.step === 1) return `<p>녹음, 전사, 정리본이 모이는 폴더입니다. 주 작업은 <b>_lecturehub</b>에 저장합니다. 녹음 보관용 복사본과 과목 정리본도 해당 학기 폴더에 추가할 수 있습니다.</p>
           <div class="row"><input id="su-parent" class="ask" value="${esc(st.parent)}" readonly><button data-act="pick">폴더 고르기</button></div>
           <div class="row"><label>학기 이름 <input id="su-term" class="ask short" value="${esc(st.term)}" maxlength="24"></label></div>
-          <p class="hint">학기 폴더는 <b>${esc(st.parent)}\\${esc(st.term)}</b> 로 만들어집니다.</p>`;
+          <p class="hint">학기 폴더는 <b>${esc(st.parent)}\\${esc(st.term)}</b> 로 만들어집니다.</p>
+          ${st.trialOffer ? `<div class="trial-offer"><p><b>먼저 둘러보고 싶다면</b> — 합성 강의 1개(짧은 녹음·전사·슬라이드)와 그 정리본이 든 <b>체험 학기</b>를 앱 폴더에 만들어 엽니다. 실제 수업 자료는 쓰지 않고, 나중에 설정에서 내 학기 폴더를 정하면 빠져나옵니다.</p>
+            <button data-act="trial"${st.busy ? " disabled" : ""}>${st.busy ? "체험 학기 만드는 중…" : "체험 학기로 둘러보기"}</button></div>` : ""}`;
         if (st.step === 2) return `<p>수강 과목과 시간을 적으면 수업 시간에 맞춰 과목이 골라지고 녹음할지 물어봐요. 나중에 설정의 '시간표·학기 편집'에서 고칠 수 있고, 지금은 비워 둬도 됩니다.</p>
           <div class="row"><label>개강일(선택) <input type="date" id="su-start" class="ask" value="${esc(st.termStart || "")}"></label>
             <label>종강일(선택) <input type="date" id="su-end" class="ask" value="${esc(st.termEnd || "")}"></label></div>
@@ -3289,6 +3291,15 @@
         if (act === "close") { await api.setup_close(); resolve(true); return; }
         readStep();
         if (act === "pick") { const r = await api.setup_pick_folder(); if (r.path) st.parent = r.path; draw(); return; }
+        if (act === "trial") {
+          st.busy = true; st.error = ""; draw();
+          const r = await api.trial_start();
+          st.busy = false;
+          if (!r || !r.ok) { st.error = (r && r.error) || "체험 학기를 만들지 못했습니다."; draw(); return; }
+          scrim.innerHTML = `<div class="dialog wide" role="dialog"><h4>체험 학기를 만들었어요</h4><p>'${esc(r.course || "체험 과목")}' 강의 1개와 정리본이 들어 있습니다. 앱을 다시 켜면 체험 학기로 열립니다.</p>
+            <div class="acts"><button class="primary" data-act="close">앱 닫기</button></div></div>`;
+          return;
+        }
         if (act === "add") st.courses.push({ name: "", slots: [{ day: "월", start: "09:00", end: "10:15" }] });
         else if (act === "slot") st.courses[i].slots.push({ day: "수", start: "09:00", end: "10:15" });
         else if (act === "del") st.courses.splice(i, 1);
@@ -3332,6 +3343,13 @@
     ui.ai = ai;
     if (matchMedia("(max-width: 1180px)").matches) { ui.sideHidden = true; ui.sideInHome = false; }
     if (ui.info.needs_setup) { await runSetup(); return; }  // first run: the wizard saves the folder and closes the app
+    if (ui.info.trial) {  // synthetic trial semester: one line on top until the user picks a real folder
+      const bar = document.createElement("div");
+      bar.className = "trial-bar";
+      bar.innerHTML = `<span>체험 학기를 보고 있어요 · 합성 강의 1개로 녹음→전사→정리본 흐름을 보여 줍니다</span><button class="primary" id="trialLeave">내 학기 폴더 정하기</button>`;
+      document.body.prepend(bar);
+      bar.querySelector("#trialLeave").onclick = () => runSetup();
+    }
     ui.course = ui.info.course || "";
     ui.courseSource = ui.course ? "timetable_auto" : "unknown";  // D-052: a timetable pre-fill is not a user pick
     { const s = ui.course && sourceFor(ui.course); if (s) { ui.mic = s.src !== "pc"; ui.pc = s.src !== "mic"; } }

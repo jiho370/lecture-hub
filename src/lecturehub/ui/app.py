@@ -96,6 +96,9 @@ class Api:
         info = self._backend.init_info()
         # Masking was tried as a default and dropped (user, 2026-09-29); only verification screenshots turn it on.
         info["mask"] = os.environ.get("LECTUREHUB_UI_MASK") == "1"
+        from lecturehub.core import settings
+
+        info["trial"] = bool(settings.get("trial"))  # synthetic trial semester: the window offers "내 학기 폴더 정하기"
         return info
 
     def state(self):
