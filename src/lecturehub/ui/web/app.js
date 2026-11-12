@@ -64,7 +64,7 @@
       };
       scrim.addEventListener("click", (e) => { const b = e.target.closest("button[data-r]"); if (b) done(b.dataset.r === "x" ? "extra" : b.dataset.r === "1"); else if (e.target === scrim) done(false); });
       document.addEventListener("keydown", key);
-      document.body.appendChild(scrim);
+      document.body.appendChild(scrim); keepFocus(scrim);
       scrim.querySelector(tone === "danger" ? '.acts [data-r="0"]' : ".acts ." + tone).focus();
     });
   }
@@ -115,7 +115,7 @@
       const key = (e) => { if (!isTop(scrim)) return; if (e.key === "Escape") done(false); if (e.key === "Enter" && !multiline) done(true); };
       scrim.addEventListener("click", (e) => { const b = e.target.closest("button[data-r]"); if (b) done(b.dataset.r === "1"); else if (e.target === scrim) done(false); });
       document.addEventListener("keydown", key);
-      document.body.appendChild(scrim);
+      document.body.appendChild(scrim); keepFocus(scrim);
       input.focus(); if (input.select) input.select();
     });
   }
@@ -657,6 +657,19 @@
   }
 
   /* ---------- start screen: this month's calendar + today's to-do (user 2026-09-29: "C안처럼") ---------- */
+  function dayAttrs(iso, today, count) {
+    const [y, m, d] = iso.split("-").map(Number), wd = "일월화수목금토"[new Date(y, m - 1, d).getDay()];
+    const stop = today && today.slice(0, 7) === iso.slice(0, 7) ? iso === today : d === 1;
+    return ` role="button" tabindex="${stop ? 0 : -1}" aria-label="${m}월 ${d}일 ${wd}요일${iso === today ? ", 오늘" : ""}${count ? `, 일정 ${count}개` : ""}"`;
+  }
+  document.addEventListener("keydown", (e) => {
+    const cell = e.target.closest && e.target.closest(".day[data-day]");
+    const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key];
+    if (!cell || !step || e.target !== cell) return;
+    const all = [...cell.parentElement.querySelectorAll(".day[data-day]")], next = all[all.indexOf(cell) + step];
+    if (!next) return;
+    e.preventDefault(); all.forEach((x) => { x.tabIndex = -1; }); next.tabIndex = 0; next.focus();
+  });
   async function renderHome() {
     const now = new Date(), H = ui.home || (ui.home = { year: now.getFullYear(), month: now.getMonth() + 1 });
     const [r, board] = await Promise.all([api.calendar(H.year, H.month), api.etl_board()]);
@@ -673,7 +686,7 @@
       const iso = `${H.year}-${String(H.month).padStart(2, "0")}-${String(d).padStart(2, "0")}`, list = byDay[iso] || [];
       const items = list.slice(0, 3).map((e) => `<div class="ev k-${e.kind}${e.source === "etl" ? " etl" : ""}" data-ev="${e.id}" title="${esc(e.title + (e.note ? " — " + e.note : ""))}">${e.course ? esc(e.course) + " " : ""}${esc(e.kind_label)}</div>`).join("");
       const ex = (exc[iso] || []).map((e) => `<div class="ex" title="${esc(e.note)}">${esc(e.course)} ${esc(e.kind)}${e.confirmation === "confirmed_by_user" ? "" : "(추정)"}</div>`).join("");
-      html += `<div class="day${iso === r.today ? " today" : ""}" data-day="${iso}"><span class="n">${d}</span>${ex}${items}${list.length > 3 ? `<div class="more">+${list.length - 3}</div>` : ""}</div>`;
+      html += `<div class="day${iso === r.today ? " today" : ""}" data-day="${iso}"${dayAttrs(iso, r.today, list.length)}><span class="n">${d}</span>${ex}${items}${list.length > 3 ? `<div class="more">+${list.length - 3}</div>` : ""}</div>`;
     }
     $("homeGrid").innerHTML = html;
     renderTodo(r);
@@ -696,7 +709,7 @@
       `<span class="what">${e.course ? esc(e.course) + " · " : ""}${esc(e.title)}<small>${mdText(e.date)}${e.start_ms !== null ? " " + hhmm(e.start_ms) : ""} · ${esc(e.kind_label)}</small></span>` +
       (e.kind === "assignment" && ed("assignment") ? `<span class="hw-acts"><button class="mini" data-hw="${e.id}" title="과제 파일·작성요령·관련 수업 노트를 모아 Claude Code로 과제를 시작합니다">과제 준비</button><button class="mini" data-hwopen="${e.id}" title="모아 둔 과제 폴더 열기">폴더</button></span>` : "") + `</div>`).join("");
     const holds = side ? side.holds : 0, cands = r ? r.candidates.length : 0;
-    const checks = (holds ? `<div class="td" data-inbox="1"><span class="dd">${holds}건</span><span class="what">확인함 — 앱이 확신하지 못한 것</span></div>` : "") +
+    const checks = (holds ? `<div class="td" data-inbox="1"><span class="dd">${holds}건</span><span class="what">확인함 — 어느 수업 것인지 골라 줄 녹음·파일</span></div>` : "") +
       (cands ? `<div class="td" data-cands="1"><span class="dd">${cands}건</span><span class="what">달력 후보 — 수업 중 언급된 날짜</span></div>` : "") + etlTodo();
     $("todo").innerHTML = `<div class="sl">오늘 수업</div>${classes || `<div class="none">오늘은 수업이 없습니다</div>`}` +
       `<div class="sl">마감·시험 (3주 안)</div>${due || `<div class="none">3주 안에 잡힌 일정이 없습니다</div>`}` +
@@ -1681,7 +1694,9 @@
   /* organized HTML note: full window by default, Esc shrinks (user 2026-09-29) */
   async function showHtml(note) {
     $("htmlFrame").dataset.path = note.path; $("htmlFloatName").textContent = note.path.split("\\").pop();
-    const r = await api.note_html(note.path);
+    $("htmlFrame").srcdoc = NOTE_CSP + `<p style="font:14px sans-serif;padding:24px;color:#6b6359">정리본을 여는 중…</p>`;
+    let r;
+    try { r = await api.note_html(note.path); } catch (err) { r = { ok: false, error: "정리본을 읽지 못했습니다 — [새 창]으로 열어 보세요" }; }
     if ($("htmlFrame").dataset.path !== note.path) return;
     ui.htmlDoc = NOTE_CSP + (r.ok ? r.html : `<p style="font:14px sans-serif;padding:24px">${esc(r.error || "열지 못했습니다")}</p>`);
     $("htmlFrame").srcdoc = ui.htmlDoc;
@@ -2010,7 +2025,7 @@
         const items = (byDay[iso] || []).slice(0, 3).map((e) => `<div class="ev k-${e.kind}${e.source === "etl" ? " etl" : ""}" data-edit="${e.id}" title="${esc(e.title + (e.note ? " — " + e.note : ""))}">${e.start_ms !== null ? hhmm(e.start_ms) + " " : ""}${e.course ? esc(e.course) + " " : ""}${esc(e.kind_label)}${e.date_precision === "approx" ? "(쯤)" : ""}</div>`).join("");
         const more = (byDay[iso] || []).length > 3 ? `<div class="more">+${byDay[iso].length - 3}</div>` : "";
         const ex = (exc[iso] || []).map((e) => `<div class="ex" title="${esc(e.note)}">${esc(e.course)} ${esc(e.kind)}${e.confirmation === "confirmed_by_user" ? "" : "(추정)"}</div>`).join("");
-        html += `<div class="day${iso === r.today ? " today" : ""}" data-day="${iso}"><span class="n">${d}</span>${ex}${items}${more}</div>`;
+        html += `<div class="day${iso === r.today ? " today" : ""}" data-day="${iso}"${dayAttrs(iso, r.today, (byDay[iso] || []).length)}><span class="n">${d}</span>${ex}${items}${more}</div>`;
       }
       scrim.querySelector("#calGrid").innerHTML = html;
       const masked = document.body.classList.contains("masked");
@@ -2769,17 +2784,18 @@
   function renderAll() { renderTop(); renderSide(); renderMic(); sett($("courseName"), ui.course || "과목 없음"); renderDock(); renderTranscript(); }
 
   /* State poll: every 250 ms while recording (timer, levels) and for 5 s after the user clicks or types; once a second
-     otherwise, every 5 s while the window is hidden (was 250 ms always: ~240 calls a minute on an idle window).
+     (1.5 s) otherwise, 2 s after 30 s without input, every 5 s while the window is hidden (was 250 ms always: ~240 calls a minute on an idle window).
      Backs off when the backend does not answer instead of retrying four times a second. */
   const POLL_ACTIVE = ["starting", "recording", "stopping", "finalizing"];
   let pollTimer = 0, pollFails = 0, polling = false;
   function schedulePoll() {
     const active = POLL_ACTIVE.includes(ui.state && ui.state.phase) || Date.now() < (ui.fastUntil || 0);
-    const wait = pollFails ? Math.min(500 * 2 ** pollFails, 10000) : active ? 250 : document.hidden ? 5000 : 1000;
+    const still = Date.now() - (ui.lastInput || 0) > 30000;  // nobody touched the window for 30 s
+    const wait = pollFails ? Math.min(500 * 2 ** pollFails, 10000) : active ? 250 : document.hidden ? 5000 : still ? 2000 : 1000;
     clearTimeout(pollTimer); pollTimer = setTimeout(poll, wait);
   }
   function pollSoon() {
-    ui.fastUntil = Date.now() + 5000;
+    ui.lastInput = Date.now(); ui.fastUntil = ui.lastInput + 1500;
     if (!polling && !pollFails) { clearTimeout(pollTimer); pollTimer = setTimeout(poll, 250); }
   }
   async function poll() {
@@ -2967,7 +2983,7 @@
       <input class="ask cname" placeholder="과목 이름" value="${esc(c.name)}" data-folder="${esc(c.folder || "")}">
       ${c.slots.map((s, j) => `<span class="slot" data-j="${j}"><select class="sday">${TT_DAYS.map((d) => `<option${d === s.day ? " selected" : ""}>${d}</option>`).join("")}</select>
         <input class="ask short sstart" value="${esc(s.start)}" size="5"> ~ <input class="ask short send" value="${esc(s.end)}" size="5"><button class="ghost" data-tt="unslot" data-i="${i}" data-j="${j}" title="이 시간 빼기">×</button></span>`).join("")}
-      <button class="ghost" data-tt="slot" data-i="${i}">+ 시간</button><button class="ghost" data-tt="del" data-i="${i}">삭제</button></div>`).join("")}</div>
+      <button class="ghost" data-tt="slot" data-i="${i}">+ 다른 요일·시간</button><button class="ghost" data-tt="del" data-i="${i}">삭제</button></div>`).join("")}</div>
       <button class="ghost" data-tt="add">+ 과목 추가</button>`;
   }
   function ttRead(box) {
@@ -3040,20 +3056,20 @@
       const days = ["월", "화", "수", "목", "금", "토", "일"];
       const steps = ["안내", "폴더", "시간표", "도구"];
       function body() {
-        if (st.step === 0) return `<p>처음 한 번만 확인합니다. 모두 확인해야 시작할 수 있어요.</p>` +
+        if (st.step === 0) return `<p><b>Lecture Hub</b>는 수업 녹음을 글로 옮기고(전사) 슬라이드·달력과 묶어 복습을 돕는 앱입니다. 녹음은 내가 버튼을 눌렀을 때만 시작합니다.</p><p>처음 한 번만 아래 약속을 확인합니다. 모두 확인해야 시작할 수 있어요.</p>` +
           SETUP_NOTES.map((t, i) => `<label class="dlg-check"><input type="checkbox" data-note="${i}"> ${esc(t)}</label>`).join("");
         if (st.step === 1) return `<p>녹음, 전사, 정리본이 모이는 폴더입니다. 주 작업은 <b>_lecturehub</b>에 저장합니다. 녹음 보관용 복사본과 과목 정리본도 해당 학기 폴더에 추가할 수 있습니다.</p>
           <div class="row"><input id="su-parent" class="ask" value="${esc(st.parent)}" readonly><button data-act="pick">폴더 고르기</button></div>
           <div class="row"><label>학기 이름 <input id="su-term" class="ask short" value="${esc(st.term)}" maxlength="24"></label></div>
           <p class="hint">학기 폴더는 <b>${esc(st.parent)}\\${esc(st.term)}</b> 로 만들어집니다.</p>`;
         if (st.step === 2) return `<p>수강 과목과 시간을 적으면 수업 시간에 맞춰 과목이 골라지고 녹음할지 물어봐요. 나중에 설정의 '시간표·학기 편집'에서 고칠 수 있고, 지금은 비워 둬도 됩니다.</p>
-          <div class="row"><label>개강 <input type="date" id="su-start" class="ask" value="${esc(st.termStart || "")}"></label>
-            <label>종강 <input type="date" id="su-end" class="ask" value="${esc(st.termEnd || "")}"></label><small>(선택)</small></div>
+          <div class="row"><label>개강일(선택) <input type="date" id="su-start" class="ask" value="${esc(st.termStart || "")}"></label>
+            <label>종강일(선택) <input type="date" id="su-end" class="ask" value="${esc(st.termEnd || "")}"></label></div>
           <div class="courses">${st.courses.map((c, i) => `<div class="crs" data-i="${i}">
             <input class="ask cname" placeholder="과목 이름" value="${esc(c.name)}">
             ${c.slots.map((s, j) => `<span class="slot" data-j="${j}"><select class="sday">${days.map((d) => `<option${d === s.day ? " selected" : ""}>${d}</option>`).join("")}</select>
               <input class="ask short sstart" value="${esc(s.start)}" size="5"> ~ <input class="ask short send" value="${esc(s.end)}" size="5"></span>`).join("")}
-            <button class="ghost" data-act="slot" data-i="${i}">+ 시간</button><button class="ghost" data-act="del" data-i="${i}">삭제</button></div>`).join("")}</div>
+            <button class="ghost" data-act="slot" data-i="${i}">+ 다른 요일·시간</button><button class="ghost" data-act="del" data-i="${i}">삭제</button></div>`).join("")}</div>
           <button class="ghost" data-act="add">+ 과목 추가</button>`;
         const row = (t) => `<tr><td>${esc(t.label)}</td><td>${t.found ? "✔ 있음" : t.required ? "✖ 필요" : "– 없음"}</td><td>${esc(t.needed_for)}${t.found ? "" : `<br><small>${esc(t.hint)}</small>`}</td></tr>`;
         const all = Object.values(st.tools), need = all.filter((t) => t.required), lack = need.filter((t) => !t.found);
@@ -3129,6 +3145,12 @@
   async function start() {
     try { await startApp(); } catch (err) { startFailed(err); }
   }
+  // a background load that failed (bridge busy, file locked): say so once in a while instead of failing silently
+  window.addEventListener("unhandledrejection", (e) => {
+    console.error(e.reason);
+    if (Date.now() - (ui.rejectToast || 0) < 60000 || !window.__lecturehubReady) return;
+    ui.rejectToast = Date.now(); toast("일부 정보를 불러오지 못했습니다 · 잠시 뒤 다시 읽습니다");
+  });
   async function startApp() {
     api = window.pywebview.api;
     const [info, appearance, ai] = await Promise.all([api.init(), api.appearance(), api.ai_status()]);
@@ -3147,12 +3169,15 @@
     ui.view = "home";
     bind(); renderAll();
     applyLabs();
-    loadSidebar(); loadMaterial(); loadEngines();
-    bindNotices(); loadNotices();
-    setInterval(loadNotices, 120000);  // the inbox file; app.py also pushes a new notice right away
-    setInterval(loadEngines, 60000);  // use by running jobs, Pacific-midnight refill, Groq's rolling hour/day
-    setInterval(() => { if (ui.view === "lecture") renderLectureEngines(); }, 20000);  // job progress on the open lecture
-    setInterval(() => { refreshCourse(); if (ui.view !== "lecture") loadMaterial(); }, 60000);  // the class moves on
+    loadSidebar(); loadMaterial();
+    bindNotices();
+    setTimeout(() => { loadEngines(); loadNotices(); }, 700);  // not needed for the first screen: let it paint first
+    // a tick is skipped while the previous one still runs (slow disk): no overlapping calls, no older answer winning
+    const single = (fn) => { let busy = false; return async () => { if (busy) return; busy = true; try { await fn(); } catch (err) { /* next tick */ } finally { busy = false; } }; };
+    setInterval(single(loadNotices), 120000);  // the inbox file; app.py also pushes a new notice right away
+    setInterval(single(loadEngines), 60000);  // use by running jobs, Pacific-midnight refill, Groq's rolling hour/day
+    setInterval(single(async () => { if (ui.view === "lecture") await renderLectureEngines(); }), 20000);  // job progress on the open lecture
+    setInterval(single(async () => { await refreshCourse(); if (ui.view !== "lecture") await loadMaterial(); }), 60000);  // the class moves on
     await syncSelection();
     ui.state = await api.state();
     if (["starting", "recording", "stopping", "finalizing"].includes(ui.state.phase)) { ui.view = "live"; renderAll(); loadExamChip(); } else renderHome();  // renderHome fills the exam chip too

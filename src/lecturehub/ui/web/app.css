@@ -8,7 +8,7 @@
   --bg:#f5f0e8; --panel:#fbf7f1; --panel-2:#f3ece2; --line:#e6ddd0; --line-2:#efe7dc;
   --ink:#2a2622; --sub:#675f55; --faint:#776e63;  /* AA on panels (was 3.6:1 and 2.2:1) */
   --accent:#3c6e47; --accent-2:#2f5a39; --accent-soft:#e3ece2;
-  --rec:#c2453b; --rec-soft:#f6e1dc; --warn:#a8641f; --warn-soft:#f6e8d6;
+  --rec:#a8392f; --rec-soft:#f6e1dc; --warn:#8a5217; --warn-soft:#f6e8d6;  /* text AA on soft/chip backgrounds */
   --chip:#ece4d8; --sel:#e9dfd1; --shadow:0 1px 2px rgba(60,40,20,.05),0 6px 20px rgba(60,40,20,.06);
   --r:14px;
 }
@@ -678,6 +678,7 @@ button:focus-visible,[tabindex]:focus-visible,input:focus-visible,select:focus-v
 [role="button"]{cursor:pointer}
 [role="button"]:focus{outline:none}
 [role="button"]:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;border-radius:4px}
+.day[role="button"]:focus-visible{outline:0;box-shadow:inset 0 0 0 3px var(--accent)}
 
 /* live captions (2026-11-06) */
 .cap-chip{font-size:12px;border-radius:999px;padding:4px 11px;margin-right:8px;border:1px solid var(--line);background:var(--panel);color:var(--sub);cursor:pointer}
@@ -883,6 +884,11 @@ body:has(.qa-panel.with-deck) .cap-panel{display:none}
   .home-grid .day { min-height: 54px; }
   .body > .right { height: 88vh; }
   .vnav { flex-wrap: wrap; justify-content: center; }
+  .cap-chip, .status-chip, .tb, .dialog .acts button { min-height: 40px; }
+  .ibtn { flex: none; min-width: 40px; min-height: 40px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
 }
 
 [hidden] { display: none !important; }
