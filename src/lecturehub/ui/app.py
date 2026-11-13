@@ -161,6 +161,21 @@ class Api:
     def conn_connect(self, provider, key):
         return self._backend.conn_connect(str(provider), str(key))
 
+    def client_error(self, text):
+        """A script error in the window (unhandled rejection / uncaught error), kept in a small local log for diagnosis."""
+        from lecturehub.core import settings
+
+        try:
+            log = settings.settings_path().parent / "ui_errors.log"
+            log.parent.mkdir(parents=True, exist_ok=True)
+            if log.exists() and log.stat().st_size > 200_000:
+                log.replace(log.with_suffix(".old.log"))
+            with log.open("a", encoding="utf-8") as fh:
+                fh.write(f"{_now().isoformat(timespec='seconds')} {str(text)[:2000]}\n")
+        except OSError:
+            pass
+        return {"ok": True}
+
     def conn_save_unchecked(self, provider, key):
         return self._backend.conn_save_unchecked(str(provider), str(key))
 

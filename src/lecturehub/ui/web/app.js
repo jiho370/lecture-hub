@@ -3031,8 +3031,10 @@
       s.cleanup = await api.audio_cleanup_get();
       ui.ai = s.ai;
       if (ui.info && Array.isArray(s.features)) { ui.info.features = Object.fromEntries(s.features.map((f) => [f.id, f])); renderLive(); }
+      last = s;
       draw(s);
     }
+    let last = null;  // the whole screen state: a "checking…" redraw reuses it (conn_status alone lacks the AI/layout parts)
     function draw(s) {
       const old = scrim.querySelector(".dialog"), keep = old ? [old.scrollTop, scrim.scrollTop] : null;  // a redraw keeps the place
       const features = s.features.map((f) => { const [cls, txt] = FEATURE_BADGE[f.state]; return `<tr><td>${esc(f.label)}</td><td><span class="pill ${cls}">${txt}</span></td><td>${esc(f.hint)}</td></tr>`; }).join("");
@@ -3113,7 +3115,7 @@
         for (;;) {  // a failed try says clearly that nothing was saved and offers to paste again
           const key = await askText({ title: `${label} 연결`, ok: "확인 후 저장", secret: true, body: "붙여 넣은 키가 이 서비스에서 통하는지 먼저 확인하고, 통할 때만 이 PC의 Windows 자격 증명 관리자에 저장합니다." });
           if (!key || !key.trim()) return;
-          busy = id; delete note[id]; draw(await api.conn_status());
+          busy = id; delete note[id]; draw(last);
           const r = await api.conn_connect(id, key.trim()); busy = "";
           if (r.ok && r.saved) {
             note[id] = { tone: "ok", text: `연결했습니다${r.account ? ` — ${r.account} 계정으로 확인` : ""} · 저장됨` };
@@ -3132,7 +3134,7 @@
         }
       }
       if (a === "test") {
-        busy = id; delete note[id]; draw(await api.conn_status()); const r = await api.conn_test(id); busy = "";
+        busy = id; delete note[id]; draw(last); const r = await api.conn_test(id); busy = "";
         note[id] = r.ok ? { tone: "ok", text: `정상입니다${r.account ? ` — ${r.account} 계정` : ""}` } : { tone: "bad", text: r.error };
         await load();
       }
@@ -3334,8 +3336,11 @@
     try { await startApp(); } catch (err) { startFailed(err); }
   }
   // a background load that failed (bridge busy, file locked): say so once in a while instead of failing silently
+  const report = (what) => { try { if (api && api.client_error) api.client_error(String(what).slice(0, 2000)).catch(() => {}); } catch (_) { /* never loop */ } };
+  window.addEventListener("error", (e) => report(`error: ${e.message} @ ${e.filename}:${e.lineno}:${e.colno} ${(e.error && e.error.stack) || ""}`));
   window.addEventListener("unhandledrejection", (e) => {
     console.error(e.reason);
+    report(`rejection: ${(e.reason && (e.reason.stack || e.reason.message)) || e.reason}`);
     if (Date.now() - (ui.rejectToast || 0) < 60000 || !window.__lecturehubReady) return;
     ui.rejectToast = Date.now(); toast("일부 정보를 불러오지 못했습니다 · 잠시 뒤 다시 읽습니다");
   });
