@@ -277,3 +277,23 @@ def set_gsr_rooms(prefs: dict) -> dict:
     gsr["rooms"] = rows
     save({"gsr": gsr})
     return rows
+
+
+# ---------- 실시간 전사 engine (user 2026-11-14: "치르프를 할지 트랜스크라이브 라이브를 할지")
+LIVE_ENGINES = {
+    "quick": "Gemini Live — 말하자마자 글로(무료 Gemini 키, 소음에 약함)",
+    "chirp": "Chirp 3 — 더 정확, 15~25초 늦게 나옴(Google Cloud 로그인, 월 60분 무료 뒤 유료)",
+    "both": "둘 다 — 빠른 줄을 먼저 보이고 Chirp 줄로 확정",
+}
+
+
+def live_engine() -> str:
+    value = load().get("live_engine")
+    return value if value in LIVE_ENGINES else "quick"
+
+
+def set_live_engine(value: str) -> str:
+    if value not in LIVE_ENGINES:
+        raise ValueError("실시간 전사 엔진을 다시 고르세요")
+    save({"live_engine": value})
+    return value

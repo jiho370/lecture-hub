@@ -120,6 +120,12 @@ class Api:
             return {"ok": False, "error": "형식이 맞지 않습니다"}
         return self._backend.gsr_rooms_set(prefs)
 
+    def live_engine_get(self):
+        return self._backend.live_engine_get()
+
+    def live_engine_set(self, engine):
+        return self._backend.live_engine_set(str(engine or ""))
+
     def lab_set(self, name, on):
         return self._backend.lab_set(str(name), bool(on))
 
