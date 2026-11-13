@@ -481,6 +481,11 @@ class Backend:
 
         return connections.connect(provider, key)
 
+    def conn_save_unchecked(self, provider: str, key: str) -> dict:
+        from lecturehub.core import connections
+
+        return connections.save_unchecked(provider, key)
+
     def conn_test(self, provider: str) -> dict:
         from lecturehub.core import connections
 

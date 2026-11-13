@@ -75,10 +75,24 @@ def status() -> list[dict]:
     return rows
 
 
+def clean_key(key: str) -> str:
+    """What people paste: a copied line with quotes, a 'Bearer ' prefix or a line break in the middle."""
+    key = (key or "").strip().strip("\"'").strip()
+    if key.lower().startswith("bearer "):
+        key = key[7:]
+    return "".join(key.split())
+
+
+REJECTED = {
+    "etl": "eTL이 이 토큰을 받지 않았습니다. 토큰을 만든 직후 한 번만 보이는 긴 글자를 끝까지 복사했는지, "
+           "만료일이 지나지 않았는지 확인하세요. eTL 설정의 '승인된 통합'에서 새로 만들어 붙여 넣으면 됩니다.",
+}
+
+
 def save(provider: str, key: str) -> dict:
     if provider not in PROVIDERS:
         return {"ok": False, "error": "알 수 없는 연결입니다."}
-    key = (key or "").strip()
+    key = clean_key(key)
     if not key or any(ch.isspace() for ch in key) or len(key) > 400:
         return {"ok": False, "error": "키 모양이 올바르지 않습니다. 공백 없이 한 줄로 붙여 넣으세요."}
     try:
@@ -110,34 +124,47 @@ def test(provider: str, key: str | None = None, *, opener=None, timeout: float =
     if provider not in PROVIDERS:
         return {"ok": False, "error": "알 수 없는 연결입니다."}
     meta = PROVIDERS[provider]
-    key = (key or "").strip() or key_for(provider)
+    key = clean_key(key or "") or key_for(provider)
     if not key:
-        return {"ok": False, "error": "연결된 키가 없습니다."}
+        return {"ok": False, "kind": "missing", "error": "연결된 키가 없습니다."}
     request = urllib.request.Request(meta["test_url"], headers={"Accept": "application/json", **meta["test_header"](key)})
     try:
         with (opener or urllib.request.urlopen)(request, timeout=timeout) as response:
             code = getattr(response, "status", 200)
             if code != 200:
-                return {"ok": False, "error": f"서비스가 {code}로 답했습니다."}
+                return {"ok": False, "kind": "service", "error": f"서비스가 {code}로 답했습니다. 잠시 뒤 다시 해 보세요."}
             try:
-                json.loads(response.read(200_000).decode("utf-8", "replace") or "null")
+                body = json.loads(response.read(200_000).decode("utf-8", "replace") or "null")
             except ValueError:
-                return {"ok": False, "error": "예상과 다른 답이 왔습니다."}
+                return {"ok": False, "kind": "service", "error": "예상과 다른 답이 왔습니다. 잠시 뒤 다시 해 보세요."}
     except urllib.error.HTTPError as exc:
         if exc.code in (401, 403):
-            return {"ok": False, "error": "키가 거절되었습니다. 다시 만들어 붙여 넣어 보세요."}
-        return {"ok": False, "error": f"서비스가 {exc.code}로 답했습니다."}
+            return {"ok": False, "kind": "rejected",
+                    "error": REJECTED.get(provider, "서비스가 이 키를 받지 않았습니다. 키를 끝까지 복사했는지 확인하고, 안 되면 새로 만들어 붙여 넣으세요.")}
+        return {"ok": False, "kind": "service", "error": f"서비스가 {exc.code}로 답했습니다. 잠시 뒤 다시 해 보세요."}
     except (urllib.error.URLError, OSError, TimeoutError) as exc:
-        return {"ok": False, "error": f"서비스에 닿지 못했습니다({type(exc).__name__}). 인터넷을 확인하세요."}
-    return {"ok": True}
+        return {"ok": False, "kind": "network", "error": f"서비스에 닿지 못했습니다({type(exc).__name__}). 인터넷 연결을 확인하세요."}
+    out = {"ok": True}
+    if provider == "etl" and isinstance(body, dict) and body.get("name"):
+        out["account"] = str(body["name"])[:40]  # shown once on screen so the user sees which account; never stored
+    return out
 
 
 def connect(provider: str, key: str, *, opener=None) -> dict:
-    """Test ``key`` and keep it only when the service accepts it."""
+    """Test ``key`` and keep it only when the service accepts it. ``saved`` says plainly whether it was kept."""
+    if provider in PROVIDERS and not clean_key(key):
+        return {"ok": False, "saved": False, "kind": "format", "error": "붙여 넣은 키가 비어 있습니다."}
     checked = test(provider, key, opener=opener)
     if not checked["ok"]:
-        return checked
-    return save(provider, key)
+        return {**checked, "saved": False, "can_save_anyway": checked.get("kind") in ("network", "service")}
+    saved = save(provider, key)
+    return {**checked, **saved, "saved": bool(saved.get("ok"))}
+
+
+def save_unchecked(provider: str, key: str) -> dict:
+    """Keep a key the service could not be asked about (offline). The next sync tells whether it works."""
+    saved = save(provider, key)
+    return {**saved, "saved": bool(saved.get("ok"))}
 
 
 # ---------- what each feature needs

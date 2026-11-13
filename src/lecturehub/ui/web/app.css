@@ -1009,3 +1009,8 @@ body:has(.qa-panel.with-deck) .cap-panel{display:none}
 .room-mates { display: block; margin: 8px 0 4px; }
 .room-mates textarea { width: 100%; box-sizing: border-box; resize: vertical; }
 
+
+.cmsg.ok { color: var(--accent); opacity: 1; }
+.cmsg.bad { color: var(--rec); opacity: 1; font-weight: 600; }
+.cmsg.warn { color: var(--warn); opacity: 1; }
+
