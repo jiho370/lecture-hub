@@ -442,34 +442,6 @@ class Backend:
         except Exception:  # noqa: BLE001 - the window still opens without it
             return {}
 
-    def gsr_companions_get(self) -> dict:
-        from lecturehub.core import settings
-
-        rows = settings.gsr_companions()
-        return {"ok": True, "text": "\n".join(f"{n} {no}" for n, no in rows), "count": len(rows)}
-
-    def gsr_rooms_get(self) -> dict:
-        from lecturehub.core import settings
-
-        return {"ok": True, "rooms": settings.gsr_rooms()}
-
-    def gsr_rooms_set(self, prefs: dict) -> dict:
-        from lecturehub.core import settings
-
-        try:
-            return {"ok": True, "rooms": settings.set_gsr_rooms(prefs)}
-        except (TypeError, ValueError) as exc:
-            return {"ok": False, "error": str(exc) if isinstance(exc, ValueError) and str(exc) else "방 순서 값을 확인하세요"}
-
-    def gsr_companions_set(self, text: str) -> dict:
-        from lecturehub.core import settings
-
-        try:
-            rows = settings.set_gsr_companions(str(text))
-        except ValueError as exc:
-            return {"ok": False, "error": str(exc)}
-        return {"ok": True, "count": len(rows)}
-
     def lab_set(self, name: str, on: bool) -> dict:
         from lecturehub.core import settings
 

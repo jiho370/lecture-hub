@@ -132,18 +132,13 @@ def set_lab(name: str, on: bool) -> dict[str, bool]:
     return current
 
 
-def gsr_companions() -> list[list[str]]:
-    """``[[name, student_no], ...]`` the owner typed in settings (kept on this PC only, never in the code)."""
-    rows = (load().get("gsr") or {}).get("companions") if isinstance(load().get("gsr"), dict) else None
-    out = []
-    for row in rows if isinstance(rows, list) else []:
-        if isinstance(row, (list, tuple)) and len(row) == 2 and str(row[0]).strip() and str(row[1]).strip().isdigit():
-            out.append([str(row[0]).strip(), str(row[1]).strip()])
-    return out
+MIN_COMPANIONS = 3  # 그스룸 needs 4 people; the applicant (the signed-in account) is added by the site script
 
 
 def parse_companions(text: str) -> list[list[str]]:
-    """Lines like ``이름 20xx12345`` or ``이름,20xx12345`` → rows. Raises ValueError naming the bad line."""
+    """Lines like ``이름 20xx12345`` or ``이름,20xx12345`` → rows. Raises ValueError naming the bad line.
+
+    Typed on the 그스룸 screen for one booking only (user decision 2026-11-14): never saved in settings or logs."""
     rows = []
     for number, line in enumerate((text or "").splitlines(), 1):
         line = line.strip()
@@ -217,54 +212,3 @@ def keep_lossless() -> bool:
     """Keep the segments' lossless FLAC next to the MP3 master (off: MP3 only, user decision 2026-11-13)."""
     return load().get("keep_lossless") is True
 
-
-ROOMS_NEUTRAL = {"floor_first": None, "avoid": [], "prefer_monitor": False, "center": None}
-
-
-def gsr_rooms() -> dict:
-    """How 그스룸 picks among free rooms (gsr_core.js useRoomPrefs). Unset: no preference (settings › 그스룸 sets it)."""
-    saved = (load().get("gsr") or {}).get("rooms") if isinstance(load().get("gsr"), dict) else None
-    base = ROOMS_NEUTRAL
-    try:
-        return clean_gsr_rooms({**base, **saved}) if isinstance(saved, dict) else dict(base)
-    except ValueError:
-        return dict(base)
-
-
-def clean_gsr_rooms(prefs: dict) -> dict:
-    floor = prefs.get("floor_first")
-    try:
-        floor = None if floor in (None, "", 0, "0") else int(floor)
-        center = prefs.get("center")
-        center = None if center in (None, "") else float(center)
-    except (TypeError, ValueError) as exc:
-        raise ValueError("층과 방 번호는 숫자로 적어 주세요") from exc
-    if floor not in (None, 2, 4):
-        raise ValueError("먼저 볼 층은 2층이나 4층만 고를 수 있습니다")
-    avoid = prefs.get("avoid") or []
-    if isinstance(avoid, str):
-        avoid = avoid.replace(",", " ").split()
-    avoid = [str(a).strip().upper() for a in avoid if str(a).strip()]
-    if len(avoid) > 12 or any(not (len(a) == 4 and a[0] == "G" and a[1:].isdigit()) for a in avoid):
-        raise ValueError("미룰 방은 G404처럼 적어 주세요(12개까지)")
-    if center is not None and not 200 <= center < 500:
-        raise ValueError("가까운 방 번호는 416처럼 방 번호로 적어 주세요")
-    return {"floor_first": floor, "avoid": avoid, "prefer_monitor": bool(prefs.get("prefer_monitor")), "center": center}
-
-
-def set_gsr_rooms(prefs: dict) -> dict:
-    rows = clean_gsr_rooms(prefs if isinstance(prefs, dict) else {})
-    gsr = load().get("gsr")
-    gsr = dict(gsr) if isinstance(gsr, dict) else {}
-    gsr["rooms"] = rows
-    save({"gsr": gsr})
-    return rows
-
-
-def set_gsr_companions(text: str) -> list[list[str]]:
-    rows = parse_companions(text)
-    gsr = load().get("gsr")
-    gsr = dict(gsr) if isinstance(gsr, dict) else {}
-    gsr["companions"] = rows
-    save({"gsr": gsr})
-    return rows

@@ -2212,7 +2212,7 @@
     document.querySelectorAll(".room-scrim").forEach((s) => s.remove());
     const publicRooms = (ui.info.edition || {}).name === "public";
     const rulesOnly = only === "rules" && !publicRooms;  // 사이드바 정기 예약 버튼: 규칙·다음 시도·정기 예약 기록만
-    const st = { data: null, day: null, start: "15:00", hours: 3, use: "과제", room: "", rules: [], auto: true, dirty: false, lastJob: null, alts: null, notice: null, chat: [], thinking: false };
+    const st = { data: null, day: null, start: "15:00", hours: 3, use: "과제", room: "", mates: "", rules: [], auto: true, dirty: false, lastJob: null, alts: null, notice: null, chat: [], thinking: false };
     const scrim = document.createElement("div");
     scrim.className = "scrim cal-scrim room-scrim";
     scrim.innerHTML = rulesOnly
@@ -2343,6 +2343,7 @@
       const seen = r.updated_at ? `마지막 확인 ${stamp(r.updated_at)}${r.updated_by ? " · " + (BY[r.updated_by] || r.updated_by) : ""}` : "아직 확인 안 함 — 위 [예약 목록 확인]";
       main.innerHTML = `<div class="sl">날짜 (3일 뒤까지)</div><div class="chips">${days}</div>
         <div class="room-form">${r.public ? `<label>방<input id="rRoom" value="${esc(st.room)}" maxlength="4" placeholder="방 번호" style="width:76px"></label>` : ""}<label>시작<select id="rStart">${opt(r.starts, st.start)}</select></label><label>길이<select id="rHours">${hopt(st.hours)}</select></label><span class="room-end">~ ${plus3h(st.start, st.hours)}</span><label>용도<select id="rUse">${opt(r.uses, st.use)}</select></label><button class="primary" data-c="book"${dis}>${hText(st.hours)} 예약</button></div>
+        <label class="room-mates"><span class="sl">함께 쓰는 사람 <small>한 줄에 한 명 '이름 학번', 나를 빼고 3명 이상 · 이번 예약에만 쓰고 저장하지 않습니다</small></span><textarea id="rMates" rows="3" class="ask" placeholder="이름 학번">${esc(st.mates)}</textarea></label>
         <div class="sl">시간표 공강 추천 — 누르면 위에 채워짐</div><div class="chips">${sug}</div>${alts}
         <div class="sl">내 예약 <small>${esc(seen)}</small></div>${r.active.map((b) => row(b, dis)).join("") || `<div class="hint">다가오는 예약이 없습니다.</div>`}
         ${r.past.length ? `<div class="sl">지난 예약</div>${r.past.map((b) => row(b, dis)).join("")}` : ""}`;
@@ -2352,11 +2353,13 @@
         <div class="sl">최근 기록</div>${log}
         <div class="src">${viaAside() ? "예약·반납은 Aside 브라우저가 합니다(AI 없이 정해진 순서대로, 로그인은 Aside 비밀번호 관리자가 채움)" : "예약·반납은 Claude가 사용자 Chrome(저장된 SNU 로그인)에서 합니다"}. 앱은 비밀번호를 다루지 않습니다.</div>`;
     };
-    const start = async (call) => {
+    const start = async (call, booking = false) => {
       const r = await call;
       if (!r.ok) { toast(r.error || "시작하지 못했습니다"); return; }
+      if (booking) st.mates = "";  // names and student numbers are typed for each booking, never kept
       st.notice = null; st.lastJob = "running"; load();
     };
+    scrim.addEventListener("input", (e) => { if (e.target.id === "rMates") st.mates = e.target.value; });
     scrim.addEventListener("keydown", (e) => { if (e.target.id === "rChat" && e.key === "Enter" && !e.isComposing) { e.preventDefault(); sendChat(); } });
     scrim.addEventListener("change", (e) => {
       const t = e.target;
@@ -2383,7 +2386,7 @@
         if (!r.ok) toast(r.error || "중지하지 못했습니다");
         return load();
       }
-      if (c === "book") return start(api.room_book(st.day, st.start, st.use, publicRooms ? st.room : null, st.hours));
+      if (c === "book") return start(api.room_book(st.day, st.start, st.use, publicRooms ? st.room : null, st.hours, st.mates), true);
       if (c === "radd") { st.rules.push({ weekday: "월", start: "15:00", use: "과제", hours: 3, enabled: true }); st.dirty = true; return draw(); }
       if (c === "rsave") {
         const r = await api.room_rules(st.rules, st.auto);
@@ -2392,7 +2395,7 @@
       }
       if (t.dataset.day) { st.day = t.dataset.day; st.alts = null; return draw(); }
       if (t.dataset.sday) { st.day = t.dataset.sday; st.start = t.dataset.sstart; st.alts = null; return draw(); }
-      if (t.dataset.altRoom) return start(api.room_book(st.day, t.dataset.altStart, st.use, t.dataset.altRoom, publicRooms ? st.hours : 3));
+      if (t.dataset.altRoom) return start(api.room_book(st.day, t.dataset.altStart, st.use, t.dataset.altRoom, publicRooms ? st.hours : 3, st.mates), true);
       if (t.dataset.ret) {
         const ok = await dialog({ title: `${t.dataset.seat} 반납`, body: "지금 반납하면 이 예약이 끝납니다. 방에서 나왔을 때만 누르세요.", ok: "반납", tone: "danger" });
         if (ok) start(api.room_return(t.dataset.ret));
@@ -2408,8 +2411,9 @@
         const m = st.chat[st.chat.length - 1];
         if (!m || !m.confirm) return;
         const go = m.confirm; m.confirm = null; drawChat();
-        const r = await api.room_chat_confirm(go.intent, go.ids, go.booking || null);
-        if (!r.ok) { st.chat.push({ who: "bot", text: r.error || "실행하지 못했습니다" }); return drawChat(); }
+        const r = await api.room_chat_confirm(go.intent, go.ids, go.booking || null, go.intent === "book" ? st.mates : "");
+        if (!r.ok) { if (go.intent === "book") m.confirm = go; st.chat.push({ who: "bot", text: r.error || "실행하지 못했습니다" }); return drawChat(); }
+        if (go.intent === "book") { st.mates = ""; draw(); }
         st.chat.push({ who: "bot", text: go.intent === "book" ? "예약을 시작합니다." : go.intent === "cancel" ? "취소를 시작합니다. 1분쯤 걸립니다." : "반납을 시작합니다." }); drawChat();
         st.notice = null; st.lastJob = "running"; return load();
       }
@@ -3055,27 +3059,10 @@
         <h5>계정 연결</h5>${keys}
         <h5>프로그램</h5><table class="tools">${tools}</table>
         <h5>실험실 (선택 기능)</h5><div class="labs">${Object.entries(s.lab_names).map(([k, name]) => `<label class="dlg-check"><input type="checkbox" data-lab="${esc(k)}"${s.labs[k] ? " checked" : ""}> ${esc(name)}</label>`).join("")}
-          <small>켜면 왼쪽 메뉴에 나타납니다. 필요한 프로그램이 없으면 위 '기능 상태'에 안내가 나옵니다.</small>
-          ${s.labs.gsr ? `<div class="gsrc"><b>그스룸 동반 이용자</b> <small>한 줄에 한 명: 이름 학번 (최소 4명 중 나를 뺀 3명). 이 PC 설정 파일에만 저장되고 앱 코드나 기록에는 들어가지 않습니다. 본인이 직접 아는 사람의 정보만 넣으세요.</small>
-            <textarea id="gsr-comp" rows="3" class="ask" placeholder="홍길동 2020xxxxx"></textarea><div class="ca"><button data-a="gsrsave">저장</button><span class="cmsg" id="cm-gsr"></span></div>
-            <b>빈 방 고르는 순서</b> <small>여러 방이 비어 있을 때 먼저 잡을 방입니다. 비워 두면 '예약 뒤에도 비는 방 → 방 이름순'으로 고릅니다.</small>
-            <div class="appearance-row"><label>먼저 볼 층 <select id="gsr-floor"><option value="">상관없음</option><option value="4">4층</option><option value="2">2층</option></select></label>
-              <label>뒤로 미룰 방 <input id="gsr-avoid" class="ask" placeholder="예: G401" size="14"></label>
-              <label>가까운 방 번호 <input id="gsr-center" class="ask short" placeholder="416" size="5"></label>
-              <label class="dlg-check"><input type="checkbox" id="gsr-monitor"> 모니터 있는 방 먼저</label></div>
-            <div class="ca"><button data-a="gsrrooms">순서 저장</button><span class="cmsg" id="cm-gsrrooms"></span></div></div>` : ""}</div>
+          <small>켜면 왼쪽 메뉴에 나타납니다. 필요한 프로그램이 없으면 위 '기능 상태'에 안내가 나옵니다.</small></div>
         <div class="acts"><button data-a="refind">프로그램 다시 찾기</button><button class="primary" data-a="done">닫기</button></div></div>`;
       const dlg = scrim.querySelector(".dialog");
       if (dlg && keep) { dlg.scrollTop = keep[0]; scrim.scrollTop = keep[1]; }
-      const box = scrim.querySelector("#gsr-comp");
-      if (box) api.gsr_companions_get().then((r) => { if (r.ok) box.value = r.text; });
-      if (box) api.gsr_rooms_get().then((r) => {
-        if (!r.ok) return;
-        scrim.querySelector("#gsr-floor").value = r.rooms.floor_first ? String(r.rooms.floor_first) : "";
-        scrim.querySelector("#gsr-avoid").value = r.rooms.avoid.join(" ");
-        scrim.querySelector("#gsr-center").value = r.rooms.center == null ? "" : String(r.rooms.center);
-        scrim.querySelector("#gsr-monitor").checked = !!r.rooms.prefer_monitor;
-      });
     }
     scrim.addEventListener("change", async (e) => {
       const engine = e.target.closest("[data-ai-feature]");
@@ -3114,12 +3101,6 @@
       const say = (m) => { const el = scrim.querySelector("#cm-" + id); if (el) el.textContent = m; };
       if (a === "done") { scrim.remove(); loadEngines(); return; }
       if (a === "tt") { if (await openTimetable()) await load(); return; }
-      if (a === "gsrsave") { const r = await api.gsr_companions_set(scrim.querySelector("#gsr-comp").value); const m = scrim.querySelector("#cm-gsr"); if (m) m.textContent = r.ok ? `저장했습니다(${r.count}명)` : r.error; return; }
-      if (a === "gsrrooms") {
-        const q = (s) => scrim.querySelector(s);
-        const r = await api.gsr_rooms_set({ floor_first: q("#gsr-floor").value, avoid: q("#gsr-avoid").value, center: q("#gsr-center").value.trim(), prefer_monitor: q("#gsr-monitor").checked });
-        const m = q("#cm-gsrrooms"); if (m) m.textContent = r.ok ? "저장했습니다" : r.error; return;
-      }
       if (a === "refind") { await load(true); return; }
       if (a === "help" || a === "thelp") { await api.conn_open_help(id); return; }
       if (a === "remove") {

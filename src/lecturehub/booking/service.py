@@ -114,7 +114,9 @@ class RoomService:
         return self._begin("예약 목록 확인", {"action": "list"}, by)
 
     def book(self, day: str, start: str, use: str = "과제", room: str | None = None, by: str = "app",
-             hours=3, *, confirmed: bool = False) -> dict:
+             hours=3, *, confirmed: bool = False, companions: list | None = None) -> dict:
+        """``companions``: ``[[이름, 학번], ...]`` typed for this booking. Without them a booking from the app or the
+        chat only asks for confirmation (the screen then sends them); they go into the action, never into the log."""
         now = self.clock()
         open_min, close_min = store.site_bounds(self.root)
         try:
@@ -135,6 +137,11 @@ class RoomService:
             return {"ok": False, "error": f"{start}부터 {store.hours_text(hours)}은 {slots.hm(close_min)}을 넘습니다"}
         if use not in store.USES:
             return {"ok": False, "error": "용도를 고르세요"}
+        from lecturehub.core import settings
+
+        if companions is not None and len(companions) < settings.MIN_COMPANIONS:
+            return {"ok": False, "error": f"함께 쓰는 사람을 나를 빼고 {settings.MIN_COMPANIONS}명 이상 '이름 학번'으로 적어 주세요"
+                                          + (f" (지금 {len(companions)}명)" if companions else "")}
         if store.public_mode():
             if by == "task":
                 return {"ok": False, "error": "공개판에서는 자동 예약을 실행하지 않습니다"}
@@ -156,7 +163,14 @@ class RoomService:
                 return {"ok": False, "needs_confirmation": True, "error": "방과 시각을 확인한 뒤 예약해 주세요",
                         "booking": {"day": day, "start": start, "end": slots.hm(slots.to_min(start) + int(hours * 60)),
                                     "use": use, "room": str(room), "hours": hours}}
+        if companions is None and by == "chat":
+            return {"ok": False, "needs_confirmation": True, "needs_companions": True,
+                    "error": "예약 화면의 '함께 쓰는 사람'에 이름과 학번을 적은 뒤 확인을 눌러 주세요",
+                    "booking": {"day": day, "start": start, "end": slots.hm(slots.to_min(start) + int(hours * 60)),
+                                "use": use, "room": str(room or ""), "hours": hours}}
         action = {"action": "book", "date": target.strftime("%Y%m%d"), "start": start.replace(":", ""), "useDesc": use}
+        if companions:
+            action["companions"] = [[str(n), str(no)] for n, no in companions]
         if store.public_mode():
             action.update(user_confirmed=True, maxHours=3)
         if room:
@@ -241,7 +255,8 @@ class RoomService:
             if started.get("needs_confirmation"):
                 b = started["booking"]
                 return {"ok": True, "intent": "book", "started": False,
-                        "say": f"{b['day']} {b['room']} {b['start']}~{b['end']} 예약을 확인해 주세요.",
+                        "say": f"{b['day']} {b['room'] + ' ' if b['room'] else ''}{b['start']}~{b['end']} 예약입니다. "
+                               "아래 '함께 쓰는 사람' 칸에 이름과 학번을 적고 [예약 확인]을 눌러 주세요.",
                         "confirm": {"intent": "book", "ids": [], "booking": b}}
             if not started.get("ok"):
                 return {"ok": True, "intent": "book", "started": False, "say": started.get("error", "예약을 시작하지 못했습니다")}

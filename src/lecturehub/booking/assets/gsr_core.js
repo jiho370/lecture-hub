@@ -9,7 +9,7 @@
 // 호출: JSON.stringify(await GSR.act({action: 'list' | 'book' | 'return' | 'cancel', ...}))
 (() => {
   const CFG = {
-    companions: [],          // [이름, 학번] 목록은 앱 설정에서 와서 호출마다 req.companions로 들어온다(코드에는 개인 정보를 두지 않는다). 신청인(로그인 계정)은 자동으로 맨 앞에 들어간다
+    companions: [],          // [이름, 학번] 목록은 예약 화면에서 그때그때 적어 req.companions로 들어온다(저장하지 않는다). 신청인(로그인 계정)은 자동으로 맨 앞에 들어간다
     // 구역(sector) 목록: 4층 우선, 2층은 보조(4명 가능한 12103만. 12101 G201 최소 11명·12102 G203/207/208 최소 7명은 제외)
     sectors: [
       { roomNo: '141', sectorNo: '14103', sectorName: '6인실', floor: 4 },   // 4층 6인실 (14101 = 402/403/423/425, 14102 = 401은 제외)
@@ -17,7 +17,7 @@
     ],
     monitorRooms: ['G405', 'G407', 'G411', 'G413'],  // TV 모니터가 있는 4층 방(시설 정보, 사이트로 미확인)
     slackMin: 30,            // 예약이 끝난 뒤에도 이만큼(분) 이상 비어 있으면 '뒤에 여유 있음'
-    // 방 고르는 취향은 사람마다 달라 앱 설정에서 호출마다 req.rooms로 들어온다(useRoomPrefs). 기본은 취향 없음.
+    // 방 고르는 취향(req.rooms, useRoomPrefs)은 앱이 보내지 않는다. 기본은 취향 없음.
     preferFloor: null,       // 이 층을 먼저(예: 4)
     endRooms: [],            // 다른 방이 있으면 뒤로 미룰 방(예: 양끝 방) — 뒤에 여유가 있어도, 모니터 방이어도
     monitorFirst: false,     // 모니터 방을 먼저
@@ -173,7 +173,7 @@
       if (j.successYN !== 'Y') throw new Error(`동반이용자 확인 실패: ${n} (${j.msg || '사유 미상'})`);
       members.push([j.useCheckInfo.NAME, j.useCheckInfo.SCHOOLNO]);
     }
-    if (members.length < 4) throw new Error(`최소 4명 필요 (현재 ${members.length}명) — 설정의 '그스룸 동반 이용자'에 이름과 학번을 넣어 주세요`);
+    if (members.length < 4) throw new Error(`최소 4명 필요 (현재 ${members.length}명) — 예약 화면의 '함께 쓰는 사람'에 이름과 학번을 적어 주세요`);
 
     // 3) 예약
     const end = toHHMM(toMin(start) + dur);

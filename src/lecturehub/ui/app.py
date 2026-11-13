@@ -99,18 +99,6 @@ class Api:
     def state(self):
         return self._backend.state()
 
-    def gsr_companions_get(self):
-        return self._backend.gsr_companions_get()
-
-    def gsr_companions_set(self, text):
-        return self._backend.gsr_companions_set(str(text))
-
-    def gsr_rooms_get(self):
-        return self._backend.gsr_rooms_get()
-
-    def gsr_rooms_set(self, prefs):
-        return self._backend.gsr_rooms_set(prefs if isinstance(prefs, dict) else {})
-
     def lab_set(self, name, on):
         return self._backend.lab_set(str(name), bool(on))
 
@@ -939,11 +927,18 @@ class Api:
     def room_refresh(self):
         return self._room.refresh() if self._room else self.room()
 
-    def room_book(self, day, start, use="과제", room=None, hours=3):
+    def room_book(self, day, start, use="과제", room=None, hours=3, companions=""):
+        """``companions``: the '이름 학번' lines typed for this booking only (never saved, never logged)."""
+        from lecturehub.core import settings
+
         if not self._room:
             return self.room()
+        try:
+            mates = settings.parse_companions(str(companions or ""))
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
         args = (str(day), str(start), str(use), room)
-        result = self._room.book(*args, hours=hours)
+        result = self._room.book(*args, hours=hours, companions=mates)
         if not result.get("needs_confirmation"):
             return result
         b = result["booking"]
@@ -953,7 +948,7 @@ class Api:
         message = f"방: {b['room']}\n날짜: {b['day']}\n시각: {b['start']}~{b['end']}\n용도: {b['use']}\n\n실제로 이용할 예약인가요?"
         if not window.create_confirmation_dialog("그스룸 예약 확인", message):
             return {"ok": False, "cancelled": True, "error": "예약하지 않았습니다"}
-        return self._room.book(*args, hours=hours, confirmed=True)
+        return self._room.book(*args, hours=hours, confirmed=True, companions=mates)
 
     def room_return(self, booking_id):
         return self._room.return_now(str(booking_id)) if self._room else self.room()
@@ -971,15 +966,15 @@ class Api:
         if engine == "off":
             return {"ok": False, "error": "AI 사용이 꺼져 있습니다. 예약 입력칸을 이용하세요."}
         notice = (f"입력한 지시, 최근 대화와 내 예약의 날짜·방·번호를 {engine}에 보내 해석합니다. "
-                  "동반자의 이름·학번은 해석기에 보내지 않습니다. 개인정보를 적지 마세요.\n\n보내시겠습니까?")
+                  "함께 쓰는 사람의 이름·학번은 해석기에 보내지 않습니다(예약 화면의 칸에 따로 적습니다). 지시에는 개인정보를 적지 마세요.\n\n보내시겠습니까?")
         if not self._main or not self._main.create_confirmation_dialog("그스룸 지시 외부 전송", notice):
             return {"ok": False, "error": "지시를 보내지 않았습니다."}
         return self._room.chat(str(text or "")) if self._room else self.room()
 
-    def room_chat_confirm(self, intent, ids, booking=None):
+    def room_chat_confirm(self, intent, ids, booking=None, companions=""):
         if str(intent) == "book" and isinstance(booking, dict):
             return self.room_book(booking.get("day", ""), booking.get("start", ""), booking.get("use", "과제"),
-                                  booking.get("room"), booking.get("hours", 3))
+                                  booking.get("room") or None, booking.get("hours", 3), companions)
         return self._room.confirm(str(intent), ids or []) if self._room else self.room()
 
     def room_stop(self):

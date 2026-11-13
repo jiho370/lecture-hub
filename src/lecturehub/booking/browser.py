@@ -23,7 +23,6 @@ def choice() -> str:
 
 
 def run(action: dict, *, stop=None, which: str | None = None) -> dict:
-    from lecturehub.core import settings
     from . import store
 
     if store.public_mode() and action.get("action") == "book":
@@ -35,8 +34,8 @@ def run(action: dict, *, stop=None, which: str | None = None) -> dict:
             return {"ok": False, "error": "공개판 예약은 방·시각의 사용자 확인이 필요합니다"}
         action = {**action, "maxHours": 3}
 
-    # typed in settings; never stored in the code or the log. rooms: the user's room order (gsr_core.js useRoomPrefs)
-    action = {**action, "companions": settings.gsr_companions(), "rooms": settings.gsr_rooms()}
+    # companions: typed on the 그스룸 screen for this booking (service.book puts them in the action); never saved or logged
+    action = {**action, "companions": list(action.get("companions") or [])}
     name = which or choice()
     module = aside_cli if name == "aside" else claude_cli
     started = time.monotonic()

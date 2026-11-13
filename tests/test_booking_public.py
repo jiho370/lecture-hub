@@ -9,6 +9,8 @@ from lecturehub.booking import browser, cli, store
 from lecturehub.booking.service import RoomService
 from lecturehub.ui.app import Api
 
+CREW_TEXT = "가나 20200001\n다라 20200002\n마바 20200003"  # typed on the screen for one booking (synthetic)
+
 
 @pytest.fixture(autouse=True)
 def public_edition(monkeypatch):
@@ -39,7 +41,8 @@ def test_GSR_018_a_preview_cannot_book_without_native_confirmation(service):
     preview = svc.book("2026-11-13", "10:00", room="G405", hours=1.5)
     assert preview["needs_confirmation"] and preview["booking"]["end"] == "11:30" and calls == []
     api = Api(object(), room=svc)
-    assert api.room_book("2026-11-13", "10:00", room="G405")["needs_confirmation"]
+    assert api.room_book("2026-11-13", "10:00", room="G405", companions=CREW_TEXT)["needs_confirmation"]
+    assert "3명 이상" in api.room_book("2026-11-13", "10:00", room="G405")["error"]  # nothing typed: asked before any dialog
     assert calls == []
 
 
@@ -55,7 +58,7 @@ def test_GSR_018_native_confirmation_names_the_room_and_exact_times(service, yes
 
     api = Api(object(), room=svc)
     api._main = Window()
-    result = api.room_book("2026-11-13", "10:00", room="G405", hours=1.5)
+    result = api.room_book("2026-11-13", "10:00", room="G405", hours=1.5, companions=CREW_TEXT)
     assert all(value in prompts[0] for value in ("G405", "2026-11-13", "10:00~11:30"))
     assert bool(result["ok"]) == yes and len(calls) == int(yes)
     if yes:

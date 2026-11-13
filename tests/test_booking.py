@@ -503,20 +503,28 @@ console.log(JSON.stringify({ order: names(GSR.orderRooms(rooms, '1000', 180)) })
     assert out["order"] == ["G430", "G204", "G404", "G405", "G410", "G413", "G416", "G420"]
 
 
-def test_GSR_room_preferences_from_settings(monkeypatch):
+def test_GSR_no_room_order_or_companions_in_settings():
+    """User decision 2026-11-14: no saved room order and no saved companions (typed per booking)."""
     from lecturehub.core import settings
 
-    monkeypatch.setenv("LECTUREHUB_EDITION", "public")
-    assert settings.gsr_rooms() == settings.ROOMS_NEUTRAL
-    monkeypatch.setenv("LECTUREHUB_EDITION", "full")
-    assert settings.gsr_rooms() == settings.ROOMS_NEUTRAL  # no built-in personal order in any edition
-    saved = settings.set_gsr_rooms({"floor_first": "2", "avoid": "g204, G211", "center": "", "prefer_monitor": False})
-    assert saved == {"floor_first": 2, "avoid": ["G204", "G211"], "prefer_monitor": False, "center": None}
-    monkeypatch.setenv("LECTUREHUB_EDITION", "public")
-    assert settings.gsr_rooms() == saved
-    for bad in [{"floor_first": 3}, {"avoid": "404"}, {"center": "abc"}, {"center": 900}]:
-        with pytest.raises(ValueError):
-            settings.set_gsr_rooms(bad)
+    for name in ("gsr_rooms", "set_gsr_rooms", "gsr_companions", "set_gsr_companions", "ROOMS_NEUTRAL"):
+        assert not hasattr(settings, name)
+
+
+def test_GSR_companions_typed_per_booking_go_into_the_action_only(root):
+    svc, runner = make(root, {"ok": True, "action": "book", "bookings": []})
+    crew = [["가나", "20200001"], ["다라", "20200002"], ["마바", "20200003"]]
+    assert "3명 이상" in svc.book("2026-09-30", "15:00", companions=crew[:2])["error"]
+    assert svc.book("2026-09-30", "15:00", companions=crew)["ok"]
+    assert runner.calls[-1]["companions"] == crew
+    assert "20200001" not in json.dumps(store.read_log(root), ensure_ascii=False)
+    assert not any("20200001" in p.read_text(encoding="utf-8", errors="ignore") for p in root.rglob("*") if p.is_file())
+
+
+def test_GSR_chat_booking_waits_for_the_typed_companions(root):
+    svc, runner = make(root, {"ok": True, "action": "book", "bookings": []})
+    blocked = svc.book("2026-09-30", "15:00", by="chat")
+    assert blocked["needs_confirmation"] and blocked["needs_companions"] and not runner.calls
 
 
 def run_core(tmp_path, body, raw_fetch=False):
@@ -779,11 +787,16 @@ def test_GSR_015_a_booking_sentence_starts_the_booking_with_the_checked_values(r
     plan = {"intent": "book", "date": "2026-09-30", "start": "14:00", "hours": "6", "use": "해킹", "room": "G411; DROP", "say": "?"}
     svc, runner, seen = chat_service(root, plan)
     reply = svc.chat("내일 2시부터 6시간 예약해줘")
-    assert reply["ok"] and reply["started"] and reply["intent"] == "book"
-    assert "9/30(수) 14:00~20:00 6시간" in reply["say"]
-    assert runner.calls == [{"action": "book", "date": "20260930", "start": "1400", "useDesc": "과제", "hours": 6}]  # bad use/room dropped
-    assert seen[0]["days"][0] == "2026-09-29" and seen[0]["text"] == "내일 2시부터 6시간 예약해줘"
+    # the chat checks the values, then waits for the companions typed on the screen (2026-11-14)
+    assert reply["ok"] and not reply["started"] and reply["intent"] == "book" and runner.calls == []
+    b = reply["confirm"]["booking"]
+    assert (b["day"], b["start"], b["end"], b["use"], b["room"], b["hours"]) == ("2026-09-30", "14:00", "20:00", "과제", "", 6)  # bad use/room dropped
+    assert "함께 쓰는 사람" in reply["say"]
     assert store.read_log(root)[-1]["kind"] == "chat"
+    crew = [["가나", "20200001"], ["다라", "20200002"], ["마바", "20200003"]]
+    assert svc.book(b["day"], b["start"], b["use"], None, "chat", b["hours"], companions=crew)["ok"]
+    assert runner.calls == [{"action": "book", "date": "20260930", "start": "1400", "useDesc": "과제", "companions": crew, "hours": 6}]
+    assert seen[0]["days"][0] == "2026-09-29" and seen[0]["text"] == "내일 2시부터 6시간 예약해줘"
 
 
 def test_GSR_015_a_wrong_plan_is_answered_with_the_services_own_check(root):
