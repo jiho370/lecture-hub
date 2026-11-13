@@ -96,17 +96,23 @@ def apply(parent: str, term: str, courses: list[dict], term_start: str = "", ter
         table = root / "시간표.csv"
         if rows and not table.exists():
             table.write_text(timetable_csv(rows), encoding="utf-8-sig", newline="")
-        config = _recorder_config_path()
-        if not config.exists():
-            config.parent.mkdir(parents=True, exist_ok=True)
-            config.write_text(recorder_toml(root / "_lecturehub" / "recordings", table if table.exists() else None),
-                              encoding="utf-8")
+        # a config written for the trial semester points at the trial folder: leaving the trial replaces it
+        write_recorder_config(root, table if table.exists() else None, replace=bool(settings.get("trial")))
     except OSError as exc:
         raise SetupError(f"폴더를 만들 수 없습니다: {exc}") from exc
     settings.save({"data_root": str(root), "term": term, "trial": None})  # leaving the trial semester
     if layout:
         settings.set_folder_layout(layout)
     return {"ok": True, "root": str(root), "courses": [c["folder"] for c in rows], "restart": True}
+
+
+def write_recorder_config(root: Path, table: Path | None, *, replace: bool = False) -> Path:
+    """recorder.toml for this semester folder (recordings under its _lecturehub). Kept if present unless ``replace``."""
+    config = _recorder_config_path()
+    if replace or not config.exists():
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text(recorder_toml(Path(root) / "_lecturehub" / "recordings", table), encoding="utf-8")
+    return config
 
 
 def _recorder_config_path() -> Path:

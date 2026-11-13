@@ -183,6 +183,14 @@ class Library:
             result = demo.make()
         except (OSError, RuntimeError, ValueError) as exc:
             return {"ok": False, "error": f"체험 학기를 만들지 못했습니다: {exc}"}
+        from lecturehub.ui.setup import write_recorder_config
+
+        root = Path(result["root"])
+        table = root / "시간표.csv"
+        try:  # without recorder.toml the window refuses to record; a config of the user's own stays as it is
+            write_recorder_config(root, table if table.is_file() else None, replace=bool(settings.get("trial")))
+        except OSError as exc:
+            return {"ok": False, "error": f"체험 학기 녹음 설정을 쓰지 못했습니다: {exc}"}
         settings.save({"data_root": result["root"], "trial": True})
         return {"ok": True, **result}
 

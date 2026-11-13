@@ -23,3 +23,23 @@ def test_trial_semester_has_a_recording_transcript_slides_and_a_checked_note(tmp
         assert c.execute("SELECT count(*) FROM Material").fetchone()[0] == 1
         assert c.execute("SELECT count(*) FROM StudyArtifact WHERE kind='note'").fetchone()[0] == 1
     assert demo.make(dest)["state"] == "ready"  # second run reuses it
+
+
+def test_trial_writes_a_recorder_config_and_leaving_it_replaces_that_config(tmp_path, monkeypatch):
+    from lecturehub.core import settings
+    from lecturehub.ui import setup
+    from lecturehub.ui.library import Library
+
+    monkeypatch.setenv("LECTUREHUB_SETTINGS", str(tmp_path / "app" / "settings.json"))
+    monkeypatch.setenv("LECTUREHUB_RECORDER_CONFIG", str(tmp_path / "app" / "recorder.toml"))
+    monkeypatch.delenv("LECTUREHUB_ROOT", raising=False)
+    made = Library.make_trial()
+    assert made["ok"] and settings.get("trial")
+    config = (tmp_path / "app" / "recorder.toml").read_text(encoding="utf-8")
+    assert "recordings" in config and str(made["root"]).replace("\\", "/") in config.replace("\\\\", "/").replace("\\", "/")
+    real = tmp_path / "real"
+    real.mkdir()
+    done = setup.apply(str(real), "26-2", [{"name": "수리학", "slots": [{"day": "월", "start": "09:00", "end": "10:15"}]}])
+    assert done["ok"] and not settings.get("trial")
+    config = (tmp_path / "app" / "recorder.toml").read_text(encoding="utf-8")
+    assert "체험" not in config and str(real / "26-2").replace("\\", "/") in config.replace("\\\\", "/").replace("\\", "/")
