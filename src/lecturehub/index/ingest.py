@@ -37,7 +37,18 @@ from .scanner import SourceFile, scan_sources
 
 _KST = timezone(timedelta(hours=9))
 _WEEKDAYS = {day: index for index, day in enumerate("월화수목금토일")}
-_ABBR = {"수리학": "su", "저수지": "rw", "생환공": "sh", "그지계": "gj", "독일어": "de"}
+
+
+def _course_abbr(folder: str) -> str:
+    """A new course row's short code: the user's map in settings (``course_abbreviations``), else an ASCII slug of the
+    folder name, else the folder name itself (the old fallback). Existing rows are never rewritten."""
+    from lecturehub.core import settings
+
+    mapped = settings.course_abbreviations().get(folder)
+    if mapped:
+        return mapped
+    slug = re.sub(r"[^a-z0-9]+", "-", folder.lower()).strip("-")
+    return slug if slug and folder.isascii() else folder
 
 
 @dataclass(frozen=True)
@@ -202,7 +213,7 @@ def _load_schedule(root: Path, connection, report) -> dict[str, str]:
             if not found:
                 _insert(connection, "Course", {
                     "id": course_id, "code": folder, "folder_name": folder,
-                    "abbr": _ABBR.get(folder, folder), "term": term,
+                    "abbr": _course_abbr(folder), "term": term,
                 })
             courses[folder] = course_id
         course_id = courses[folder]

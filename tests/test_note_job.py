@@ -16,7 +16,7 @@ def library(tmp_path):
     (root / "_lecturehub").mkdir(parents=True)
     with closing(db.connect(root / "_lecturehub" / "lecturehub.sqlite")) as connection:
         db.migrate(connection)
-        connection.execute("INSERT INTO Course VALUES ('su','SU','수리학','su','26-2')")
+        connection.execute("INSERT INTO Course VALUES ('su','SU','구조역학','su','26-2')")
         connection.execute("INSERT INTO Lecture VALUES ('l2','su','2026-09-22',1,NULL,NULL)")
         connection.execute("INSERT INTO Transcript (id,lecture_id,media_id,engine,role,role_decided_by,status,source_file,"
                            "sha256) VALUES ('m','l2',NULL,'mai','timeline','policy','done','m.txt','m')")

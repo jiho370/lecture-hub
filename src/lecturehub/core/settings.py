@@ -96,13 +96,24 @@ def root_option_callback(value: Path | None) -> Path:
 def legacy_note_folders() -> frozenset[str]:
     """Extra folder names (spaces ignored) that older semesters used for lecture notes; read as 정리본.
 
-    ``legacy_note_folders`` in settings.json, e.g. ``["수업정리html"]``. Empty on a new install.
+    ``legacy_note_folders`` in settings.json, e.g. ``["노트 모음"]``. Empty on a new install.
     """
     names = load().get("legacy_note_folders") or []
     return frozenset(str(n).replace(" ", "") for n in names if str(n).strip()) if isinstance(names, list) else frozenset()
 
 
-LABS = {"gsr": "그스룸 예약", "memorizer": "독일어 암기장", "clova": "Clova 가져오기"}  # optional features, off until switched on
+def course_abbreviations() -> dict[str, str]:
+    """``{folder: short ASCII code}`` the user set in settings.json (``course_abbreviations``); empty on a new install.
+
+    Used only when a course row is first created (the ``Course.abbr`` column); existing rows keep their value.
+    """
+    stored = load().get("course_abbreviations")
+    if not isinstance(stored, dict):
+        return {}
+    return {str(k).strip(): str(v).strip() for k, v in stored.items() if str(k).strip() and str(v).strip()}
+
+
+LABS = {"gsr": "그스룸 예약", "memorizer": "단어 암기장", "clova": "Clova 가져오기"}  # optional features, off until switched on
 
 
 def labs() -> dict[str, bool]:

@@ -260,7 +260,7 @@
   const ENGINES_ALL = [["gemini_transcribe", "google", "Google"], ["whisper", "whisper", "Whisper"], ["mai", "mai", "MAI"]];
   const enginesNow = () => ENGINES_ALL.filter((e) => e[1] !== "mai" || ed("mai"));
   // speech language per recording (2026-10-19: a German video sent as Korean came back as two lines)
-  const LANGS = { ko: "한국어", de: "독일어", en: "영어", ja: "일본어", zh: "중국어", fr: "프랑스어", es: "스페인어", auto: "자동(Whisper)" };
+  const LANGS = { ko: "한국어", de: "독어", en: "영어", ja: "일본어", zh: "중국어", fr: "프랑스어", es: "스페인어", auto: "자동(Whisper)" };
   const engLang = {};  // recording path → picked language, kept across the panel's re-renders
   async function renderLectureEngines() {
     const L = ui.view === "lecture" && ui.lecture, box = $("lvEngines");
@@ -2232,16 +2232,18 @@
     const stamp = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
     const hText = (h) => { const m = Math.round(h * 60); return m % 60 === 0 ? `${m / 60}시간` : m < 60 ? `${m}분` : `${Math.floor(m / 60)}시간 ${m % 60}분`; };
     const KIND = { book: "예약", return: "반납", cancel: "예약 취소", list: "확인", chat: "말로 지시" };
-    const BY = { app: "앱", "app-auto": "앱 자동반납", task: "Claude 예약 작업" };
+    const BY = { app: "앱", "app-auto": "앱 자동반납", task: "예약 작업" };
     const WD = "월화수목금토일", wd = (d) => WD[(d.getDay() + 6) % 7];
     const md = (d) => `${d.getMonth() + 1}/${d.getDate()}(${wd(d)})`;
-    // Claude 예약 작업은 매일 00:05·09:05에 '오늘+3일'을 본다 → 이 규칙이 다음에 예약을 시도하는 때
+    // 정기 예약은 앱 밖의 예약 작업(스케줄러)이 하루 두 번 '오늘+3일'을 보고 건다. TRY = 그 작업의 실행 시각(작업 설정과 맞춘다)
+    const TRY = [[0, 5], [9, 5]];
+    const tryText = (h, m) => `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
     const nextTry = (rule) => {
       const now = new Date();
       for (let k = 0; k < 15; k++) {
         const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + k);
         if (wd(day) !== rule.weekday) continue;
-        for (const [h, m] of [[0, 5], [9, 5]]) {
+        for (const [h, m] of TRY) {
           const at = new Date(day.getFullYear(), day.getMonth(), day.getDate() - 3, h, m);
           if (at > now) return { day, at };
         }
@@ -2325,12 +2327,12 @@
         const plan = (st.dirty ? r.rules : st.rules).map((x) => {
           if (!x.enabled) return `<div class="room-next off"><b>${esc(x.weekday)} ${esc(x.start)}~${plus3h(x.start, x.hours || 3)}</b><small>꺼짐</small></div>`;
           const n = nextTry(x);
-          return n ? `<div class="room-next"><b>${md(n.day)} ${esc(x.start)}~${plus3h(x.start, x.hours || 3)}</b> ${esc(x.use)}<small>${md(n.at)} ${String(n.at.getHours()).padStart(2, "0")}:05에 예약 시도 (실패하면 그날 09:05에 한 번 더)</small></div>` : "";
+          return n ? `<div class="room-next"><b>${md(n.day)} ${esc(x.start)}~${plus3h(x.start, x.hours || 3)}</b> ${esc(x.use)}<small>${md(n.at)} ${tryText(n.at.getHours(), n.at.getMinutes())}에 예약 시도${TRY.length > 1 ? ` (실패하면 그날 ${tryText(...TRY[TRY.length - 1])}에 한 번 더)` : ""}</small></div>` : "";
         }).join("") || `<div class="hint">켜진 규칙이 없습니다.</div>`;
         const books = r.log.filter((e) => e.kind === "book");
         main.innerHTML = `<div class="sl">규칙</div>${ruleRows(true)}${ruleActs}
           <div class="sl">다음 예약 시도${st.dirty ? " <small>(저장된 규칙 기준)</small>" : ""}</div>${plan}
-          <div class="hint">Claude 데스크톱 예약 작업이 매일 00:05·09:05에 3일 뒤 날짜를 봅니다. Claude 앱이 켜져 있어야 하고, 그날 이미 예약이 있으면 건너뜁니다. 3시간을 넘으면 3시간 블록을 이어서 잡고, 블록마다 끝나기 5분 전 자동반납을 걸어 둡니다.</div>
+          <div class="hint">따로 설정한 예약 작업이 매일 ${TRY.map((t) => tryText(...t)).join("·")}에 3일 뒤 날짜를 봅니다. 작업을 돌리는 프로그램이 켜져 있어야 하고, 그날 이미 예약이 있으면 건너뜁니다. 3시간을 넘으면 3시간 블록을 이어서 잡고, 블록마다 끝나기 5분 전 자동반납을 걸어 둡니다.</div>
           <div class="sl">예약 기록</div>${books.map(logRow).join("") || `<div class="hint">아직 예약 기록이 없습니다.</div>`}`;
         return;
       }

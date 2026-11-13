@@ -110,7 +110,7 @@ def row_matches_name(row: MatchRow, name: LectureName) -> bool:
             return True
         if re.fullmatch(r"\d+(?:·\d+)+", parsed.session_label):
             return name.session_label in parsed.session_label.split("·")
-    # Explicit date groups such as 26.9.22 / 9.23 저수지.
+    # Explicit date groups such as 26.9.22 / 9.23 토질역학.
     if label.endswith(" " + name.folder) and " / " in label:
         first = re.match(r"(\d{2,4})\.(\d+)\.(\d+)", label)
         if first:

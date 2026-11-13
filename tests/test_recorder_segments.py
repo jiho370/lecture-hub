@@ -24,7 +24,7 @@ from lecturehub.recorder.segments import SegmentWriter, inspect_segment, segment
 
 @pytest.fixture
 def session(tmp_path):
-    folder = tmp_path / "수리학 녹음 (합성)"
+    folder = tmp_path / "구조역학 녹음 (합성)"
     folder.mkdir()
     (folder / "session.json").write_text(json.dumps({"sample_rate": 8000}), encoding="utf-8")
     return folder

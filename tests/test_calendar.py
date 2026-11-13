@@ -14,8 +14,8 @@ from lecturehub.index import calendar_events as cal
 def library(tmp_path):
     with closing(db.connect(tmp_path / "lecturehub.sqlite")) as connection:
         db.migrate(connection)
-        connection.execute("INSERT INTO Course VALUES ('gj','GJ','그지계','gj','26-2')")
-        connection.execute("INSERT INTO Course VALUES ('ac','AC','회계원리','ac','26-2')")
+        connection.execute("INSERT INTO Course VALUES ('gj','GJ','도시계','gj','26-2')")
+        connection.execute("INSERT INTO Course VALUES ('ac','AC','경제학원론','ac','26-2')")
         connection.commit()
         yield connection
 
@@ -83,7 +83,7 @@ def test_scan_makes_candidates_with_quote_and_exam_cue(library):
 
 def test_etl_deadlines_are_imported_and_updated_not_duplicated(library, tmp_path):
     path = tmp_path / "assignments.json"
-    path.write_text(json.dumps([{"id": "e1", "course": "회계원리", "title": "과제 1(합성)", "due": "2026-10-05T23:59"},
+    path.write_text(json.dumps([{"id": "e1", "course": "경제학원론", "title": "과제 1(합성)", "due": "2026-10-05T23:59"},
                                 {"course": "없는과목", "title": "x", "due": "2026-10-05"}], ensure_ascii=False),
                     encoding="utf-8")
     first = cal.import_etl(library, path)
@@ -103,7 +103,7 @@ def test_month_view_and_next_exam_d_day(library):
     cal.add(library, kind="personal", title="약속(합성)", day="2026-10-02")
     view = cal.month_view(library, 2026, 10, date(2026, 9, 29))
     assert [e["title"] for e in view["events"]] == ["약속(합성)", "중간고사(합성)"]
-    assert view["next_exam"]["d_day"] == 21 and view["next_exam"]["course"] == "그지계"
+    assert view["next_exam"]["d_day"] == 21 and view["next_exam"]["course"] == "도시계"
     assert [e["d_day"] for e in view["upcoming"]] == [3, 21]
 
 

@@ -19,7 +19,7 @@ def insert(connection, table, **values):
 def connection(tmp_path):
     with closing(connect(tmp_path / "검색 합성 (26-2).sqlite")) as connection:
         migrate(connection)
-        insert(connection, "Course", id="course", code="SYN", folder_name="합성 수리학", abbr="su", term="26-2")
+        insert(connection, "Course", id="course", code="SYN", folder_name="합성 구조역학", abbr="su", term="26-2")
         insert(connection, "Lecture", id="lecture", course_id="course", date="2026-09-29", session_index=1)
         insert(connection, "MediaAsset", id="media", lecture_id="lecture", path="합성.wav", sha256="media-hash",
                duration_ms=5000, codec="pcm", sample_rate=16000, channels=1, bytes=160000,
@@ -41,7 +41,7 @@ def test_search_two_and_three_plus_characters_with_context(connection, query):
     assert len(results) == 1
     result = results[0]
     assert (result.course, result.date, result.start_ms, result.engine) == (
-        "합성 수리학", "2026-09-29", 1000, "daglo"
+        "합성 구조역학", "2026-09-29", 1000, "daglo"
     )
     assert result.context_before == "앞 문장입니다."
     assert result.context_after == "뒤 문장입니다."

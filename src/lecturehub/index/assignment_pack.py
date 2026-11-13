@@ -65,7 +65,7 @@ TITLE_SIGNALS = {
     "slides": r"발표|presentation|\bppt",
     "code": r"코드|코딩|프로그램|\bcode\b|CAD|모델링|ANSYS|CFD",
     "calc": r"\bHW\b|숙제|homework|problem|문제\s*풀이",
-    "language": r"작문|Aufsatz|Schreiben|composition|독일어|Deutsch",
+    "language": r"작문|Aufsatz|Schreiben|composition|독(?:일)?어|Deutsch",
 }
 TEXT_SIGNALS = {
     "qa": r"(설명|정리|서술|기술|논|비교)하(시오|라)|무엇인가|이란\s*무엇",
@@ -76,7 +76,7 @@ TEXT_SIGNALS = {
     "excel": r"엑셀|excel|시트|sheet|그래프를?\s*(그리|작성)",
     "slides": r"발표\s*(자료|시간)|슬라이드|분\s*발표",
     "code": r"코드|소스|\.c\b|컴파일|프로그램을|\.dwg|\.scdoc|\.msh",
-    "language": r"auf Deutsch|schreiben Sie|in German|독일어로",
+    "language": r"auf Deutsch|schreiben Sie|in German|독(?:일)?어로",
 }
 EXT_SIGNALS = {"xlsx": "excel", "xls": "excel", "pptx": "slides", "ppt": "slides", "c": "code", "py": "code", "dwg": "code",
                "scdoc": "code", "msh": "code", "zip": None, "hwp": None, "pdf": None}
@@ -120,7 +120,7 @@ def pack_dir(root: Path, ref: str) -> Path:
 
 
 def find(connection, key: str, today: date | None = None) -> dict:
-    """An assignment by calendar event id, eTL ref (``etl:380150``) or slug (``etl-380150``)."""
+    """An assignment by calendar event id, eTL ref (``etl:123456``) or slug (``etl-123456``)."""
     for item in assignments(connection, today or datetime.now().astimezone().date()):
         if key in (item["event_id"], item["source_ref"], item["slug"]):
             return item

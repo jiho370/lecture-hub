@@ -1,7 +1,7 @@
 """Empty lectures that the index once made from the name of a 녹음본 copy (user request 2026-10-09).
 
 Before the index knew a 녹음본 file as the D-055 copy of an app recording, it made a lecture from
-the file name first ("26.9.29 저수지 2") and only then found the audio already registered under the
+the file name first ("26.9.29 토질역학 2") and only then found the audio already registered under the
 recording's own lecture. That left a lecture with nothing in it. ``empty_copy_lectures`` finds
 exactly those: made from a file name, named like a recorded copy, and referred to by nothing else.
 """

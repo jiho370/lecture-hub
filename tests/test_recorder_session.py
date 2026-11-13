@@ -28,7 +28,7 @@ def wait_source(source, timeout=5):
 def test_STOP_001_normal_user_stop_and_metadata(tmp_path):
     """STOP-001: explicit stop is confirmed and all accepted samples drain."""
     source = FakeSource(sample_rate=8000, duration_seconds=0.3, realtime=True)
-    session = RecordingSession(source, tmp_path / "한글 공백 (세션)", course="수리학")
+    session = RecordingSession(source, tmp_path / "한글 공백 (세션)", course="구조역학")
     folder = session.start()
     wait_source(source)
     result = session.stop()
@@ -39,7 +39,7 @@ def test_STOP_001_normal_user_stop_and_metadata(tmp_path):
     assert not result["partial"]
     assert json.loads((folder / "stop.json").read_text(encoding="utf-8")) == result
     metadata = json.loads((folder / "session.json").read_text(encoding="utf-8"))
-    assert metadata["course"] == "수리학"
+    assert metadata["course"] == "구조역학"
     assert metadata["started_local"] and metadata["started_utc"]
     assert isinstance(metadata["started_at"], int)
     with wave.open(str(next(folder.glob("segment_*.wav"))), "rb") as wav:

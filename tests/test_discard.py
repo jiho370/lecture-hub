@@ -50,7 +50,7 @@ def library(tmp_path):
     derived = root / "_lecturehub" / "derived" / "master_합성_0s-600s.mp3"
     derived.parent.mkdir()
     derived.write_bytes(b"synthetic cut")
-    archive = root / "녹음본" / "저수지" / "26.9.29 저수지.mp3"
+    archive = root / "녹음본" / "토질역학" / "26.9.29 토질역학.mp3"
     archive.parent.mkdir(parents=True)
     archive.write_bytes(derived.read_bytes())
     (rec / "20260928_233037_mic").mkdir()
@@ -58,7 +58,7 @@ def library(tmp_path):
     path = root / "_lecturehub" / "lecturehub.sqlite"
     db.init_db(path)
     with closing(db.connect(path)) as c:
-        c.execute("INSERT INTO Course VALUES ('rw','RW','저수지','rw','26-2')")
+        c.execute("INSERT INTO Course VALUES ('rw','RW','토질역학','rw','26-2')")
         c.execute("INSERT INTO Lecture VALUES ('l','rw','2026-09-29',1,NULL,NULL)")
         c.execute("INSERT INTO Lecture VALUES ('k','rw','2026-09-22',1,NULL,NULL)")
         c.execute("INSERT INTO MediaAsset VALUES ('m','l',?, 'mh', ?, 'mp3', 48000, 1, 9, 'app_mic', 'laptop', 1, NULL, "
@@ -71,7 +71,7 @@ def library(tmp_path):
             c.execute("INSERT INTO Transcript (id,lecture_id,media_id,engine,role,role_decided_by,status,source_file,"
                       "sha256) VALUES (?,'l',?,?,'timeline','policy','done',?,?)", (tid, media, engine, tid, tid))
             c.execute("INSERT INTO TranscriptSegment (transcript_id,seq,start_ms,text,chunk_index) VALUES (?,0,0,?,0)",
-                      (tid, f"합성 {engine} 저수지 문장"))
+                      (tid, f"합성 {engine} 토질역학 문장"))
         c.commit()
         yield root, c, FakeBin(root.parent / "bin"), {"mic": mic, "pc": pc, "archive": archive, "derived": derived}
 
@@ -113,7 +113,7 @@ def test_D058_search_leaves_out_a_thrown_away_recordings_transcript(library):
     root, c, fake, _f = library
     discard.discard(c, root, "m", trash=fake)
     c.commit()
-    hits = Library(root).search("저수지 문장")["results"]
+    hits = Library(root).search("토질역학 문장")["results"]
     assert len([r for r in hits if r["kind"] == "transcript"]) == 1  # only the daglo transcript (no media) is left
     assert all("gemini" not in r["text"] for r in hits)
 
@@ -188,10 +188,10 @@ def test_D058_plan_says_which_lecture_and_what_the_pair_holds(library):
     c.execute("INSERT INTO Transcript (id,lecture_id,media_id,engine,role,role_decided_by,status,source_file,sha256) "
               "VALUES ('pt','l','p','gemini_transcribe','timeline','policy','done','pt','pt')")
     plan = discard.plan(c, root, "m")
-    assert plan["lecture"] == "저수지 2강 (9/29)"
+    assert plan["lecture"] == "토질역학 2강 (9/29)"
     assert plan["pair"]["kind"] == "PC 소리" and plan["pair"]["transcripts"] == 1
     rows = {s["name"]: s for s in discard.sessions(c, root)}
-    assert rows["20260929_140120_mic"]["lecture"] == "저수지 2강 (9/29)" and rows["20260929_140120_mic"]["segments"] == 1
+    assert rows["20260929_140120_mic"]["lecture"] == "토질역학 2강 (9/29)" and rows["20260929_140120_mic"]["segments"] == 1
 
 
 def test_D058_sessions_list_and_unlinked_session_discard(library):
@@ -255,7 +255,7 @@ def test_D058_lecture_discard_bins_all_its_recordings_and_numbers_match_the_side
     c.commit()
     assert lectures.ordinal(c, "l") == 2 and lectures.lecture_detail(c, "l")["n"] == 2
     what = discard.lecture_plan(c, root, "l")
-    assert what["lecture"] == "저수지 2강 (9/29)" and [p["media_id"] for p in what["recordings"]] == ["m"]
+    assert what["lecture"] == "토질역학 2강 (9/29)" and [p["media_id"] for p in what["recordings"]] == ["m"]
     assert what["transcripts"] == 1 and what["stays"] == {"transcripts": 1, "slides": 0}  # the imported daglo one
     assert what["pairs"] and what["pairs"][0]["session"] == "20260929_140121_loopback"
     discard.discard_lecture(c, root, "l", with_pair=True, trash=fake)
@@ -283,13 +283,13 @@ def test_a_transcript_is_saved_as_text_without_overwriting(library, tmp_path):
 
     root, _c, _fake, _f = library
     made = Library(root).transcript_export("g")
-    assert made["ok"] and made["name"].startswith("저수지_2026-09-29_") and made["name"].endswith(".txt")
-    assert "[0:00:00] 합성 gemini_transcribe 저수지 문장" in made["text"] and made["text"].startswith("저수지 · 2026-09-29")
+    assert made["ok"] and made["name"].startswith("토질역학_2026-09-29_") and made["name"].endswith(".txt")
+    assert "[0:00:00] 합성 gemini_transcribe 토질역학 문장" in made["text"] and made["text"].startswith("토질역학 · 2026-09-29")
     api, out = Api(object(), library=Library(root)), tmp_path / "받은 파일"
     first = api.transcript_save("g", folder=str(out), reveal=False)
     second = api.transcript_save("g", folder=str(out), reveal=False)
     assert first["ok"] and second["ok"] and first["path"] != second["path"] and second["name"].endswith("(2).txt")
-    assert "저수지 문장" in (out / first["name"]).read_text(encoding="utf-8-sig")
+    assert "토질역학 문장" in (out / first["name"]).read_text(encoding="utf-8-sig")
     assert api.transcript_save("없는 전사", folder=str(out), reveal=False)["ok"] is False
     assert len(list(out.iterdir())) == 2
 

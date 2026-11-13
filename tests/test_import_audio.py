@@ -32,8 +32,8 @@ def library(tmp_path):
     phone = tmp_path / "카카오톡 받은 파일"
     phone.mkdir()
     with closing(db.connect(path)) as c:
-        c.execute("INSERT INTO Course VALUES ('hy','HY','수리학','hy','26-2')")
-        c.execute("INSERT INTO Course VALUES ('hx','HX','수리학실험','hx','26-2')")
+        c.execute("INSERT INTO Course VALUES ('hy','HY','구조역학','hy','26-2')")
+        c.execute("INSERT INTO Course VALUES ('hx','HX','구조역학실험','hx','26-2')")
         c.execute("INSERT INTO Schedule (course_id,weekday,start,end,id) VALUES ('hy',1,?,?,'s1')",
                   (10 * 60 * MIN + 30 * MIN, 11 * 60 * MIN + 45 * MIN))
         c.execute("INSERT INTO Schedule (course_id,weekday,start,end,id) VALUES ('hx',1,?,?,'s2')",
@@ -53,7 +53,7 @@ def test_IMPORT_001_file_name_dates(library):
     assert import_audio.name_stamp("음성 260929_102801.m4a", TODAY) == (date(2026, 9, 29), time(10, 28, 1))
     assert import_audio.name_stamp("20260929_102801.m4a", TODAY) == (date(2026, 9, 29), time(10, 28, 1))
     assert import_audio.name_stamp("KakaoTalk_Audio_2026-09-29-10-28-01.m4a", TODAY) == (date(2026, 9, 29), time(10, 28, 1))
-    assert import_audio.name_stamp("26.9.29 수리학.m4a", TODAY) == (date(2026, 9, 29), None)
+    assert import_audio.name_stamp("26.9.29 구조역학.m4a", TODAY) == (date(2026, 9, 29), None)
     assert import_audio.name_stamp("9월 29일 수업.m4a", TODAY) == (date(2026, 9, 29), None)
     assert import_audio.name_stamp("새로운 녹음 12.m4a", TODAY) == (None, None)
     assert import_audio.name_stamp("v10.2.3 build 999999_999999.m4a", TODAY) == (None, None)  # not a date
@@ -65,24 +65,24 @@ def test_IMPORT_002_guess_is_a_suggestion_with_its_basis(library):
     # the name carries the start: 10:28 runs into the 10:30 class
     g = import_audio.guess(c, root, "음성 260929_102801.m4a", tag_ms=None, mtime_ms=None, duration_ms=75 * MIN, today=TODAY)
     assert (g["date"], g["time"], g["basis"], g["role"]) == (TUESDAY, "10:28", "filename", "start")
-    assert (g["course"], g["course_basis"], g["class"]) == ("수리학", "timetable", "10:30–11:45")
-    assert "추정" not in g["note"] and "파일 이름의 날짜·시각" in g["note"] and "수리학 10:30–11:45" in g["note"]
+    assert (g["course"], g["course_basis"], g["class"]) == ("구조역학", "timetable", "10:30–11:45")
+    assert "추정" not in g["note"] and "파일 이름의 날짜·시각" in g["note"] and "구조역학 10:30–11:45" in g["note"]
     # a recorder that stamps the end: 11:47 as a start overlaps nothing, 11:47 − 75 min is the class
     g = import_audio.guess(c, root, "음성 260929_114700.m4a", tag_ms=None, mtime_ms=None, duration_ms=75 * MIN, today=TODAY)
-    assert (g["time"], g["role"], g["course"]) == ("10:32", "end", "수리학") and "앞당김" in g["note"]
+    assert (g["time"], g["role"], g["course"]) == ("10:32", "end", "구조역학") and "앞당김" in g["note"]
     # only a tag inside the file
     g = import_audio.guess(c, root, "새로운 녹음 3.m4a", tag_ms=_ms("2026-09-29T14:02:00"), mtime_ms=_ms("2026-10-01T09:00:00"),
                            duration_ms=100 * MIN, today=TODAY)
-    assert (g["date"], g["time"], g["basis"], g["course"]) == (TUESDAY, "14:02", "creation_time", "수리학실험")
+    assert (g["date"], g["time"], g["basis"], g["course"]) == (TUESDAY, "14:02", "creation_time", "구조역학실험")
     # nothing but the file time (when it was received): the date is offered, no class is claimed
     g = import_audio.guess(c, root, "새로운 녹음 4.m4a", tag_ms=None, mtime_ms=_ms("2026-10-01T09:00:00"),
                            duration_ms=30 * MIN, today=TODAY)
     assert (g["date"], g["time"], g["basis"], g["role"], g["course"]) == ("2026-10-01", "08:30", "mtime", "end", None)
     # the user's own naming: the course in the name wins, the longer name when one contains the other
-    g = import_audio.guess(c, root, "26.9.29 수리학실험.m4a", tag_ms=None, mtime_ms=_ms("2026-10-01T09:00:00"),
+    g = import_audio.guess(c, root, "26.9.29 구조역학실험.m4a", tag_ms=None, mtime_ms=_ms("2026-10-01T09:00:00"),
                            duration_ms=30 * MIN, today=TODAY)
     assert (g["date"], g["time"], g["basis"], g["course"], g["course_basis"]) == (TUESDAY, None, "filename_date",
-                                                                                 "수리학실험", "filename")
+                                                                                 "구조역학실험", "filename")
     # no hint at all: everything stays blank
     g = import_audio.guess(c, root, "녹음.m4a", tag_ms=-2_082_844_800_000, mtime_ms=None, duration_ms=MIN, today=TODAY)  # 1904
     assert (g["date"], g["time"], g["course"], g["note"]) == (None, None, None, "")
@@ -92,7 +92,7 @@ def test_IMPORT_003_probe_says_why_a_file_cannot_come_in(library):
     root, c, phone = library
     ok = import_audio.probe(c, root, _file(phone, "음성 260929_102801.m4a"), today=TODAY, probe_media=_probe())
     assert ok["ok"] and ok["duration_ms"] == 75 * MIN and ok["kakao"] and not ok["convert"]
-    assert ok["guess"]["course"] == "수리학"
+    assert ok["guess"]["course"] == "구조역학"
     assert import_audio.probe(c, root, _file(phone, "old.amr"), today=TODAY, probe_media=_probe())["convert"]
     assert "녹음 파일이 아닙니다" in import_audio.probe(c, root, _file(phone, "사진.jpg"), today=TODAY)["error"]
     assert "폴더" in import_audio.probe(c, root, phone, today=TODAY)["error"]
@@ -119,7 +119,7 @@ def test_IMPORT_004_commit_copies_and_links_what_the_user_confirmed(library):
     source = _file(phone, "음성 260929_102801.m4a")
     before = (source.read_bytes(), source.stat().st_mtime_ns)
     item = import_audio.probe(c, root, source, today=TODAY, probe_media=_probe())
-    result = import_audio.commit(c, root, {"path": str(source), "course": "수리학", "date": TUESDAY, "time": "10:28",
+    result = import_audio.commit(c, root, {"path": str(source), "course": "구조역학", "date": TUESDAY, "time": "10:28",
                                            "device": "phone", "guess": item["guess"]}, today=TODAY, probe_media=_probe())
     c.commit()
     assert (source.read_bytes(), source.stat().st_mtime_ns) == before  # the user's file is untouched
@@ -138,15 +138,15 @@ def test_IMPORT_004_commit_copies_and_links_what_the_user_confirmed(library):
                                   "source = 'user'", (result["media_id"],)).fetchone()[0])
     assert detail["source_path"] == str(source) and detail["decided_by"] == "user"
     assert detail["prefilled"]["basis"] == "filename" and detail["start_basis"] == "filename"
-    assert json.loads((folder / "session.json").read_text(encoding="utf-8"))["course"] == "수리학"
+    assert json.loads((folder / "session.json").read_text(encoding="utf-8"))["course"] == "구조역학"
     assert json.loads((folder / "import.json").read_text(encoding="utf-8"))["media_id"] == result["media_id"]
     shown = lectures.lecture_detail(c, result["lecture_id"])["recordings"]
     assert [(r["origin"], r["exists"]) for r in shown] == [("kakao_phone", True)]
     # the same bytes never come in twice, under any name
     again = _file(phone, "복사본.m4a", source.read_bytes())
     assert "이미 있는 녹음" in import_audio.probe(c, root, again, today=TODAY, probe_media=_probe())["error"]
-    with pytest.raises(ValueError, match="이미 있는 녹음.*수리학 1강"):
-        import_audio.commit(c, root, {"path": str(again), "course": "수리학", "date": TUESDAY}, today=TODAY,
+    with pytest.raises(ValueError, match="이미 있는 녹음.*구조역학 1강"):
+        import_audio.commit(c, root, {"path": str(again), "course": "구조역학", "date": TUESDAY}, today=TODAY,
                             probe_media=_probe())
     assert sorted(p.name for p in (root / "_lecturehub" / "imports").iterdir()) == ["20260929_102800_import"]
 
@@ -155,20 +155,20 @@ def test_IMPORT_005_changed_time_is_the_users_and_a_blank_time_is_recorded_as_an
     root, c, phone = library
     first = _file(phone, "음성 260929_102801.m4a", b"synthetic one")
     guess = import_audio.probe(c, root, first, today=TODAY, probe_media=_probe())["guess"]
-    edited = import_audio.commit(c, root, {"path": str(first), "course": "수리학", "date": TUESDAY, "time": "10:35",
+    edited = import_audio.commit(c, root, {"path": str(first), "course": "구조역학", "date": TUESDAY, "time": "10:35",
                                            "guess": guess}, today=TODAY, probe_media=_probe())
     assert edited["start_basis"] == "user"
-    blank = import_audio.commit(c, root, {"path": str(_file(phone, "녹음 a.m4a", b"synthetic two")), "course": "수리학실험",
+    blank = import_audio.commit(c, root, {"path": str(_file(phone, "녹음 a.m4a", b"synthetic two")), "course": "구조역학실험",
                                           "date": TUESDAY}, today=TODAY, probe_media=_probe())
     assert blank["start_basis"] == "timetable_class_start"
     assert c.execute("SELECT recorded_start FROM MediaAsset WHERE id = ?", (blank["media_id"],)).fetchone()[0] == _ms(
         "2026-09-29T14:00:00")
-    unknown = import_audio.commit(c, root, {"path": str(_file(phone, "녹음 b.m4a", b"synthetic three")), "course": "수리학",
+    unknown = import_audio.commit(c, root, {"path": str(_file(phone, "녹음 b.m4a", b"synthetic three")), "course": "구조역학",
                                             "date": "2026-09-30", "device": "laptop"}, today=TODAY, probe_media=_probe())
     assert unknown["start_basis"] == "unknown"  # no class that day: midnight stands in and the record says so
     assert edited["lecture_id"] != unknown["lecture_id"]
     # a second recording of a class that already has one joins the same lecture
-    second = import_audio.commit(c, root, {"path": str(_file(phone, "녹음 c.m4a", b"synthetic four")), "course": "수리학",
+    second = import_audio.commit(c, root, {"path": str(_file(phone, "녹음 c.m4a", b"synthetic four")), "course": "구조역학",
                                            "date": TUESDAY, "time": "10:30"}, today=TODAY, probe_media=_probe())
     assert second["lecture_id"] == edited["lecture_id"] and second["other_recordings"] == 1
 
@@ -176,7 +176,7 @@ def test_IMPORT_005_changed_time_is_the_users_and_a_blank_time_is_recorded_as_an
 def test_IMPORT_006_refusals_leave_nothing_behind(library):
     root, c, phone = library
     source = _file(phone, "녹음.m4a")
-    ok = {"path": str(source), "course": "수리학", "date": TUESDAY}
+    ok = {"path": str(source), "course": "구조역학", "date": TUESDAY}
     for change, message in (({"course": ""}, "과목을 골라"), ({"course": "없는과목"}, "없는 과목"),
                             ({"date": "어제"}, "날짜"), ({"date": "2026-10-02"}, "오늘보다 뒤"),
                             ({"time": "25:00"}, "시각"), ({"device": "tablet"}, "기기"),
@@ -221,10 +221,10 @@ def test_IMPORT_007_other_formats_get_an_mp3_and_extra_topics_get_their_own_lect
 
 def test_IMPORT_008_a_file_already_in_the_semester_folder_is_registered_where_it_is(library):
     root, c, _phone = library
-    archive = root / "녹음본" / "수리학"
+    archive = root / "녹음본" / "구조역학"
     archive.mkdir(parents=True)
-    source = _file(archive, "26.9.29 수리학.m4a")
-    result = import_audio.commit(c, root, {"path": str(source), "course": "수리학", "date": TUESDAY, "time": "10:30"},
+    source = _file(archive, "26.9.29 구조역학.m4a")
+    result = import_audio.commit(c, root, {"path": str(source), "course": "구조역학", "date": TUESDAY, "time": "10:30"},
                                  today=TODAY, probe_media=_probe())
     assert result["master"] == str(source) and not result["copied"]
     assert not (root / "_lecturehub" / "imports").exists()
@@ -239,7 +239,7 @@ def test_IMPORT_009_recent_files_and_what_was_already_taken(library):
     _file(phone, "새 녹음.mp3", b"synthetic new")
     _file(phone, "사진.jpg")
     (phone / "폴더.m4a").mkdir()
-    import_audio.commit(c, root, {"path": str(taken), "course": "수리학", "date": TUESDAY}, today=TODAY, probe_media=_probe())
+    import_audio.commit(c, root, {"path": str(taken), "course": "구조역학", "date": TUESDAY}, today=TODAY, probe_media=_probe())
     now = int(max(p.stat().st_mtime for p in phone.iterdir()) * 1000) + 1000
     rows = import_audio.recent(c, [phone, phone / "없는 폴더"], now_ms=now)
     assert {r["name"]: r["imported"] for r in rows} == {"음성 260929_102801.m4a": True, "새 녹음.mp3": False}
@@ -270,12 +270,12 @@ class FakeBin:
 def test_IMPORT_010_thrown_away_import_goes_to_the_bin_as_a_folder_and_can_come_back(library):
     root, c, phone = library
     source = _file(phone, "음성 260929_102801.m4a")
-    result = import_audio.commit(c, root, {"path": str(source), "course": "수리학", "date": TUESDAY, "time": "10:28"},
+    result = import_audio.commit(c, root, {"path": str(source), "course": "구조역학", "date": TUESDAY, "time": "10:28"},
                                  today=TODAY, probe_media=_probe())
     c.commit()
     folder = root / "_lecturehub" / "imports" / "20260929_102800_import"
     rows = {s["name"]: s for s in discard.sessions(c, root)}
-    assert rows[folder.name]["state"] == "linked" and rows[folder.name]["lecture"] == "수리학 1강 (9/29)"
+    assert rows[folder.name]["state"] == "linked" and rows[folder.name]["lecture"] == "구조역학 1강 (9/29)"
     assert discard.plan(c, root, result["media_id"])["trash"] == [str(folder)]
     bin_ = FakeBin(root.parent / "bin")
     discard.discard(c, root, result["media_id"], trash=bin_)
@@ -302,7 +302,7 @@ CLOVA_TXT = Path(__file__).parent / "fixtures" / "transcripts" / "clova.txt"
 
 
 def _commit(c, root, source, duration=75 * MIN):
-    return import_audio.commit(c, root, {"path": str(source), "course": "수리학", "date": TUESDAY, "time": "10:28"},
+    return import_audio.commit(c, root, {"path": str(source), "course": "구조역학", "date": TUESDAY, "time": "10:28"},
                                today=TODAY, probe_media=_probe(duration))
 
 
@@ -335,7 +335,7 @@ def test_IMPORT_011_sidecar_is_optional_and_checked(library):
     assert skipped["state"] == "skipped" and "형식" in skipped["reason"]
     long_text = CLOVA_TXT.read_bytes().decode("utf-8-sig").replace("참석자 2 01:04", "참석자 2 10:04")
     (phone / "c.txt").write_text(chr(0xFEFF) + long_text, encoding="utf-8")  # reaches 10:04, audio is 1 min
-    short = import_audio.commit(c, root, {"path": str(_file(phone, "c.m4a", b"three")), "course": "수리학",
+    short = import_audio.commit(c, root, {"path": str(_file(phone, "c.m4a", b"three")), "course": "구조역학",
                                           "date": "2026-09-22", "time": "10:28"}, today=TODAY,
                                 probe_media=_probe(duration=MIN))
     assert short["sidecar"]["state"] == "skipped" and "녹음보다" in short["sidecar"]["reason"]

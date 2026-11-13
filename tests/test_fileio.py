@@ -10,7 +10,7 @@ from lecturehub.core import fileio
 
 
 def test_FILEIO_001_writes_text_and_creates_parent_korean_path(tmp_path):
-    target = tmp_path / "강의 (메모)" / "2026-11-05 독일어.md"
+    target = tmp_path / "강의 (메모)" / "2026-11-05 기초어학.md"
     fileio.atomic_write_text(target, "안녕\n두 줄")
     assert target.read_text(encoding="utf-8") == "안녕\n두 줄"
     assert [p.name for p in target.parent.iterdir()] == [target.name]  # no temp litter

@@ -1,7 +1,7 @@
 """D-055: copy a linked app recording into 26-2\\녹음본\\<과목>\\ (add-only).
 
 The recording stays under _lecturehub\\recordings (D-050); this adds a copy
-with the September naming ("26.9.29 수리학.mp3" — the master's own extension; a
+with the September naming ("26.9.29 구조역학.mp3" — the master's own extension; a
 second one that day " 2"). Existing files are never overwritten, moved or deleted: a name that is
 taken by a different file moves on to the next number, and a name that already
 holds the same bytes is simply registered. The copy is checked by sha256 and
@@ -75,7 +75,7 @@ def _sha256(path: Path) -> str:
 
 
 def archive_name(day: date, course: str, n: int = 1, suffix: str = ".m4a", label: str = "") -> str:
-    """"26.9.29 수리학.mp3"; a PC-sound recording gets " (PC 소리)" so the two files of one class stay apart."""
+    """"26.9.29 구조역학.mp3"; a PC-sound recording gets " (PC 소리)" so the two files of one class stay apart."""
     return f"{day.year % 100}.{day.month}.{day.day} {course}{label}{f' {n}' if n > 1 else ''}{suffix}"
 
 

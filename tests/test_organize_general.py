@@ -37,3 +37,15 @@ def test_old_notes_folder_is_only_read_as_notes_when_configured(tmp_path):
 def test_settings_legacy_folders_ignore_junk():
     settings.save({"legacy_note_folders": "not a list"})
     assert settings.legacy_note_folders() == frozenset()
+
+
+def test_course_abbr_has_no_built_in_course_map():
+    from lecturehub.index.ingest import _course_abbr
+
+    assert _course_abbr("과목A") == "과목A"            # non-ASCII folder keeps the old fallback (the folder name)
+    assert _course_abbr("Linear Algebra") == "linear-algebra"
+    settings.save({"course_abbreviations": {"과목A": "ca", "": "x", "빈칸": " "}})
+    assert settings.course_abbreviations() == {"과목A": "ca"}
+    assert _course_abbr("과목A") == "ca"
+    settings.save({"course_abbreviations": ["not", "a", "dict"]})
+    assert settings.course_abbreviations() == {}

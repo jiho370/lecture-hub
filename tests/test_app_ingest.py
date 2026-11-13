@@ -22,8 +22,8 @@ H = 3_600_000
 def library(tmp_path):
     with closing(db.connect(tmp_path / "lecturehub.sqlite")) as connection:
         db.migrate(connection)
-        connection.execute("INSERT INTO Course VALUES ('su','SU','수리학','su','26-2')")
-        connection.execute("INSERT INTO Course VALUES ('rw','RW','저수지','rw','26-2')")
+        connection.execute("INSERT INTO Course VALUES ('su','SU','구조역학','su','26-2')")
+        connection.execute("INSERT INTO Course VALUES ('rw','RW','토질역학','rw','26-2')")
         connection.execute("INSERT INTO Schedule (course_id,weekday,start,end,id) VALUES ('su',1,?,?,?)",
                            (10 * H, 11 * H + 50 * 60_000, new_ulid()))
         connection.execute("INSERT INTO Schedule (course_id,weekday,start,end,id) VALUES ('rw',1,?,?,?)",
@@ -49,10 +49,10 @@ def make_session(tmp_path, course: str, started_local: str, *, course_source: st
 
 
 def test_S2_selected_course_matching_the_timetable_links_the_lecture(library, tmp_path):
-    folder = make_session(tmp_path, "수리학", "2026-09-29T10:05:00+09:00")
+    folder = make_session(tmp_path, "구조역학", "2026-09-29T10:05:00+09:00")
     result = app_ingest.link_recording(library, folder)
     library.commit()
-    assert (result["state"], result["course"], result["confidence"]) == ("linked", "수리학", "high")
+    assert (result["state"], result["course"], result["confidence"]) == ("linked", "구조역학", "high")
     media = library.execute("SELECT origin, is_master, recorded_start, lecture_id FROM MediaAsset").fetchone()
     assert media[0] == "app_mic" and media[1] == 1 and media[3] == result["lecture_id"]
     assert library.execute("SELECT date FROM Lecture WHERE id=?", (result["lecture_id"],)).fetchone()[0] == "2026-09-29"
@@ -63,12 +63,12 @@ def test_S2_no_course_but_one_class_is_inferred(library, tmp_path):
     folder = make_session(tmp_path, "", "2026-09-29T09:50:00+09:00")  # 10 min before class
     result = app_ingest.link_recording(library, folder)
     assert (result["state"], result["course"], result["confidence"], result["decided_by"]) == (
-        "linked", "수리학", "medium", "policy")
+        "linked", "구조역학", "medium", "policy")
 
 
 @pytest.mark.parametrize(("course", "when", "reason"), [
-    ("저수지", "2026-09-29T12:30:00+09:00", "시간표에 없음"),  # a blank course at such a time goes to 미분류 (test_extra)
-    ("저수지", "2026-09-29T10:05:00+09:00", "다름"),
+    ("토질역학", "2026-09-29T12:30:00+09:00", "시간표에 없음"),  # a blank course at such a time goes to 미분류 (test_extra)
+    ("토질역학", "2026-09-29T10:05:00+09:00", "다름"),
 ])
 def test_S2_uncertain_recordings_are_kept_pending_and_confirmed_with_one_click(library, tmp_path, course, when, reason):
     folder = make_session(tmp_path, course, when)
@@ -77,7 +77,7 @@ def test_S2_uncertain_recordings_are_kept_pending_and_confirmed_with_one_click(l
     assert result["state"] == "pending" and reason in result["reason"]
     assert library.execute("SELECT count(*) FROM MediaAsset").fetchone()[0] == 0
     assert [p["ingest_id"] for p in app_ingest.pending_items(library)] == [result["ingest_id"]]
-    linked = app_ingest.confirm_pending(library, result["ingest_id"], "수리학")
+    linked = app_ingest.confirm_pending(library, result["ingest_id"], "구조역학")
     library.commit()
     assert linked["state"] == "linked"
     assert tuple(library.execute("SELECT decided_by, confidence_class FROM MediaAsset").fetchone()) == ("user", "exact")
@@ -87,11 +87,11 @@ def test_S2_uncertain_recordings_are_kept_pending_and_confirmed_with_one_click(l
 def test_S2_inferred_closure_day_keeps_the_recording_pending(library, tmp_path):
     library.execute("INSERT INTO ScheduleException (id,course_id,date,kind,note) VALUES (?,NULL,'2026-10-06','휴강','합성')",
                     (new_ulid(),))
-    folder = make_session(tmp_path, "수리학", "2026-10-06T10:05:00+09:00")
+    folder = make_session(tmp_path, "구조역학", "2026-10-06T10:05:00+09:00")
     assert app_ingest.link_recording(library, folder)["state"] == "pending"
 
 
-def _job_output(tmp_path, name="26.9.29 수리학.txt"):
+def _job_output(tmp_path, name="26.9.29 구조역학.txt"):
     out = tmp_path / "out" / name
     out.parent.mkdir(parents=True, exist_ok=True)
     text = "00:00 \r\n합성 전사 첫 문단입니다.\r\n\r\n01:02 \r\n합성 전사 둘째 문단입니다.\r\n"
@@ -100,7 +100,7 @@ def _job_output(tmp_path, name="26.9.29 수리학.txt"):
 
 
 def test_S2_finished_job_becomes_the_lectures_transcript_in_use(library, tmp_path):
-    folder = make_session(tmp_path, "수리학", "2026-09-29T10:05:00+09:00")
+    folder = make_session(tmp_path, "구조역학", "2026-09-29T10:05:00+09:00")
     linked = app_ingest.link_recording(library, folder)
     job = {"job_id": "job1", "state": "qa_warning", "audio": linked["master"], "output": str(_job_output(tmp_path)),
            "preset": {"verified_at": "2026-09-25"}, "chunks": [{"qa": [{"check": "density", "detail": "합성"}]}]}
@@ -115,16 +115,16 @@ def test_S2_finished_job_becomes_the_lectures_transcript_in_use(library, tmp_pat
 
 
 def test_S2_job_for_a_pending_recording_waits_for_the_link(library, tmp_path):
-    folder = make_session(tmp_path, "저수지", "2026-09-29T12:30:00+09:00")
+    folder = make_session(tmp_path, "토질역학", "2026-09-29T12:30:00+09:00")
     pending = app_ingest.link_recording(library, folder)
     job = {"job_id": "job2", "state": "done", "audio": pending["master"], "output": str(_job_output(tmp_path, "b.txt"))}
     assert app_ingest.register_job_transcript(library, job)["state"] == "waiting_link"
-    app_ingest.confirm_pending(library, pending["ingest_id"], "수리학")
+    app_ingest.confirm_pending(library, pending["ingest_id"], "구조역학")
     assert app_ingest.register_job_transcript(library, job)["state"] == "registered"
 
 
 def test_S2_rough_google_transcript_with_qa_warning_suggests_mai(library, tmp_path):
-    folder = make_session(tmp_path, "수리학", "2026-09-29T10:05:00+09:00")
+    folder = make_session(tmp_path, "구조역학", "2026-09-29T10:05:00+09:00")
     linked = app_ingest.link_recording(library, folder)
     job = {"job_id": "j", "state": "qa_warning", "audio": linked["master"], "output": str(_job_output(tmp_path)),
            "chunks": [{"qa": [{"check": "density", "detail": "합성"}]}]}
@@ -137,14 +137,14 @@ def test_S2_fake_gemini_transcribes_offline_in_the_real_response_shape(tmp_path)
     from lecturehub.transcription.fake import FakeGeminiClient
     from lecturehub.transcription.gemini import paragraphs
 
-    folder = make_session(tmp_path, "수리학", "2026-09-29T10:05:00+09:00")
+    folder = make_session(tmp_path, "구조역학", "2026-09-29T10:05:00+09:00")
     master = next(p for p in folder.glob("master_*") if p.suffix in (".mp3", ".m4a"))
     result = FakeGeminiClient().transcribe(master)
     assert result.raw["mock"] is True and paragraphs(result)[0][0] == 0
 
 
 def test_review_S2_1_mock_transcripts_are_never_registered_for_real(library, tmp_path):
-    folder = make_session(tmp_path, "수리학", "2026-09-29T10:05:00+09:00")
+    folder = make_session(tmp_path, "구조역학", "2026-09-29T10:05:00+09:00")
     linked = app_ingest.link_recording(library, folder)
     job = {"job_id": "mock", "state": "done", "mock": True, "audio": linked["master"],
            "output": str(_job_output(tmp_path, "mock.txt"))}
@@ -173,7 +173,7 @@ def test_review_S2_1_mock_transport_refuses_the_real_semester_folder(tmp_path, m
 
 
 def test_review_S2_2_a_timetable_prefill_is_not_a_user_pick(library, tmp_path):
-    folder = make_session(tmp_path, "수리학", "2026-09-29T10:05:00+09:00", course_source="timetable_auto")
+    folder = make_session(tmp_path, "구조역학", "2026-09-29T10:05:00+09:00", course_source="timetable_auto")
     meta = json.loads((folder / "session.json").read_text(encoding="utf-8"))
     assert RecordingSession(FakeSource(), tmp_path / "x").course_source == "unknown"  # conservative default
     (folder / "session.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
@@ -185,7 +185,7 @@ def test_review_S2_2_a_timetable_prefill_is_not_a_user_pick(library, tmp_path):
 
 def test_review_S2_2b_only_a_user_pick_links_high(library, tmp_path):
     for seconds, (source, expected) in enumerate((("user_pick", "high"), ("unknown", "medium")), start=1):
-        folder = make_session(tmp_path / source, "수리학", "2026-09-29T10:05:00+09:00", course_source=source,
+        folder = make_session(tmp_path / source, "구조역학", "2026-09-29T10:05:00+09:00", course_source=source,
                               seconds=float(seconds))  # different audio → different recording
         assert app_ingest.link_recording(library, folder)["confidence"] == expected
 
@@ -196,29 +196,29 @@ def test_D055_linked_recording_is_copied_to_the_archive_add_only(library, tmp_pa
     monkeypatch.setattr(archive_copy, "MIN_COPY_MS", 0)  # the synthetic recording is a few seconds long
 
     root = tmp_path / "학기(합성)"
-    folder = make_session(tmp_path, "수리학", "2026-09-29T10:05:00+09:00")
+    folder = make_session(tmp_path, "구조역학", "2026-09-29T10:05:00+09:00")
     linked = app_ingest.link_recording(library, folder)
     suffix = Path(linked["master"]).suffix  # the master's own format (MP3 by default)
-    other = root / "녹음본" / "수리학" / f"26.9.29 수리학{suffix}"
+    other = root / "녹음본" / "구조역학" / f"26.9.29 구조역학{suffix}"
     other.parent.mkdir(parents=True)
     other.write_bytes(b"someone else's recording")  # the name is taken by a different file
     library.commit()
     assert archive_copy.pending(library) == [linked["media_id"]]
     result = archive_copy.copy_media(library, root, linked["media_id"])
     library.commit()
-    assert result["state"] == "copied" and result["path"].endswith(f"26.9.29 수리학 2{suffix}")
+    assert result["state"] == "copied" and result["path"].endswith(f"26.9.29 구조역학 2{suffix}")
     assert other.read_bytes() == b"someone else's recording"  # never overwritten
     assert Path(result["path"]).read_bytes() == Path(linked["master"]).read_bytes()
     assert Path(linked["master"]).is_file()  # the original stays under the session folder
     assert archive_copy.pending(library) == []
     assert archive_copy.copy_media(library, root, linked["media_id"])["state"] == "already"
-    assert len(list((root / "녹음본" / "수리학").iterdir())) == 2
+    assert len(list((root / "녹음본" / "구조역학").iterdir())) == 2
 
 
 def test_D055_pending_recording_is_not_copied(library, tmp_path):
     from lecturehub.index import archive_copy
 
-    folder = make_session(tmp_path, "저수지", "2026-09-29T12:30:00+09:00")
+    folder = make_session(tmp_path, "토질역학", "2026-09-29T12:30:00+09:00")
     assert app_ingest.link_recording(library, folder)["state"] == "pending"
     assert archive_copy.pending(library) == []
     assert not (tmp_path / "녹음본").exists()
@@ -231,7 +231,7 @@ def test_wav_goes_to_recycle_bin_only_after_the_finished_transcript(library, tmp
     monkeypatch.setattr(archive_copy, "MIN_COPY_MS", 0)  # the synthetic recording is a few seconds long
 
     root = tmp_path / "학기(합성)"
-    folder = make_session(tmp_path, "수리학", "2026-09-29T10:05:00+09:00")
+    folder = make_session(tmp_path, "구조역학", "2026-09-29T10:05:00+09:00")
     linked = app_ingest.link_recording(library, folder)
     trashed = []
     fake_trash = lambda paths: trashed.extend(paths)
@@ -254,7 +254,7 @@ def test_D057_recording_far_past_class_end_waits_for_its_range(library, tmp_path
     """녹음본 gets only the trimmed file: 15+ min past the timetable end → held until the range is decided."""
     from lecturehub.index import archive_copy, wav_cleanup
 
-    folder = make_session(tmp_path, "수리학", "2026-09-29T10:05:00+09:00")
+    folder = make_session(tmp_path, "구조역학", "2026-09-29T10:05:00+09:00")
     linked = app_ingest.link_recording(library, folder)
     columns = [r[1] for r in library.execute("PRAGMA table_info(MediaAsset)")]
     row = dict(zip(columns, library.execute("SELECT * FROM MediaAsset WHERE id=?", (linked["media_id"],)).fetchone(),
@@ -277,10 +277,10 @@ def test_a_copy_in_the_archive_makes_no_lecture_and_old_empty_ones_are_removed(l
 
     monkeypatch.setattr(archive_copy, "MIN_COPY_MS", 0)
     root = tmp_path / "학기(합성)"
-    linked = app_ingest.link_recording(library, make_session(tmp_path, "수리학", "2026-09-29T10:05:00+09:00"))
+    linked = app_ingest.link_recording(library, make_session(tmp_path, "구조역학", "2026-09-29T10:05:00+09:00"))
     copy = Path(archive_copy.copy_media(library, root, linked["media_id"])["path"])
     assert ingest._copy_lecture(library, copy) == linked["lecture_id"]
-    assert ingest._copy_lecture(library, copy.with_name("26.9.22 수리학.m4a")) is None  # a file the app did not copy
+    assert ingest._copy_lecture(library, copy.with_name("26.9.22 구조역학.m4a")) is None  # a file the app did not copy
     # what the older index left behind: a lecture named after the copy, with nothing in it
     for lecture_id, in_use in (("empty", False), ("used", True)):
         library.execute("INSERT INTO Lecture VALUES (?,?,?,?,?,NULL)",

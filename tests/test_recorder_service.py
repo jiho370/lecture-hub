@@ -40,10 +40,10 @@ def _wait(events, kind, timeout=20):
 
 def test_STOP_001_engine_protocol_bookmark_stop_finalize(tmp_path):
     """STOP-001: the app's stop request ends in user_stop + stop.json, then a verified master."""
-    process, events, thread = _spawn("--course", "수리학", "--out", str(tmp_path / "녹음 (합성)"))
+    process, events, thread = _spawn("--course", "구조역학", "--out", str(tmp_path / "녹음 (합성)"))
     started = _wait(events, "started")
     folder = Path(started["session_dir"])
-    assert started["course"] == "수리학" and started["mode"] == "mic"
+    assert started["course"] == "구조역학" and started["mode"] == "mic"
     assert any(e["type"] == "warning" and "허락" in e["message"] for e in events)
     time.sleep(0.8)
     (folder / service.BOOKMARK_FILE).write_text("1\n", encoding="utf-8")
@@ -109,7 +109,7 @@ def test_probe_reports_levels_without_writing_files(tmp_path, level, verdict):
 
 def test_discard_while_recording_stops_without_a_master(tmp_path):
     """User 2026-09-29: a mistaken recording is thrown away while it runs — no finalize, no master."""
-    process, events, thread = _spawn("--course", "수리학", "--out", str(tmp_path / "버리기 (합성)"))
+    process, events, thread = _spawn("--course", "구조역학", "--out", str(tmp_path / "버리기 (합성)"))
     folder = Path(_wait(events, "started")["session_dir"])
     time.sleep(0.6)
     (folder / service.DISCARD_FILE).write_text("discard", encoding="utf-8")

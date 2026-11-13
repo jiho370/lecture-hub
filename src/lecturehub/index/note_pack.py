@@ -32,7 +32,7 @@ def _is_note(path: Path) -> bool:
 
 def _named_like(style: Path | None, course: str, date: str, label: str) -> str:
     """This lecture's file name in the same style as the course's latest note: its date written the same way
-    (생환공_1008_실습노트 → 생환공_1015_실습노트, 26.10.12_독일어 → 26.10.14_독일어). The writer may still change
+    (환경공_1008_실습노트 → 환경공_1015_실습노트, 26.10.12_기초어학 → 26.10.14_기초어학). The writer may still change
     a topic word or 강의/실습 to fit. Without a style: <course>_<MMDD>_강의노트."""
     year, month, day = int(date[:4]), int(date[5:7]), int(date[8:10])
     if style is not None:
@@ -44,7 +44,7 @@ def _named_like(style: Path | None, course: str, date: str, label: str) -> str:
 
 def _course_dir(root: Path, course: str) -> Path:
     """The folder a course's files are in. An outside-class item named "<과목> …" shares that course's folder
-    ("회계원리 영강" → 회계원리), so its notes sit next to the slides they are written from."""
+    ("경제학원론 영강" → 경제학원론), so its notes sit next to the slides they are written from."""
     own = root / course
     if own.is_dir():
         return own

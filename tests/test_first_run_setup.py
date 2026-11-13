@@ -54,7 +54,7 @@ def test_write_guard_follows_configured_root(tmp_path):
 
 
 def test_setup_apply_writes_folder_timetable_and_config(tmp_path):
-    courses = [{"name": "회계 원리", "slots": [{"day": "월", "start": "9:00", "end": "10:15"}]}, {"name": "수리학", "slots": []}]
+    courses = [{"name": "회계 원리", "slots": [{"day": "월", "start": "9:00", "end": "10:15"}]}, {"name": "구조역학", "slots": []}]
     result = setup.apply(str(tmp_path / "내 학기"), "26-2", courses)
     root = tmp_path / "내 학기" / "26-2"
     assert result["ok"] and result["root"] == str(root)

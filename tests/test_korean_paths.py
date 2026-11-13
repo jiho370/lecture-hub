@@ -14,7 +14,7 @@ from lecturehub.index import index_root, organize
 from lecturehub.index.media import MediaMetadata
 from lecturehub.parsers.dedupe import sha256_file
 
-COURSE = "독일어 과목"
+COURSE = "기초어학 과목"
 BOM = b"\xef\xbb\xbf"
 
 
@@ -38,15 +38,15 @@ def synthetic_probe(monkeypatch):
 
 def write_sources(root):
     (root / "시간표.csv").write_bytes(crlf_bom(
-        f"폴더,과목,요일,시작,종료\n{COURSE},합성 독일어 (교양),화,10:00,11:50\n{COURSE},합성 독일어 (교양),금,10:00,11:50\n"))
+        f"폴더,과목,요일,시작,종료\n{COURSE},합성 기초어학 (교양),화,10:00,11:50\n{COURSE},합성 기초어학 (교양),금,10:00,11:50\n"))
     (root / "강의자료_매칭.md").write_bytes(crlf_bom(
         "| 녹음 | 녹음 시각 | 자료 (쪽) | 근거 | 확신 | 강의노트 |\n|---|---|---|---|---|---|\n"
-        f"| 26.9.22 {COURSE} | 화 10:05~11:13 (노트북 녹음) | Week 4 2–5쪽 (합성 단원) | 합성 | ◎ | `독일어_0922_강의노트.html` |\n"))
+        f"| 26.9.22 {COURSE} | 화 10:05~11:13 (노트북 녹음) | Week 4 2–5쪽 (합성 단원) | 합성 | ◎ | `기초어학_0922_강의노트.html` |\n"))
     (root / f"녹음본/{COURSE}/26.9.22 {COURSE}.m4a").write_bytes(b"synthetic audio")
     (root / f"전사본/{COURSE}/26.9.22 {COURSE}.txt").write_bytes(
         crlf_bom("00:01 \n합성 문장 하나입니다.\n00:04 \n합성 문장 둘입니다.\n"))
     (root / f"{COURSE}/Week 4 Synthetic (합성).pdf").write_bytes(b"%PDF synthetic material")
-    (root / f"{COURSE}/수업 정리 html/독일어_0922_강의노트.html").write_bytes(
+    (root / f"{COURSE}/수업 정리 html/기초어학_0922_강의노트.html").write_bytes(
         crlf_bom("<html><body>합성 강의노트</body></html>\n"))
 
 
@@ -89,7 +89,7 @@ def test_PATH_003_textio_bom_crlf_and_cp949(semester):
 def library(semester):
     (semester / "_lecturehub").mkdir()
     course = semester / COURSE
-    pdf = course / "Week 5 독일어 (2과).pdf"
+    pdf = course / "Week 5 기초어학 (2과).pdf"
     pdf.write_bytes(b"synthetic week5")
     with closing(db.connect(semester / "_lecturehub" / "lecturehub.sqlite")) as connection:
         db.migrate(connection)
@@ -150,5 +150,5 @@ def test_PATH_007_spoken_dates_in_crlf_text(library):
 
 def test_PATH_008_extra_course_names_survive_a_bom(semester):
     (semester / "_lecturehub").mkdir()
-    extra_courses._path(semester).write_bytes(crlf_bom(json.dumps({"names": ["독일어 (보충)"]}, ensure_ascii=False)))
-    assert extra_courses.names(semester) == ["독일어 (보충)"]
+    extra_courses._path(semester).write_bytes(crlf_bom(json.dumps({"names": ["기초어학 (보충)"]}, ensure_ascii=False)))
+    assert extra_courses.names(semester) == ["기초어학 (보충)"]

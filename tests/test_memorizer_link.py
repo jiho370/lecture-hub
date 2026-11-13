@@ -1,4 +1,4 @@
-"""독일어 암기장 아티팩트 창(P-037 제안): 주소 허용 목록, 원자적 저장, 브라우저 찾는 순서, 쓰기 범위, Api 연결.
+"""기초어학 암기장 아티팩트 창(P-037 제안): 주소 허용 목록, 원자적 저장, 브라우저 찾는 순서, 쓰기 범위, Api 연결.
 
 실제 브라우저는 열지 않는다(popen·which·isfile·open_default를 가짜로 바꾼다).
 주소는 합성 값이다. 사용자의 실제 아티팩트 주소는 저장소에 두지 않는다.
@@ -83,9 +83,9 @@ def test_MEM_003_config_rejects_bad_url_and_keeps_old(root):
     assert link.settings()["url"] == GOOD
     assert link.configure(url="  " + GOOD + "\r\n")["ok"]          # outer spaces from a paste are trimmed
     assert not link.configure(browser="lynx")["ok"]
-    assert link.configure(browser="chrome-app", course="  독일어  ")["ok"]
+    assert link.configure(browser="chrome-app", course="  기초어학  ")["ok"]
     data = json.loads((root / "_lecturehub" / "german" / "memorizer.json").read_text(encoding="utf-8"))
-    assert data == {"url": GOOD, "course": "독일어", "browser": "chrome-app"}
+    assert data == {"url": GOOD, "course": "기초어학", "browser": "chrome-app"}
 
 
 def test_MEM_004_atomic_write_leaves_old_file_on_failure(root, monkeypatch):
@@ -108,10 +108,10 @@ def test_MEM_005_reads_bom_and_ignores_hand_edited_bad_url(root):
     folder = root / "_lecturehub" / "german"
     folder.mkdir(parents=True)
     (folder / "memorizer.json").write_bytes(b"\xef\xbb\xbf" + json.dumps(
-        {"url": "javascript:alert(1)", "browser": "x", "course": "독일어 1"}, ensure_ascii=False).encode("utf-8"))
+        {"url": "javascript:alert(1)", "browser": "x", "course": "기초어학 1"}, ensure_ascii=False).encode("utf-8"))
     link, popen, opened = make(root, files={EDGE})
     s = link.status()
-    assert s["url"] == "" and not s["configured"] and s["browser"] == "edge-app" and s["course"] == "독일어 1"
+    assert s["url"] == "" and not s["configured"] and s["browser"] == "edge-app" and s["course"] == "기초어학 1"
     r = link.open()
     assert not r["ok"] and popen.calls == [] and opened == []
 
@@ -152,7 +152,7 @@ def test_MEM_008_default_browser_fallback(root):
 def test_MEM_009_open_rechecks_url_before_launch(root, monkeypatch):
     link, popen, _ = make(root, files={EDGE})
     link.configure(url=GOOD)
-    monkeypatch.setattr(link, "settings", lambda: {"url": "--foo", "course": "독일어", "browser": "edge-app", "opened_ms": None})
+    monkeypatch.setattr(link, "settings", lambda: {"url": "--foo", "course": "기초어학", "browser": "edge-app", "opened_ms": None})
     assert not link.open()["ok"] and popen.calls == []
 
 
@@ -161,8 +161,8 @@ def snapshot(base: Path):
 
 
 def test_MEM_010_writes_only_inside_lecturehub_german(root):
-    (root / "독일어").mkdir()
-    (root / "독일어" / "자료.txt").write_text("합성", encoding="utf-8")
+    (root / "기초어학").mkdir()
+    (root / "기초어학" / "자료.txt").write_text("합성", encoding="utf-8")
     before = snapshot(root.parent)
     link, _, _ = make(root, files={EDGE})
     link.configure(url=GOOD, browser="edge-app")
@@ -186,7 +186,7 @@ def test_MEM_011_api_delegates(root, monkeypatch):
     monkeypatch.setattr(ml.os, "environ", dict(WIN_ENV))
     api = Api(FakeBackend())
     s = api.memorizer_status()
-    assert s["ok"] and not s["configured"] and s["course"] == "독일어"
+    assert s["ok"] and not s["configured"] and s["course"] == ""  # no built-in course
     assert not api.memorizer_config(url="javascript:alert(1)")["ok"]
     assert api.memorizer_config(url=GOOD)["configured"]
     assert api.memorizer_open()["ok"] and calls == [[EDGE, f"--app={GOOD}"]]
