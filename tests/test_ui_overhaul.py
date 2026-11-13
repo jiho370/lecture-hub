@@ -51,9 +51,9 @@ def test_recording_screen_has_live_transcription_instead_of_the_slide_pane():
                  "data-cite-t", "data-cite-m"):
         assert gone not in JS, gone
     live = _body("const LIVE_KEY", "async function onCaptions()")
-    # consent first (native window for a named course), then Gemini Live only (no Chirp) with the recording's source
+    # consent first (native window for a named course), then the engine chosen in settings (default Gemini Live) with the recording's source
     assert live.index('api.consent_confirm("google_live", course)') < live.index("api.captions_start(")
-    assert "api.captions_start(course, liveSource(), consent, token, false, true)" in live
+    assert 'api.captions_start(course, liveSource(), consent, token, eng !== "quick", eng !== "chirp")' in live
     assert "api.captions_stop()" in live and "api.captions_pause(paused)" in live  # stops and pauses with the recording
     assert "Gemini 키를 연결하면" in live  # the calm line when captions are not available
     assert "followRecording(ui.state)" in JS and "cap.pendingAuto = true" in JS
@@ -103,7 +103,21 @@ def test_side_view_takes_the_right_third_and_comes_back():
     web = (Path(ui_app.__file__).parent / "web")
     html, js = (web / "index.html").read_text(encoding="utf-8"), (web / "app.js").read_text(encoding="utf-8")
     assert 'id="sideViewBtn"' in html and 'id="svLive"' in html and 'id="svTr"' in html
-    assert "api.side_view(on)" in js and 'classList.toggle("no-live", !ed("captions"))' in js
+    assert "api.side_view(on)" in js
     assert hasattr(ui_app.Api, "side_view") and ui_app.SIDE_MIN[0] < ui_app.MAIN_MIN[0]
     src = Path(ui_app.__file__).read_text(encoding="utf-8")
     assert "(work.right - work.left) // 3" in src
+
+def test_live_engine_setting_drives_what_starts():
+    """User 2026-11-14: settings pick Gemini Live, Chirp 3 or both for the live transcript."""
+    from lecturehub.core import settings
+    from lecturehub.ui.backend import Backend
+
+    api = Backend.__new__(Backend)
+    assert api.live_engine_get()["engine"] == "quick"
+    assert api.live_engine_set("chirp")["engine"] == "chirp" and settings.live_engine() == "chirp"
+    assert not api.live_engine_set("whisper")["ok"]
+    from lecturehub.ui import app as ui_app
+
+    js = (Path(ui_app.__file__).parent / "web" / "app.js").read_text(encoding="utf-8")
+    assert 'captions_start(course, liveSource(), consent, token, eng !== "quick", eng !== "chirp")' in js

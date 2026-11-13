@@ -400,7 +400,8 @@
       consent = await dialog({ title: "실시간 전사를 켤까요?", body: `${check.notice}\n과목이 정해지지 않아 이번에만 적용합니다(저장하지 않음).`, ok: "켜기", cancel: "켜지 않기" });
       if (!consent) return false;
     }
-    const r = await api.captions_start(course, liveSource(), consent, token, false, true);
+    const eng = ((await api.live_engine_get()) || {}).engine || "quick";  // settings: Gemini Live, Chirp 3 or both
+    const r = await api.captions_start(course, liveSource(), consent, token, eng !== "quick", eng !== "chirp");
     if (!r.ok) { cap.error = r.reason || "실시간 전사를 켜지 못했습니다"; renderLive(); if (!auto) toast(cap.error); return false; }
     cap.error = ""; cap.auto = !!auto || ["starting", "recording"].includes((ui.state || {}).phase); cap.recPaused = undefined; cap.last = ""; cap.liveHtml = "";
     if (!auto) store.set(LIVE_DECLINED, (store.get(LIVE_DECLINED, []) || []).filter((c) => c !== course));
@@ -461,7 +462,7 @@
     } else if (recording) {
       line = `<i class="dot wait"></i>실시간 전사를 켜는 중…`;
     } else {
-      line = `<i class="dot"></i>녹음을 시작하면 수업에서 하는 말이 여기에 바로 글로 나옵니다(Google Gemini Live).`;
+      line = `<i class="dot"></i>녹음을 시작하면 수업에서 하는 말이 여기에 바로 글로 나옵니다(엔진은 설정 › AI 엔진 › 실시간 전사).`;
       acts = `<label class="live-auto"><input type="checkbox" data-live="auto"${liveWanted() ? " checked" : ""}> 녹음과 함께 켜기</label>`;
     }
     const headHtml = `<div class="live-line">${line}</div><div class="live-acts">${acts}</div>`;
@@ -493,7 +494,6 @@
     const r = await api.side_view(on);
     if (!r.ok) { toast(r.error || "창을 옮기지 못했습니다"); return; }
     sv.on = on; $("sideView").hidden = !on; document.body.classList.toggle("sv-on", on);
-    $("sideView").classList.toggle("no-live", !ed("captions"));
     clearInterval(sv.timer);
     if (!on) return;
     sv.liveHtml = ""; svFill(); renderSideLive(); svRecSync();
@@ -3126,6 +3126,7 @@
       s.ai = await api.ai_status(login);
       s.layout = await api.folder_layout_get();
       s.cleanup = await api.audio_cleanup_get();
+      s.live = await api.live_engine_get();
       const gsrPrefs = s.labs.gsr && (ui.info.edition || {}).name !== "public";
       if (gsrPrefs && !gsr) {  // the owner's 그스룸 list and room order (full build only), loaded once and kept while typing
         const [c, r] = [await api.gsr_companions_get(), await api.gsr_rooms_get()];
@@ -3160,6 +3161,7 @@
         <h5>AI 엔진</h5><p>전사·자료 글의 정리와 그스룸 지시 해석에 쓸 엔진입니다. 녹음 전사는 별도 Google/Groq 연결을 씁니다.</p>
         ${[["default", "기본"], ["notes", "정리본·HTML 도우미"], ["gsr_chat", "그스룸 지시 해석"]].map(([key,label]) => `<label class="permission-row">${label}<select data-ai-feature="${key}">${(key === "default" ? [] : [["inherit", "기본값 따름"]]).concat(Object.entries(s.ai.choices)).map(([k,v]) => `<option value="${k}"${(s.ai.settings[key] || (key === "default" ? "codex" : "inherit")) === k ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`).join("")}
         ${s.ai.env_override ? `<small>환경 변수로 엔진이 고정되어 있습니다.</small>` : ""}
+        ${s.live ? `<label class="permission-row">실시간 전사<select data-live-engine>${Object.entries(s.live.choices).map(([k, v]) => `<option value="${k}"${s.live.engine === k ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label><small>다음에 실시간 전사를 켤 때부터 적용됩니다. Chirp 3은 Google Cloud CLI 로그인과 프로젝트가 필요합니다.</small>` : ""}
         <h5>기능 상태</h5><table class="tools">${features}</table>
         <h5>과목별 녹음 허락</h5><p>녹음 허락과 외부 AI 전송 동의는 따로 확인합니다. 허락 상태는 이 학기 폴더에 저장합니다.</p>
         ${(s.permissions?.courses || []).map((c) => `<label class="permission-row">${esc(c.course)} <select data-permission="${esc(c.course)}">${Object.entries(s.permissions.states).map(([key, label]) => `<option value="${key}"${c.state === key ? " selected" : ""}>${esc(label)}</option>`).join("")}</select></label>`).join("") || "<small>시간표에 과목을 먼저 추가하세요.</small>"}
@@ -3180,6 +3182,7 @@
       if (dlg && keep) { dlg.scrollTop = keep[0]; scrim.scrollTop = keep[1]; }
     }
     scrim.addEventListener("change", async (e) => {
+      if (e.target.matches("[data-live-engine]")) { const r = await api.live_engine_set(e.target.value); toast(r.ok ? "실시간 전사 엔진을 바꿨습니다 · 다음에 켤 때부터" : r.error); return; }
       const engine = e.target.closest("[data-ai-feature]");
       if (engine) { const r = await api.ai_select(engine.value, engine.dataset.aiFeature); if (!r.ok) toast(r.error); await load(); return; }
       const appearance = e.target.closest("[data-appearance]");
