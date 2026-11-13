@@ -1,7 +1,7 @@
 """Schedule notices spoken in class, read by AI from the whole transcript (user request 2026-10-30).
 
-Why: on 10/16 the 수리학 professor said the class of 10/30 would not meet ("그 주 금요일도 제가 학회가 있어서
-11월에 보게 될 거예요"). The rule scanner in calendar_events missed it three ways: STT heard 학회 as 학기/확인,
+Why: a professor said in class that a session two weeks later would not meet, in a sentence with no date in it
+(for example "그 주 금요일은 학회라서 11월에 봅시다"). The rule scanner in calendar_events missed it three ways: STT heard 학회 as 학기/확인,
 "그 주 금요일" is not one of its patterns, and "11월에" alone is not a date. The user asked for a reading of the
 whole context instead of fixed expressions, and for a notice right away.
 

@@ -118,6 +118,11 @@ def open_material(path: str | Path, page: int, root: Path, allow_convert: bool =
     path = Path(path)
     if not path.is_file():
         return {"ok": False, "error": f"파일이 없습니다: {path.name}"}
+    from lecturehub.core import safe_open
+
+    reason = safe_open.refusal(path)  # every os.startfile below opens this path or its PDF export
+    if reason:
+        return {"ok": False, "error": reason}
     suffix = path.suffix.lower()
     if suffix in SLIDES and not allow_convert:
         cached = cached_pdf(path, root)
@@ -160,11 +165,9 @@ def render_page(path: str | Path, page: int, root: Path, width: int = 1280, allo
     out = _cache(root, "pages") / f"{_key(path)}_{int(page)}_{width}.png"
     if out.is_file():
         return out
-    import pymupdf
+    from .pdfdoc import PdfDoc
 
-    with pymupdf.open(path) as document:
+    with PdfDoc(path) as document:
         index = max(0, min(int(page), document.page_count) - 1)
-        target = document[index]
-        zoom = width / target.rect.width
-        target.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False).save(out)
+        document.render_png(index, width, out)
     return out

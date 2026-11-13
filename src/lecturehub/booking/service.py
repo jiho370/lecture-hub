@@ -1,7 +1,7 @@
 """그스룸 화면의 뒤쪽: Claude 작업 하나씩 돌리기, 결과를 status/log에 남기기, 앱이 켜져 있을 때 자동반납(P-019).
 
 Claude 한 번에 1분 안팎이 걸리므로 작업은 스레드에서 돌리고 화면은 ``state()``를 다시 부른다.
-자동반납은 종료 7분 전에 한다. Claude 데스크톱 예약 작업(종료 5분 전)은 log.jsonl에 반납 기록이 있으면
+자동반납은 종료 7분 전에 한다. 앱 밖의 예약 작업(종료 5분 전)은 log.jsonl에 반납 기록이 있으면
 건너뛰므로 같은 예약을 두 번 반납하지 않는다(반납 API는 예약취소와 같아서 코어가 사용중일 때만 보낸다).
 """
 from __future__ import annotations
@@ -71,7 +71,8 @@ class RoomService:
             "days": [{"date": d.isoformat(), "label": _label(d)} for d in days],
             "starts": [slots.hm(m) for m in range(open_min, close_min - store.STEP_MIN + 1, store.STEP_MIN)],
             "site_hours": status["site_hours"],
-            "uses": list(store.USES), "hours": list(store.HOURS), "weekdays": list(store.WEEKDAYS),
+            "uses": list(store.USES), "hours": [h for h in store.HOURS if not store.public_mode() or h <= 3],
+            "weekdays": list(store.WEEKDAYS), "public": store.public_mode(),
             "suggest": slots.suggestions(days, classes, now, {date.fromisoformat(d) for d in booked}),
             "log": list(reversed(store.read_log(self.root, 12))),
             "auto_lead_min": AUTO_LEAD_MIN, "monitor_rooms": list(store.MONITOR_ROOMS),
@@ -113,7 +114,9 @@ class RoomService:
         return self._begin("예약 목록 확인", {"action": "list"}, by)
 
     def book(self, day: str, start: str, use: str = "과제", room: str | None = None, by: str = "app",
-             hours=3) -> dict:
+             hours=3, *, confirmed: bool = False, companions: list | None = None) -> dict:
+        """``companions``: ``[[이름, 학번], ...]`` typed for this booking. Without them a booking from the app or the
+        chat only asks for confirmation (the screen then sends them); they go into the action, never into the log."""
         now = self.clock()
         open_min, close_min = store.site_bounds(self.root)
         try:
@@ -134,7 +137,42 @@ class RoomService:
             return {"ok": False, "error": f"{start}부터 {store.hours_text(hours)}은 {slots.hm(close_min)}을 넘습니다"}
         if use not in store.USES:
             return {"ok": False, "error": "용도를 고르세요"}
+        from lecturehub.core import settings
+
+        if companions is not None and len(companions) < settings.MIN_COMPANIONS:
+            return {"ok": False, "error": f"함께 쓰는 사람을 나를 빼고 {settings.MIN_COMPANIONS}명 이상 '이름 학번'으로 적어 주세요"
+                                          + (f" (지금 {len(companions)}명)" if companions else "")}
+        if store.public_mode():
+            if by == "task":
+                return {"ok": False, "error": "공개판에서는 자동 예약을 실행하지 않습니다"}
+            if not room or len(str(room)) != 4 or not str(room).startswith("G") or not str(room)[1:].isdigit():
+                return {"ok": False, "error": "예약할 방 번호를 고르세요(예: G405)"}
+            begin = datetime.combine(target, datetime.strptime(start, "%H:%M").time(), tzinfo=now.tzinfo)
+            end = begin + timedelta(minutes=int(hours * 60))
+            ranges = [(_parse(b.get("start"), now.tzinfo), _parse(b.get("end"), now.tzinfo))
+                      for b in store.load_status(self.root)["bookings"] if b.get("status") in ACTIVE]
+            while True:
+                joined = [(a, b) for a, b in ranges if a and b and a <= end and b >= begin]
+                if not joined:
+                    break
+                begin, end = min(begin, *(a for a, _ in joined)), max(end, *(b for _, b in joined))
+                ranges = [span for span in ranges if span not in joined]
+            if end - begin > timedelta(hours=3):
+                return {"ok": False, "error": "기존 예약에 이어 3시간을 넘는 체인 예약은 할 수 없습니다"}
+            if not confirmed:
+                return {"ok": False, "needs_confirmation": True, "error": "방과 시각을 확인한 뒤 예약해 주세요",
+                        "booking": {"day": day, "start": start, "end": slots.hm(slots.to_min(start) + int(hours * 60)),
+                                    "use": use, "room": str(room), "hours": hours}}
+        if companions is None and by == "chat":
+            return {"ok": False, "needs_confirmation": True, "needs_companions": True,
+                    "error": "예약 화면의 '함께 쓰는 사람'에 이름과 학번을 적은 뒤 확인을 눌러 주세요",
+                    "booking": {"day": day, "start": start, "end": slots.hm(slots.to_min(start) + int(hours * 60)),
+                                "use": use, "room": str(room or ""), "hours": hours}}
         action = {"action": "book", "date": target.strftime("%Y%m%d"), "start": start.replace(":", ""), "useDesc": use}
+        if companions:
+            action["companions"] = [[str(n), str(no)] for n, no in companions]
+        if store.public_mode():
+            action.update(user_confirmed=True, maxHours=3)
         if room:
             action["room"] = str(room)
         if hours != 3:
@@ -214,6 +252,12 @@ class RoomService:
             room = str(plan.get("room") or "")
             room = room if len(room) == 4 and room[0] == "G" and room[1:].isdigit() else None
             started = self.book(target.isoformat(), start, use, room, by, hours)
+            if started.get("needs_confirmation"):
+                b = started["booking"]
+                return {"ok": True, "intent": "book", "started": False,
+                        "say": f"{b['day']} {b['room'] + ' ' if b['room'] else ''}{b['start']}~{b['end']} 예약입니다. "
+                               "아래 '함께 쓰는 사람' 칸에 이름과 학번을 적고 [예약 확인]을 눌러 주세요.",
+                        "confirm": {"intent": "book", "ids": [], "booking": b}}
             if not started.get("ok"):
                 return {"ok": True, "intent": "book", "started": False, "say": started.get("error", "예약을 시작하지 못했습니다")}
             end = slots.hm(slots.to_min(start) + round(hours * 60))
@@ -243,6 +287,8 @@ class RoomService:
 
     def due_returns(self, lead_min: int = 5) -> list[dict]:
         """반납 작업을 걸어야 할 예약: 예약완료·사용중이고, 끝나기 lead_min+1분 전보다 뒤에 끝나며, 아직 반납 시도가 없는 것."""
+        if store.public_mode():
+            return []
         now = self.clock()
         out = []
         for b in store.load_status(self.root)["bookings"]:
@@ -254,8 +300,10 @@ class RoomService:
         return out
 
     def rules_for(self, day: date) -> dict:
-        """정기 예약: 그날 요일의 켜진 규칙, 그날 이미 있는 예약(있으면 정기 예약은 건너뜀 — 00:05·09:05 두 번 돌아도 겹치지 않게)."""
+        """정기 예약: 그날 요일의 켜진 규칙, 그날 이미 있는 예약(있으면 정기 예약은 건너뜀 — 예약 작업이 하루 두 번 돌아도 겹치지 않게)."""
         weekday = store.WEEKDAYS[day.weekday()]
+        if store.public_mode():
+            return {"date": day.isoformat(), "weekday": weekday, "rules": [], "existing": [], "disabled": True}
         rules = [r for r in store.load_settings(self.root)["rules"] if r.get("enabled") and r.get("weekday") == weekday]
         existing = [b for b in store.load_status(self.root)["bookings"]
                     if b.get("status") in ACTIVE and str(b.get("start", "")).startswith(day.isoformat())]

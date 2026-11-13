@@ -1,6 +1,7 @@
 """Synthetic preservation, backup and honesty tests for migration 0003."""
 
 import sqlite3
+import shutil
 from contextlib import closing
 from importlib import resources
 from pathlib import Path
@@ -16,10 +17,12 @@ def migration_three_sql():
     return resources.files("lecturehub.core").joinpath("migrations/0003_optional_media.sql").read_text(encoding="utf-8")
 
 
-@pytest.fixture
-def version_two(tmp_path):
-    with closing(db.connect(tmp_path / "합성 v2 (보존).sqlite")) as connection:
+@pytest.fixture(scope="module")
+def version_two_template(tmp_path_factory):
+    path = tmp_path_factory.mktemp("v2_template") / "synthetic.sqlite"
+    with closing(db.connect(path)) as connection:
         directory = resources.files("lecturehub.core").joinpath("migrations")
+        connection.execute("BEGIN")  # fixture setup only; the migration under test still runs separately
         connection.execute("CREATE TABLE schema_version(version INTEGER PRIMARY KEY)")
         for version, filename in [(1, "0001_init.sql"), (2, "0002_stable_references_search.sql")]:
             for statement in db._statements(directory.joinpath(filename).read_text(encoding="utf-8")):
@@ -33,6 +36,14 @@ def version_two(tmp_path):
                severity="low")
         connection.execute("UPDATE AlignmentAnchor SET transcript_id='transcript', seq=0")
         connection.commit()
+    return path
+
+
+@pytest.fixture
+def version_two(tmp_path, version_two_template):
+    path = tmp_path / "합성 v2 (보존).sqlite"
+    shutil.copyfile(version_two_template, path)
+    with closing(db.connect(path)) as connection:
         yield connection
 
 
@@ -84,7 +95,7 @@ def test_v3_preserves_all_legacy_rows_ids_references_and_fts(version_two, tmp_pa
         "SELECT name FROM sqlite_schema WHERE type='trigger' AND tbl_name='Transcript'"
     )} == old_guards
     assert version_two.execute("SELECT no_media FROM Transcript").fetchone()[0] == 0
-    assert version_two.execute("SELECT count(*) FROM SearchIndex WHERE SearchIndex MATCH '수리학'").fetchone()[0] == 2
+    assert version_two.execute("SELECT count(*) FROM SearchIndex WHERE SearchIndex MATCH '구조역학'").fetchone()[0] == 2
     assert "media_id" in {row[3] for row in version_two.execute("PRAGMA foreign_key_list(Transcript)")}
 
 
@@ -271,6 +282,7 @@ def test_populated_v1_upgrades_through_v2_and_v3_with_a_v1_backup(tmp_path):
     """A populated initial-schema database follows the complete upgrade chain."""
     directory = resources.files("lecturehub.core").joinpath("migrations")
     with closing(db.connect(tmp_path / "populated-v1.sqlite")) as connection:
+        connection.execute("BEGIN")  # synthetic schema construction; the upgrade below is unchanged
         connection.execute("CREATE TABLE schema_version(version INTEGER PRIMARY KEY)")
         for statement in db._statements(directory.joinpath("0001_init.sql").read_text(encoding="utf-8")):
             connection.execute(statement)

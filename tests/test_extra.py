@@ -19,7 +19,7 @@ def library(tmp_path, monkeypatch):
     path = root / "_lecturehub" / "lecturehub.sqlite"
     db.init_db(path)
     with closing(db.connect(path)) as c:
-        c.execute("INSERT INTO Course VALUES ('rw','RW','저수지','rw','26-2')")
+        c.execute("INSERT INTO Course VALUES ('rw','RW','토질역학','rw','26-2')")
         c.execute("INSERT INTO Schedule (course_id,weekday,start,end,id) VALUES ('rw',1,?,?,'s1')",
                   (14 * 3_600_000, 17 * 3_600_000 + 50 * 60_000))
         c.commit()
@@ -40,11 +40,11 @@ def session(root, name, course, source="user_pick", mode="loopback", started="20
 
 def test_extra_names_are_validated_and_kept_outside_the_db(library):
     root, _c = library
-    assert extra_courses.add(root, "  AI   외부 강의 ", ["저수지"]) == ["AI 외부 강의"]
+    assert extra_courses.add(root, "  AI   외부 강의 ", ["토질역학"]) == ["AI 외부 강의"]
     assert extra_courses.add(root, "AI 외부 강의") == ["AI 외부 강의"]  # idempotent
-    for bad in ("", "a/b", "저수지", "수업 외", "x" * 41):
+    for bad in ("", "a/b", "토질역학", "수업 외", "x" * 41):
         with pytest.raises(ValueError):
-            extra_courses.add(root, bad, ["저수지"])
+            extra_courses.add(root, bad, ["토질역학"])
     assert (root / "_lecturehub" / "extra_courses.json").is_file()
 
 
@@ -58,7 +58,7 @@ def test_extra_recording_ignores_the_timetable_and_gets_its_own_lecture(library)
     assert (first["confidence"], first["decided_by"]) == ("high", "metadata")
     course = c.execute("SELECT c.folder_name FROM Lecture l JOIN Course c ON c.id=l.course_id WHERE l.id=?",
                        (first["lecture_id"],)).fetchone()[0]
-    assert course == "AI 외부 강의"  # not 저수지, although 저수지 is on the timetable at 15:34
+    assert course == "AI 외부 강의"  # not 토질역학, although 토질역학 is on the timetable at 15:34
     from lecturehub.index.extra import extra_course_ids
 
     assert len(extra_course_ids(c)) == 1
@@ -76,7 +76,7 @@ def test_extra_copy_goes_under_the_outside_class_group(library):
 def test_move_a_wrongly_linked_recording_to_an_outside_topic(library):
     root, c = library
     linked = app_ingest.link_recording(c, session(root, "20260929_153447_loopback", "", source="unknown"))
-    assert linked["course"] == "저수지"  # the timetable guess
+    assert linked["course"] == "토질역학"  # the timetable guess
     wrong = archive_copy.copy_media(c, root, linked["media_id"])["path"]
     c.commit()
     extra_courses.add(root, "AI 외부 강의")
@@ -86,7 +86,7 @@ def test_move_a_wrongly_linked_recording_to_an_outside_topic(library):
                         trash=lambda paths: [shutil.move(str(p), bin_dir / p.name) for p in paths])
     again = archive_copy.copy_media(c, root, linked["media_id"])
     c.commit()
-    assert moved["moved"] and moved["recycled_copy"] == wrong and (bin_dir / "26.9.29 저수지 (PC 소리).mp3").exists()
+    assert moved["moved"] and moved["recycled_copy"] == wrong and (bin_dir / "26.9.29 토질역학 (PC 소리).mp3").exists()
     assert "수업 외" in again["path"] and again["state"] == "copied"
     kinds = [r[0] for r in c.execute("SELECT kind FROM Evidence WHERE subject_id=? ORDER BY rowid", (linked["media_id"],))]
     assert "user_relink" in kinds
@@ -189,20 +189,29 @@ def test_a_recording_without_a_course_outside_class_hours_opens_under_unsorted(l
         extra_courses.add(root, extra_courses.UNSORTED)
     # during class hours a blank course is still the timetable's guess, and a wrong pick still waits for the user
     guessed = app_ingest.link_recording(c, session(root, "20260929_153447_loopback", "", "unknown"))
-    assert guessed["course"] == "저수지" and guessed["confidence"] == "medium"
-    waiting = app_ingest.link_recording(c, session(root, "20261003_220000_loopback", "저수지",
+    assert guessed["course"] == "토질역학" and guessed["confidence"] == "medium"
+    waiting = app_ingest.link_recording(c, session(root, "20261003_220000_loopback", "토질역학",
                                                    started="2026-10-03T22:00:00+09:00"))
     assert waiting["state"] == "pending"
     moved = app_ingest.confirm_pending(c, waiting["ingest_id"], extra_courses.UNSORTED)
     assert moved["state"] == "linked" and moved["course"] == extra_courses.UNSORTED
 
 
-def test_unsorted_is_never_a_consent_unit(tmp_path):
+@pytest.mark.parametrize("build", ["full", "public"])
+def test_unsorted_is_never_a_consent_unit(tmp_path, monkeypatch, build):
+    """CONSENT-002: full standing consent never covers unsorted; public standing consent is refused."""
+    monkeypatch.setenv("LECTUREHUB_EDITION", build)
     from lecturehub.transcription.consent import CONFIRMED, ConsentStore, named
 
     store = ConsentStore(tmp_path / "consent.json")
-    store.grant_all("whisper_groq", 1, "user", "합성")
-    assert store.granted("whisper_groq", "저수지")
+    if build == "public":
+        with pytest.raises(ValueError):
+            store.grant_all("whisper_groq", 1, "user", "합성")
+        assert not store.granted("whisper_groq", "토질역학")
+        store.grant("whisper_groq", "토질역학", 1, "합성")
+    else:
+        store.grant_all("whisper_groq", 1, "user", "합성")
+    assert store.granted("whisper_groq", "토질역학")
     for course in ("", "  ", extra_courses.UNSORTED, chr(0xFFFD) + "none", chr(0) + "none"):
         assert not named(course) and not store.granted("whisper_groq", course)
         with pytest.raises(ValueError):

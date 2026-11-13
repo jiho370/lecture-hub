@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from lecturehub.core import edition
 from lecturehub.parsers import detect_engine, parse_file
 from lecturehub.parsers.mai import parse as parse_mai
 from lecturehub.transcription import mai
@@ -56,14 +57,14 @@ def deps(total_ms=75 * MIN):
 @pytest.fixture
 def semester(tmp_path):
     root = tmp_path / "대학" / "26-2 (합성)"
-    (root / "녹음본" / "그지계").mkdir(parents=True)
-    source = root / "녹음본" / "그지계" / "26.9.28 그지계.m4a"
+    (root / "녹음본" / "도시계").mkdir(parents=True)
+    source = root / "녹음본" / "도시계" / "26.9.28 도시계.m4a"
     source.write_bytes(b"synthetic audio bytes")
     return root, source
 
 
 def make_job(root, source, runs=2, confirm=lambda text: True):
-    return mai.create(source, root, load_preset("mai"), course="그지계", runs=runs, deps=deps(), confirm=confirm)
+    return mai.create(source, root, load_preset("mai"), course="도시계", runs=runs, deps=deps(), confirm=confirm)
 
 
 def result_text(minutes, words=200):
@@ -76,7 +77,7 @@ def test_mai_prepare_asks_consent_first_and_makes_nothing_without_it(semester):
     asked = []
     with pytest.raises(PermissionError):
         make_job(root, source, confirm=lambda text: asked.append(text) or False)
-    assert "MAI playground" in asked[0] and "그지계" in asked[0]
+    assert "MAI playground" in asked[0] and "도시계" in asked[0]
     assert not (root / "_lecturehub" / "jobs_mai").exists()
     consent = json.loads((root / "_lecturehub" / "consent.json").read_text(encoding="utf-8")) \
         if (root / "_lecturehub" / "consent.json").exists() else {}
@@ -88,7 +89,7 @@ def test_mai_prepare_writes_a_manifest_for_the_skill(semester):
     job = make_job(root, source)
     manifest = json.loads((job.dir / "manifest.json").read_text(encoding="utf-8"))
     assert job.dir.parent == root / "_lecturehub" / "jobs_mai" and job.state["state"] == "waiting_agent"
-    assert manifest["consent"] == {"provider": "mai_playground", "course": "그지계", "authority": "confirmed_by_user"}
+    assert manifest["consent"] == {"provider": "mai_playground", "course": "도시계", "authority": "confirmed_by_user"}
     assert [c["offset_ms"] for c in manifest["chunks"]] == [0, 25 * MIN, 50 * MIN]
     tag = job.id[-6:].lower()
     assert manifest["chunks"][1]["expected_results"] == [f"mai_{tag}_02_r1.txt", f"mai_{tag}_02_r2.txt"]
@@ -108,7 +109,7 @@ def test_MAI_N_001_two_runs_become_two_outputs_with_offsets_and_raw_kept(semeste
     first = mai.import_results(job, deps(), [downloads])
     assert first["imported"] == 6 and first["state"] == "done"
     outputs = [Path(p) for p in job.state["outputs"]]
-    assert [p.name for p in outputs] == ["26.9.28 그지계 (MAI).txt", "26.9.28 그지계 (MAI 2).txt"]
+    assert [p.name for p in outputs] == ["26.9.28 도시계 (MAI).txt", "26.9.28 도시계 (MAI 2).txt"]
     parsed = parse_file(outputs[0])
     assert parsed.engine == "mai"
     assert [s.start_ms for s in parsed.segments] == [0, 9 * MIN + 30_000, 25 * MIN + 5_000, 37 * MIN,
@@ -160,8 +161,11 @@ def test_cli_mai_prepare_refuses_a_second_job_for_the_same_recording(semester):
     cli._register_all()
     root, source = semester
     job = make_job(root, source)
-    result = CliRunner().invoke(cli.app, ["mai", "prepare", str(source), "--course", "그지계", "--root", str(root)])
-    assert result.exit_code == 1 and job.id in result.output
+    result = CliRunner().invoke(cli.app, ["mai", "prepare", str(source), "--course", "도시계", "--root", str(root)])
+    if edition.has("mai"):
+        assert result.exit_code == 1 and job.id in result.output
+    else:
+        assert result.exit_code == 2 and "No such command" in result.output
 
 
 def test_D064_one_run_early_stop_is_caught_against_other_engines(semester):
@@ -170,7 +174,7 @@ def test_D064_one_run_early_stop_is_caught_against_other_engines(semester):
 
     root, source = semester
     job = make_job(root, source, runs=1)
-    other = root / "_lecturehub" / "out" / "26.9.28 그지계 (Whisper).txt"
+    other = root / "_lecturehub" / "out" / "26.9.28 도시계 (Whisper).txt"
     other.parent.mkdir(parents=True, exist_ok=True)
     blocks = [f"{m:02d}:00 \r\n" + "가나다라마바사아자차 " * 90 + "\r\n" for m in range(0, 75, 5)]
     other.write_bytes(codecs.BOM_UTF8 + "\r\n".join(blocks).encode("utf-8"))
@@ -187,21 +191,23 @@ def test_D064_one_run_early_stop_is_caught_against_other_engines(semester):
     assert flagged == [2]
 
 
-def test_D062_standing_consent_covers_named_courses_but_never_a_blank_one(tmp_path):
+def test_D062_standing_consent_covers_named_courses_but_never_a_blank_one(tmp_path, monkeypatch):
+    monkeypatch.setenv("LECTUREHUB_EDITION", "full")
     from lecturehub.transcription.consent import ConsentStore, ensure_consent
 
     store = ConsentStore(tmp_path / "consent.json")
     store.grant_all("mai_playground", 0, "user_chat", "D-062")
-    assert store.granted("mai_playground", "저수지") and store.granted("mai_playground", "AI 외부 강의")
-    assert not store.granted("mai_playground", "") and not store.granted("whisper_groq", "저수지")
+    assert store.granted("mai_playground", "토질역학") and store.granted("mai_playground", "AI 외부 강의")
+    assert not store.granted("mai_playground", "") and not store.granted("whisper_groq", "토질역학")
     asked = []
-    assert ensure_consent(store, "mai_playground", "수리학", lambda text: asked.append(text) or False, 0)
+    assert ensure_consent(store, "mai_playground", "구조역학", lambda text: asked.append(text) or False, 0)
     assert asked == []  # nothing asked for a named course
     assert not ensure_consent(store, "mai_playground", "", lambda text: asked.append(text) or False, 0)
     assert len(asked) == 1  # a blank course is still asked, per recording
 
 
-def test_D062_cli_grant_all_only_for_a_user(tmp_path):
+def test_D062_cli_grant_all_only_for_a_user(tmp_path, monkeypatch):
+    monkeypatch.setenv("LECTUREHUB_EDITION", "full")
     from typer.testing import CliRunner
 
     from lecturehub import cli

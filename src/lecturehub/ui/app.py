@@ -19,16 +19,13 @@ ICON = Path(__file__).resolve().parent / "assets" / "app.ico"
 # Windows groups taskbar buttons by this id; without it the button shows pythonw's icon.
 # The "수업 녹음 (새 앱)" shortcuts carry the same id (tools/shortcut_app_id.py) so pinning works.
 APP_ID = "LectureHub.App"
-# open_path never starts these (programs, scripts, shortcuts) — security review 2026-11-05
-BLOCKED_OPEN_SUFFIXES = frozenset((
-    ".exe", ".bat", ".cmd", ".com", ".lnk", ".url", ".hta", ".js", ".jse", ".vbs", ".vbe", ".wsf", ".wsh", ".ps1",
-    ".psm1", ".msi", ".msp", ".scr", ".pif", ".cpl", ".jar", ".reg", ".appref-ms", ".application", ".gadget", ".inf",
-    ".scf"))
 CONSENT_UNCONFIRMED = "동의 확인 창을 거치지 않아 동의를 저장하지 않았습니다. 다시 눌러 주세요."
 CONSENT_TOKEN_TTL_S = 300
 ASSIGNMENT_PROVIDER = "claude_assignment"  # = index.assignment_pack.PROVIDER (D-050: no index import here)
 CONSENT_TITLES = {"gemini_transcribe": "Google로 녹음을 보낼까요?", ASSIGNMENT_PROVIDER: "과제 도우미 동의",
-                  "google_live": "실시간 자막을 켤까요?", "claude_qa": "질의응답 도우미를 켤까요?"}
+                  "google_live": "Google로 수업 소리를 보낼까요?", "claude_qa": "Anthropic으로 자료 글을 보낼까요?",
+                  "whisper_groq": "Groq로 녹음을 보낼까요?", "mai_playground": "Microsoft로 녹음을 보낼까요?",
+                  "codex_note": "OpenAI Codex로 자료 글을 보낼까요?", "claude_note": "Anthropic으로 자료 글을 보낼까요?"}
 
 
 
@@ -94,10 +91,117 @@ class Api:
         info = self._backend.init_info()
         # Masking was tried as a default and dropped (user, 2026-09-29); only verification screenshots turn it on.
         info["mask"] = os.environ.get("LECTUREHUB_UI_MASK") == "1"
+        from lecturehub.core import settings
+
+        info["trial"] = bool(settings.get("trial"))  # synthetic trial semester: the window offers "내 학기 폴더 정하기"
         return info
 
     def state(self):
         return self._backend.state()
+
+    def lab_set(self, name, on):
+        return self._backend.lab_set(str(name), bool(on))
+
+    # timetable and term (settings screen, TT-001)
+    def timetable_get(self):
+        return self._backend.timetable_get()
+
+    def timetable_save(self, courses, term_start="", term_end=""):
+        if not isinstance(courses, list):
+            return {"ok": False, "error": "시간표 형식이 올바르지 않습니다."}
+        result = self._backend.timetable_save(courses, str(term_start or ""), str(term_end or ""))
+        if result.get("ok") and self._library is not None and hasattr(self._library, "sync_timetable"):
+            synced = self._library.sync_timetable()
+            result["library"] = synced if synced.get("ok") else {
+                "error": f"시간표 파일은 저장했지만 라이브러리 반영에 실패했습니다: {synced.get('error')}"}
+        return result
+
+    def folder_layout_get(self, term="", courses=None):
+        names = [str(c) for c in courses] if isinstance(courses, list) else None
+        return self._backend.folder_layout_get(str(term or ""), names)
+
+    def folder_layout_set(self, style, archive_copies=None):
+        return self._backend.folder_layout_set(str(style or ""), None if archive_copies is None else bool(archive_copies))
+
+    def trial_start(self):
+        """First run: open a synthetic trial semester (made in the app's own folder) instead of choosing a folder."""
+        from .library import Library
+
+        return Library.make_trial()
+
+    def audio_cleanup_get(self):
+        return self._backend.audio_cleanup_get()
+
+    def audio_cleanup_set(self, enabled, days=None):
+        return self._backend.audio_cleanup_set(bool(enabled), days)
+
+    def class_reminder_set(self, on):
+        return self._backend.class_reminder_set(bool(on))
+
+    # connections (settings screen)
+    def conn_status(self, check_login=False):
+        return self._backend.conn_status(bool(check_login))
+
+    def appearance(self, theme=None, text_size=None):
+        return self._backend.appearance(theme, text_size)
+
+    def ai_status(self, check_login=False):
+        from lecturehub.ai import status
+
+        return {"ok": True, **status(bool(check_login))}
+
+    def ai_select(self, name, feature="default"):
+        from lecturehub.ai import set_choice
+
+        try:
+            return {"ok": True, **set_choice(str(name), str(feature))}
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def conn_connect(self, provider, key):
+        return self._backend.conn_connect(str(provider), str(key))
+
+    def conn_test(self, provider):
+        return self._backend.conn_test(str(provider))
+
+    def conn_remove(self, provider):
+        return self._backend.conn_remove(str(provider))
+
+    def conn_open_help(self, provider):
+        """Open the page that explains how to get a key / install a tool (only our own list of addresses)."""
+        from lecturehub.core import connections, tools
+
+        url = (connections.PROVIDERS.get(provider) or tools.TOOLS.get(provider) or {}).get("help_url")
+        if not url:
+            return {"ok": False, "error": "안내 페이지가 없습니다."}
+        import webbrowser
+
+        webbrowser.open(url)
+        return {"ok": True}
+
+    # first run
+    def setup_info(self):
+        return self._backend.setup_info()
+
+    def setup_pick_folder(self):
+        import webview
+
+        picked = self._main.create_file_dialog(webview.FileDialog.FOLDER)
+        return {"ok": True, "path": str(picked[0]) if picked else ""}
+
+    def setup_apply(self, parent, term, courses, term_start="", term_end="", layout=""):
+        return self._backend.setup_apply(parent, term, courses, str(term_start or ""), str(term_end or ""),
+                                         str(layout or ""))
+
+    def setup_close(self):
+        self._quitting = True
+        for win in (self._mini, self._main):
+            try:
+                if win:
+                    win.destroy()
+            except Exception:  # noqa: BLE001 - closing anyway
+                pass
+        return {"ok": True}
 
     # recording
     def probe(self, mode="mic", device_name=None):
@@ -109,10 +213,24 @@ class Api:
     def start(self, course, mode="mic", device_name=None, course_source="unknown", with_pc=False):
         return self._backend.start(course, mode, device_name, course_source, bool(with_pc))
 
+    def recording_permissions(self):
+        return self._backend.recording_permissions()
+
+    def recording_permission(self, course, state=None):
+        return self._backend.recording_permission(str(course or ""), state)
+
     def set_selection(self, course, mode="mic", device_name=None, course_source="unknown", with_pc=False):
         return self._backend.set_selection(course, mode, device_name, course_source, bool(with_pc))
 
     def start_selected(self):
+        selected = self._backend.selection
+        course = selected.get("course") if selected.get("course_source") == "user_pick" else self._backend.suggest_course()
+        permission = self._backend.recording_permission(course or "")
+        if not permission.get("allowed"):
+            return {"ok": False, "reason": permission.get("reason")}
+        if permission.get("warning"):
+            if not self._main or not self._main.create_confirmation_dialog("녹음 허락 확인", permission["warning"]):
+                return {"ok": False, "reason": "녹음 허락을 확인한 뒤 시작하세요."}
         return self._backend.start_selected()
 
     def discard_recording(self):
@@ -166,7 +284,10 @@ class Api:
         if window is None or not hasattr(window, "create_confirmation_dialog"):
             return {"ok": False, "error": "동의 확인 창을 띄우지 못했습니다."}
         title = CONSENT_TITLES.get(provider, "동의")
-        message = f"{notice}\n\n과목: {course}\n동의하면 이 과목은 다음부터 묻지 않습니다."
+        from lecturehub.transcription.consent import named
+
+        scope = "이 제공자·이 과목에만 적용합니다." if named(course) else "이번 작업에만 적용하며 저장하지 않습니다."
+        message = f"{notice}\n\n과목: {course}\n{scope}"
         if not window.create_confirmation_dialog(f"{course} · {title}", message):
             return {"ok": True, "yes": False}
         import secrets
@@ -179,17 +300,15 @@ class Api:
         return {"ok": True, "yes": True, "token": token}
 
     def _consent_notice(self, provider: str) -> str | None:
-        if provider == "gemini_transcribe":
-            from lecturehub.transcription.consent import NOTICES
+        from lecturehub.core import edition
+        from lecturehub.transcription.consent import NOTICES
 
-            return NOTICES["gemini_transcribe"]
-        if provider in ("google_live", "claude_qa"):
-            from lecturehub.transcription.consent import NOTICES
-
-            return NOTICES[provider]
+        feature = {ASSIGNMENT_PROVIDER: "assignment", "claude_qa": "qa", "mai_playground": "mai"}.get(provider)
+        if feature and not edition.has(feature):
+            return None
         if provider == ASSIGNMENT_PROVIDER and self._library is not None:
             return self._library.assignment_notice()
-        return None
+        return NOTICES.get(provider)
 
     def _take_consent_token(self, token, provider, course) -> bool:
         import time
@@ -244,12 +363,24 @@ class Api:
 
     # presentation Q&A helper (2026-11-07): consents stored only with the native dialog's tokens
     def qa_status(self):
+        from lecturehub.core import edition
+
+        if not edition.has("qa"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         return self._backend.qa_status()
 
     def qa_check(self, course=""):
+        from lecturehub.core import edition
+
+        if not edition.has("qa"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         return self._backend.qa_check(str(course or ""))
 
     def qa_start(self, course="", folder="", token_qa=None, token_live=None, model="sonnet", pack=""):
+        from lecturehub.core import edition
+
+        if not edition.has("qa"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         course, pack = str(course or ""), str(pack or "")
         if pack:  # a presentation pack (P-046): its course is the consent unit, whatever the page sent
             from lecturehub.transcription import qa_packs
@@ -266,9 +397,17 @@ class Api:
 
     # presentation packs (P-046); made and edited in Claude Code (P-049), the app only lists and starts them
     def qa_packs(self):
+        from lecturehub.core import edition
+
+        if not edition.has("qa"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         return self._backend.qa_packs()
 
     def qa_ask(self, text="", start=None):
+        from lecturehub.core import edition
+
+        if not edition.has("qa"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         try:
             start = None if start is None else float(start)
         except (TypeError, ValueError):
@@ -276,6 +415,10 @@ class Api:
         return self._backend.qa_ask(str(text or ""), start)
 
     def qa_stop(self):
+        from lecturehub.core import edition
+
+        if not edition.has("qa"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         return self._backend.qa_stop()
 
     def captions_pause(self, on=True):
@@ -297,6 +440,10 @@ class Api:
                     and self._media is not None:
                 note["url"] = self._media.url_for(note["path"])
         return result
+
+    def note_collection(self):
+        """The rail's 정리본 button: per course, lectures by date with their HTML 정리본 (2026-11-13)."""
+        return self._library.note_collection()
 
     def transcript(self, transcript_id):
         result = self._library.transcript(transcript_id)
@@ -326,6 +473,10 @@ class Api:
         return self._backend.confirm_pending(ingest_id, course)
 
     def mai_prepare(self, master):
+        from lecturehub.core import edition
+
+        if not edition.has("mai"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         return self._backend.mai_prepare(master)
 
     def choose_transcript(self, lecture_id, transcript_id):
@@ -474,7 +625,20 @@ class Api:
     def edit_note_block(self, lecture_id, key, text):
         return self._library.edit_note_block(lecture_id, key, text)
 
-    def make_note(self, lecture_id, block=None):
+    def note_check(self, lecture_id):
+        return self._library.note_check(lecture_id)
+
+    def _authorize_note(self, lecture_id, token=None):
+        info = self._library.note_check(lecture_id)
+        if not info.get("ok"):
+            return info
+        if info["needs_consent"]:
+            if not self._take_consent_token(token, info["provider"], info["course"]):
+                return {"ok": False, "error": "외부 전송 동의를 먼저 확인하세요."}
+            return self._library.note_grant(lecture_id, info["provider"])
+        return info
+
+    def make_note(self, lecture_id, block=None, token=None):
         """Start the note job off the UI thread; poll note_status(). Never while recording (AGENTS rule 7)."""
         import threading
 
@@ -483,11 +647,14 @@ class Api:
         job = getattr(self, "_note_job", None)
         if job and job.get("state") == "running":
             return {"ok": False, "error": "노트를 만드는 중입니다."}
+        auth = self._authorize_note(lecture_id, token)
+        if not auth.get("ok"):
+            return auth
         self._note_job = {"state": "running", "lecture_id": lecture_id, "block": block}
 
         def work():
             busy = lambda: "recording" if self._busy() else None
-            result = self._library.make_note(lecture_id, block, busy)
+            result = self._library.make_note(lecture_id, block, busy, consent_provider=auth["provider"])
             self._note_job = {**result, "lecture_id": lecture_id, "block": block,
                               "state": result.get("state") if result.get("ok") else "failed"}
 
@@ -517,9 +684,11 @@ class Api:
         root = self._library.root.resolve()
         if not target.exists() or not target.resolve().is_relative_to(root):
             return {"ok": False, "error": "학기 폴더 안의 파일만 열 수 있습니다."}
-        if target.suffix.lower() in BLOCKED_OPEN_SUFFIXES:  # security review 2026-11-05: never run programs
-            return {"ok": False, "error": f"실행 파일·바로가기({target.suffix.lower()})는 앱에서 열지 않습니다. "
-                                          "필요하면 [폴더 열기]로 탐색기에서 직접 확인하세요."}
+        from lecturehub.core import safe_open
+
+        reason = safe_open.refusal(target)  # allow-list: never run programs, scripts or macro documents
+        if reason:
+            return {"ok": False, "error": reason}
         os.startfile(str(target))
         return {"ok": True}
 
@@ -566,6 +735,8 @@ class Api:
             if not self._busy() and hasattr(self._library, "calendar_refresh"):
                 refreshed = self._library.calendar_refresh()  # eTL deadlines + notices heard in class (candidates)
                 self._announce((refreshed or {}).get("notices"))
+            if not self._busy() and hasattr(self._library, "audio_cleanup"):
+                self._library.audio_cleanup()  # recordings whose Google transcript is N days old → Recycle Bin
             if not self._busy() and hasattr(self._library, "prewarm"):
                 self._library.prewarm(_now(), self._busy)
         except Exception:  # noqa: BLE001, S110 - a failed warm-up only means the preview is made later
@@ -711,25 +882,44 @@ class Api:
         return self._library.etl_file_keep(file_id)
 
     def assignment_prepare(self, event_id):
+        from lecturehub.core import edition
+
+        if not edition.has("assignment"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         if self._busy():  # reading PDFs/HWP is kept away from a running recording (AGENTS §2.7)
             return {"ok": False, "error": "녹음 중에는 과제 자료를 모으지 않습니다. 녹음이 끝난 뒤 눌러 주세요."}
         return self._library.assignment_prepare(event_id)
 
     def assignment_consent(self, course, token=None):
+        from lecturehub.core import edition
+
+        if not edition.has("assignment"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         if not self._take_consent_token(token, ASSIGNMENT_PROVIDER, str(course or "")):
             return {"ok": False, "error": CONSENT_UNCONFIRMED}
         return self._library.assignment_consent(course)
 
     def assignment_open(self, event_id):
+        from lecturehub.core import edition
+
+        if not edition.has("assignment"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         return self._library.assignment_open(event_id)
 
     def assignment_claude(self, event_id):
+        from lecturehub.core import edition
+
+        if not edition.has("assignment"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         return self._library.assignment_claude(event_id)
 
-    def note_claude(self, lecture_id):
+    def note_claude(self, lecture_id, token=None):
         if self._busy():  # the note session renders slides: not next to a recording (AGENTS §2.7)
             return {"ok": False, "error": "녹음 중에는 정리본을 만들지 않습니다. 녹음이 끝난 뒤 다시 누르세요."}
-        return self._library.note_claude(lecture_id)
+        auth = self._authorize_note(lecture_id, token)
+        if not auth.get("ok"):
+            return auth
+        return self._library.note_claude(lecture_id, consent_provider=auth["provider"])
     # 그스룸 (P-019): Claude in Chrome 외부 어댑터(D-003)로 예약·반납. 네트워크 작업이라 녹음 중에도 허용
     def room(self):
         return self._room.state() if self._room else {"ok": False, "error": "그스룸 기능을 불러오지 못했습니다"}
@@ -737,8 +927,28 @@ class Api:
     def room_refresh(self):
         return self._room.refresh() if self._room else self.room()
 
-    def room_book(self, day, start, use="과제", room=None, hours=3):
-        return self._room.book(str(day), str(start), str(use), room, hours=hours) if self._room else self.room()
+    def room_book(self, day, start, use="과제", room=None, hours=3, companions=""):
+        """``companions``: the '이름 학번' lines typed for this booking only (never saved, never logged)."""
+        from lecturehub.core import settings
+
+        if not self._room:
+            return self.room()
+        try:
+            mates = settings.parse_companions(str(companions or ""))
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        args = (str(day), str(start), str(use), room)
+        result = self._room.book(*args, hours=hours, companions=mates)
+        if not result.get("needs_confirmation"):
+            return result
+        b = result["booking"]
+        window = self._main
+        if window is None or not hasattr(window, "create_confirmation_dialog"):
+            return result  # headless / page scripts cannot manufacture native confirmation
+        message = f"방: {b['room']}\n날짜: {b['day']}\n시각: {b['start']}~{b['end']}\n용도: {b['use']}\n\n실제로 이용할 예약인가요?"
+        if not window.create_confirmation_dialog("그스룸 예약 확인", message):
+            return {"ok": False, "cancelled": True, "error": "예약하지 않았습니다"}
+        return self._room.book(*args, hours=hours, confirmed=True, companions=mates)
 
     def room_return(self, booking_id):
         return self._room.return_now(str(booking_id)) if self._room else self.room()
@@ -747,9 +957,24 @@ class Api:
         return self._room.cancel(ids) if self._room else self.room()
 
     def room_chat(self, text):
+        from lecturehub.ai import selected
+
+        try:
+            engine = selected("gsr_chat")
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        if engine == "off":
+            return {"ok": False, "error": "AI 사용이 꺼져 있습니다. 예약 입력칸을 이용하세요."}
+        notice = (f"입력한 지시, 최근 대화와 내 예약의 날짜·방·번호를 {engine}에 보내 해석합니다. "
+                  "함께 쓰는 사람의 이름·학번은 해석기에 보내지 않습니다(예약 화면의 칸에 따로 적습니다). 지시에는 개인정보를 적지 마세요.\n\n보내시겠습니까?")
+        if not self._main or not self._main.create_confirmation_dialog("그스룸 지시 외부 전송", notice):
+            return {"ok": False, "error": "지시를 보내지 않았습니다."}
         return self._room.chat(str(text or "")) if self._room else self.room()
 
-    def room_chat_confirm(self, intent, ids):
+    def room_chat_confirm(self, intent, ids, booking=None, companions=""):
+        if str(intent) == "book" and isinstance(booking, dict):
+            return self.room_book(booking.get("day", ""), booking.get("start", ""), booking.get("use", "과제"),
+                                  booking.get("room") or None, booking.get("hours", 3), companions)
         return self._room.confirm(str(intent), ids or []) if self._room else self.room()
 
     def room_stop(self):
@@ -768,19 +993,35 @@ class Api:
     def open_folder(self, path):
         return self._backend.open_folder(path)
 
-    # 독일어 암기장 아티팩트 창 (P-037 제안): claude.ai 주소를 바깥 브라우저 앱 창으로 연다. 코드는 memorizer_link.py
+    # 단어 암기장 아티팩트 창 (P-037 제안): claude.ai 주소를 바깥 브라우저 앱 창으로 연다. 코드는 memorizer_link.py
     def _memorizer(self):
+        from lecturehub.core import edition
+
+        if not edition.has("memorizer"):
+            raise ValueError("공개판에 포함되지 않은 기능입니다.")
         from .memorizer_link import MemorizerLink
 
         return MemorizerLink(self._backend.root)
 
     def memorizer_status(self):
+        from lecturehub.core import edition
+
+        if not edition.has("memorizer"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         return self._memorizer().status()
 
     def memorizer_config(self, url=None, browser=None, course=None):
+        from lecturehub.core import edition
+
+        if not edition.has("memorizer"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         return self._memorizer().configure(url=url, browser=browser, course=course)
 
     def memorizer_open(self):
+        from lecturehub.core import edition
+
+        if not edition.has("memorizer"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         return self._memorizer().open()
 
     # windows
@@ -890,7 +1131,7 @@ def main() -> int:
     width, height = (int(v) for v in size.split("x")) if size else (1280, 760)
     main_window = webview.create_window(
         "Lecture Hub", url=str(WEB / "index.html"), js_api=api, width=width, height=height,
-        min_size=(1100, 640), maximized=not size, background_color="#f5f0e8", text_select=True)
+        min_size=(760, 640), maximized=not size, background_color="#f5f0e8", text_select=True)
     mini = webview.create_window(
         "수업 녹음 · 미니", url=str(WEB / "mini.html"), js_api=api, width=340, height=150,
         resizable=False, hidden=True, on_top=True, background_color="#f5f0e8")

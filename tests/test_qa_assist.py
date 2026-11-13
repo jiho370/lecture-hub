@@ -11,6 +11,34 @@ import pytest
 from lecturehub.transcription import captions, qa_assist
 
 
+def test_QA_013_a_busy_stop_marker_does_not_turn_a_completed_shutdown_into_an_error(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    folder = tmp_path / "합성 자료"
+    folder.mkdir()
+    (folder / "대본.md").write_text("합성 대본", encoding="utf-8")
+    closed = []
+
+    class Session:
+        def ask(self, text, on_text=None, timeout=0):
+            return {"ok": True, "text": "준비됨"}
+
+        def close(self):
+            closed.append(True)
+
+    real_unlink = Path.unlink
+
+    def unlink(path, *args, **kwargs):
+        if path.name == "stop" and closed:
+            raise PermissionError("synthetic Windows sharing violation")
+        return real_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    result = qa_assist.run(tmp_path, "합성 과목", folder, session_factory=Session, live_reader=dict,
+                           stop=threading.Event(), poll_s=0.01, max_hours=0)
+    assert result["ok"] and closed and qa_assist.status(tmp_path)["state"] == "stopped"
+
+
 def make_pptx(path, slides):
     from pptx import Presentation
     from pptx.util import Inches

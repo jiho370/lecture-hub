@@ -268,6 +268,21 @@ def _compact(session_dir: Path, *, busy, ffmpeg: str | None = None, trash=_trash
             return {**out, "state": "skipped", "reason": "세그먼트도 FLAC도 없어 병합 WAV를 남김"}
         result = recycle_master_wav(session_dir, trash=trash)
         return {**out, "state": "masters_only", "bytes_freed": result["bytes"]}
+    from lecturehub.core import settings
+
+    if not settings.keep_lossless():  # 2026-11-13: the verified MP3 master is the recording; no lossless copy
+        _check(busy)
+        names = [p.name for p in segments + masters]
+        try:
+            trash(segments + masters)
+        except OSError as exc:
+            _record(session_dir, recycle_error=str(exc))
+            return {**out, "state": "skipped", "reason": str(exc)}
+        _record(session_dir, lossless=False, recycled=names, recycle_error=None,
+                masters_recycled=(read_json(session_dir / COMPACT).get("masters_recycled") or [])
+                + [p.name for p in masters])
+        return {**out, "state": "compacted", "bytes_freed": wav_bytes, "wav_bytes": wav_bytes, "flac_bytes": 0,
+                "segments": len(segments), "mp3_only": True}
     tool = _ffmpeg(ffmpeg)
     with SessionLock(session_dir):
         rate = session_sample_rate(session_dir)

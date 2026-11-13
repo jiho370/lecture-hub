@@ -1,12 +1,13 @@
 """그스룸 예약 파일: ``_lecturehub\\gsr\\`` 안에서만 읽고 쓴다(AGENTS 규칙 1). DB는 쓰지 않는다.
 
-- ``rules.json``  정기 예약 규칙 + 앱 자동반납 켜기/끄기 (앱이 쓰고, Claude 예약 작업이 읽는다)
-- ``status.json`` 마지막으로 받아 온 내 예약 목록 (앱과 Claude 예약 작업이 둘 다 쓴다)
+- ``rules.json``  정기 예약 규칙 + 앱 자동반납 켜기/끄기 (앱이 쓰고, 예약 작업이 읽는다)
+- ``status.json`` 마지막으로 받아 온 내 예약 목록 (앱과 예약 작업이 둘 다 쓴다)
 - ``log.jsonl``   작업 기록 한 줄 = JSON 하나 (추가만 한다)
 """
 from __future__ import annotations
 
 import json
+import math
 import re
 from datetime import datetime
 from pathlib import Path
@@ -21,10 +22,16 @@ STEP_MIN = 30
 DEFAULT_OPEN_MIN, DEFAULT_CLOSE_MIN = 6 * 60, 24 * 60
 # 길이 30분 단위 30분~12시간. 사이트는 한 번에 3시간까지라 3시간을 넘으면 3시간 블록으로 이어서 예약한다(마지막 블록만 짧을 수 있다).
 HOURS = tuple(m // 60 if m % 60 == 0 else m / 60 for m in range(30, 12 * 60 + 1, 30))
-# 4층 6인실 중 TV 모니터가 있는 방. 근거: 사용자가 예전에 쓰던 예약 스크립트(26-2\\그스룸예약\\gsr.js의 tvRooms) — 사이트 방 정보로는
+# 4층 6인실 중 TV 모니터가 있는 방. 근거: 이전 예약 스크립트의 TV 방 목록 — 사이트 방 정보로는
 # 확인하지 못했다. 2층 방은 모르므로 순서를 바꾸지 않는다. gsr_core.js의 CFG.monitorRooms와 같아야 한다(테스트가 비교).
 MONITOR_ROOMS = ("G405", "G407", "G411", "G413")
 _TIME = re.compile(r"^([01]\d|2[0-3]):(00|30)$")
+
+
+def public_mode() -> bool:
+    from lecturehub.core import edition
+
+    return edition.name() == "public"
 
 
 def folder(root: Path) -> Path:
@@ -67,8 +74,9 @@ def clean_hours(hours):
         value = float(3 if hours in (None, "") else hours)
     except (TypeError, ValueError):
         value = 0.0
-    if value * 2 != int(value * 2) or not 0.5 <= value <= 12:
-        raise ValueError("길이는 30분 단위로 30분~12시간입니다")
+    limit = 3 if public_mode() else 12
+    if not math.isfinite(value) or not 0.5 <= value <= limit or value * 2 != int(value * 2):
+        raise ValueError(f"길이는 30분 단위로 30분~{limit}시간입니다")
     return int(value) if value == int(value) else value
 
 
@@ -109,8 +117,8 @@ def site_bounds(root: Path) -> tuple[int, int]:
 def load_settings(root: Path) -> dict:
     data = _read_json(folder(root) / "rules.json", {})
     rules = [r for r in data.get("rules", []) if isinstance(r, dict)] if isinstance(data, dict) else []
-    auto = data.get("auto_return", True) if isinstance(data, dict) else True
-    return {"rules": rules, "auto_return": bool(auto)}
+    auto = data.get("auto_return", not public_mode()) if isinstance(data, dict) else not public_mode()
+    return {"rules": [] if public_mode() else rules, "auto_return": bool(auto)}
 
 
 def clean_rule(rule: dict, open_min: int = DEFAULT_OPEN_MIN, close_min: int = DEFAULT_CLOSE_MIN) -> dict:
@@ -131,13 +139,16 @@ def clean_rule(rule: dict, open_min: int = DEFAULT_OPEN_MIN, close_min: int = DE
 
 
 def save_settings(root: Path, rules: list[dict], auto_return: bool) -> dict:
+    if public_mode() and rules:
+        raise ValueError("공개판은 정기·자동 예약을 지원하지 않습니다. 예약마다 직접 확인해 주세요.")
     open_min, close_min = site_bounds(root)
     cleaned = [clean_rule(r, open_min, close_min) for r in rules]
     keys = [(r["weekday"], r["start"]) for r in cleaned]
     if len(keys) != len(set(keys)):
         raise ValueError("같은 요일·시작 규칙이 두 번 있습니다")
     data = {"rules": cleaned, "auto_return": bool(auto_return),
-            "note": "정기 예약: Claude 예약 작업(gsr-weekly-book)이 매일 오늘+3일 요일에 맞는 enabled 규칙을 hours시간(3시간 블록 연속) 예약한다"}
+            "note": "공개판: 예약마다 사용자 확인, 최대 3시간" if public_mode() else
+                    "정기 예약: 예약 작업이 매일 오늘+3일 요일에 맞는 enabled 규칙을 hours시간(3시간 블록 연속) 예약한다"}
     _write_json(folder(root) / "rules.json", data)
     return {"rules": cleaned, "auto_return": bool(auto_return)}
 
@@ -190,7 +201,7 @@ def cancelled_rows(entry: dict) -> list[list]:
 
 
 def return_attempted(root: Path, booking_id: str) -> bool:
-    """누가(앱·Claude 예약 작업) 이미 이 예약의 반납을 시도했나 — 두 쪽이 같은 반납을 두 번 돌리지 않게.
+    """누가(앱·예약 작업) 이미 이 예약의 반납을 시도했나 — 두 쪽이 같은 반납을 두 번 돌리지 않게.
     취소한 예약도 같다(반납할 것이 없다)."""
     wanted = str(booking_id)
     return any((e.get("kind") == "return" and str(e.get("id")) == wanted and (e.get("ok") or e.get("skipped")))

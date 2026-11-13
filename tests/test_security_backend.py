@@ -6,8 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from lecturehub.core import recycle_bin
-from lecturehub.index import assignment_pack, etl_sync, wav_cleanup
+from lecturehub.core import edition, recycle_bin
+from lecturehub.index import etl_sync, wav_cleanup
+if edition.has("assignment"):
+    from lecturehub.index import assignment_pack
 
 
 # ---------- (2) never a silent permanent delete
@@ -108,6 +110,7 @@ def _zip(path: Path, members: dict[str, bytes]) -> Path:
     return path
 
 
+@pytest.mark.skipif(not edition.has("assignment"), reason="Assignment helper is excluded from the public edition")
 def test_SEC_unzip_caps_each_file_total_and_count(tmp_path):
     archive = _zip(tmp_path / "bomb.zip", {"ok.txt": b"x" * 100, "big.bin": b"\0" * 5000,
                                            "b.txt": b"y" * 600, "c.txt": b"z" * 600})
@@ -119,6 +122,7 @@ def test_SEC_unzip_caps_each_file_total_and_count(tmp_path):
     assert len(assignment_pack.unzip(many, tmp_path / "many", max_entries=5)) == 5
 
 
+@pytest.mark.skipif(not edition.has("assignment"), reason="Assignment helper is excluded from the public edition")
 def test_SEC_unzip_does_not_trust_a_lying_size_header(tmp_path):
     """A synthetic bomb whose header claims 10 bytes while the stream inflates to 2 MB."""
     path = _zip(tmp_path / "liar.zip", {"bomb.txt": b"\0" * (2 * 1024 * 1024)})
@@ -132,6 +136,7 @@ def test_SEC_unzip_does_not_trust_a_lying_size_header(tmp_path):
     assert out == [] and not (tmp_path / "out" / "bomb.txt").exists()
 
 
+@pytest.mark.skipif(not edition.has("assignment"), reason="Assignment helper is excluded from the public edition")
 def test_SEC_unzip_default_caps():
     assert assignment_pack.ZIP_MAX_TOTAL == 200 * 1024 * 1024
     assert assignment_pack.ZIP_MAX_FILE == 50 * 1024 * 1024

@@ -256,15 +256,15 @@ def make_deps(client, *, confirm=lambda text: True, clock=None, sleeps=None, tot
 @pytest.fixture
 def semester(tmp_path):
     root = tmp_path / "대학" / "26-2 (합성)"
-    (root / "녹음본" / "수리학").mkdir(parents=True)
-    source = root / "녹음본" / "수리학" / "26.9.29 수리학.m4a"
+    (root / "녹음본" / "구조역학").mkdir(parents=True)
+    source = root / "녹음본" / "구조역학" / "26.9.29 구조역학.m4a"
     source.write_bytes(b"synthetic audio bytes")
     return root, source
 
 
 def new_job(root, source, preset=None, **kwargs):
     preset = preset or dict(load_preset("gemini"), chunk_max_duration_s=1200)  # these tests plan 20-minute chunks
-    return Job.create(source, root, "gemini_transcribe", preset, course="수리학", now_ms=0, **kwargs)
+    return Job.create(source, root, "gemini_transcribe", preset, course="구조역학", now_ms=0, **kwargs)
 
 
 def test_AUTO_STT_001_one_click_to_compatible_transcript(semester):
@@ -277,7 +277,7 @@ def test_AUTO_STT_001_one_click_to_compatible_transcript(semester):
     assert state["state"] == "done"
     assert client.calls == ["chunk_01", "chunk_02", "chunk_03"]
     out = Path(state["output"])
-    assert out.parent == root / "_lecturehub" / "out" and out.name == "26.9.29 수리학.txt"
+    assert out.parent == root / "_lecturehub" / "out" and out.name == "26.9.29 구조역학.txt"
     data = out.read_bytes()
     assert data.startswith(codecs.BOM_UTF8) and b"\r\n" in data and b"\n" not in data.replace(b"\r\n", b"")
     parsed = parse_file(out)
@@ -367,8 +367,8 @@ def test_AUTO_STT_004_monotonic_failure_reruns_once_then_warns(semester):
     assert state["state"] == "done" and state["chunks"][0]["qa_reruns"] == 1
     assert len(state["chunks"][0]["raw_outputs"]) == 2  # the rejected output is kept too
     root2 = root.parent / "두번째"
-    (root2 / "녹음본" / "수리학").mkdir(parents=True)
-    source2 = root2 / "녹음본" / "수리학" / source.name
+    (root2 / "녹음본" / "구조역학").mkdir(parents=True)
+    source2 = root2 / "녹음본" / "구조역학" / source.name
     source2.write_bytes(b"x")
     always = FakeClient({"chunk_01": [collapsed, collapsed]})
     state = run(new_job(root2, source2), make_deps(always))
@@ -389,8 +389,8 @@ def test_CONSENT_001_no_upload_before_consent(semester):
     job = new_job(root, source)
     state = run(job, deps)
     assert state["state"] == "waiting_user" and factory_calls == [] and client.calls == []
-    assert "Google" in notices[0] and "수리학" in notices[0]
-    assert not (root / "_lecturehub" / "consent.json").exists() or "수리학" not in (
+    assert "Google" in notices[0] and "구조역학" in notices[0]
+    assert not (root / "_lecturehub" / "consent.json").exists() or "구조역학" not in (
         root / "_lecturehub" / "consent.json").read_text(encoding="utf-8")
     deps.confirm = lambda text: True
     assert run(Job(job.dir, root), deps)["state"] == "done"
@@ -405,14 +405,14 @@ def test_dry_run_is_one_minute_single_chunk(semester):
     client = FakeClient(default=lambda name: result_at([0, 30]))
     state = run(new_job(root, source, dry_run_1min=True), make_deps(client))
     assert [(c["start_ms"], c["end_ms"]) for c in state["chunks"]] == [(0, 60_000)]
-    assert Path(state["output"]).name == "26.9.29 수리학 (dryrun-1min).txt"
+    assert Path(state["output"]).name == "26.9.29 구조역학 (dryrun-1min).txt"
 
 
 def test_writes_are_confined_to_lecturehub(semester):
     from lecturehub.transcription.store import ensure_inside
     root, _ = semester
     with pytest.raises(ValueError):
-        ensure_inside(root / "전사본" / "수리학" / "x.txt", root)
+        ensure_inside(root / "전사본" / "구조역학" / "x.txt", root)
     assert ensure_inside(root / "_lecturehub" / "out" / "x.txt", root)
 
 
@@ -444,7 +444,7 @@ def test_reparse_rebuilds_from_raw_without_api_calls(semester):
     calls = len(client.calls)
     state = reparse(Job(job.dir, root), make_deps(client))
     assert len(client.calls) == calls and state["state"] == "done"
-    assert Path(state["output"]).name == "26.9.29 수리학 (2).txt"
+    assert Path(state["output"]).name == "26.9.29 구조역학 (2).txt"
     assert parse_file(Path(state["output"])).engine == "gemini_transcribe"
 
 
@@ -483,15 +483,15 @@ def test_D052_audit_annotates_legacy_entries_without_deleting(tmp_path):
     path = tmp_path / "consent.json"
     legacy = {"gemini_transcribe": {"합성 드라이런": {"granted_by": "user", "granted_at": 1, "notice": "n"},
                                     "": {"granted_by": "user_app_dialog", "granted_at": 2, "notice": "n"},
-                                    "수리학": {"granted_by": "user_app_dialog", "granted_at": 3, "notice": "n"}}}
+                                    "구조역학": {"granted_by": "user_app_dialog", "granted_at": 3, "notice": "n"}}}
     path.write_text(_json.dumps(legacy, ensure_ascii=False), encoding="utf-8")
     store = ConsentStore(path)
     assert store.granted("gemini_transcribe", "합성 드라이런")  # before the audit (legacy judgement)
     changes = store.audit(10, apply=True)
     assert {(c["course"], c["authority"]) for c in changes} == {("합성 드라이런", "synthetic_test"), ("", "invalid")}
     after = _json.loads(path.read_text(encoding="utf-8"))["gemini_transcribe"]
-    assert set(after) == {"합성 드라이런", "", "수리학"} and after["합성 드라이런"]["granted_at"] == 1
-    assert not store.granted("gemini_transcribe", "합성 드라이런") and store.granted("gemini_transcribe", "수리학")
+    assert set(after) == {"합성 드라이런", "", "구조역학"} and after["합성 드라이런"]["granted_at"] == 1
+    assert not store.granted("gemini_transcribe", "합성 드라이런") and store.granted("gemini_transcribe", "구조역학")
 
 
 def test_consent_once_job_uploads_without_storing_consent(semester):

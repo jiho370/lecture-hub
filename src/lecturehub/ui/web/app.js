@@ -21,7 +21,7 @@
   // rows drawn as <div>/<span> and handled by click delegation: reachable with Tab, Enter/Space click them
   const CLICKABLE = "[data-toggle],[data-lecture],[data-course],[data-files],[data-memo],[data-open],[data-ev],[data-day],[data-sday]," +
     "[data-inbox],[data-cands],[data-hw],[data-hwopen],[data-seek],[data-path],[data-event],[data-edit],[data-key],[data-note],[data-f]," +
-    "[data-media],[data-session],[data-cite-t],[data-cite-m],[data-join],[data-sort],[data-range],[data-move],[data-etlf],[data-ann],.hcard,.seg-row";
+    "[data-media],[data-session],[data-join],[data-sort],[data-range],[data-move],[data-etlf],[data-ann],.hcard,.seg-row";
   const NATIVE = /^(BUTTON|A|INPUT|SELECT|TEXTAREA|LABEL|OPTION|IFRAME)$/;
   function keyable(root) {
     if (!root.querySelectorAll) return;
@@ -64,9 +64,43 @@
       };
       scrim.addEventListener("click", (e) => { const b = e.target.closest("button[data-r]"); if (b) done(b.dataset.r === "x" ? "extra" : b.dataset.r === "1"); else if (e.target === scrim) done(false); });
       document.addEventListener("keydown", key);
-      document.body.appendChild(scrim);
+      document.body.appendChild(scrim); keepFocus(scrim);
       scrim.querySelector(tone === "danger" ? '.acts [data-r="0"]' : ".acts ." + tone).focus();
     });
+  }
+
+  /* keyboard for the big dialogs (settings, timetable, first run, panels): focus moves in, Tab stays inside, Esc closes
+     when `onEsc` is given, and focus returns to the button that opened it. Works across redraws (innerHTML). */
+  const FOCUSABLE = 'button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex="0"]';
+  function keepFocus(scrim, onEsc = null) {
+    const opener = document.activeElement;
+    const visible = () => [...scrim.querySelectorAll(FOCUSABLE)].filter((el) => el.offsetParent !== null);
+    const key = (e) => {
+      if (!isTop(scrim)) return;
+      if (e.key === "Escape" && onEsc) { e.preventDefault(); e.stopPropagation(); onEsc(); return; }
+      if (e.key !== "Tab") return;
+      const list = visible(); if (!list.length) return;
+      const first = list[0], last = list[list.length - 1], at = document.activeElement;
+      if (!scrim.contains(at)) { e.preventDefault(); first.focus(); }
+      else if (e.shiftKey && at === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && at === last) { e.preventDefault(); first.focus(); }
+    };
+    const label = () => {
+      const d = scrim.querySelector(".dialog") || scrim.firstElementChild; if (!d) return;
+      if (!d.getAttribute("role")) d.setAttribute("role", "dialog");
+      d.setAttribute("aria-modal", "true");
+      const h = d.querySelector("h4, h3, b"); if (h) { h.id = h.id || "dlg" + Math.random().toString(36).slice(2, 8); d.setAttribute("aria-labelledby", h.id); }
+      if (!scrim.contains(document.activeElement)) { const f = visible()[0]; if (f) f.focus({ preventScroll: true }); }
+    };
+    const watch = new MutationObserver(() => {
+      if (document.body.contains(scrim)) { label(); return; }
+      watch.disconnect(); document.removeEventListener("keydown", key, true);
+      if (opener && opener.focus && document.body.contains(opener)) opener.focus({ preventScroll: true });
+    });
+    watch.observe(document.body, { childList: true });
+    watch.observe(scrim, { childList: true });
+    document.addEventListener("keydown", key, true);
+    label();
   }
 
   function askText({ title, body = "", value = "", ok = "저장", multiline = false, secret = false }) {
@@ -81,7 +115,7 @@
       const key = (e) => { if (!isTop(scrim)) return; if (e.key === "Escape") done(false); if (e.key === "Enter" && !multiline) done(true); };
       scrim.addEventListener("click", (e) => { const b = e.target.closest("button[data-r]"); if (b) done(b.dataset.r === "1"); else if (e.target === scrim) done(false); });
       document.addEventListener("keydown", key);
-      document.body.appendChild(scrim);
+      document.body.appendChild(scrim); keepFocus(scrim);
       input.focus(); if (input.select) input.select();
     });
   }
@@ -173,13 +207,18 @@
     const whisper = w.state === "ok" ? `Whisper ${hours(w.usage.day_left_s)} 남음` : "Whisper 키 없음";
     const mai = m.state === "aside" || m.state === "agent" ? `MAI 오늘 ${m.usage.today_chunks}조각` : "MAI 수동";
     const bad = g.state !== "ok" || (gq && gq.ok && gq.remaining === 0) || (w.state === "ok" && w.usage.day_left_s <= 0);
-    return { text: [google, whisper, mai].join(" · "), bad };
+    return { text: (ed("mai") ? [google, whisper, mai] : [google, whisper]).join(" · "), bad };
   }
   function renderEnginesChip() {
-    const s = engineSummary();
-    const html = `<span><i class="dot ${s.bad ? "wait" : "ok"}"></i>${esc(s.text)}</span>`;
+    // plain words on the chip (a first-time user read "Google 25/25 · Whisper 8.0시간" as noise); numbers stay in the
+    // pop-up and the tooltip
+    const s = engineSummary(), E = ui.engines, info = ui.info.engines || {}, gq = E ? E.google.quota : ui.quota;
+    const gOk = (E ? E.google.state : info.google) === "ok", wOk = (E ? E.whisper.state : info.whisper) === "ok";
+    const left = (gOk && !(gq && gq.ok && gq.remaining === 0)) || (wOk && !(E && E.whisper.usage && E.whisper.usage.day_left_s <= 0));
+    const word = !gOk && !wOk ? "전사 연결 필요" : left ? "전사 준비됨" : "전사 한도 다 씀";
+    const html = `<span><i class="dot ${left ? "ok" : "wait"}"></i>${esc(word)}</span>`;
     if ($("engines").dataset.h !== html) { $("engines").innerHTML = html; $("engines").dataset.h = html; }
-    setp($("engines"), "title", "누르면 엔진별 한도·사용량");
+    setp($("engines"), "title", `전사(녹음을 글로 바꾸기) 서비스 상태: ${s.text} — 누르면 남은 양을 자세히 봅니다`);
   }
   async function loadEngines() {
     try {
@@ -218,9 +257,10 @@
   }
 
   /* per recording: which engines ran, what they are doing, and [실행]/[다시] (why a button is off in its tooltip) */
-  const ENGINES = [["gemini_transcribe", "google", "Google"], ["whisper", "whisper", "Whisper"], ["mai", "mai", "MAI"]];
+  const ENGINES_ALL = [["gemini_transcribe", "google", "Google"], ["whisper", "whisper", "Whisper"], ["mai", "mai", "MAI"]];
+  const enginesNow = () => ENGINES_ALL.filter((e) => e[1] !== "mai" || ed("mai"));
   // speech language per recording (2026-10-19: a German video sent as Korean came back as two lines)
-  const LANGS = { ko: "한국어", de: "독일어", en: "영어", ja: "일본어", zh: "중국어", fr: "프랑스어", es: "스페인어", auto: "자동(Whisper)" };
+  const LANGS = { ko: "한국어", de: "독어", en: "영어", ja: "일본어", zh: "중국어", fr: "프랑스어", es: "스페인어", auto: "자동(Whisper)" };
   const engLang = {};  // recording path → picked language, kept across the panel's re-renders
   async function renderLectureEngines() {
     const L = ui.view === "lecture" && ui.lecture, box = $("lvEngines");
@@ -234,7 +274,7 @@
       const name = rec.origin === "app_loopback" ? "PC 소리" : rec.origin === "app_mic" ? "녹음" : "가져온 녹음";
       // a transcript can exist without an app job (imported files, older runs): show it as done
       const have = new Set(L.transcripts.filter((t) => t.media_id === rec.id || !t.media_id).map((t) => t.engine));
-      const cells = ENGINES.map(([key, arg, label]) => {
+      const cells = enginesNow().map(([key, arg, label]) => {
         const x = r.engines[key] || {}, j = x.job, exists = !j && have.has(key);
         let st = j ? j.label || j.state : exists ? "전사본 있음" : "없음";
         if (j && j.language && j.language !== "ko") st += ` · ${LANGS[j.language] || j.language}`;
@@ -304,6 +344,8 @@
     btn.classList.toggle("on", running);
     cap.paused = !!(s && s.paused);
     btn.textContent = running ? `자막 ${cap.paused ? "⏸" : "●"} ${clock((s.elapsed_s || 0) * 1000)}` : "자막";
+    if (s) cap.status = s;
+    renderLive();
     if (!cap.shown || !s) return;
     const p = capPanel(), body = p.querySelector("#capBody");
     cap.file = s.file;
@@ -332,11 +374,123 @@
     renderCaptions(s);
     const running = !!(s && s.running);
     clearTimeout(cap.timer);
-    cap.timer = setTimeout(pollCaptions, running || cap.shown ? 700 : 5000);
+    cap.timer = setTimeout(pollCaptions, running || cap.shown ? 700 : 15000);  // idle: only notices captions started elsewhere
   }
+  /* ---------- live transcription in the middle pane while recording (2026-11-13, replaces the slide pane).
+     Gemini Live only, started with the recording when the Gemini key is connected and the course said yes;
+     it pauses and stops with the recording. Declines and the off switch are remembered on this PC. ---------- */
+  const LIVE_KEY = "lh.liveWithRecording", LIVE_DECLINED = "lh.liveDeclined";
+  const store = { get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (err) { return d; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (err) { /* private window: this run only */ } } };
+  const liveReady = () => ((ui.info && ui.info.features) || {}).captions?.state === "ready";
+  const liveWanted = () => store.get(LIVE_KEY, true) !== false;
+  const liveDeclined = (course) => (store.get(LIVE_DECLINED, []) || []).includes(course || "");
+  function liveSource() { const m = recMode(); return m.mode === "loopback" ? "pc" : "mic"; }
+  /* consent first (the native window stores a course's yes), then start; false when nothing started */
+  async function startLive(auto) {
+    const course = capCourse();
+    const check = await api.captions_check(course);
+    let consent = false, token = null;
+    if (check.needs_consent && !check.once_only) {
+      const q = await api.consent_confirm("google_live", course);
+      if (!q.ok) { toast(q.error); return false; }
+      if (!q.yes) { if (auto) store.set(LIVE_DECLINED, [...new Set([...(store.get(LIVE_DECLINED, []) || []), course])]); renderLive(); return false; }
+      token = q.token;
+    } else if (check.needs_consent) {
+      consent = await dialog({ title: "실시간 전사를 켤까요?", body: `${check.notice}\n과목이 정해지지 않아 이번에만 적용합니다(저장하지 않음).`, ok: "켜기", cancel: "켜지 않기" });
+      if (!consent) return false;
+    }
+    const r = await api.captions_start(course, liveSource(), consent, token, false, true);
+    if (!r.ok) { cap.error = r.reason || "실시간 전사를 켜지 못했습니다"; renderLive(); if (!auto) toast(cap.error); return false; }
+    cap.error = ""; cap.auto = !!auto || ["starting", "recording"].includes((ui.state || {}).phase); cap.recPaused = undefined; cap.last = ""; cap.liveHtml = "";
+    if (!auto) store.set(LIVE_DECLINED, (store.get(LIVE_DECLINED, []) || []).filter((c) => c !== course));
+    pollCaptions();
+    return true;
+  }
+  /* called when a recording starts (onRec) and on every state poll: start, pause, resume and stop with it */
+  async function followRecording(st) {
+    const phase = st.phase, live = phase === "recording", s = cap.status || {};
+    if (cap.busy) return;
+    if (live && cap.pendingAuto) {
+      cap.pendingAuto = false;
+      if (liveReady() && liveWanted() && !s.running && !liveDeclined(capCourse())) { cap.busy = true; try { await startLive(true); } finally { cap.busy = false; } }
+      return;
+    }
+    if (!cap.auto || !s.running) return;
+    if (!["starting", "recording", "stopping"].includes(phase)) {  // the recording ended: captions end with it
+      cap.auto = false; cap.recPaused = undefined; cap.busy = true;
+      try { await api.captions_stop(); } finally { cap.busy = false; }
+      pollCaptions(); return;
+    }
+    // follow the recording's pause button only when it changes (a pause pressed on the captions alone stays)
+    const paused = live && !!(st.status && st.status.paused);
+    if (cap.recPaused === undefined) cap.recPaused = paused;
+    if (paused !== cap.recPaused) {
+      cap.recPaused = paused;
+      if (!!s.paused !== paused && s.state !== "finishing") {
+        cap.busy = true;
+        try { await api.captions_pause(paused); } finally { cap.busy = false; }
+        pollCaptions();
+      }
+    }
+  }
+  function renderLive() {
+    const head = $("liveHead"), body = $("liveBody");
+    if (!head || ui.view === "lecture" || ui.view === "home") return;
+    const s = cap.status || {}, st = ui.state || {}, recording = ["starting", "recording", "stopping"].includes(st.phase);
+    const running = !!s.running, course = capCourse();
+    let line = "", acts = "";
+    if (running) {
+      const what = { finishing: "마지막 조각을 적는 중", paused: "일시중단 — 소리를 보내지 않음" }[s.state] || "듣는 중";
+      line = `<i class="dot ${s.state === "paused" ? "wait" : "ok"}"></i><b>실시간 전사</b> · ${esc(what)} · <span class="num">${clock((s.elapsed_s || 0) * 1000)}</span>${cap.auto ? " · 녹음과 함께 멈춥니다" : ""}`;
+      acts = `<button class="ghost" data-live="pause"${s.state === "finishing" ? " disabled" : ""}>${cap.paused ? "이어하기" : "일시중단"}</button><button class="ghost" data-live="stop"${s.state === "finishing" ? " disabled" : ""}>끄기</button>` +
+        (s.file ? `<button class="ghost" data-live="file" title="자막 파일이 있는 폴더">파일</button>` : "");
+    } else if (!liveReady()) {
+      line = `<i class="dot"></i>실시간 전사는 꺼져 있습니다 — 설정 › 계정 연결에서 Gemini 키를 연결하면 녹음과 함께 켜집니다.`;
+      acts = `<button class="ghost" data-live="settings">설정 열기</button>`;
+    } else if (cap.error) {
+      line = `<i class="dot warn"></i>${esc(cap.error)}`;
+      acts = `<button class="ghost" data-live="start">다시 켜기</button>`;
+    } else if (recording && liveDeclined(course)) {
+      line = `<i class="dot"></i>${esc(course || "이 과목")}은 실시간 전사에 동의하지 않아 켜지 않았습니다.`;
+      acts = `<button class="ghost" data-live="start">지금 켜기</button>`;
+    } else if (recording && !liveWanted()) {
+      line = `<i class="dot"></i>녹음과 함께 켜기가 꺼져 있어 실시간 전사를 하지 않습니다.`;
+      acts = `<button class="ghost" data-live="start">지금 켜기</button>`;
+    } else if (recording) {
+      line = `<i class="dot wait"></i>실시간 전사를 켜는 중…`;
+    } else {
+      line = `<i class="dot"></i>녹음을 시작하면 수업에서 하는 말이 여기에 바로 글로 나옵니다(Google Gemini Live).`;
+      acts = `<label class="live-auto"><input type="checkbox" data-live="auto"${liveWanted() ? " checked" : ""}> 녹음과 함께 켜기</label>`;
+    }
+    const headHtml = `<div class="live-line">${line}</div><div class="live-acts">${acts}</div>`;
+    if (head.dataset.h !== headHtml) { head.innerHTML = headHtml; head.dataset.h = headHtml; }
+    const lines = (s.lines || []).map((l) => `<p class="cap-line"><small>${clock(l.at * 1000)}</small>${esc(l.text)}</p>`).join("");
+    const html = lines + (running && s.interim ? `<p class="cap-interim">${esc(s.interim)}</p>` : "") ||
+      (running ? `<p class="cap-interim">듣는 중… 첫 줄은 몇 초 뒤에 나옵니다</p>` : "");
+    if (html !== cap.liveHtml) {
+      const atBottom = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
+      body.innerHTML = html || `<div class="empty live-empty"><svg style="width:30px;height:30px;color:var(--faint)"><use href="#i-wave"/></svg><div>${running ? "" : "아직 받아 적은 말이 없습니다"}</div></div>`;
+      cap.liveHtml = html;
+      if (atBottom) body.scrollTop = body.scrollHeight;
+    }
+    if (document.body.classList.contains("masked")) body.classList.add("masked-live"); else body.classList.remove("masked-live");
+  }
+  async function liveAction(el) {
+    const act = el.dataset.live;
+    if (act === "settings") openSettings();
+    else if (act === "start") { el.disabled = true; await startLive(false); el.disabled = false; }
+    else if (act === "stop") { cap.auto = false; await api.captions_stop(); toast("마지막 조각까지 적고 끕니다"); pollCaptions(); }
+    else if (act === "pause") { const r = await api.captions_pause(!cap.paused); if (!r.ok) toast(r.reason); pollCaptions(); }
+    else if (act === "file") { if (cap.status && cap.status.file) api.open_folder(cap.status.file.replace(/[\\/][^\\/]*$/, "")); }
+  }
+
   async function onCaptions() {
     const s = await api.captions_status();
-    if (s && s.running) { capPanel(); renderCaptions(s); return; }
+    if (s && s.running) {
+      if (ui.view !== "lecture" && ui.view !== "home") { toast("가운데 칸에서 실시간 전사를 보고 있습니다"); return; }
+      capPanel(); renderCaptions(s); return;
+    }
     const course = capCourse();
     const quick = { label: "Gemini Live — 말하는 즉시 적기", value: true };
     const chirp = { label: "Chirp 3 확정 줄 — 더 정확, 15~25초 늦음, 월 60분 넘으면 Cloud 크레딧 (수업 내내 기록해 두기 좋음)", value: false };
@@ -357,7 +511,9 @@
     }
     const r = await api.captions_start(course, source, consent, token, chirp.value, quick.value);
     if (!r.ok) { toast(r.reason || "실시간 자막을 켜지 못했습니다"); return; }
-    cap.last = ""; capPanel(); toast("실시간 자막을 켰습니다"); pollCaptions();
+    cap.last = ""; cap.liveHtml = ""; cap.error = "";
+    if (ui.view === "lecture" || ui.view === "home") capPanel();  // the live view shows them in the middle pane
+    toast("실시간 자막을 켰습니다"); pollCaptions();
   }
 
   /* ---------- presentation Q&A helper (2026-11-07): materials + live captions → Claude answer cards, button only ---------- */
@@ -496,11 +652,12 @@
     p.querySelector("#qaErr").textContent = s.error || "";
   }
   async function pollQa() {
+    if (!ed("qa") && !qa.shown) return;  // edition without the Q&A helper: nothing to watch
     let s = null;
     try { s = await api.qa_status(); } catch (err) { /* keep polling */ }
     renderQa(s);
     clearTimeout(qa.timer);
-    qa.timer = setTimeout(pollQa, (s && s.running) || qa.shown ? 400 : 5000);
+    qa.timer = setTimeout(pollQa, (s && s.running) || qa.shown ? 400 : 15000);
   }
   async function onQa() {
     const s = await api.qa_status();
@@ -616,6 +773,19 @@
   }
 
   /* ---------- start screen: this month's calendar + today's to-do (user 2026-09-29: "C안처럼") ---------- */
+  function dayAttrs(iso, today, count) {
+    const [y, m, d] = iso.split("-").map(Number), wd = "일월화수목금토"[new Date(y, m - 1, d).getDay()];
+    const stop = today && today.slice(0, 7) === iso.slice(0, 7) ? iso === today : d === 1;
+    return ` role="button" tabindex="${stop ? 0 : -1}" aria-label="${m}월 ${d}일 ${wd}요일${iso === today ? ", 오늘" : ""}${count ? `, 일정 ${count}개` : ""}"`;
+  }
+  document.addEventListener("keydown", (e) => {
+    const cell = e.target.closest && e.target.closest(".day[data-day]");
+    const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key];
+    if (!cell || !step || e.target !== cell) return;
+    const all = [...cell.parentElement.querySelectorAll(".day[data-day]")], next = all[all.indexOf(cell) + step];
+    if (!next) return;
+    e.preventDefault(); all.forEach((x) => { x.tabIndex = -1; }); next.tabIndex = 0; next.focus();
+  });
   async function renderHome() {
     const now = new Date(), H = ui.home || (ui.home = { year: now.getFullYear(), month: now.getMonth() + 1 });
     const [r, board] = await Promise.all([api.calendar(H.year, H.month), api.etl_board()]);
@@ -632,7 +802,7 @@
       const iso = `${H.year}-${String(H.month).padStart(2, "0")}-${String(d).padStart(2, "0")}`, list = byDay[iso] || [];
       const items = list.slice(0, 3).map((e) => `<div class="ev k-${e.kind}${e.source === "etl" ? " etl" : ""}" data-ev="${e.id}" title="${esc(e.title + (e.note ? " — " + e.note : ""))}">${e.course ? esc(e.course) + " " : ""}${esc(e.kind_label)}</div>`).join("");
       const ex = (exc[iso] || []).map((e) => `<div class="ex" title="${esc(e.note)}">${esc(e.course)} ${esc(e.kind)}${e.confirmation === "confirmed_by_user" ? "" : "(추정)"}</div>`).join("");
-      html += `<div class="day${iso === r.today ? " today" : ""}" data-day="${iso}"><span class="n">${d}</span>${ex}${items}${list.length > 3 ? `<div class="more">+${list.length - 3}</div>` : ""}</div>`;
+      html += `<div class="day${iso === r.today ? " today" : ""}" data-day="${iso}"${dayAttrs(iso, r.today, list.length)}><span class="n">${d}</span>${ex}${items}${list.length > 3 ? `<div class="more">+${list.length - 3}</div>` : ""}</div>`;
     }
     $("homeGrid").innerHTML = html;
     renderTodo(r);
@@ -653,9 +823,9 @@
     const soon = r ? r.upcoming.filter((e) => e.d_day >= 0 && e.d_day <= 21) : [];
     const due = soon.map((e) => `<div class="td" data-ev="${e.id}" data-date="${e.date}"><span class="dd${e.d_day <= 2 ? " urgent" : ""}">${dday(e.d_day)}</span>` +
       `<span class="what">${e.course ? esc(e.course) + " · " : ""}${esc(e.title)}<small>${mdText(e.date)}${e.start_ms !== null ? " " + hhmm(e.start_ms) : ""} · ${esc(e.kind_label)}</small></span>` +
-      (e.kind === "assignment" ? `<span class="hw-acts"><button class="mini" data-hw="${e.id}" title="과제 파일·작성요령·관련 수업 노트를 모아 Claude Code로 과제를 시작합니다">과제 준비</button><button class="mini" data-hwopen="${e.id}" title="모아 둔 과제 폴더 열기">폴더</button></span>` : "") + `</div>`).join("");
+      (e.kind === "assignment" && ed("assignment") ? `<span class="hw-acts"><button class="mini" data-hw="${e.id}" title="과제 파일·작성요령·관련 수업 노트를 모아 Claude Code로 과제를 시작합니다">과제 준비</button><button class="mini" data-hwopen="${e.id}" title="모아 둔 과제 폴더 열기">폴더</button></span>` : "") + `</div>`).join("");
     const holds = side ? side.holds : 0, cands = r ? r.candidates.length : 0;
-    const checks = (holds ? `<div class="td" data-inbox="1"><span class="dd">${holds}건</span><span class="what">확인함 — 앱이 확신하지 못한 것</span></div>` : "") +
+    const checks = (holds ? `<div class="td" data-inbox="1"><span class="dd">${holds}건</span><span class="what">확인함 — 어느 수업 것인지 골라 줄 녹음·파일</span></div>` : "") +
       (cands ? `<div class="td" data-cands="1"><span class="dd">${cands}건</span><span class="what">달력 후보 — 수업 중 언급된 날짜</span></div>` : "") + etlTodo();
     $("todo").innerHTML = `<div class="sl">오늘 수업</div>${classes || `<div class="none">오늘은 수업이 없습니다</div>`}` +
       `<div class="sl">마감·시험 (3주 안)</div>${due || `<div class="none">3주 안에 잡힌 일정이 없습니다</div>`}` +
@@ -860,22 +1030,19 @@
   function selectTab(group, id) { const b = document.querySelector(`.seg[data-group="${group}"] button[data-t="${id}"]`); if (b) b.click(); }
 
   async function loadSidebar() {
-    const first = !ui.side;
     ui.side = await api.sidebar(); renderSide(); if (ui.view === "home" && ui.homeData) renderTodo(ui.homeData);
-    if (first && ui.view !== "lecture" && materialCourse()) loadMaterial();  // the chosen course needs the course ids
   }
 
   async function openLecture(id, atMs, highlight) {
     const r = await api.lecture(id);
     if (!r.ok) { toast(r.error || "회차를 열 수 없습니다"); return; }
-    ui.lecture = r.lecture; ui.view = "lecture"; ui.highlight = highlight || null; ui.materialFor = null;
+    ui.lecture = r.lecture; ui.view = "lecture"; ui.highlight = highlight || null;
     (ui.open || (ui.open = new Set())).add(r.lecture.course);
     // jumping to a quote wants the transcript; a running recording must stay visible (user 2026-09-29)
     ui.noFullHtml = (atMs !== undefined && atMs !== null) || ["starting", "recording", "stopping", "finalizing"].includes((ui.state || {}).phase);
     selectTab("r", "r-tr");
     renderLecture(); renderTop(); renderSide(); renderTranscript();
     if (atMs !== undefined && atMs !== null) jumpTo(atMs);
-    loadMaterial();
   }
 
   async function saveTranscript(anchor) {
@@ -947,101 +1114,97 @@
     renderLectureCenter();
   }
 
+  /* the middle pane: 실시간 전사 on the recording screen; 정리본 and 자료·녹음 on a lecture (2026-11-13) */
+  function renderCenter() {
+    const lecture = ui.view === "lecture" && !!ui.lecture;
+    $("liveTab").hidden = lecture; $("htmlTab").hidden = !lecture; $("filesTab").hidden = !lecture;
+    const on = document.querySelector('.seg[data-group="c"] button.on'), t = on && on.dataset.t;
+    if (lecture && (!t || t === "c-live")) selectTab("c", "c-html");
+    if (!lecture) {
+      if (t !== "c-live") selectTab("c", "c-live");
+      $("htmlTools").hidden = true; document.querySelector(".center").classList.remove("has-html");
+      $("liveHead").dataset.h = ""; cap.liveHtml = null; renderLive();
+    }
+  }
+
   function renderLectureCenter() {
     const L = ui.lecture;
-    // A finished lecture opens its organized HTML note large (user 2026-09-29); upcoming ones keep slides + recorder.
+    renderCenter();
+    // A finished lecture opens its organized HTML note large (user 2026-09-29); without one, [정리본 만들기].
     const pages = L.notes.filter((n) => n.url);
-    $("htmlTab").hidden = !pages.length; $("htmlTools").hidden = !pages.length;
+    $("htmlTools").hidden = !pages.length;
     document.querySelector(".center").classList.toggle("has-html", pages.length > 0);
+    $("htmlFrame").hidden = !pages.length; $("noteEmpty").hidden = !!pages.length;
     if (pages.length) {
       $("htmlSel").innerHTML = pages.map((n, i) => `<option value="${i}">${esc(n.path.split("\\").pop())}</option>`).join("");
       $("htmlSel").hidden = pages.length < 2;
       ui.htmlPages = pages;
-      selectTab("c", "c-html");
+      const job = ui.noteJob || {}, running = job.state === "running" && job.lecture_id === L.id;
+      setp($("noteRemake"), "disabled", running || !L.transcripts.some((t) => t.segments));
+      sett($("noteRemake"), running ? "만드는 중…" : "다시 만들기");
+      if (document.querySelector('.seg[data-group="c"] button.on')?.dataset.t !== "c-files") selectTab("c", "c-html");
       if ($("htmlFrame").dataset.path !== pages[0].path) { showHtml(pages[0]); setHtmlSize(ui.noFullHtml ? "pane" : "full"); }  // default: full window
       else if (ui.noFullHtml && ui.htmlSize === "full") setHtmlSize("pane");
     } else {
       $("htmlFrame").removeAttribute("srcdoc"); $("htmlFrame").dataset.path = "";
       setHtmlSize("pane");
-      if (document.querySelector('.seg[data-group="c"] button.on')?.dataset.t === "c-html") selectTab("c", "c-slide");
+      $("noteEmpty").innerHTML = noteEmptyHtml(L);
     }
-    const fileNotes = L.notes.map((n) => `<div class="item" data-open="${esc(n.path)}"><svg><use href="#i-file"/></svg>${esc(n.path.split("\\").pop())}<span class="meta">${n.exists ? esc(n.kind) : "파일 없음"}</span></div>`).join("");
-    // the organized note (slides as the frame, transcripts for what was said) is written by Claude Code (/lecture-note)
-    const hasText = L.transcripts.some((t) => t.segments), hasNote = L.notes.some((n) => n.exists && /\.html?$/i.test(n.path));
-    const claudeRow = hasText ? `<div class="nhead"><div><b>강의 정리본</b><div class="nsub">강의자료(슬라이드)를 뼈대로, 전사 ${L.transcripts.filter((t) => t.segments).length}개를 대조해 Claude가 HTML로 만듭니다. 새 창(Claude Code)이 열립니다.</div></div>` +
-      `<button class="ghost" data-note="claude">${hasNote ? "정리본 고치기" : "정리본 만들기"}</button></div>` : "";
-    const noteHtml = claudeRow + renderNote(L) + (fileNotes ? `<div class="nfiles"><div class="nlabel">노트 파일</div>${fileNotes}</div>` : "");
-    $("noteList").innerHTML = noteHtml; $("noteList").style.display = noteHtml ? "" : "none"; $("noteEmpty").style.display = noteHtml ? "none" : "";
+    // 자료·녹음: materials open in the user's own program (D-056); recordings keep their tools
+    const otherNotes = L.notes.filter((n) => !n.url).map((n) => `<div class="item" data-open="${esc(n.path)}"><svg><use href="#i-file"/></svg>${esc(n.path.split("\\").pop())}<span class="meta">${n.exists ? "정리본 파일" : "파일 없음"}</span></div>`).join("");
     const fileHtml = L.materials.map((m) => `<div class="item" data-open="${esc(m.path)}"><svg><use href="#i-file"/></svg>${esc(m.title)}<span class="meta num">${m.page_from ? `${m.page_from}–${m.page_to}쪽` : ""}${m.decided_by === "user" ? "" : " · 추정"}</span></div>`).join("")
+      + otherNotes
       + L.recordings.map((r) => `<div class="item" data-open="${esc(r.path)}"><svg><use href="#i-wave"/></svg>${esc(r.path.split("\\").pop())}<span class="meta num">${r.duration_ms ? clock(r.duration_ms) : ""}${r.exists ? "" : " · 파일 없음"}</span><span class="link drop" data-trim="${r.id}" title="앞뒤 필요 없는 부분을 잘라 냅니다(원본은 그대로 보관)">자르기</span><span class="link drop" data-join="${r.id}" title="같은 날 같은 과목의 다른 녹음과 하나로 이어 붙입니다(원본은 그대로)">이어 붙이기</span><span class="link drop" data-move="${r.id}" title="다른 회차나 수업 외 항목으로 옮깁니다">옮기기</span><span class="link drop" data-discard="${r.id}" title="휴지통으로 보내고 앱에서 숨깁니다">버리기</span></div>`).join("");
     $("filesList").innerHTML = fileHtml; $("filesList").style.display = fileHtml ? "" : "none"; $("filesEmpty").style.display = fileHtml ? "none" : "";
   }
+  function noteEmptyHtml(L) {
+    const job = ui.noteJob || {}, running = job.state === "running" && job.lecture_id === L.id;
+    const hasText = L.transcripts.some((t) => t.segments), engine = esc(ui.ai?.features?.notes?.label || "AI");
+    const icon = `<svg style="width:34px;height:34px;color:var(--faint)"><use href="#i-file"/></svg>`;
+    if (running) return `${icon}<div class="big">정리본을 만드는 중입니다</div><div>전사를 ${engine}로 읽고, 각주의 시각·원문이 실제 전사에 있는지 확인한 뒤 저장합니다. 몇 분 걸릴 수 있습니다.</div>`;
+    if (!hasText) return `${icon}<div class="big">이 회차는 아직 정리본이 없습니다</div><div>전사가 끝나면 버튼 한 번으로 정리본을 만들 수 있습니다.</div>` +
+      (L.state && L.state.action === "transcribe" ? `<button class="ghost" data-act="transcribe-lecture">Google 전사 시작</button>` : "");
+    return `${icon}<div class="big">이 회차는 아직 정리본이 없습니다</div>` +
+      `<div>전사를 ${engine}로 읽어 읽기 쉬운 글로 정리하고, 근거가 된 전사 시각과 원문은 각주로 남깁니다.<br>각주가 실제 전사와 맞을 때만 저장합니다.</div>` +
+      `<button class="ghost primary" data-note="make">정리본 만들기</button>` +
+      (job.state && job.lecture_id === L.id && job.state !== "running" && job.error ? `<div class="err">지난번에 만들지 못했습니다: ${esc(job.error)}</div>` : "");
+  }
 
-  /* ---------- S4: evidence-linked note (every sentence goes back to the speech time or the slide page) ---------- */
-  const EXT = { confidence: { high: "확신도 높음", mid: "확신도 중간", low: "확신도 낮음" }, source: { general: "일반", textbook: "교재", web: "웹" } };
-  function renderNote(L) {
-    const N = L.note, job = ui.noteJob || {}, running = job.state === "running" && job.lecture_id === L.id;
-    const canMake = L.in_use && !running;
-    if (!N) {
-      if (!L.in_use) return "";
-      return `<div class="nhead"><div><b>근거 있는 노트</b><div class="nsub">사용본 전사와 연결된 자료 쪽으로 만듭니다. 모든 문장에 발언 시각이나 자료 쪽이 붙습니다.</div></div>` +
-        `<button class="ghost" data-note="make" ${canMake ? "" : "disabled"}>${running ? "만드는 중…" : "간단 노트 만들기"}</button></div>`;
+  /* [정리본 만들기]: the note job (study/note_job.py) with the consent window as before; on success it writes the
+     HTML 정리본 with transcript footnotes (study/note_html.py) and attaches it to the lecture */
+  async function makeNote(lectureId) {
+    const job = ui.noteJob || {};
+    if (job.state === "running") { toast("다른 정리본을 만드는 중입니다 · 끝난 뒤 다시 누르세요"); return false; }
+    const check = await api.note_check(lectureId);
+    if (!check.ok) { toast(check.error); return false; }
+    let token = null;
+    if (check.needs_consent) {
+      const yes = await api.consent_confirm(check.provider, check.course);
+      if (!yes.ok) { toast(yes.error); return false; }
+      if (!yes.yes) return false;
+      token = yes.token;
     }
-    const x = N.external;
-    const head = `<div class="nhead"><div><b>근거 있는 노트</b> <span class="nsub">v${N.version}</span>` +
-      `<div class="nsub">외부 지식 블록 ${x.total}개(높음 ${x.high} · 중간 ${x.mid} · 낮음 ${x.low})` +
-      (N.rejected.length ? ` · <span class="link" data-note="rejected">근거가 없어 뺀 문장 ${N.rejected.length}</span>` : "") + `</div></div>` +
-      `<button class="ghost" data-note="make" ${canMake ? "" : "disabled"}>${running ? "만드는 중…" : "다시 만들기"}</button></div>`;
-    const body = N.blocks.map((b) => {
-      const chips = b.cites.map((c) => c.kind === "transcript"
-        ? `<span class="cite" data-cite-t="${c.start_ms ?? ""}" title="그 시각부터 듣기">${L.label ? esc(L.label) + " " : ""}${clock(c.start_ms || 0)}</span>`
-        : `<span class="cite m" data-cite-m="${esc(c.path || "")}" data-page="${c.page_no}" title="${esc(c.title || "")} — PDF 프로그램에서 그 쪽 열기">p.${c.page_no}</span>`).join("");
-      const warn = b.warnings.length ? `<span class="nwarn" title="${esc(b.warnings.join("\n"))}">⚠</span>` : "";
-      const stale = b.stale ? `<span class="b cue">근거가 고쳐짐 — 갱신 필요</span> <span class="link" data-note="regen" data-key="${esc(b.key)}">이 블록 다시 만들기</span>` : "";
-      const mine = b.authored_by === "user" ? `<span class="b">내가 고침</span>` : "";
-      const tools = `<span class="ntools"><span class="link" data-note="edit" data-key="${esc(b.key)}">고치기</span></span>`;
-      if (b.kind === "heading") return `<h4 class="nb" data-key="${esc(b.key)}">${esc(b.text)}${tools}</h4>`;
-      if (b.kind === "external") {
-        const e = b.ext || {};
-        return `<aside class="nb ext${e.conflict ? " conflict" : ""}" data-key="${esc(b.key)}"><span class="ext-badge">외부 지식 · ${EXT.source[e.source] || ""} · ${EXT.confidence[e.confidence] || ""}${e.conflict ? " · 강의 내용과 다름" : ""}</span>${esc(b.text)} ${mine}${tools}</aside>`;
-      }
-      return `<div class="nb ${b.kind}" data-key="${esc(b.key)}">${b.kind === "item" ? "· " : ""}${esc(b.text)} ${warn}<span class="cites">${chips}</span> ${mine} ${stale}${tools}</div>`;
-    }).join("");
-    const later = N.verify_later.length ? `<div class="nlater">검증 필요(외부 지식 · 확신도 낮음): ${N.verify_later.map(esc).join(", ")}</div>` : "";
-    return head + `<div class="nbody">${body}</div>` + later;
+    const r = await api.make_note(lectureId, null, token);
+    if (!r.ok) { toast(r.error); return false; }
+    ui.noteJob = { state: "running", lecture_id: lectureId };
+    if (ui.view === "lecture" && ui.lecture && ui.lecture.id === lectureId) renderLectureCenter();
+    toast("정리본을 만드는 중입니다 · 몇 분 걸릴 수 있습니다");
+    pollNote();
+    return true;
   }
   async function noteAction(el) {
-    const L = ui.lecture, act = el.dataset.note;
-    if (act === "claude") {
-      const r = await api.note_claude(L.id);
-      toast(r.ok ? `Claude Code 창을 열었습니다 · 끝나면 이 회차를 다시 열어 보세요${r.revise ? " (있는 정리본을 고칩니다)" : ""}` : r.error);
-      return;
-    }
-    if (act === "make" || act === "regen") {
-      const r = await api.make_note(L.id, act === "regen" ? el.dataset.key : null);
-      if (!r.ok) { toast(r.error); return; }
-      ui.noteJob = { state: "running", lecture_id: L.id }; renderLectureCenter();
-      toast(act === "regen" ? "이 블록을 다시 만드는 중입니다" : "노트를 만드는 중입니다 · 몇 분 걸릴 수 있습니다");
-      pollNote();
-    } else if (act === "edit") {
-      const b = L.note.blocks.find((x) => x.key === el.dataset.key);
-      const text = await askText({ title: "노트 블록 고치기", body: "고친 블록은 새 버전으로 저장되고, 다시 만들기에서도 그대로 남습니다.", value: b.text, multiline: true });
-      if (text === null || text.trim() === b.text) return;
-      const r = await api.edit_note_block(L.id, b.key, text);
-      if (!r.ok) { toast(r.error); return; }
-      toast("고쳤습니다 · 새 버전으로 저장"); openLecture(L.id);
-    } else if (act === "rejected") {
-      dialog({ title: "근거가 없어 뺀 문장", body: L.note.rejected.map((r) => `${r.key}: ${r.reason}`).join("\n"), ok: "닫기" });
-    }
+    if (el.dataset.note === "make" && ui.lecture) { el.disabled = true; if (!(await makeNote(ui.lecture.id))) el.disabled = false; }
   }
   async function pollNote() {
     const s = await api.note_status();
     ui.noteJob = s;
     if (s.state === "running") { setTimeout(pollNote, 3000); return; }
-    if (s.state === "done") toast(`노트를 만들었습니다 · 블록 ${s.blocks}개${s.rejected ? ` · 근거 없어 뺀 문장 ${s.rejected}` : ""}`);
-    else if (s.state === "waiting_user") toast("노트를 자동으로 만들지 못했습니다 · 작업 폴더의 JOB.md를 보세요");
+    if (s.state === "done" && s.html) toast("정리본을 만들었습니다 · 이 회차에 붙였습니다");
+    else if (s.state === "done") toast(s.html_error || "근거는 저장했지만 정리본 HTML을 쓰지 못했습니다");
+    else if (s.state === "waiting_user") toast("정리본을 자동으로 만들지 못했습니다" + (s.error ? ` · ${s.error}` : ""));
     else if (s.error) toast(s.error);
-    if (ui.lecture && s.lecture_id === ui.lecture.id) openLecture(ui.lecture.id);
+    if (ui.lecture && s.lecture_id === ui.lecture.id && ui.view === "lecture") openLecture(ui.lecture.id);
+    if (window.__lecturehubNotesChanged) window.__lecturehubNotesChanged();
   }
   async function correctSelection() {
     const sel = window.getSelection(); if (!sel || sel.isCollapsed) return;
@@ -1055,7 +1218,7 @@
     if (after === null || after === words) return;
     const r = await api.correct(L.in_use.transcript_id, g.seq, from, to, after, g.text);
     if (!r.ok) { toast(r.error); return; }
-    toast("고쳤습니다 · 이 구간을 인용한 노트 블록에 '갱신 필요'가 붙습니다"); openLecture(L.id);
+    toast("고쳤습니다 · 원시 전사는 그대로 두고 고친 내용을 보여 줍니다"); openLecture(L.id);
   }
 
   /* ---------- join recordings of one class (user request 2026-09-29: "다음 녹음과 연결해줘") ---------- */
@@ -1139,7 +1302,7 @@
     toast(`${p.lecture || "회차"}를 휴지통으로 보냈습니다 · 녹음 정리에서 되살릴 수 있습니다`);
     if (ui.view === "lecture" && ui.lecture && ui.lecture.id === lectureId) {
       if (stays.length) openLecture(lectureId);
-      else { ui.lecture = null; ui.view = "live"; setHtmlSize("pane"); renderTop(); loadMaterial(); }
+      else { ui.lecture = null; ui.view = "live"; setHtmlSize("pane"); renderCenter(); renderTop(); }
     }
     loadSidebar();
     return true;
@@ -1149,7 +1312,7 @@
     const scrim = document.createElement("div");
     scrim.className = "scrim top";
     scrim.innerHTML = `<div class="hold-panel"><div class="hhead"><b>녹음 정리</b><span class="nsub">실수 녹음·시험 녹음을 휴지통으로 보냅니다. 완전히 지우지 않습니다.</span><button class="ibtn" data-close="1" title="닫기">✕</button></div><div class="hlist" id="slist"><div class="hint">불러오는 중…</div></div></div>`;
-    document.body.appendChild(scrim);
+    document.body.appendChild(scrim); keepFocus(scrim);
     const close = () => { scrim.remove(); document.removeEventListener("keydown", key); loadSidebar(); };
     const key = (e) => { if (e.key === "Escape" && isTop(scrim)) close(); };
     document.addEventListener("keydown", key);
@@ -1191,7 +1354,7 @@
     const scrim = document.createElement("div");
     scrim.className = "scrim top";
     scrim.innerHTML = `<div class="hold-panel"><div class="hhead"><b>${esc(course)} 자료</b><span class="nsub">누르면 열립니다. 폴더가 곧 분류입니다.</span><button class="ibtn" data-close="1" title="닫기">✕</button></div><div class="hlist" id="flist"><div class="hint">불러오는 중…</div></div></div>`;
-    document.body.appendChild(scrim);
+    document.body.appendChild(scrim); keepFocus(scrim);
     const close = () => { scrim.remove(); document.removeEventListener("keydown", key); closeMenu(); };
     const key = (e) => { if (e.key === "Escape" && isTop(scrim)) close(); };
     document.addEventListener("keydown", key);
@@ -1323,7 +1486,7 @@
       scrim.innerHTML = `<div class="hold-panel"><div class="hhead"><b>녹음 가져오기</b><span class="nsub">휴대폰 등 앱 밖에서 녹음한 파일 · 원본은 그대로 두고 앱 안에 복사합니다</span><button class="ibtn" data-close="1" title="닫기">✕</button></div>` +
         `<div class="hlist"><div class="idrop"><svg><use href="#i-import"/></svg><div><b>녹음 파일을 이 창에 끌어다 놓으세요</b><div class="nsub">탐색기나 카카오톡 대화창에서 바로 끌어올 수 있습니다 (m4a · mp3 · wav 등)</div></div><button class="ghost" id="impPick">파일 고르기…</button></div>` +
         `<div id="impList"></div><div class="iacts"><button class="ghost primary" id="impGo" hidden>가져오기</button></div><div id="impRecent"></div></div></div>`;
-      document.body.appendChild(scrim);
+      document.body.appendChild(scrim); keepFocus(scrim);
       imp.open = true; imp.recent = null;
       document.addEventListener("keydown", importKey);
       scrim.addEventListener("click", async (e) => {
@@ -1445,198 +1608,153 @@
     openLecture(L.id);
   }
 
-  /* ---------- S5: hold inbox — what is uncertain, answer once, only that file rejoins ---------- */
+  /* ---------- S5: hold inbox — redesigned 2026-11-13: one question at a time, in plain words.
+     What the file is, why the app could not decide (holds.REASON_KO), the answers as buttons, and an easy 나중에.
+     One answer registers only that file; nothing is moved or deleted. ---------- */
+  const HOLD_KIND = { media: "녹음 파일", transcript: "전사본", material: "자료", note: "정리본" };
   async function openInbox() {
     if (document.querySelector(".hold-panel")) return;
     const scrim = document.createElement("div");
     scrim.className = "scrim top";
-    scrim.innerHTML = `<div class="hold-panel"><div class="hhead"><b>확인함</b><span class="nsub">한 번 답하면 그 파일만 회차에 연결합니다. 파일은 옮기거나 지우지 않습니다.</span><button class="ibtn" data-close="1" title="닫기">✕</button></div><div class="hlist" id="hlist"><div class="hint">불러오는 중…</div></div></div>`;
-    document.body.appendChild(scrim);
+    scrim.innerHTML = `<div class="hold-panel"><div class="hhead"><b>확인</b><span class="nsub">앱이 혼자 정하지 못한 파일입니다. 답하면 그 파일만 회차에 연결하고, 파일은 옮기거나 지우지 않습니다.</span><button class="ibtn" data-close="1" title="닫기" aria-label="닫기">✕</button></div><div class="hlist" id="hlist"><div class="hint">불러오는 중…</div></div></div>`;
+    document.body.appendChild(scrim); keepFocus(scrim);
     const close = () => { scrim.remove(); document.removeEventListener("keydown", key); loadSidebar(); };
-    const key = (e) => { if (e.key === "Escape" && isTop(scrim)) close(); };
-    document.addEventListener("keydown", key);
-    let cards = [];
-    const draw = (data) => {
-      cards = data.cards || [];
-      const box = scrim.querySelector("#hlist");
-      if (!cards.length) { box.innerHTML = `<div class="hint">확인할 항목이 없습니다${data.deferred ? ` · 나중에 보기로 한 ${data.deferred}개는 내일 다시 보입니다` : ""}.</div>`; return; }
-      box.innerHTML = cards.map((c, i) => {
-        const ev = c.evidence.map((e) => `<span><b>${esc(e.label)}</b> ${esc(e.value)}</span>`).join("");
-        const same = c.items.length > 1 ? `<div class="hsub">내용이 같은 파일 ${c.items.length}개: ${c.items.map((x) => esc(x.name)).join(", ")}</div>` : "";
-        const p = c.preview || {};
-        const pv = p.type === "text" ? `<pre class="hpre">${p.lines.map(esc).join("\n")}${p.total_lines > p.lines.length ? "\n…" : ""}</pre>`
-          : p.type === "audio" ? (p.url ? `<audio controls preload="none" src="${esc(p.url)}"></audio>` : `<div class="hsub">녹음 파일을 찾지 못해 들을 수 없습니다</div>`) : "";
-        let ans = "";
-        if (c.question === "identity") {
-          const g = c.guesses || {};
-          ans = `<div class="hform"><select data-f="folder">${c.folders.map((f) => `<option${f === g.course ? " selected" : ""}>${esc(f)}</option>`).join("")}</select>` +
-            `<input data-f="date" type="date" value="${esc(g.date || "")}"><input data-f="session" placeholder="같은 날 두 번째면 2 (선택)" size="14">` +
-            `<button class="ghost primary" data-save="${i}">이 회차로 연결</button></div>`;
-        } else if (c.question === "device") {
-          ans = `<div class="hform"><select data-f="device_type">${c.options.map((o) => `<option value="${esc(o.value.device_type)}">${esc(o.label)}</option>`).join("")}</select>` +
-            `<input data-f="start" placeholder="녹음 시작 시각 예: 10:05 (알면)" size="22"><button class="ghost primary" data-dev="${i}">저장</button></div>` +
-            `<div class="hsub">시작 시각을 모르는 녹음은 기기만 알려 줘도 보류로 남습니다. 모르면 "나중에"를 누르세요.</div>`;
-        } else if (c.options.length) {
-          ans = `<div class="hopts">${c.options.map((o, j) => `<button class="ghost" data-opt="${i}:${j}">${esc(o.label)}</button>`).join("")}</div>`;
-        }
-        return `<div class="hcard" data-i="${i}"><div class="hq">${esc(c.text)}</div><div class="hev">${ev}</div>${same}${pv}${ans}` +
-          `<div class="hfoot"><span class="link" data-later="${i}">나중에</span> · <span class="link" data-reject="${i}">학습 대상 아님</span></div><div class="hres" id="hres${i}"></div></div>`;
-      }).join("");
+    const key = (e) => {
+      if (!isTop(scrim)) return;
+      if (e.key === "Escape") close();
+      const typing = /^(INPUT|SELECT|TEXTAREA)$/.test((e.target && e.target.tagName) || "");
+      if (!typing && e.key === "ArrowRight") go(S.at + 1);
+      if (!typing && e.key === "ArrowLeft") go(S.at - 1);
     };
-    const load = async () => { const r = await api.holds(); if (!r.ok) { scrim.querySelector("#hlist").innerHTML = `<div class="hint">${esc(r.error)}</div>`; return; } draw(r); };
-    const ids = (i) => cards[i].items.map((x) => x.id);
-    const result = (i, html) => { const el = scrim.querySelector("#hres" + i); if (el) el.innerHTML = html; };
+    document.addEventListener("keydown", key);
+    const S = { cards: [], at: 0, done: {}, pick: {}, deferred: 0 };
+    const box = () => scrim.querySelector("#hlist");
+    const evidenceRows = (c) => (c.evidence || []).filter((e) => !["파일", "보류 이유"].includes(e.label))
+      .map((e) => `<li><span>${esc(e.label)}</span> ${esc(e.value)}</li>`).join("");
+    function answers(c, i) {
+      const g = c.guesses || {};
+      if (c.question === "identity") {
+        const pick = S.pick[c.id] || g.course || "";
+        return `<div class="hq-group"><div class="hq-lab">과목</div><div class="hq-chips">${(c.folders || []).map((f) =>
+          `<button class="chip${f === pick ? " on" : ""}" data-course-pick="${esc(f)}" aria-pressed="${f === pick}">${esc(f)}${f === g.course ? " <small>이름에서 추정</small>" : ""}</button>`).join("")}</div></div>` +
+          `<div class="hq-group"><label class="hq-lab" for="hq-date">수업 날짜</label><input id="hq-date" data-f="date" type="date" value="${esc(g.date || "")}">${g.date ? `<small class="hq-note">파일 이름에서 읽은 날짜입니다. 맞는지 확인하세요.</small>` : ""}</div>` +
+          `<details class="hq-more"><summary>그날 같은 과목 수업이 두 번 있었다면</summary><input data-f="session" placeholder="몇 번째 수업인지 (예: 2)" size="18" inputmode="numeric"></details>` +
+          `<div class="hq-go"><button class="primary" data-save="${i}">이 회차로 연결</button></div>`;
+      }
+      if (c.question === "device") {
+        return `<div class="hq-group"><label class="hq-lab" for="hq-start">녹음 시작 시각 <small>알면 적기 — 몰라도 됩니다</small></label><input id="hq-start" data-f="start" placeholder="예: 10:05" size="10"></div>` +
+          `<div class="hq-choices">${c.options.map((o) => `<button class="choice" data-dev="${i}" data-device="${esc(o.value.device_type)}">${esc(o.label)}</button>`).join("")}</div>` +
+          `<small class="hq-note">시작 시각을 모르면 기기만 알려 줘도 됩니다. 이 경우 보류로 남을 수 있습니다.</small>`;
+      }
+      if (c.question === "date" && c.options.length) {
+        return `<div class="hq-choices">${c.options.map((o, j) => `<button class="choice" data-opt="${i}:${j}">${esc(o.label)}</button>`).join("")}</div>` +
+          `<div class="hq-group hq-inline"><label class="hq-lab" for="hq-other">다른 날짜</label><input id="hq-other" data-f="other" type="date"><button class="ghost" data-other="${i}">이 날짜로</button></div>`;
+      }
+      if (c.options.length) return `<div class="hq-choices">${c.options.map((o, j) => `<button class="choice" data-opt="${i}:${j}">${esc(o.label)}</button>`).join("")}</div>`;
+      return `<p class="hq-note">이 파일은 앱에서 고를 답이 없습니다. 파일을 직접 확인해 보고, 공부에 쓰지 않는 파일이면 [학습 대상 아님]으로 빼 두세요. 모르겠으면 [나중에]를 누르면 됩니다.</p>`;
+    }
+    function draw() {
+      const n = S.cards.length;
+      if (!n) {
+        box().innerHTML = `<div class="hq-empty"><svg style="width:34px;height:34px;color:var(--faint)"><use href="#i-check"/></svg><b>확인할 것이 없습니다</b>` +
+          `<span>${S.deferred ? `나중에 보기로 한 ${S.deferred}개는 내일 다시 묻습니다.` : "앱이 모든 파일을 스스로 정리했습니다."}</span><button class="ghost" data-close="1">닫기</button></div>`;
+        return;
+      }
+      S.at = Math.max(0, Math.min(S.at, n - 1));
+      const i = S.at, c = S.cards[i], done = S.done[c.id];
+      const p = c.preview || {};
+      const pv = p.type === "text" ? `<pre class="hpre">${p.lines.map(esc).join("\n")}${p.total_lines > p.lines.length ? "\n…" : ""}</pre>`
+        : p.type === "audio" ? (p.url ? `<audio controls preload="none" src="${esc(p.url)}"></audio>` : `<div class="hsub">녹음 파일을 찾지 못해 들을 수 없습니다</div>`) : "";
+      const same = c.items.length > 1 ? `<div class="hsub">내용이 같은 파일 ${c.items.length}개를 한 번에 답합니다: ${c.items.map((x) => esc(x.name)).join(", ")}</div>` : "";
+      const ev = evidenceRows(c);
+      const dots = S.cards.map((x, k) => `<i class="${k === i ? "on" : ""}${S.done[x.id] ? " done" : ""}"></i>`).join("");
+      box().innerHTML = `<div class="hq-top"><span class="num">질문 ${i + 1} / ${n}</span><span class="hq-dots" aria-hidden="true">${dots}</span></div>` +
+        `<div class="hq-card${done ? " answered" : ""}">` +
+        `<div class="hq-what"><span class="hkind">${esc(HOLD_KIND[c.kind] || "파일")}</span><b class="hfile" title="${esc((c.items[0] || {}).path || "")}">${esc(c.file || (c.items[0] || {}).name || "")}</b></div>` +
+        `<div class="hq-why"><span>왜 묻나요</span>${esc(c.reason_ko || "")}</div>` +
+        (ev ? `<ul class="hq-ev">${ev}</ul>` : "") + same + pv +
+        `<h3 class="hq-ask">${esc(c.text)}</h3>` +
+        (done ? `<div class="hres">${done}</div>` : `<div class="hq-ans">${answers(c, i)}</div><div class="hres" id="hres"></div>`) +
+        `<div class="hq-foot">${done ? "" : `<button class="ghost" data-later="${i}" title="내일 다시 묻습니다">나중에</button><button class="ghost subtle" data-reject="${i}">학습 대상 아님</button>`}` +
+        `<span class="grow"></span><button class="ghost" data-prev="1"${i ? "" : " disabled"}>‹ 이전</button><button class="${done ? "primary" : "ghost"}" data-next="1"${i < n - 1 ? "" : " disabled"}>다음 ›</button></div></div>`;
+      const first = scrim.querySelector(done ? '[data-next="1"]:not([disabled])' : ".hq-ans button, .hq-ans input");
+      if (first) first.focus({ preventScroll: true });
+    }
+    function go(k) { if (!S.cards.length || k < 0 || k >= S.cards.length) return; S.at = k; draw(); }
+    const load = async () => {
+      const r = await api.holds();
+      if (!r.ok) { box().innerHTML = `<div class="hint">${esc(r.error)}</div>`; return; }
+      S.cards = r.cards || []; S.deferred = r.deferred || 0; draw();
+    };
+    const ids = (i) => S.cards[i].items.map((x) => x.id);
+    const say = (html) => { const el = scrim.querySelector("#hres"); if (el) el.innerHTML = html; };
     const answer = async (i, value) => {
-      result(i, `<span class="nsub">연결하는 중…</span>`);
+      say(`<span class="nsub">연결하는 중…</span>`);
+      scrim.querySelectorAll(".hq-ans button").forEach((b) => { b.disabled = true; });
       const r = await api.hold_answer(ids(i), value);
-      if (!r.ok) { result(i, `<span class="err">${esc(r.error)}</span>`); return; }
+      if (!r.ok) { say(`<span class="err">${esc(r.error)}</span>`); scrim.querySelectorAll(".hq-ans button").forEach((b) => { b.disabled = false; }); return; }
       const lines = r.outcome.map((o) => o.state === "confirmed"
-        ? `✓ ${esc(o.name)} → ${esc(o.course || "")} ${o.date ? mdText(o.date) : ""} — ${esc(o.next || "연결됨")}${o.lecture_id ? ` <span class="link" data-go="${o.lecture_id}">회차 열기</span>` : ""}`
-        : `아직 보류: ${esc(o.name)} — ${esc(o.reason || "")} <span class="link" data-undo="${o.id}">답 되돌리기</span>`);
-      result(i, lines.join("<br>"));
-      loadSidebar();
+        ? `<div class="ok-line">✓ ${esc(o.course || "")} ${o.date ? mdText(o.date) : ""}에 연결했습니다 — ${esc(o.next || "연결됨")}${o.lecture_id ? ` <span class="link" data-go="${o.lecture_id}">회차 열기</span>` : ""}</div>`
+        : `<div>아직 정하지 못했습니다: ${esc(o.reason || "")} <span class="link" data-undo="${o.id}">답 되돌리기</span></div>`);
+      S.done[S.cards[i].id] = lines.join("");
+      draw(); loadSidebar();
     };
     scrim.addEventListener("click", async (e) => {
       if (e.target === scrim || e.target.closest("[data-close]")) { close(); return; }
-      const t = e.target.closest("[data-opt],[data-save],[data-dev],[data-later],[data-reject],[data-go],[data-undo]"); if (!t) return;
-      if (t.dataset.opt) { const [i, j] = t.dataset.opt.split(":").map(Number); answer(i, cards[i].options[j].value); }
-      else if (t.dataset.dev) {
-        const i = +t.dataset.dev, card = t.closest(".hcard"), v = (f) => card.querySelector(`[data-f="${f}"]`).value.trim();
-        answer(i, { device_type: v("device_type"), start: v("start") });
+      const t = e.target.closest("[data-opt],[data-save],[data-dev],[data-other],[data-later],[data-reject],[data-go],[data-undo],[data-prev],[data-next],[data-course-pick]");
+      if (!t || t.disabled) return;
+      const card = scrim.querySelector(".hq-card"), v = (f) => { const el = card && card.querySelector(`[data-f="${f}"]`); return el ? el.value.trim() : ""; };
+      if (t.dataset.coursePick) { const c = S.cards[S.at]; S.pick[c.id] = t.dataset.coursePick;
+        card.querySelectorAll("[data-course-pick]").forEach((b) => { const on = b === t; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); }); }
+      else if (t.dataset.opt) { const [i, j] = t.dataset.opt.split(":").map(Number); answer(i, S.cards[i].options[j].value); }
+      else if (t.dataset.dev) answer(+t.dataset.dev, { device_type: t.dataset.device, start: v("start") });
+      else if (t.dataset.other) {
+        const i = +t.dataset.other, base = S.cards[i].options[0].value;
+        if (!v("other")) { say(`<span class="err">날짜를 골라 주세요</span>`); return; }
+        answer(i, { ...base, date: v("other") });
       }
       else if (t.dataset.save) {
-        const i = +t.dataset.save, card = t.closest(".hcard"), v = (f) => card.querySelector(`[data-f="${f}"]`).value.trim();
-        if (!v("date")) { result(i, `<span class="err">날짜를 골라 주세요</span>`); return; }
-        answer(i, { folder: v("folder"), date: v("date"), session: v("session") });
+        const i = +t.dataset.save, c = S.cards[i], folder = S.pick[c.id] || (c.guesses || {}).course || "";
+        if (!folder) { say(`<span class="err">과목을 골라 주세요</span>`); return; }
+        if (!v("date")) { say(`<span class="err">수업 날짜를 골라 주세요</span>`); return; }
+        answer(i, { folder, date: v("date"), session: v("session") });
       }
-      else if (t.dataset.later) { const r = await api.hold_defer(ids(+t.dataset.later)); if (r.ok) { toast("내일 다시 묻겠습니다"); load(); } else toast(r.error); }
+      else if (t.dataset.later) {
+        const r = await api.hold_defer(ids(+t.dataset.later));
+        if (!r.ok) { toast(r.error); return; }
+        toast("내일 다시 묻겠습니다"); await load(); loadSidebar();
+      }
       else if (t.dataset.reject) {
         const i = +t.dataset.reject;
-        if (!(await dialog({ title: "학습 대상 아님", body: "이 파일은 회차에 연결하지 않고 목록에서 뺍니다. 파일은 그대로 두며, 나중에 되돌릴 수 있습니다.", ok: "빼기" }))) return;
-        const r = await api.hold_reject(ids(i)); if (r.ok) { result(i, `빼 두었습니다 · <span class="link" data-undo="${ids(i)[0]}">되돌리기</span>`); loadSidebar(); } else toast(r.error);
+        if (!(await dialog({ title: "학습 대상이 아닌 파일로 뺄까요?", body: "이 파일은 회차에 연결하지 않고 확인 목록에서 뺍니다. 파일은 그대로 두며, 나중에 되돌릴 수 있습니다.", ok: "빼기" }))) return;
+        const r = await api.hold_reject(ids(i));
+        if (!r.ok) { toast(r.error); return; }
+        S.done[S.cards[i].id] = `<div>목록에서 뺐습니다 · <span class="link" data-undo="${ids(i)[0]}">되돌리기</span></div>`;
+        draw(); loadSidebar();
       }
-      else if (t.dataset.undo) { const r = await api.hold_undo(t.dataset.undo); if (r.ok) { toast("되돌렸습니다"); load(); } else toast(r.error); }
+      else if (t.dataset.undo) { const r = await api.hold_undo(t.dataset.undo); if (r.ok) { toast("되돌렸습니다"); S.done = {}; await load(); loadSidebar(); } else toast(r.error); }
       else if (t.dataset.go) { close(); openLecture(t.dataset.go); }
+      else if (t.dataset.prev) go(S.at - 1);
+      else if (t.dataset.next) go(S.at + 1);
     });
     load();
   }
 
-  /* ---------- S3: this class's material (preview here, read in the user's own PDF program — D-056) ---------- */
-  // 녹음 화면의 슬라이드는 지금 녹음하는(또는 고른) 과목을 따른다 — 시간표의 다음 수업이 다른 과목이어도
-  function materialCourse() {
-    const st = ui.state || {}, live = ["starting", "recording", "stopping", "finalizing"].includes(st.phase);
-    const folder = (live && st.status && st.status.course) || ui.course;
-    const course = folder && ui.side && ui.side.ok ? ui.side.courses.find((c) => c.folder === folder) : null;
-    return course ? { course_id: course.id, date: ui.info.today_iso } : null;
-  }
-  async function loadMaterial() {
-    const L = ui.view === "lecture" ? ui.lecture : null;
-    const F = !L && (ui.materialFor || materialCourse());
-    const r = L ? await api.material(L.course_id, L.date, L.id) : F ? await api.material(F.course_id, F.date, null)
-      : await api.material(null, null, null);
-    const before = ui.mat && ui.mat.pick;
-    ui.mat = r.ok ? r : { error: r.error, alternatives: [] };
-    const P = ui.mat.pick;
-    if (!(before && P && before.material_id === P.material_id && before.page === P.page)) ui.matPage = P ? P.page : 1;
-    renderMaterial();
-  }
-  function whenLabel(M) {
-    const c = M.class, L = ui.view === "lecture" ? ui.lecture : null;
-    if (L) return `${mdText(L.date)} 회차`;
-    if (!c) return "";
-    if (c.current) return `지금 수업 ${c.course}`;
-    if (c.start_epoch_ms === null && c.start_ms === undefined) return `고른 과목 ${c.course}`;  // the course picked for recording
-    const hm = c.start_ms !== undefined ? ` ${String(Math.floor(c.start_ms / 3600000)).padStart(2, "0")}:${String(Math.floor(c.start_ms % 3600000 / 60000)).padStart(2, "0")}` : "";
-    return `다음 수업 ${c.course} ${mdText(c.date)}${hm}`;
-  }
-  function renderMaterial() {
-    const M = ui.mat || {}, P = M.pick;
-    $("pickViewer").hidden = !P; $("pickEmpty").hidden = !!P;
-    $("pickChip").hidden = !P; $("pickMore").hidden = !(M.alternatives && M.alternatives.length);
-    if (!P) {
-      const [big, sub] = M.error ? ["자료를 불러오지 못했습니다", M.error]
-        : !M.class ? ["다가오는 수업이 시간표에 없습니다", "회차를 열면 그 회차의 자료를 보여 줍니다."]
-        : !(M.alternatives || []).length ? [`${M.class.course} 폴더에서 수업 자료를 찾지 못했습니다`, "강의계획서·과제 파일은 수업 자료로 고르지 않습니다."]
-        : ["자동으로 고를 근거가 없습니다", "[다른 자료 ▾]에서 고르면 다음 수업부터 그 자료에서 이어서 고릅니다."];
-      $("pickEmptyBig").textContent = big; $("pickEmptySub").textContent = sub;
-      return;
-    }
-    const mine = P.rule === "user";
-    $("pickChip").className = "sync pick" + (mine ? " user" : "");
-    $("pickChip").textContent = `${mine ? "내가 고른 자료" : P.rule === "matched" ? "연결된 자료" : "자동 선택"} · ${whenLabel(M)}`;
-    $("pickChip").title = `이유: ${P.reason}` + (M.notes && M.notes.length ? `\n참고: ${M.notes.join(" / ")}` : "");
-    const page = ui.matPage, count = P.page_count;
-    const name = P.title + "." + P.kind;
-    $("pickNum").innerHTML = `${esc(name)} · <b style="color:var(--ink)">${page}</b> / ${count || "?"}`;
-    $("pickNum").title = P.path;
-    $("pickWhy").textContent = "· " + P.reason + (page !== P.page ? ` (자동 선택은 ${P.page}쪽)` : "");
-    $("pickPrev").disabled = page <= 1; $("pickNext").disabled = !!count && page >= count;
-    const prog = M.program || "PDF 프로그램";
-    $("pickOpen").textContent = P.kind === "hwp" ? "한글에서 열기" : `${prog}에서 열기 · ${page}쪽부터`;
-    loadPreview(P, page);
-  }
-  async function loadPreview(P, page) {
-    const key = P.path + "#" + page;
-    if (ui.previewKey === key) return;
-    ui.previewKey = key;
-    $("pickNoPrev").hidden = false; $("pickImg").hidden = true;
-    $("pickNoPrev").textContent = ["pptx", "ppsx", "ppt"].includes(P.kind) ? "PowerPoint로 PDF를 만드는 중… (처음 한 번만, 30초쯤)" : "미리보기 준비 중…";
-    const r = await api.material_preview(P.path, page);
-    if (ui.previewKey !== key) return;  // the user already moved on
-    if (r.ok && r.page_count && !P.page_count) { P.page_count = r.page_count; ui.previewKey = key; renderMaterial(); }
-    const ok = r.ok && r.url;
-    $("pickImg").src = ok ? r.url : ""; $("pickImg").hidden = !ok;
-    $("pickNoPrev").hidden = !!ok;
-    $("pickNoPrev").textContent = r.deferred ? "녹음 중에는 PowerPoint 변환을 하지 않습니다. 녹음이 끝나면 미리보기를 만듭니다. 아래 버튼은 원본을 엽니다."
-      : r.ok ? "이 형식은 앱에서 미리 볼 수 없습니다. 평소 쓰는 프로그램에서 여세요." : (r.error || "미리보기를 만들지 못했습니다");
-    if (r.deferred) ui.previewKey = null;  // try again after recording
-  }
-  function turnPage(delta) {
-    const P = ui.mat && ui.mat.pick; if (!P) return;
-    const next = ui.matPage + delta;
-    if (next < 1 || (P.page_count && next > P.page_count)) return;
-    ui.matPage = next; renderMaterial();  // viewing only: pages turned here are not recorded (D-056)
-  }
-  async function openMaterial() {
-    const M = ui.mat, P = M && M.pick; if (!P) return;
-    const r = await api.open_material(P.path, ui.matPage);
-    if (!r.ok) { toast(r.error || "열지 못했습니다"); return; }
-    toast(r.note || (r.page_applied ? `${ui.matPage}쪽부터 열었습니다` : "열었습니다 · 이 프로그램은 쪽 이동을 받지 않습니다"));
-    if (ui.matPage !== P.page && M.class) {  // starting elsewhere is the user's choice; the next pick continues from it
-      await api.choose_material(M.class.course_id, M.class.date, P.material_id, ui.matPage);
-      loadMaterial();
-    }
-  }
-  function materialMenu(anchor) {
-    const M = ui.mat || {}, P = M.pick;
-    const order = (w) => (w === null || w === undefined ? "" : w > 1000 ? `${+String(w).slice(4, 6)}/${+String(w).slice(6)}` : `${w}주`);
-    const kinds = [...new Set((M.alternatives || []).map((a) => a.category || ""))];  // by folder: 강의자료 · 실습자료 · unsorted
-    menu(anchor, kinds.map((kind, i) => ({ label: (i ? "" : `${M.class ? M.class.course : ""} 자료 — 고르면 다음 수업부터 여기서 이어서 고릅니다`) + (kinds.length > 1 ? `${i ? "" : " · "}${kind || "분류 안 됨"}` : ""),
-      items: (M.alternatives || []).filter((a) => (a.category || "") === kind).map((a) => ({
-        value: a.material_id, text: a.title, sel: P && P.material_id === a.material_id,
-        note: [order(a.week), a.page_count ? `${a.page_count}쪽` : a.kind].filter(Boolean).join(" · "),
-      })) })), async (id) => {
-      if (!M.class) return;
-      const r = await api.choose_material(M.class.course_id, M.class.date, id, 1);
-      if (!r.ok) { toast(r.error || "바꾸지 못했습니다"); return; }
-      toast("자료를 바꿨습니다 · 다음 수업은 여기서 이어서 고릅니다");
-      loadMaterial();
-    });
-  }
-
   /* A note is untrusted HTML (security review 2026-11-05): the frame is sandboxed without allow-scripts, and this
      policy goes first so nothing in the note can run scripts, fetch, embed plugins or change the base address. */
-  const NOTE_CSP = `<meta http-equiv="Content-Security-Policy" content="script-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">`;
+  const NOTE_CSP = `<meta http-equiv="Content-Security-Policy" content="script-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; img-src 'self' data:; font-src 'self' data:; media-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-src 'none'">`;
   /* organized HTML note: full window by default, Esc shrinks (user 2026-09-29) */
   async function showHtml(note) {
     $("htmlFrame").dataset.path = note.path; $("htmlFloatName").textContent = note.path.split("\\").pop();
-    const r = await api.note_html(note.path);
+    $("htmlFrame").srcdoc = NOTE_CSP + `<p style="font:14px sans-serif;padding:24px;color:#6b6359">정리본을 여는 중…</p>`;
+    let r;
+    try { r = await api.note_html(note.path); } catch (err) { r = { ok: false, error: "정리본을 읽지 못했습니다 — [새 창]으로 열어 보세요" }; }
     if ($("htmlFrame").dataset.path !== note.path) return;
     ui.htmlDoc = NOTE_CSP + (r.ok ? r.html : `<p style="font:14px sans-serif;padding:24px">${esc(r.error || "열지 못했습니다")}</p>`);
     $("htmlFrame").srcdoc = ui.htmlDoc;
   }
   /* A srcdoc page takes the app's own address as its base, so a table-of-contents link ("#2-1") would load the
-     app itself inside the frame (user 2026-10-01: 회계원리 3강). Links inside the note are scrolled to by hand. */
+     app itself inside the frame. Links inside the note are scrolled to by hand. */
   function noteLink(e) {
     const a = e.target.closest ? e.target.closest("a[href]") : null;
     if (!a || e.defaultPrevented) return;
@@ -1742,6 +1860,65 @@
     $("examChip").hidden = !x;
     if (x) { $("examChip").textContent = `${x.course ? x.course + " " : ""}${x.kind_label} ${dday(x.d_day)}`; $("examChip").title = `${x.title} · ${x.date}${x.note ? "\n" + x.note : ""}`; }
   }
+  /* ---------- 정리본 모음 (2026-11-13, the rail button that used to open the exam screen): per course, its lectures
+     by date with the HTML 정리본 attached to each. A note opens in the lecture view (or the user's browser);
+     a lecture without one gets [정리본 만들기]. The exam screen stays one click away for each course. ---------- */
+  function openNotes(folder) {
+    if (document.querySelector(".notes-panel")) return;
+    const scrim = document.createElement("div");
+    scrim.className = "scrim";
+    scrim.innerHTML = `<div class="exam-panel notes-panel"><div class="hhead"><b>정리본 모음</b><span class="nsub">회차마다 만든 정리본입니다. 누르면 앱에서 열고, [브라우저]는 평소 쓰는 브라우저로 엽니다.</span><button class="ibtn" data-close="1" title="닫기" aria-label="닫기">✕</button></div><div class="exam-body"><div class="exam-courses" id="ncCourses"></div><div class="exam-main" id="ncMain"><div class="hint">불러오는 중…</div></div></div></div>`;
+    document.body.appendChild(scrim); keepFocus(scrim);
+    const S = { data: null, course: folder || null };
+    const close = () => { scrim.remove(); document.removeEventListener("keydown", key); window.__lecturehubNotesChanged = null; };
+    const key = (e) => { if (isTop(scrim) && e.key === "Escape") close(); };
+    document.addEventListener("keydown", key);
+    const course = () => S.data && S.data.courses.find((c) => c.folder === S.course);
+    const draw = () => {
+      scrim.querySelector("#ncCourses").innerHTML = S.data.courses.map((c) =>
+        `<button class="exc${c.folder === S.course ? " on" : ""}" data-nc-course="${esc(c.folder)}"><b>${esc(c.folder)}</b>` +
+        `<span class="exd${c.with_notes ? "" : " none"}">${c.with_notes}/${c.lectures.length}</span><small>정리본 있는 회차 ${c.with_notes}개</small></button>`).join("")
+        || `<div class="hint">회차가 아직 없습니다.</div>`;
+      const c = course(), box = scrim.querySelector("#ncMain");
+      if (!c) { box.innerHTML = `<div class="hint">${S.data.courses.length ? "왼쪽에서 과목을 고르세요." : "녹음하거나 전사본을 가져오면 회차가 생기고, 여기에서 정리본을 만들 수 있습니다."}</div>`; return; }
+      const job = ui.noteJob || {};
+      const rows = c.lectures.map((x) => {
+        const notes = x.notes.filter((n) => n.exists), missing = x.notes.length - notes.length;
+        const running = job.state === "running" && job.lecture_id === x.id;
+        const act = notes.length
+          ? notes.map((n) => `<button class="ghost primary" data-nc-open="${esc(x.id)}" data-path="${esc(n.path)}" title="${esc(n.name)}">${notes.length > 1 ? esc(n.name) : "열기"}</button><button class="ghost" data-nc-browser="${esc(n.path)}" title="평소 쓰는 브라우저로 엽니다">브라우저</button>`).join("")
+          : running ? `<span class="nc-state">만드는 중…</span>`
+          : x.can_make ? `<button class="ghost" data-nc-make="${esc(x.id)}">정리본 만들기</button>`
+          : `<span class="nc-state" title="전사가 끝나면 정리본을 만들 수 있습니다">전사 전</span>`;
+        return `<div class="nc-row"><b class="num">${esc(dayText(x.date))}</b><span class="nc-label">${esc(x.label)}${missing ? ` <small class="warn-t">파일 ${missing}개 없음</small>` : ""}</span><span class="nc-acts">${act}</span></div>`;
+      }).join("");
+      box.innerHTML = `<div class="exsec"><h5>${esc(c.folder)} 회차별 정리본<span class="link" data-nc-exam="${esc(c.folder)}">시험 대비 보기</span></h5>${rows}</div>`;
+    };
+    const load = async () => {
+      const r = await api.note_collection();
+      if (!r.ok) { scrim.querySelector("#ncMain").innerHTML = `<div class="hint">${esc(r.error)}</div>`; return; }
+      S.data = r;
+      if (!S.course || !course()) S.course = (r.courses.find((c) => c.with_notes) || r.courses[0] || {}).folder || null;
+      draw();
+    };
+    window.__lecturehubNotesChanged = () => { if (document.body.contains(scrim)) load(); };
+    scrim.addEventListener("click", async (e) => {
+      if (e.target === scrim || e.target.closest("[data-close]")) { close(); return; }
+      const t = e.target.closest("[data-nc-course],[data-nc-open],[data-nc-browser],[data-nc-make],[data-nc-exam]");
+      if (!t || t.disabled) return;
+      const d = t.dataset;
+      if (d.ncCourse) { S.course = d.ncCourse; draw(); }
+      else if (d.ncOpen) {
+        close(); await openLecture(d.ncOpen);
+        const i = (ui.htmlPages || []).findIndex((n) => n.path === d.path);
+        if (i > 0) { $("htmlSel").value = String(i); showHtml(ui.htmlPages[i]); }
+      }
+      else if (d.ncBrowser) { const r = await api.open_path(d.ncBrowser); if (!r.ok) toast(r.error); }
+      else if (d.ncMake) { t.disabled = true; if (await makeNote(d.ncMake)) draw(); else t.disabled = false; }
+      else if (d.ncExam) { close(); openExam(d.ncExam); }
+    });
+    load();
+  }
   /* ---------- exam prep (user 2026-10-11): per course its dates, what was said in class, prep files.
      Practice moved out of the app (user 2026-11-07, P-045): each course links to its own exam page instead. ---------- */
   const WD = ["일", "월", "화", "수", "목", "금", "토"];
@@ -1751,7 +1928,7 @@
     const scrim = document.createElement("div");
     scrim.className = "scrim";
     scrim.innerHTML = `<div class="exam-panel"><div class="hhead"><b>시험 대비</b><span class="nsub">달력에서 확정한 일정만 날짜로 셉니다. 수업 중 들린 날짜는 확인 전까지 후보입니다.</span><button class="ibtn" data-close="1" title="닫기">✕</button></div><div class="exam-body"><div class="exam-courses" id="exCourses"></div><div class="exam-main" id="exMain"></div></div></div>`;
-    document.body.appendChild(scrim);
+    document.body.appendChild(scrim); keepFocus(scrim);
     const S = { data: null, course: folder || null, adding: false };
     const close = () => { scrim.remove(); document.removeEventListener("keydown", key); loadExamChip(); };
     const course = () => S.data.courses.find((c) => c.folder === S.course);
@@ -1791,7 +1968,7 @@
           `<div class="hint">이름에 '대비'·'시험'·'문제'가 든 HTML이 과목 폴더나 정리본에 없습니다.</div>`) + `</div>` +
         `<div class="exsec"><h5>수업 중 발언<small>전사에 실제로 있는 말만 — 누르면 그 대목으로 갑니다</small></h5>` + (c.cues.map((u) => `<div class="exrow cue" data-lecture="${u.lecture_id}" data-at="${u.at_ms}"><b class="num">${esc(mdText(u.date))} ${clock(u.at_ms)}</b><span class="b cue">${esc(u.kind_label)}</span><small>${esc(u.by_label)}</small><p>“${esc(u.quote)}”${u.note ? `\n${esc(u.note)}` : ""}</p></div>`).join("") ||
           `<div class="hint">전사에서 찾은 시험 관련 발언이 없습니다.</div>`) + `</div>`;
-      if (window.LHGerman) window.LHGerman.mountExam(box, c.folder, toast);  // 독일어 암기장 열기(german.js, P-037)
+      if (window.LHGerman) window.LHGerman.mountExam(box, c.folder, toast);  // 암기장 열기(german.js, P-037)
       const input = S.adding && box.querySelector("[data-page-target]"); if (input) input.focus();
     };
     const load = async () => {
@@ -1878,7 +2055,7 @@
     const scrim = document.createElement("div");
     scrim.className = "scrim cal-scrim";
     scrim.innerHTML = `<div class="cal-panel compact"><div class="cal-head"><b id="calTitle">일정</b><span class="grow"></span><button class="ghost" data-c="add">+ 일정 추가</button><button class="ibtn" data-c="close" title="닫기">✕</button></div><div class="cal-body"><div class="cal-grid" id="calGrid"></div><div class="cal-side" id="calSide"></div></div></div>`;
-    document.body.appendChild(scrim);
+    document.body.appendChild(scrim); keepFocus(scrim);
     const close = () => { scrim.remove(); document.removeEventListener("keydown", key); loadNotices(); if (ui.view === "home") renderHome(); else loadExamChip(); };
     const key = (e) => { if (e.key === "Escape" && isTop(scrim)) close(); };
     document.addEventListener("keydown", key);
@@ -1959,11 +2136,11 @@
         const items = (byDay[iso] || []).slice(0, 3).map((e) => `<div class="ev k-${e.kind}${e.source === "etl" ? " etl" : ""}" data-edit="${e.id}" title="${esc(e.title + (e.note ? " — " + e.note : ""))}">${e.start_ms !== null ? hhmm(e.start_ms) + " " : ""}${e.course ? esc(e.course) + " " : ""}${esc(e.kind_label)}${e.date_precision === "approx" ? "(쯤)" : ""}</div>`).join("");
         const more = (byDay[iso] || []).length > 3 ? `<div class="more">+${byDay[iso].length - 3}</div>` : "";
         const ex = (exc[iso] || []).map((e) => `<div class="ex" title="${esc(e.note)}">${esc(e.course)} ${esc(e.kind)}${e.confirmation === "confirmed_by_user" ? "" : "(추정)"}</div>`).join("");
-        html += `<div class="day${iso === r.today ? " today" : ""}" data-day="${iso}"><span class="n">${d}</span>${ex}${items}${more}</div>`;
+        html += `<div class="day${iso === r.today ? " today" : ""}" data-day="${iso}"${dayAttrs(iso, r.today, (byDay[iso] || []).length)}><span class="n">${d}</span>${ex}${items}${more}</div>`;
       }
       scrim.querySelector("#calGrid").innerHTML = html;
       const masked = document.body.classList.contains("masked");
-      const hw = (e) => (e.kind === "assignment" && e.d_day >= 0 ? `<span class="hw-acts"><button class="mini" data-hw="${e.id}" title="과제 파일·작성요령·관련 수업 노트를 모아 Claude Code로 과제를 시작합니다">과제 준비</button><button class="mini" data-hwopen="${e.id}" title="모아 둔 과제 폴더 열기">폴더</button></span>` : "");
+      const hw = (e) => (e.kind === "assignment" && ed("assignment") && e.d_day >= 0 ? `<span class="hw-acts"><button class="mini" data-hw="${e.id}" title="과제 파일·작성요령·관련 수업 노트를 모아 Claude Code로 과제를 시작합니다">과제 준비</button><button class="mini" data-hwopen="${e.id}" title="모아 둔 과제 폴더 열기">폴더</button></span>` : "");
       const up = r.upcoming.map((e) => `<div class="up" data-edit="${e.id}"><span class="dd">${dday(e.d_day)}</span><span>${e.course ? esc(e.course) + " · " : ""}${esc(e.title)}<small>${mdText(e.date)}${e.start_ms !== null ? " " + hhmm(e.start_ms) : ""}${e.source === "etl" ? " · eTL" : ""}${e.note && e.source !== "etl" ? " · " + esc(e.note) : ""}</small>${hw(e)}</span></div>`).join("") || `<div class="hint">60일 안에 잡힌 일정이 없습니다.</div>`;
       const cand = r.candidates.map((c) => {
         const ev = c.evidence || {};
@@ -2033,14 +2210,15 @@
   /* ---------- 그스룸 예약 (P-019): Aside(기본, D-069) 또는 Claude in Chrome이 예약·반납하고, 앱은 결과만 보여 준다 ---------- */
   function openRoom(only) {
     document.querySelectorAll(".room-scrim").forEach((s) => s.remove());
-    const rulesOnly = only === "rules";  // 사이드바 정기 예약 버튼: 규칙·다음 시도·정기 예약 기록만
-    const st = { data: null, day: null, start: "15:00", hours: 3, use: "과제", rules: [], auto: true, dirty: false, lastJob: null, alts: null, notice: null, chat: [], thinking: false };
+    const publicRooms = (ui.info.edition || {}).name === "public";
+    const rulesOnly = only === "rules" && !publicRooms;  // 사이드바 정기 예약 버튼: 규칙·다음 시도·정기 예약 기록만
+    const st = { data: null, day: null, start: "15:00", hours: 3, use: "과제", room: "", mates: "", rules: [], auto: true, dirty: false, lastJob: null, alts: null, notice: null, chat: [], thinking: false };
     const scrim = document.createElement("div");
     scrim.className = "scrim cal-scrim room-scrim";
     scrim.innerHTML = rulesOnly
       ? `<div class="cal-panel room-panel room-rules"><div class="cal-head"><b>그스룸 정기 예약</b><small class="room-sub">매주 같은 요일·시각에 자동 예약 (30분~12시간)</small><span class="grow"></span><button class="ghost" data-c="full">그스룸 창</button><button class="ibtn" data-c="close" title="닫기">✕</button></div><div class="room-job" id="roomJob" hidden></div><div class="room-main room-rules-body" id="roomMain"></div></div>`
-      : `<div class="cal-panel room-panel"><div class="cal-head"><b>그스룸 예약</b><small class="room-sub">관정관 4층 6인실 · 30분~12시간(3시간을 넘으면 이어서) · 신청인+동반 3명</small><span class="grow"></span><button class="ghost" data-c="rules">정기 예약</button><button class="ghost" data-c="refresh">예약 목록 확인</button><button class="ibtn" data-c="close" title="닫기">✕</button></div><div class="room-job" id="roomJob" hidden></div><div class="room-chat"><div class="room-chat-log" id="roomChatLog" hidden></div><div class="room-chat-in"><input id="rChat" autocomplete="off" maxlength="300" placeholder="말로 지시하세요 — 내일 2시부터 6시간 예약 · 수요일 거 취소"><button class="primary" data-c="chat" id="rChatGo">보내기</button></div></div><div class="cal-body"><div class="room-main" id="roomMain"></div><div class="cal-side" id="roomSide"></div></div></div>`;
-    document.body.appendChild(scrim);
+      : `<div class="cal-panel room-panel"><div class="cal-head"><b>그스룸 예약</b><small class="room-sub">관정관 4층 6인실 · ${publicRooms ? "최대 3시간 · 예약마다 확인" : "30분~12시간(3시간을 넘으면 이어서)"} · 신청인+동반 3명</small><span class="grow"></span>${publicRooms ? "" : `<button class="ghost" data-c="rules">정기 예약</button>`}<button class="ghost" data-c="refresh">예약 목록 확인</button><button class="ibtn" data-c="close" title="닫기">✕</button></div><div class="room-job" id="roomJob" hidden></div><div class="room-chat"><div class="room-chat-log" id="roomChatLog" hidden></div><div class="room-chat-in"><input id="rChat" autocomplete="off" maxlength="300" placeholder="${publicRooms ? "예: 내일 2시부터 2시간 예약" : "말로 지시하세요 — 내일 2시부터 6시간 예약 · 수요일 거 취소"}"><button class="primary" data-c="chat" id="rChatGo">보내기</button></div></div><div class="cal-body"><div class="room-main" id="roomMain"></div><div class="cal-side" id="roomSide"></div></div></div>`;
+    document.body.appendChild(scrim); keepFocus(scrim);
     const main = scrim.querySelector("#roomMain"), side = scrim.querySelector("#roomSide"), banner = scrim.querySelector("#roomJob");
     let timer = null;
     const close = () => { clearTimeout(timer); scrim.remove(); document.removeEventListener("keydown", key); };
@@ -2054,16 +2232,18 @@
     const stamp = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
     const hText = (h) => { const m = Math.round(h * 60); return m % 60 === 0 ? `${m / 60}시간` : m < 60 ? `${m}분` : `${Math.floor(m / 60)}시간 ${m % 60}분`; };
     const KIND = { book: "예약", return: "반납", cancel: "예약 취소", list: "확인", chat: "말로 지시" };
-    const BY = { app: "앱", "app-auto": "앱 자동반납", task: "Claude 예약 작업" };
+    const BY = { app: "앱", "app-auto": "앱 자동반납", task: "예약 작업" };
     const WD = "월화수목금토일", wd = (d) => WD[(d.getDay() + 6) % 7];
     const md = (d) => `${d.getMonth() + 1}/${d.getDate()}(${wd(d)})`;
-    // Claude 예약 작업은 매일 00:05·09:05에 '오늘+3일'을 본다 → 이 규칙이 다음에 예약을 시도하는 때
+    // 정기 예약은 앱 밖의 예약 작업(스케줄러)이 하루 두 번 '오늘+3일'을 보고 건다. TRY = 그 작업의 실행 시각(작업 설정과 맞춘다)
+    const TRY = [[0, 5], [9, 5]];
+    const tryText = (h, m) => `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
     const nextTry = (rule) => {
       const now = new Date();
       for (let k = 0; k < 15; k++) {
         const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + k);
         if (wd(day) !== rule.weekday) continue;
-        for (const [h, m] of [[0, 5], [9, 5]]) {
+        for (const [h, m] of TRY) {
           const at = new Date(day.getFullYear(), day.getMonth(), day.getDate() - 3, h, m);
           if (at > now) return { day, at };
         }
@@ -2074,7 +2254,7 @@
     const drawChat = () => {
       if (!chatLog) return;
       chatLog.hidden = !st.chat.length;
-      chatLog.innerHTML = st.chat.slice(-5).map((m, i, all) => `<div class="rc ${m.who}">${esc(m.text)}${m.confirm && i === all.length - 1 ? `<span class="rc-acts"><button class="primary" data-chat-do="1"${st.thinking ? " disabled" : ""}>${m.confirm.intent === "cancel" ? "예약 취소" : "반납"}</button><button class="ghost" data-chat-no="1">그만두기</button></span>` : ""}</div>`).join("");
+      chatLog.innerHTML = st.chat.slice(-5).map((m, i, all) => `<div class="rc ${m.who}">${esc(m.text)}${m.confirm && i === all.length - 1 ? `<span class="rc-acts"><button class="primary" data-chat-do="1"${st.thinking ? " disabled" : ""}>${m.confirm.intent === "book" ? "예약 확인" : m.confirm.intent === "cancel" ? "예약 취소" : "반납"}</button><button class="ghost" data-chat-no="1">그만두기</button></span>` : ""}</div>`).join("");
       chatLog.scrollTop = chatLog.scrollHeight;
     };
     const sendChat = async () => {
@@ -2147,41 +2327,43 @@
         const plan = (st.dirty ? r.rules : st.rules).map((x) => {
           if (!x.enabled) return `<div class="room-next off"><b>${esc(x.weekday)} ${esc(x.start)}~${plus3h(x.start, x.hours || 3)}</b><small>꺼짐</small></div>`;
           const n = nextTry(x);
-          return n ? `<div class="room-next"><b>${md(n.day)} ${esc(x.start)}~${plus3h(x.start, x.hours || 3)}</b> ${esc(x.use)}<small>${md(n.at)} ${String(n.at.getHours()).padStart(2, "0")}:05에 예약 시도 (실패하면 그날 09:05에 한 번 더)</small></div>` : "";
+          return n ? `<div class="room-next"><b>${md(n.day)} ${esc(x.start)}~${plus3h(x.start, x.hours || 3)}</b> ${esc(x.use)}<small>${md(n.at)} ${tryText(n.at.getHours(), n.at.getMinutes())}에 예약 시도${TRY.length > 1 ? ` (실패하면 그날 ${tryText(...TRY[TRY.length - 1])}에 한 번 더)` : ""}</small></div>` : "";
         }).join("") || `<div class="hint">켜진 규칙이 없습니다.</div>`;
         const books = r.log.filter((e) => e.kind === "book");
         main.innerHTML = `<div class="sl">규칙</div>${ruleRows(true)}${ruleActs}
           <div class="sl">다음 예약 시도${st.dirty ? " <small>(저장된 규칙 기준)</small>" : ""}</div>${plan}
-          <div class="hint">Claude 데스크톱 예약 작업이 매일 00:05·09:05에 3일 뒤 날짜를 봅니다. Claude 앱이 켜져 있어야 하고, 그날 이미 예약이 있으면 건너뜁니다. 3시간을 넘으면 3시간 블록을 이어서 잡고, 블록마다 끝나기 5분 전 자동반납을 걸어 둡니다.</div>
+          <div class="hint">따로 설정한 예약 작업이 매일 ${TRY.map((t) => tryText(...t)).join("·")}에 3일 뒤 날짜를 봅니다. 작업을 돌리는 프로그램이 켜져 있어야 하고, 그날 이미 예약이 있으면 건너뜁니다. 3시간을 넘으면 3시간 블록을 이어서 잡고, 블록마다 끝나기 5분 전 자동반납을 걸어 둡니다.</div>
           <div class="sl">예약 기록</div>${books.map(logRow).join("") || `<div class="hint">아직 예약 기록이 없습니다.</div>`}`;
         return;
       }
       const days = r.days.map((d) => `<button class="chipbtn${d.date === st.day ? " on" : ""}" data-day="${d.date}">${esc(d.label)}</button>`).join("");
       const sug = r.suggest.length ? r.suggest.map((s) => `<button class="chipbtn sug" data-sday="${s.date}" data-sstart="${s.start}" title="시간표 공강 ${esc(s.gap)}">${esc(dayLabel(s.date))} ${s.start}~${s.end}</button>`).join("")
         : `<span class="hint">예약 가능한 날에 3시간 공강이 없거나, 그날 이미 예약이 있습니다.</span>`;
-      const alts = st.alts && st.alts.length ? `<div class="sl">3시간 가능한 다른 시각 — 누르면 바로 예약</div><div class="chips">${st.alts.map((a) => `<button class="chipbtn" data-alt-room="${esc(a.room)}" data-alt-start="${hm(a.start)}"${dis}>${esc(a.room)} · ${hm(a.start)}~${hm(a.end)}</button>`).join("")}</div>` : "";
+      const alts = st.alts && st.alts.length ? `<div class="sl">${r.public ? st.hours : 3}시간 가능한 다른 시각 — 누르면 예약 확인</div><div class="chips">${st.alts.map((a) => `<button class="chipbtn" data-alt-room="${esc(a.room)}" data-alt-start="${hm(a.start)}"${dis}>${esc(a.room)} · ${hm(a.start)}~${hm(a.end)}</button>`).join("")}</div>` : "";
       const seen = r.updated_at ? `마지막 확인 ${stamp(r.updated_at)}${r.updated_by ? " · " + (BY[r.updated_by] || r.updated_by) : ""}` : "아직 확인 안 함 — 위 [예약 목록 확인]";
       main.innerHTML = `<div class="sl">날짜 (3일 뒤까지)</div><div class="chips">${days}</div>
-        <div class="room-form"><label>시작<select id="rStart">${opt(r.starts, st.start)}</select></label><label>길이<select id="rHours">${hopt(st.hours)}</select></label><span class="room-end">~ ${plus3h(st.start, st.hours)}</span><label>용도<select id="rUse">${opt(r.uses, st.use)}</select></label><button class="primary" data-c="book"${dis}>${hText(st.hours)} 예약</button></div>
-        <div class="hint">방은 4층 → 끝난 뒤에도 비는 방 → 모니터 방 → 복도 가운데 순으로 잡습니다(양끝 G404·G405는 맨 뒤). 3시간을 넘으면 3시간 블록으로 이어서 예약합니다(같은 방 우선, 모든 블록에 빈 방이 있을 때만). 원하는 길이가 안 되면 가장 길게 되는 만큼만 잡습니다.${r.site_hours ? ` 사이트 운영 시각 ${esc(r.site_hours.open)}~${esc(r.site_hours.close)}.` : " 시작 시각은 사이트 운영 시각을 읽으면([예약 목록 확인]) 그 범위로 좁혀집니다."}</div>
+        <div class="room-form">${r.public ? `<label>방<input id="rRoom" value="${esc(st.room)}" maxlength="4" placeholder="방 번호" style="width:76px"></label>` : ""}<label>시작<select id="rStart">${opt(r.starts, st.start)}</select></label><label>길이<select id="rHours">${hopt(st.hours)}</select></label><span class="room-end">~ ${plus3h(st.start, st.hours)}</span><label>용도<select id="rUse">${opt(r.uses, st.use)}</select></label><button class="primary" data-c="book"${dis}>${hText(st.hours)} 예약</button></div>
+        <label class="room-mates"><span class="sl">함께 쓰는 사람 <small>한 줄에 한 명 '이름 학번', 나를 빼고 3명 이상 · 이번 예약에만 쓰고 저장하지 않습니다</small></span><textarea id="rMates" rows="3" class="ask" placeholder="이름 학번">${esc(st.mates)}</textarea></label>
         <div class="sl">시간표 공강 추천 — 누르면 위에 채워짐</div><div class="chips">${sug}</div>${alts}
         <div class="sl">내 예약 <small>${esc(seen)}</small></div>${r.active.map((b) => row(b, dis)).join("") || `<div class="hint">다가오는 예약이 없습니다.</div>`}
         ${r.past.length ? `<div class="sl">지난 예약</div>${r.past.map((b) => row(b, dis)).join("")}` : ""}`;
       const log = r.log.map(logRow).join("") || `<div class="hint">기록이 없습니다.</div>`;
-      side.innerHTML = `<div class="sl">정기 예약</div><div class="hint">매일 00:05·09:05에 Claude 예약 작업이 3일 뒤 요일에 맞는 규칙을 예약합니다(Claude 앱이 켜져 있어야 함).</div>${ruleRows(false)}
-        ${ruleActs}
+      side.innerHTML = `${r.public ? `<div class="sl">예약 규칙</div><div class="hint">자동·정기 예약과 3시간 초과 체인은 사용하지 않습니다. 방과 시각을 예약마다 확인합니다.</div><button class="ghost" data-c="rsave">반납 설정 저장</button>` : `<div class="sl">정기 예약</div><div class="hint">설정한 정기 예약 규칙입니다.</div>${ruleRows(false)}${ruleActs}`}
         <label class="room-auto"><input type="checkbox" id="rAuto"${st.auto ? " checked" : ""}>앱이 켜져 있으면 끝나기 ${r.auto_lead_min}분 전에 자동반납 (사용중일 때만)</label>
         <div class="sl">최근 기록</div>${log}
         <div class="src">${viaAside() ? "예약·반납은 Aside 브라우저가 합니다(AI 없이 정해진 순서대로, 로그인은 Aside 비밀번호 관리자가 채움)" : "예약·반납은 Claude가 사용자 Chrome(저장된 SNU 로그인)에서 합니다"}. 앱은 비밀번호를 다루지 않습니다.</div>`;
     };
-    const start = async (call) => {
+    const start = async (call, booking = false) => {
       const r = await call;
       if (!r.ok) { toast(r.error || "시작하지 못했습니다"); return; }
+      if (booking) st.mates = "";  // names and student numbers are typed for each booking, never kept
       st.notice = null; st.lastJob = "running"; load();
     };
+    scrim.addEventListener("input", (e) => { if (e.target.id === "rMates") st.mates = e.target.value; });
     scrim.addEventListener("keydown", (e) => { if (e.target.id === "rChat" && e.key === "Enter" && !e.isComposing) { e.preventDefault(); sendChat(); } });
     scrim.addEventListener("change", (e) => {
       const t = e.target;
+      if (t.id === "rRoom") { st.room = t.value.trim().toUpperCase(); return; }
       if (t.id === "rStart") { st.start = t.value; draw(); return; }
       if (t.id === "rHours") { st.hours = +t.value; draw(); return; }
       if (t.id === "rUse") { st.use = t.value; return; }
@@ -2204,7 +2386,7 @@
         if (!r.ok) toast(r.error || "중지하지 못했습니다");
         return load();
       }
-      if (c === "book") return start(api.room_book(st.day, st.start, st.use, null, st.hours));
+      if (c === "book") return start(api.room_book(st.day, st.start, st.use, publicRooms ? st.room : null, st.hours, st.mates), true);
       if (c === "radd") { st.rules.push({ weekday: "월", start: "15:00", use: "과제", hours: 3, enabled: true }); st.dirty = true; return draw(); }
       if (c === "rsave") {
         const r = await api.room_rules(st.rules, st.auto);
@@ -2213,7 +2395,7 @@
       }
       if (t.dataset.day) { st.day = t.dataset.day; st.alts = null; return draw(); }
       if (t.dataset.sday) { st.day = t.dataset.sday; st.start = t.dataset.sstart; st.alts = null; return draw(); }
-      if (t.dataset.altRoom) return start(api.room_book(st.day, t.dataset.altStart, st.use, t.dataset.altRoom));
+      if (t.dataset.altRoom) return start(api.room_book(st.day, t.dataset.altStart, st.use, t.dataset.altRoom, publicRooms ? st.hours : 3, st.mates), true);
       if (t.dataset.ret) {
         const ok = await dialog({ title: `${t.dataset.seat} 반납`, body: "지금 반납하면 이 예약이 끝납니다. 방에서 나왔을 때만 누르세요.", ok: "반납", tone: "danger" });
         if (ok) start(api.room_return(t.dataset.ret));
@@ -2229,9 +2411,10 @@
         const m = st.chat[st.chat.length - 1];
         if (!m || !m.confirm) return;
         const go = m.confirm; m.confirm = null; drawChat();
-        const r = await api.room_chat_confirm(go.intent, go.ids);
-        if (!r.ok) { st.chat.push({ who: "bot", text: r.error || "실행하지 못했습니다" }); return drawChat(); }
-        st.chat.push({ who: "bot", text: go.intent === "cancel" ? "취소를 시작합니다. 1분쯤 걸립니다." : "반납을 시작합니다." }); drawChat();
+        const r = await api.room_chat_confirm(go.intent, go.ids, go.booking || null, go.intent === "book" ? st.mates : "");
+        if (!r.ok) { if (go.intent === "book") m.confirm = go; st.chat.push({ who: "bot", text: r.error || "실행하지 못했습니다" }); return drawChat(); }
+        if (go.intent === "book") { st.mates = ""; draw(); }
+        st.chat.push({ who: "bot", text: go.intent === "book" ? "예약을 시작합니다." : go.intent === "cancel" ? "취소를 시작합니다. 1분쯤 걸립니다." : "반납을 시작합니다." }); drawChat();
         st.notice = null; st.lastJob = "running"; return load();
       }
       if (t.dataset.cancel) {
@@ -2252,7 +2435,7 @@
     const scrim = document.createElement("div");
     scrim.className = "scrim top";
     scrim.innerHTML = `<div class="search-panel"><input id="q" placeholder="전사·자료 검색 — 결과를 누르면 그 회차의 그 시각으로 이동" autocomplete="off"><div class="results" id="qr"><div class="hint">두 글자 이상 입력하세요.</div></div></div>`;
-    document.body.appendChild(scrim);
+    document.body.appendChild(scrim); keepFocus(scrim);
     const input = scrim.querySelector("#q"), box = scrim.querySelector("#qr");
     let results = [], on = 0, timer = null, seq = 0;
     const close = () => { scrim.remove(); document.removeEventListener("keydown", key, true); };
@@ -2312,8 +2495,26 @@
       if (r.course !== ui.course) {
         ui.course = r.course; ui.courseSource = r.course ? "timetable_auto" : "unknown";
         renderAll(); await syncSelection(); applySourceFor(ui.course);
+        remindClass(ui.course);
       }
     } catch (err) { /* keep the current choice */ }
+  }
+  /* TT-001: when the timetable's class comes up, ask once (never records by itself). Off in settings; skipped for a
+     course whose recording is forbidden. */
+  async function remindClass(course) {
+    if (!course || !ui.info.class_reminder || ui.courseSource !== "timetable_auto") return;
+    const key = `${ui.info.today_iso}|${course}`;
+    if ((remindClass.done || (remindClass.done = new Set())).has(key)) return;
+    remindClass.done.add(key);
+    const st = ui.state || {};
+    if (["starting", "recording", "stopping", "finalizing"].includes(st.phase)) return;
+    const permission = await api.recording_permission(course);
+    if (!permission.ok || !permission.allowed) return;
+    const slot = (ui.info.today || []).find((s) => s.folder === course);
+    const ok = await dialog({ title: `${course} 수업 시간이에요`,
+      body: `${slot ? `시간표상 ${slot.start}~${slot.end} 수업입니다.\n` : ""}녹음을 시작할까요? 시작하지 않으면 아무것도 녹음하지 않습니다.`,
+      ok: "녹음 시작", cancel: "나중에" });
+    if (ok && ui.course === course && !["starting", "recording", "stopping", "finalizing"].includes((ui.state || {}).phase)) await onRec();
   }
   // [마이크] and [PC 소리] are separate switches (user 2026-09-29): mic only, PC sound only, or both (two files).
   function sourceFor(course) {
@@ -2365,15 +2566,17 @@
     if (!ui.course) {
       const picked = await askCourse();
       if (picked === null) return;  // closed the question: nothing starts
-      if (picked) { ui.course = picked; ui.courseSource = "user_pick"; applySourceFor(picked, true); loadMaterial(); }
+      if (picked) { ui.course = picked; ui.courseSource = "user_pick"; applySourceFor(picked, true); }
     }
+    const permission = await api.recording_permission(ui.course);
+    if (!permission.allowed) { toast(permission.reason || permission.error); return; }
+    if (permission.warning && !(await dialog({ title: "녹음 허락 확인", body: permission.warning, ok: "확인하고 시작", cancel: "취소" }))) return;
     const m2 = recMode();
-    ui.levels = []; ui.view = "live"; renderTop(); renderSide(); loadMaterial();
-    setHtmlSize("pane"); document.querySelector(".center").classList.remove("has-html");
-    $("htmlTab").hidden = true; $("htmlTools").hidden = true; selectTab("c", "c-slide");
+    ui.levels = []; ui.view = "live"; setHtmlSize("pane"); renderCenter(); renderTop(); renderSide();
     await syncSelection();
+    cap.error = ""; cap.pendingAuto = true;  // live transcription starts once the recorder runs (followRecording)
     const r = await api.start(ui.course, m2.mode, ui.device, ui.courseSource, m2.withPc);
-    if (!r.ok) { toast(r.reason || "시작하지 못했습니다"); return; }
+    if (!r.ok) { cap.pendingAuto = false; toast(r.reason || "시작하지 못했습니다"); return; }
     if (ui.course) {  // the backend remembers it too (ui_prefs.json); keep this window's copy in step
       const P = ui.info.prefs || (ui.info.prefs = {});
       (P.source_by_course || (P.source_by_course = {}))[ui.course] = m2.withPc ? "both" : m2.mode === "loopback" ? "pc" : "mic";
@@ -2447,17 +2650,20 @@
       seg.querySelectorAll("button").forEach((x) => x.classList.remove("on")); b.classList.add("on");
       seg.closest(".pane").querySelectorAll(":scope > .tab").forEach((t) => t.classList.toggle("on", t.id === b.dataset.t));
     }));
-    $("themeBtn").onclick = () => {
+    $("settingsBtn").onclick = () => openSettings();
+    $("themeBtn").onclick = async () => {
       const r = document.documentElement, d = r.getAttribute("data-theme");
       const dark = d ? d === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
-      r.setAttribute("data-theme", dark ? "light" : "dark");
+      const theme = dark ? "light" : "dark";
+      const result = await api.appearance(theme);
+      if (result.ok) applyAppearance(result); else toast(result.error);
     };
     $("sideBtn").onclick = () => { if (ui.view === "home") ui.sideInHome = !ui.sideInHome; else ui.sideHidden = !ui.sideHidden; renderTop(); };
     $("homeBtn").onclick = goHome;
     $("searchBtn").onclick = openSearch;
     $("inboxBtn").onclick = openInbox;
     $("sessionsBtn").onclick = openSessions;
-    $("examBtn").onclick = () => openExam();
+    $("examBtn").onclick = () => openNotes();
     $("importBtn").onclick = () => openImport();
     bindDrop();
     $("homePrev").onclick = () => { const d = new Date(ui.home.year, ui.home.month - 2, 1); ui.home = { year: d.getFullYear(), month: d.getMonth() + 1 }; renderHome(); };
@@ -2498,12 +2704,20 @@
       if (!r.ok) toast(r.reason || "시작하지 못했습니다");
     };
     $("htmlSel").onchange = () => showHtml(ui.htmlPages[+$("htmlSel").value]);
+    $("noteRemake").onclick = async () => {
+      if (!ui.lecture) return;
+      const ok = await dialog({ title: "정리본을 다시 만들까요?", body: "전사를 다시 읽어 정리본을 새로 씁니다. 앱이 만든 정리본은 새 내용으로 바뀌고, 직접 고친 정리본 파일은 그대로 두고 새 파일로 만듭니다.", ok: "다시 만들기" });
+      if (!ok) return;
+      setHtmlSize("pane"); $("noteRemake").disabled = true;
+      if (!(await makeNote(ui.lecture.id))) $("noteRemake").disabled = false;
+    };
+    $("liveHead").addEventListener("change", (e) => { if (e.target.matches('[data-live="auto"]')) { store.set(LIVE_KEY, e.target.checked); renderLive(); } });
     document.querySelectorAll("[data-size]").forEach((b) => b.addEventListener("click", () => setHtmlSize(b.dataset.size)));
     document.addEventListener("keydown", htmlKeys);
     $("htmlFrame").addEventListener("load", noteFrameLoaded);
     $("htmlOpen").onclick = async () => { const n = ui.htmlPages && ui.htmlPages[+$("htmlSel").value || 0]; if (n) { const r = await api.open_path(n.path); if (!r.ok) toast(r.error); } };
     $("roomBtn").onclick = () => openRoom();
-    $("memBtn").onclick = () => { if (window.LHGerman) window.LHGerman.openFromRail($("memBtn"), toast, openExam); };  // 독일어 암기장 바로 열기(german.js)
+    $("memBtn").onclick = () => { if (window.LHGerman) window.LHGerman.openFromRail($("memBtn"), toast, openExam); };  // 암기장 바로 열기(german.js)
     $("examChip").onclick = () => openExam();
     $("capBtn").onclick = () => onCaptions();
     pollCaptions();
@@ -2519,9 +2733,6 @@
       const step = { ArrowRight: 1, PageDown: 1, ArrowLeft: -1, PageUp: -1 }[e.key];
       if (step) { e.preventDefault(); qaSlide(qa.page + step); }
     });
-    $("pickPrev").onclick = () => turnPage(-1); $("pickNext").onclick = () => turnPage(1);
-    $("pickOpen").onclick = openMaterial;
-    $("pickMore").onclick = (e) => { e.stopPropagation(); materialMenu($("pickMore")); };
     $("discardBtn").onclick = async () => {
       const st = ui.state || {};
       if (st.phase !== "recording") return;
@@ -2565,7 +2776,7 @@
           const r = await api.add_extra(name); if (!r.ok) { toast(r.error); return; }
           ui.info.extras = r.extras; v = name.trim().split(/\s+/).join(" ");
         }
-        ui.course = v; ui.courseSource = v ? "user_pick" : "unknown"; renderAll(); syncSelection(); applySourceFor(v); if (ui.view !== "lecture") loadMaterial();
+        ui.course = v; ui.courseSource = v ? "user_pick" : "unknown"; renderAll(); syncSelection(); applySourceFor(v);
       });
     };
     $("srcBtn").onclick = (e) => {  // what to record + which microphone, in one menu
@@ -2613,24 +2824,21 @@
       const it = e.target.closest("[data-course]"); if (it) openToday(it.dataset.course);
     });
     function openToday(folder) {
-      // A class of today that has not been recorded yet: its slides + the recorder ready (user 2026-09-29).
+      // A class of today that has not been recorded yet: the recorder ready, live transcription in the middle.
       // The recording course follows only when nothing is recording (review S2-3: never switch mid-recording).
       const st = ui.state || {};
       if (!["starting", "recording", "stopping", "finalizing"].includes(st.phase)) {
         ui.course = folder; ui.courseSource = "user_pick"; syncSelection();
       }
-      const course = ((ui.side && ui.side.courses) || []).find((c) => c.folder === folder);
-      ui.materialFor = course ? { course_id: course.id, date: ui.info.today_iso } : null;
       ui.view = "live"; setHtmlSize("pane");
-      document.querySelector(".center").classList.remove("has-html"); $("htmlTab").hidden = true; $("htmlTools").hidden = true;
-      selectTab("c", "c-slide"); renderAll(); loadMaterial();
+      renderCenter(); renderAll();
     }
     document.addEventListener("keydown", (e) => { if (e.ctrlKey && (e.key === "k" || e.key === "K")) { e.preventDefault(); openSearch(); } });
     $("lnext").onclick = () => {
       const st = ui.lecture && ui.lecture.state; if (!st) return;
       if (st.action === "open_transcript") { selectTab("r", "r-tr"); $("lvList").scrollTop = 0; }
       if (st.action === "transcribe") transcribeLecture();
-      if (st.action === "mai_prepare") {
+      if (st.action === "mai_prepare" && ed("mai")) {
         const rec = ui.lecture.recordings.find((r) => r.exists);
         if (!rec) { toast("연결된 녹음 파일을 찾지 못했습니다"); return; }
         ui.maiShown = "running"; api.mai_prepare(rec.path); toast("MAI용 조각을 만드는 중…");
@@ -2653,11 +2861,8 @@
     $("fixBtn").addEventListener("mousedown", (e) => e.preventDefault());
     $("fixBtn").addEventListener("click", () => { $("fixBtn").hidden = true; correctSelection(); });
     document.querySelector(".center").addEventListener("click", async (e) => {
-      const ct = e.target.closest("[data-cite-t]");
-      if (ct) { selectTab("r", "r-tr"); if (ct.dataset.citeT !== "") jumpTo(+ct.dataset.citeT, true); return; }
-      const cm = e.target.closest("[data-cite-m]");
-      if (cm) { if (!cm.dataset.citeM) { toast("자료 파일을 찾지 못했습니다"); return; }
-        const o = await api.open_material(cm.dataset.citeM, +cm.dataset.page || 1); if (!o.ok) toast(o.error); else if (o.note) toast(o.note); return; }
+      const lv = e.target.closest("[data-live]"); if (lv && lv.tagName === "BUTTON" && !lv.disabled) { liveAction(lv); return; }
+      if (e.target.closest("[data-act='transcribe-lecture']")) { transcribeLecture(); return; }
       const na = e.target.closest("[data-note]"); if (na && !na.disabled) { noteAction(na); return; }
       const jn = e.target.closest("[data-join]"); if (jn) { e.stopPropagation(); joinRecording(jn); return; }
       const mv = e.target.closest("[data-move]"); if (mv) { e.stopPropagation(); moveRecording(mv); return; }
@@ -2692,9 +2897,30 @@
   }
   function renderAll() { renderTop(); renderSide(); renderMic(); sett($("courseName"), ui.course || "과목 없음"); renderDock(); renderTranscript(); }
 
+  /* State poll: every 250 ms while recording (timer, levels) and for 5 s after the user clicks or types; once a second
+     (1.5 s) otherwise, 2 s after 30 s without input, every 5 s while the window is hidden (was 250 ms always: ~240 calls a minute on an idle window).
+     Backs off when the backend does not answer instead of retrying four times a second. */
+  const POLL_ACTIVE = ["starting", "recording", "stopping", "finalizing"];
+  let pollTimer = 0, pollFails = 0, polling = false;
+  function schedulePoll() {
+    const active = POLL_ACTIVE.includes(ui.state && ui.state.phase) || Date.now() < (ui.fastUntil || 0);
+    const still = Date.now() - (ui.lastInput || 0) > 30000;  // nobody touched the window for 30 s
+    const wait = pollFails ? Math.min(500 * 2 ** pollFails, 10000) : active ? 250 : document.hidden ? 5000 : still ? 2000 : 1000;
+    clearTimeout(pollTimer); pollTimer = setTimeout(poll, wait);
+  }
+  function pollSoon() {
+    ui.lastInput = Date.now(); ui.fastUntil = ui.lastInput + 1500;
+    if (!polling && !pollFails) { clearTimeout(pollTimer); pollTimer = setTimeout(poll, 250); }
+  }
   async function poll() {
+    polling = true;
     try {
-      ui.state = await api.state();
+      try { ui.state = await api.state(); } catch (err) {
+        pollFails += 1;
+        if (pollFails === 4) toast("앱 내부 연결이 잠시 끊겼습니다 · 다시 연결하는 중…");
+        return;
+      }
+      pollFails = 0;
       const sd = ui.state.status && ui.state.status.session_dir;
       if (ui.state.phase === "recording" && sd && ui.awakeShown !== sd && ui.state.keep_awake !== undefined && ui.state.keep_awake !== null) {
         ui.awakeShown = sd;  // K6: once per recording
@@ -2704,18 +2930,20 @@
       if (ui.state.attached && !ui.attachedShown) { ui.attachedShown = true; toast("진행 중인 녹음에 다시 연결했습니다"); }
       // 다시 연 앱: 녹음기가 첫 상태(과목)를 쓰는 데 1초쯤 걸린다 — 과목이 보일 때까지 매번 맞춘다
       if (ui.state.attached && ui.state.status && ui.state.status.course && ui.course !== ui.state.status.course && ["starting", "recording", "stopping"].includes(ui.state.phase)) {
-        ui.course = ui.state.status.course; ui.courseSource = "user_pick"; renderTop(); loadMaterial();
+        ui.course = ui.state.status.course; ui.courseSource = "user_pick"; renderTop();
       }
       if (ui.state.library_version !== ui.libraryVersion) {
         const first = ui.libraryVersion === undefined;
         ui.libraryVersion = ui.state.library_version;
         if (!first) {
           await loadSidebar();
-          if (ui.view === "lecture" && ui.lecture) openLecture(ui.lecture.id); else loadMaterial();
+          if (ui.view === "lecture" && ui.lecture) openLecture(ui.lecture.id);
         }
       }
       if (ui.state.phase !== ui.lastPhase) {
         const was = ui.lastPhase; ui.lastPhase = ui.state.phase;
+        // a recording started here or from the mini window: live transcription follows (not a re-attached one)
+        if (was && !POLL_ACTIVE.includes(was) && ["starting", "recording"].includes(ui.state.phase) && !ui.state.attached) cap.pendingAuto = true;
         if (was && ["recording", "stopping", "finalizing"].includes(was) && ["done", "idle", "error"].includes(ui.state.phase)
             && ui.courseSource === "user_pick") {
           const r = await api.suggest_course();  // e.g. "AI 외부 강의" picked last night must not label today's class
@@ -2732,15 +2960,378 @@
       }
       renderTop();
       if (ui.state.mai && ui.state.mai.state !== ui.maiShown) { ui.maiShown = ui.state.mai.state; showMai(ui.state.mai); }
-      renderSide(); renderDock(); renderTranscript();
+      renderSide(); renderDock(); renderTranscript(); renderLive();
       sett($("courseName"), ui.course || "과목 없음");
-    } catch (err) { /* keep polling */ }
-    setTimeout(poll, 250);
+      followRecording(ui.state);
+    } catch (err) { /* keep polling */ } finally { polling = false; schedulePoll(); }
   }
 
+  /* ---------- settings: account connections, outside programs, what each feature needs (release prep 2026-11) ---------- */
+  const FEATURE_BADGE = { ready: ["on", "사용 가능"], fallback: ["mid", "대체 방법으로"], missing: ["off", "연결 필요"] };
+
+  /* optional features: hidden until switched on in settings; greyed (with the reason) while the program they need is missing */
+  const ed = (k) => !(ui.info && ui.info.edition && ui.info.edition[k] === false);  // public edition: no assignment / mai / qa
+
+  function applyLabs() {
+    { const qa = $("qaBtn"); if (qa) qa.hidden = !ed("qa"); }
+    const labs = (ui.info && ui.info.labs) || {}, feats = (ui.info && ui.info.features) || {};
+    const rules = [["roomBtn", "gsr", "gsr"], ["memBtn", "memorizer", null]];
+    rules.forEach(([id, lab, feat]) => {
+      const el = $(id); if (!el) return;
+      el.hidden = !labs[lab] || !ed(lab);
+      const f = feat && feats[feat];
+      el.classList.toggle("needs", !!(f && f.state === "missing"));
+      if (f && f.state === "missing") el.title = f.hint;
+    });
+  }
+
+  function applyAppearance(a) {
+    const root = document.documentElement;
+    if (a.theme === "system") root.removeAttribute("data-theme"); else root.setAttribute("data-theme", a.theme);
+    root.style.setProperty("--reading-size", ({ normal: "14px", large: "16px", larger: "18px" })[a.text_size] || "14px");
+  }
+
+  /* folder layout (2026-11-13): 기본 · 자세히 · 이미 쓰는 폴더, with the tree each one makes (folder_layout_get) */
+  const LAYOUT_ORDER = ["basic", "detailed", "existing"];
+  const LAYOUT_HELP = {
+    basic: "과목 폴더 안에 강의자료·과제·정리본만 둡니다. 처음 쓰면 이것이 편합니다.",
+    detailed: "실습자료·참고자료·교재까지 나누고, 녹음·전사 보관용 폴더도 둡니다.",
+    existing: "이미 정리해 둔 학기 폴더를 그대로 읽습니다. 파일을 옮기지 않습니다.",
+  };
+  function layoutSection(L, mode, pick) {
+    if (!L || !L.ok) return `<h5>폴더 구성</h5><p class="err">${esc((L && L.error) || "폴더 구성을 읽지 못했습니다")}</p>`;
+    const style = pick || L.style;
+    const opts = LAYOUT_ORDER.filter((k) => L.choices[k]).map((k) => `<label class="layout-opt${k === style ? " on" : ""}">` +
+      `<input type="radio" name="layout-${mode}" value="${k}" data-layout${k === style ? " checked" : ""}><span><b>${esc(L.choices[k])}</b><small>${esc(LAYOUT_HELP[k] || "")}</small></span></label>`).join("");
+    const tree = (L.previews[style] || []).join("\n");
+    return `<h5>폴더 구성</h5><p>과목 폴더 안을 어떻게 나눌지 고릅니다.${mode === "set" ? " 바꿔도 이미 있는 파일은 옮기지 않고, 새로 생기는 파일부터 따릅니다." : " 나중에 설정에서 바꿀 수 있습니다."}</p>` +
+      `<div class="layout-row"><div class="layout-opts" role="radiogroup" aria-label="폴더 구성">${opts}</div><pre class="layout-tree" aria-label="폴더 미리 보기">${esc(tree)}</pre></div>` +
+      (mode === "set" ? `<label class="dlg-check"><input type="checkbox" data-archive${L.archive_copies ? " checked" : ""}> 녹음 보관용 복사본도 과목별로 두기 (녹음본\\과목\\)</label>` : "");
+  }
+  function cleanupRow(c) {
+    if (!c || !c.ok) return `<p class="err">${esc((c && c.error) || "녹음 정리 설정을 읽지 못했습니다")}</p>`;
+    return `<div class="cleanup-row"><label class="dlg-check"><input type="checkbox" data-cleanup${c.enabled ? " checked" : ""}> Google 전사가 끝나고</label>` +
+      `<input type="number" class="ask short" data-cleanup-days min="1" max="365" value="${esc(c.days)}" aria-label="며칠 뒤"${c.enabled ? "" : " disabled"}>` +
+      `<span>일 지난 녹음은 휴지통으로 (정리본이 있는 회차만)</span></div>` +
+      `<small>영구 삭제가 아니라 휴지통으로 옮깁니다. 휴지통 비우기는 직접 합니다. 앱을 켤 때 한 번 확인합니다.</small>`;
+  }
+
+  async function openSettings() {
+    const scrim = document.createElement("div");
+    scrim.className = "scrim setup";
+    document.body.appendChild(scrim); keepFocus(scrim, () => { scrim.remove(); loadEngines(); });
+    let busy = "";
+    async function load(login = false) {
+      const s = await api.conn_status(login);
+      s.permissions = await api.recording_permissions();
+      s.appearance = await api.appearance();
+      s.ai = await api.ai_status(login);
+      s.layout = await api.folder_layout_get();
+      s.cleanup = await api.audio_cleanup_get();
+      ui.ai = s.ai;
+      if (ui.info && Array.isArray(s.features)) { ui.info.features = Object.fromEntries(s.features.map((f) => [f.id, f])); renderLive(); }
+      draw(s);
+    }
+    function draw(s) {
+      const old = scrim.querySelector(".dialog"), keep = old ? [old.scrollTop, scrim.scrollTop] : null;  // a redraw keeps the place
+      const features = s.features.map((f) => { const [cls, txt] = FEATURE_BADGE[f.state]; return `<tr><td>${esc(f.label)}</td><td><span class="pill ${cls}">${txt}</span></td><td>${esc(f.hint)}</td></tr>`; }).join("");
+      const keys = s.keys.map((k) => `<div class="conn" data-id="${esc(k.id)}">
+        <div class="ct"><b>${esc(k.label)}</b> <span class="pill ${k.connected ? "on" : "off"}">${k.connected ? "연결됨" + (k.source === "env" ? " (환경 변수)" : "") : "연결 안 됨"}</span></div>
+        <div class="cn">${esc(k.steps)} ${esc(k.note)}</div>
+        <div class="ca"><button data-a="connect" ${busy ? "disabled" : ""}>${k.connected ? "키 바꾸기" : "연결"}</button>
+          ${k.connected ? `<button data-a="test" ${busy ? "disabled" : ""}>테스트</button><button class="ghost" data-a="remove">연결 끊기</button>` : ""}
+          <button class="ghost" data-a="help">키 받는 곳 ↗</button><span class="cmsg" id="cm-${esc(k.id)}">${busy === k.id ? "확인하는 중…" : ""}</span></div></div>`).join("");
+      const tools = s.tools.map((t) => `<tr><td>${esc(t.label)}</td><td>${t.found ? "✔ 있음" : t.required ? "✖ 필요" : "– 없음(선택)"}${t.signed_in === true ? " · 로그인됨" : t.signed_in === false ? " · 로그인 필요" : ""}</td>
+        <td>${esc(t.needed_for)}${t.found ? "" : `<br><small>${esc(t.hint)}</small>`}</td><td>${t.help_url && !t.found ? `<button class="ghost" data-a="thelp" data-id="${esc(t.id)}">설치 안내 ↗</button>` : ""}</td></tr>`).join("");
+      scrim.innerHTML = `<div class="dialog wide" role="dialog"><h4>설정 · 연결</h4>
+        <h5>화면</h5><div class="appearance-row"><label>테마 <select data-appearance="theme">${[["system", "시스템"], ["light", "밝게"], ["dark", "어둡게"]].map(([k,v]) => `<option value="${k}"${s.appearance?.theme === k ? " selected" : ""}>${v}</option>`).join("")}</select></label>
+        <label>본문 글자 크기 <select data-appearance="text_size">${[["normal", "보통"], ["large", "크게"], ["larger", "더 크게"]].map(([k,v]) => `<option value="${k}"${s.appearance?.text_size === k ? " selected" : ""}>${v}</option>`).join("")}</select></label></div>
+        <h5>시간표 · 학기</h5><p>과목 순서, 녹음 과목 자동 선택, 수업 알림, 빠진 녹음 찾기가 이 시간표를 따릅니다.</p>
+        <div class="ca"><button data-a="tt">시간표·학기 편집</button><label class="dlg-check"><input type="checkbox" data-reminder${ui.info.class_reminder ? " checked" : ""}> 수업 시간이 되면 녹음할지 묻기</label></div>
+        ${layoutSection(s.layout, "set")}
+        <h5>녹음 자동 정리</h5>${cleanupRow(s.cleanup)}
+        <h5>AI 엔진</h5><p>전사·자료 글의 정리와 그스룸 지시 해석에 쓸 엔진입니다. 녹음 전사는 별도 Google/Groq 연결을 씁니다.</p>
+        ${[["default", "기본"], ["notes", "정리본·HTML 도우미"], ["gsr_chat", "그스룸 지시 해석"]].map(([key,label]) => `<label class="permission-row">${label}<select data-ai-feature="${key}">${(key === "default" ? [] : [["inherit", "기본값 따름"]]).concat(Object.entries(s.ai.choices)).map(([k,v]) => `<option value="${k}"${(s.ai.settings[key] || (key === "default" ? "codex" : "inherit")) === k ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`).join("")}
+        ${s.ai.env_override ? `<small>환경 변수로 엔진이 고정되어 있습니다.</small>` : ""}
+        <h5>기능 상태</h5><table class="tools">${features}</table>
+        <h5>과목별 녹음 허락</h5><p>녹음 허락과 외부 AI 전송 동의는 따로 확인합니다. 허락 상태는 이 학기 폴더에 저장합니다.</p>
+        ${(s.permissions?.courses || []).map((c) => `<label class="permission-row">${esc(c.course)} <select data-permission="${esc(c.course)}">${Object.entries(s.permissions.states).map(([key, label]) => `<option value="${key}"${c.state === key ? " selected" : ""}>${esc(label)}</option>`).join("")}</select></label>`).join("") || "<small>시간표에 과목을 먼저 추가하세요.</small>"}
+        <h5>계정 연결</h5>${keys}
+        <h5>프로그램</h5><table class="tools">${tools}</table>
+        <h5>실험실 (선택 기능)</h5><div class="labs">${Object.entries(s.lab_names).map(([k, name]) => `<label class="dlg-check"><input type="checkbox" data-lab="${esc(k)}"${s.labs[k] ? " checked" : ""}> ${esc(name)}</label>`).join("")}
+          <small>켜면 왼쪽 메뉴에 나타납니다. 필요한 프로그램이 없으면 위 '기능 상태'에 안내가 나옵니다.</small></div>
+        <div class="acts"><button data-a="refind">프로그램 다시 찾기</button><button class="primary" data-a="done">닫기</button></div></div>`;
+      const dlg = scrim.querySelector(".dialog");
+      if (dlg && keep) { dlg.scrollTop = keep[0]; scrim.scrollTop = keep[1]; }
+    }
+    scrim.addEventListener("change", async (e) => {
+      const engine = e.target.closest("[data-ai-feature]");
+      if (engine) { const r = await api.ai_select(engine.value, engine.dataset.aiFeature); if (!r.ok) toast(r.error); await load(); return; }
+      const appearance = e.target.closest("[data-appearance]");
+      if (appearance) {
+        const theme = scrim.querySelector('[data-appearance="theme"]').value;
+        const size = scrim.querySelector('[data-appearance="text_size"]').value;
+        const r = await api.appearance(theme, size); if (r.ok) applyAppearance(r); else toast(r.error); return;
+      }
+      if (e.target.matches("[data-reminder]")) { const r = await api.class_reminder_set(e.target.checked); if (r.ok) ui.info.class_reminder = r.reminder; return; }
+      if (e.target.matches("[data-layout]")) {
+        const r = await api.folder_layout_set(e.target.value, null);
+        toast(r.ok ? `폴더 구성을 '${r.label}'(으)로 바꿨습니다 · 이미 있는 파일은 옮기지 않습니다` : r.error); await load(); return;
+      }
+      if (e.target.matches("[data-archive]")) {
+        const style = (scrim.querySelector("[data-layout]:checked") || {}).value;
+        const r = await api.folder_layout_set(style, e.target.checked); if (!r.ok) toast(r.error); await load(); return;
+      }
+      if (e.target.matches("[data-cleanup],[data-cleanup-days]")) {
+        const on = scrim.querySelector("[data-cleanup]").checked, days = scrim.querySelector("[data-cleanup-days]").value;
+        const r = await api.audio_cleanup_set(on, days);
+        toast(r.ok ? (r.enabled ? `Google 전사 ${r.days}일 뒤 녹음을 휴지통으로 보냅니다(정리본이 있는 회차만)` : "녹음 자동 정리를 껐습니다") : r.error);
+        await load(); return;
+      }
+      const permission = e.target.closest("[data-permission]");
+      if (permission) { const r = await api.recording_permission(permission.dataset.permission, permission.value); if (!r.ok) { toast(r.error); await load(); } return; }
+      const box = e.target.closest("[data-lab]"); if (!box) return;
+      const r = await api.lab_set(box.dataset.lab, box.checked);
+      if (r.ok) { ui.info.labs = r.labs; applyLabs(); await load(); } else toast(r.error);
+    });
+    scrim.addEventListener("click", async (e) => {
+      const b = e.target.closest("button[data-a]");
+      if (!b) { if (e.target === scrim) scrim.remove(); return; }
+      const a = b.dataset.a, row = b.closest(".conn"), id = row ? row.dataset.id : b.dataset.id;
+      const say = (m) => { const el = scrim.querySelector("#cm-" + id); if (el) el.textContent = m; };
+      if (a === "done") { scrim.remove(); loadEngines(); return; }
+      if (a === "tt") { if (await openTimetable()) await load(); return; }
+      if (a === "refind") { await load(true); return; }
+      if (a === "help" || a === "thelp") { await api.conn_open_help(id); return; }
+      if (a === "remove") {
+        if (!(await dialog({ title: "연결 끊기", body: "이 PC에 저장된 키를 지웁니다. 서비스 쪽 키는 그대로이니 필요하면 그곳에서 지우세요.", ok: "끊기", tone: "danger" }))) return;
+        const r = await api.conn_remove(id); toast(r.ok ? (r.still_from_env ? "저장된 키를 지웠습니다. 환경 변수의 키는 남아 있습니다." : "끊었습니다") : r.error); await load(); return;
+      }
+      if (a === "connect") {
+        const key = await askText({ title: "연결", ok: "확인 후 저장", secret: true, body: "붙여 넣은 키는 이 서비스에 맞는지 확인한 뒤 이 PC의 Windows 자격 증명 관리자에만 저장합니다." });
+        if (!key || !key.trim()) return;
+        busy = id; draw(await api.conn_status()); const r = await api.conn_connect(id, key.trim()); busy = "";
+        await load(); say(r.ok ? "연결했습니다" : r.error); return;
+      }
+      if (a === "test") { busy = id; draw(await api.conn_status()); const r = await api.conn_test(id); busy = ""; await load(); say(r.ok ? "정상입니다" : r.error); }
+    });
+    await load();
+  }
+  /* ---------- timetable and term editor (TT-001): saves 시간표.csv (old one kept in _lecturehub/backups) ---------- */
+  const TT_DAYS = ["월", "화", "수", "목", "금", "토", "일"];
+  function ttCourses(courses) {
+    return `<div class="courses">${courses.map((c, i) => `<div class="crs" data-i="${i}">
+      <input class="ask cname" placeholder="과목 이름" value="${esc(c.name)}" data-folder="${esc(c.folder || "")}">
+      ${c.slots.map((s, j) => `<span class="slot" data-j="${j}"><select class="sday">${TT_DAYS.map((d) => `<option${d === s.day ? " selected" : ""}>${d}</option>`).join("")}</select>
+        <input class="ask short sstart" value="${esc(s.start)}" size="5"> ~ <input class="ask short send" value="${esc(s.end)}" size="5"><button class="ghost" data-tt="unslot" data-i="${i}" data-j="${j}" title="이 시간 빼기">×</button></span>`).join("")}
+      <button class="ghost" data-tt="slot" data-i="${i}">+ 다른 요일·시간</button><button class="ghost" data-tt="del" data-i="${i}">삭제</button></div>`).join("")}</div>
+      <button class="ghost" data-tt="add">+ 과목 추가</button>`;
+  }
+  function ttRead(box) {
+    return [...box.querySelectorAll(".crs")].map((c) => {
+      const name = c.querySelector(".cname");
+      return { name: name.value.trim(), folder: name.dataset.folder || "",
+        slots: [...c.querySelectorAll(".slot")].map((s) => ({ day: s.querySelector(".sday").value, start: s.querySelector(".sstart").value.trim(), end: s.querySelector(".send").value.trim() })) };
+    });
+  }
+  function openTimetable() {
+    return new Promise(async (resolve) => {
+      const data = await api.timetable_get();
+      const st = { courses: data.courses || [], start: (data.term || {}).start || "", end: (data.term || {}).end || "", error: "", busy: false };
+      const scrim = document.createElement("div");
+      scrim.className = "scrim setup";
+      document.body.appendChild(scrim); keepFocus(scrim, () => { scrim.remove(); resolve(false); });
+      const read = () => { st.courses = ttRead(scrim); st.start = scrim.querySelector("#tt-start").value; st.end = scrim.querySelector("#tt-end").value; };
+      function draw() {
+        scrim.innerHTML = `<div class="dialog wide" role="dialog"><h4>시간표 · 학기</h4>
+          <p>과목 이름을 바꾸면 화면에 보이는 이름만 바뀌고 폴더는 그대로입니다. 새 과목은 폴더를 새로 만듭니다. 이전 시간표는 _lecturehub\\backups에 남깁니다.</p>
+          <div class="row"><label>개강 <input type="date" id="tt-start" class="ask" value="${esc(st.start)}"></label>
+            <label>종강 <input type="date" id="tt-end" class="ask" value="${esc(st.end)}"></label>
+            <small>비우면 모든 주를 수업 주로 봅니다. 공휴일·휴강은 달력에 '휴강'으로 넣으면 그날 수업에서 빠집니다.</small></div>
+          ${ttCourses(st.courses)}
+          ${st.error ? `<p class="err">${esc(st.error)}</p>` : ""}
+          <div class="acts"><button data-tt="cancel">취소</button><button class="primary" data-tt="save"${st.busy ? " disabled" : ""}>저장</button></div></div>`;
+      }
+      scrim.addEventListener("click", async (e) => {
+        const b = e.target.closest("[data-tt]"); if (!b) return;
+        const act = b.dataset.tt, i = +b.dataset.i;
+        if (act === "cancel") { scrim.remove(); resolve(false); return; }
+        read();
+        if (act === "add") st.courses.push({ name: "", folder: "", slots: [{ day: "월", start: "09:00", end: "10:15" }] });
+        else if (act === "slot") st.courses[i].slots.push({ day: "수", start: "09:00", end: "10:15" });
+        else if (act === "unslot") st.courses[i].slots.splice(+b.dataset.j, 1);
+        else if (act === "del") st.courses.splice(i, 1);
+        else if (act === "save") {
+          st.busy = true; st.error = ""; draw();
+          const r = await api.timetable_save(st.courses.filter((c) => c.name), st.start, st.end);
+          st.busy = false;
+          if (!r.ok) { st.error = r.error || "저장하지 못했습니다."; draw(); return; }
+          Object.assign(ui.info, await api.init());
+          renderAll(); refreshCourse();
+          const lib = r.library && r.library.error ? ` · ${r.library.error}` : "";
+          toast(`시간표를 저장했습니다 (${r.courses.length}과목${r.new_folders.length ? ` · 새 폴더 ${r.new_folders.length}개` : ""})${lib}`);
+          scrim.remove(); resolve(true); return;
+        }
+        draw();
+      });
+      draw();
+    });
+  }
+
+  /* ---------- first-run setup wizard (release prep 2026-11): notice -> folder -> timetable -> tools ---------- */
+  const SETUP_NOTES = [
+    "녹음하기 전에 교수님께 허락을 받았거나 강의계획서에서 녹음이 허용된 것을 확인했습니다. 허락이 없거나 금지된 수업은 녹음하지 않습니다.",
+    "녹음과 전사본은 내 공부용이며 다른 사람에게 나누거나 올리지 않습니다.",
+    "녹음에는 교수님과 다른 학생의 목소리가 담길 수 있습니다. 외부 AI 서비스로 보내기 전에 과목마다 따로 동의를 확인합니다.",
+    "슬라이드와 기출에는 저작권이 있습니다. 정리본과 시험 페이지는 내 컴퓨터 안에서만 씁니다.",
+    "개인적인 대화나 쉬는 시간에는 녹음을 멈춥니다.",
+  ];
+
+  function runSetup() {
+    return new Promise((resolve) => {
+      const st = { step: 0, parent: "", term: "", courses: [{ name: "", slots: [{ day: "월", start: "09:00", end: "10:15" }] }], tools: {}, busy: false, error: "" };
+      const scrim = document.createElement("div");
+      scrim.className = "scrim setup";
+      document.body.appendChild(scrim); keepFocus(scrim);  // no Esc: the first-run notices must be confirmed
+      api.setup_info().then((info) => { st.parent = info.parent; st.term = info.term; st.tools = info.tools || {}; st.trialOffer = info.needs_setup || info.trial; draw(); });
+      const days = ["월", "화", "수", "목", "금", "토", "일"];
+      const steps = ["안내", "폴더", "시간표", "폴더 구성", "도구"];
+      function body() {
+        if (st.step === 0) return `<p><b>Lecture Hub</b>는 수업 녹음을 글로 옮기고(전사) 슬라이드·달력과 묶어 복습을 돕는 앱입니다. 녹음은 내가 버튼을 눌렀을 때만 시작합니다.</p><p>처음 한 번만 아래 약속을 확인합니다. 모두 확인해야 시작할 수 있어요.</p>` +
+          SETUP_NOTES.map((t, i) => `<label class="dlg-check"><input type="checkbox" data-note="${i}"> ${esc(t)}</label>`).join("");
+        if (st.step === 1) return `<p>녹음, 전사, 정리본이 모이는 폴더입니다. 주 작업은 <b>_lecturehub</b>에 저장합니다. 녹음 보관용 복사본과 과목 정리본도 해당 학기 폴더에 추가할 수 있습니다.</p>
+          <div class="row"><input id="su-parent" class="ask" value="${esc(st.parent)}" readonly><button data-act="pick">폴더 고르기</button></div>
+          <div class="row"><label>학기 이름 <input id="su-term" class="ask short" value="${esc(st.term)}" maxlength="24"></label></div>
+          <p class="hint">학기 폴더는 <b>${esc(st.parent)}\\${esc(st.term)}</b> 로 만들어집니다.</p>
+          ${st.trialOffer ? `<div class="trial-offer"><p><b>먼저 둘러보고 싶다면</b> — 합성 강의 1개(짧은 녹음·전사·슬라이드)와 그 정리본이 든 <b>체험 학기</b>를 앱 폴더에 만들어 엽니다. 실제 수업 자료는 쓰지 않고, 나중에 설정에서 내 학기 폴더를 정하면 빠져나옵니다.</p>
+            <button data-act="trial"${st.busy ? " disabled" : ""}>${st.busy ? "체험 학기 만드는 중…" : "체험 학기로 둘러보기"}</button></div>` : ""}`;
+        if (st.step === 2) return `<p>수강 과목과 시간을 적으면 수업 시간에 맞춰 과목이 골라지고 녹음할지 물어봐요. 나중에 설정의 '시간표·학기 편집'에서 고칠 수 있고, 지금은 비워 둬도 됩니다.</p>
+          <div class="row"><label>개강일(선택) <input type="date" id="su-start" class="ask" value="${esc(st.termStart || "")}"></label>
+            <label>종강일(선택) <input type="date" id="su-end" class="ask" value="${esc(st.termEnd || "")}"></label></div>
+          <div class="courses">${st.courses.map((c, i) => `<div class="crs" data-i="${i}">
+            <input class="ask cname" placeholder="과목 이름" value="${esc(c.name)}">
+            ${c.slots.map((s, j) => `<span class="slot" data-j="${j}"><select class="sday">${days.map((d) => `<option${d === s.day ? " selected" : ""}>${d}</option>`).join("")}</select>
+              <input class="ask short sstart" value="${esc(s.start)}" size="5"> ~ <input class="ask short send" value="${esc(s.end)}" size="5"></span>`).join("")}
+            <button class="ghost" data-act="slot" data-i="${i}">+ 다른 요일·시간</button><button class="ghost" data-act="del" data-i="${i}">삭제</button></div>`).join("")}</div>
+          <button class="ghost" data-act="add">+ 과목 추가</button>`;
+        if (st.step === 3) {
+          if (!st.layout) return `<p class="hint">불러오는 중…</p>`;
+          const note = st.style === "existing" ? `<p class="hint">이미 쓰는 폴더: 앞에서 고른 <b>${esc(st.parent)}</b> 폴더를 학기 폴더로 그대로 씁니다(그 안에 _lecturehub만 더합니다).</p>` : "";
+          return layoutSection(st.layout, "setup", st.style) + note;
+        }
+        const row = (t) => `<tr><td>${esc(t.label)}</td><td>${t.found ? "✔ 있음" : t.required ? "✖ 필요" : "– 없음"}</td><td>${esc(t.needed_for)}${t.found ? "" : `<br><small>${esc(t.hint)}</small>`}</td></tr>`;
+        const all = Object.values(st.tools), need = all.filter((t) => t.required), lack = need.filter((t) => !t.found);
+        const head = lack.length
+          ? `<p class="err">녹음 파일을 마무리하는 데 필요한 프로그램(${lack.map((t) => esc(t.label)).join(", ")})이 없습니다. 아래 안내대로 설치한 뒤 앱을 다시 켜세요. 설정은 지금 저장해 둘 수 있습니다.</p>`
+          : `<p class="ok-line">✔ 녹음에 필요한 프로그램이 모두 있습니다. 바로 시작할 수 있어요.</p>`;
+        return `${head}<table class="tools">${need.map(row).join("")}</table>
+          <details class="opt-tools"><summary>선택 프로그램 보기 — 없어도 녹음과 전사는 됩니다</summary><table class="tools">${all.filter((t) => !t.required).map(row).join("")}</table></details>`;
+      }
+      function draw() {
+        const last = st.step === steps.length - 1;
+        scrim.innerHTML = `<div class="dialog wide" role="dialog"><h4>처음 설정 · ${st.step + 1}/${steps.length} ${esc(steps[st.step])}</h4>${body()}
+          ${st.error ? `<p class="err">${esc(st.error)}</p>` : ""}
+          <div class="acts">${st.step ? `<button data-act="back">이전</button>` : ""}<button class="primary" data-act="next"${st.busy ? " disabled" : ""}>${last ? "설정 저장" : "다음"}</button></div></div>`;
+        if (st.step === 0) scrim.querySelector('[data-act="next"]').disabled = true;
+      }
+      function readStep() {
+        if (st.step === 1) { const t = scrim.querySelector("#su-term"); if (t) st.term = t.value.trim(); }
+        if (st.step === 2) {
+          st.termStart = scrim.querySelector("#su-start").value; st.termEnd = scrim.querySelector("#su-end").value;
+          st.courses =[...scrim.querySelectorAll(".crs")].map((c) => ({
+            name: c.querySelector(".cname").value.trim(),
+            slots: [...c.querySelectorAll(".slot")].map((s) => ({ day: s.querySelector(".sday").value, start: s.querySelector(".sstart").value.trim(), end: s.querySelector(".send").value.trim() })),
+          }));
+        }
+      }
+      async function loadLayout() {  // the trees use the term and course names typed in the steps before
+        st.layout = null; draw();
+        const r = await api.folder_layout_get(st.term, st.courses.filter((c) => c.name).map((c) => c.name));
+        st.layout = r;
+        if (!st.style) st.style = r && r.ok ? r.style : "basic";
+        if (st.step === 3) draw();
+      }
+      async function finish() {
+        st.busy = true; st.error = ""; draw();
+        const rows = st.courses.filter((c) => c.name);
+        const res = await api.setup_apply(st.parent, st.term, rows, st.termStart || "", st.termEnd || "", st.style || "");
+        st.busy = false;
+        if (!res.ok) { st.error = res.error || "저장하지 못했습니다."; draw(); return; }
+        scrim.innerHTML = `<div class="dialog wide" role="dialog"><h4>설정을 저장했어요</h4><p>앱을 다시 켜면 바로 쓸 수 있습니다. 지금은 앱을 닫습니다.</p>
+          <div class="acts"><button class="primary" data-act="close">앱 닫기</button></div></div>`;
+      }
+      scrim.addEventListener("change", (e) => {
+        if (st.step === 0 && e.target.matches("[data-note]")) {
+          const all = [...scrim.querySelectorAll("[data-note]")].every((b) => b.checked);
+          scrim.querySelector('[data-act="next"]').disabled = !all;
+        }
+        if (st.step === 3 && e.target.matches("[data-layout]")) { st.style = e.target.value; draw(); }
+      });
+      scrim.addEventListener("click", async (e) => {
+        const b = e.target.closest("[data-act]"); if (!b) return;
+        const act = b.dataset.act, i = +b.dataset.i;
+        if (act === "close") { await api.setup_close(); resolve(true); return; }
+        readStep();
+        if (act === "pick") { const r = await api.setup_pick_folder(); if (r.path) st.parent = r.path; draw(); return; }
+        if (act === "trial") {
+          st.busy = true; st.error = ""; draw();
+          const r = await api.trial_start();
+          st.busy = false;
+          if (!r || !r.ok) { st.error = (r && r.error) || "체험 학기를 만들지 못했습니다."; draw(); return; }
+          scrim.innerHTML = `<div class="dialog wide" role="dialog"><h4>체험 학기를 만들었어요</h4><p>'${esc(r.course || "체험 과목")}' 강의 1개와 정리본이 들어 있습니다. 앱을 다시 켜면 체험 학기로 열립니다.</p>
+            <div class="acts"><button class="primary" data-act="close">앱 닫기</button></div></div>`;
+          return;
+        }
+        if (act === "add") st.courses.push({ name: "", slots: [{ day: "월", start: "09:00", end: "10:15" }] });
+        else if (act === "slot") st.courses[i].slots.push({ day: "수", start: "09:00", end: "10:15" });
+        else if (act === "del") st.courses.splice(i, 1);
+        else if (act === "back") st.step -= 1;
+        else if (act === "next") {
+          if (st.step === 1 && (!st.parent || !st.term)) { st.error = "폴더와 학기 이름을 정해 주세요."; draw(); return; }
+          st.error = "";
+          if (st.step === steps.length - 1) { await finish(); return; }
+          st.step += 1;
+          if (st.step === 3) loadLayout();
+        }
+        draw();
+      });
+    });
+  }
+  function startFailed(err) {
+    const box = document.createElement("div");
+    box.className = "scrim setup";
+    box.innerHTML = `<div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="bootErrT"><h4 id="bootErrT">화면을 준비하지 못했습니다</h4>
+      <p>앱 내부에서 정보를 읽지 못했습니다. 다시 시도해도 같으면 앱을 껐다 켜 주세요.</p><p class="err">${esc(String((err && err.message) || err || ""))}</p>
+      <div class="acts"><button class="primary" id="bootRetry">다시 시도</button></div></div>`;
+    document.body.appendChild(box);
+    const retry = box.querySelector("#bootRetry");
+    retry.onclick = () => location.reload();
+    retry.focus();
+  }
   async function start() {
+    try { await startApp(); } catch (err) { startFailed(err); }
+  }
+  // a background load that failed (bridge busy, file locked): say so once in a while instead of failing silently
+  window.addEventListener("unhandledrejection", (e) => {
+    console.error(e.reason);
+    if (Date.now() - (ui.rejectToast || 0) < 60000 || !window.__lecturehubReady) return;
+    ui.rejectToast = Date.now(); toast("일부 정보를 불러오지 못했습니다 · 잠시 뒤 다시 읽습니다");
+  });
+  async function startApp() {
     api = window.pywebview.api;
-    ui.info = await api.init();
+    const [info, appearance, ai] = await Promise.all([api.init(), api.appearance(), api.ai_status()]);
+    ui.info = info;
+    applyAppearance(appearance);
+    ui.ai = ai;
+    if (matchMedia("(max-width: 1180px)").matches) { ui.sideHidden = true; ui.sideInHome = false; }
+    if (ui.info.needs_setup) { await runSetup(); return; }  // first run: the wizard saves the folder and closes the app
+    if (ui.info.trial) {  // synthetic trial semester: one line on top until the user picks a real folder
+      const bar = document.createElement("div");
+      bar.className = "trial-bar";
+      bar.innerHTML = `<span>체험 학기를 보고 있어요 · 합성 강의 1개로 녹음→전사→정리본 흐름을 보여 줍니다</span><button class="primary" id="trialLeave">내 학기 폴더 정하기</button>`;
+      document.body.prepend(bar);
+      bar.querySelector("#trialLeave").onclick = () => runSetup();
+    }
     ui.course = ui.info.course || "";
     ui.courseSource = ui.course ? "timetable_auto" : "unknown";  // D-052: a timetable pre-fill is not a user pick
     { const s = ui.course && sourceFor(ui.course); if (s) { ui.mic = s.src !== "pc"; ui.pc = s.src !== "mic"; } }
@@ -2750,18 +3341,26 @@
     if (ui.info.mask) document.body.classList.add("masked");  // content hidden until "전사 보기" (this app run)
     ui.view = "home";
     bind(); renderAll();
-    loadSidebar(); loadMaterial(); loadEngines();
-    bindNotices(); loadNotices();
-    setInterval(loadNotices, 120000);  // the inbox file; app.py also pushes a new notice right away
-    setInterval(loadEngines, 60000);  // use by running jobs, Pacific-midnight refill, Groq's rolling hour/day
-    setInterval(() => { if (ui.view === "lecture") renderLectureEngines(); }, 20000);  // job progress on the open lecture
-    setInterval(() => { refreshCourse(); if (ui.view !== "lecture") loadMaterial(); }, 60000);  // the class moves on
+    applyLabs();
+    loadSidebar(); renderCenter();
+    bindNotices();
+    setTimeout(() => { loadEngines(); loadNotices(); }, 700);  // not needed for the first screen: let it paint first
+    // a tick is skipped while the previous one still runs (slow disk): no overlapping calls, no older answer winning
+    const single = (fn) => { let busy = false; return async () => { if (busy) return; busy = true; try { await fn(); } catch (err) { /* next tick */ } finally { busy = false; } }; };
+    setInterval(single(loadNotices), 120000);  // the inbox file; app.py also pushes a new notice right away
+    setInterval(single(loadEngines), 60000);  // use by running jobs, Pacific-midnight refill, Groq's rolling hour/day
+    setInterval(single(async () => { if (ui.view === "lecture") await renderLectureEngines(); }), 20000);  // job progress on the open lecture
+    setInterval(single(async () => { await refreshCourse(); }), 60000);  // the class moves on
     await syncSelection();
     ui.state = await api.state();
     if (["starting", "recording", "stopping", "finalizing"].includes(ui.state.phase)) { ui.view = "live"; renderAll(); loadExamChip(); } else renderHome();  // renderHome fills the exam chip too
     if (!["recording", "starting"].includes(ui.state.phase)) probe();
-    poll();
+    schedulePoll();  // the state was just read above; the first poll follows
+    document.addEventListener("pointerdown", pollSoon, true);  // react quickly to what the user just did
+    document.addEventListener("keydown", pollSoon, true);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) pollSoon(); });
     if (ui.info.config_error) toast(ui.info.config_error);
+    if (ui.state.phase === "idle") remindClass(ui.course);
     window.__lecturehubReady = true;  // for the verification driver
   }
 

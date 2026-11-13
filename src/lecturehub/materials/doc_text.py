@@ -1,6 +1,6 @@
 """Plain text out of course documents, for the assignment helper (user request 2026-09-29).
 
-Reads PDF (PyMuPDF), HTML notes, HWP 5 (OLE, needs ``olefile``), HWPX / DOCX / XLSX / PPTX (zip + XML, stdlib)
+Reads PDF (pypdfium2), HTML notes, HWP 5 (OLE, needs ``olefile``), HWPX / DOCX / XLSX / PPTX (zip + XML, stdlib)
 and plain text. Nothing is written next to the source: callers save the text inside ``_lecturehub``.
 ``extract`` never raises for a readable file; an unsupported or broken one comes back with ``text=""``
 and a Korean ``note`` saying why, so a pack can show what could not be read.
@@ -66,11 +66,11 @@ def html_text(source: str) -> str:
 
 
 def _pdf(path: Path, pages: list[int] | None = None) -> Extracted:
-    import pymupdf
+    from .pdfdoc import PdfDoc
 
-    with pymupdf.open(path) as document:
+    with PdfDoc(path) as document:
         wanted = pages or list(range(1, document.page_count + 1))
-        parts = [f"[p.{n}]\n" + document[n - 1].get_text().strip()
+        parts = [f"[p.{n}]\n" + document.text(n - 1).strip()
                  for n in wanted if 1 <= n <= document.page_count]
         text = "\n\n".join(parts)
         note = "" if text.replace("[p.", "").strip(" \n0123456789]") else "글자 층이 없는 PDF(스캔본일 수 있음)"

@@ -1,4 +1,4 @@
-"""독일어 암기장 아티팩트를 바깥 브라우저 창으로 연다 ("artifact-window", DECISIONS P-037 제안).
+"""단어 암기장 아티팩트를 바깥 브라우저 창으로 연다 ("artifact-window", DECISIONS P-037 제안).
 
 The memorizer is a claude.ai artifact. Its progress syncs between the phone and the PC through the
 artifact's own db, which needs the user's claude.ai login. The app's WebView2 runs with
@@ -31,7 +31,7 @@ from lecturehub.core.textio import EncodingSuspectError, read_text_any
 
 FOLDER = ("_lecturehub", "german")
 FILE = "memorizer.json"
-DEFAULT_COURSE = "독일어"
+DEFAULT_COURSE = ""  # no built-in course: the first save from a course's exam page names it
 BROWSERS = ("edge-app", "chrome-app", "default")
 URL_RE = re.compile(r"https://claude\.ai/(artifact|code/artifact)/[A-Za-z0-9_-]+")
 MAX_URL = 200

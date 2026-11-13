@@ -23,6 +23,19 @@ def choice() -> str:
 
 
 def run(action: dict, *, stop=None, which: str | None = None) -> dict:
+    from . import store
+
+    if store.public_mode() and action.get("action") == "book":
+        try:
+            store.clean_hours(action.get("hours", 3))
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        if action.get("user_confirmed") is not True:
+            return {"ok": False, "error": "공개판 예약은 방·시각의 사용자 확인이 필요합니다"}
+        action = {**action, "maxHours": 3}
+
+    # companions: typed on the 그스룸 screen for this booking (service.book puts them in the action); never saved or logged
+    action = {**action, "companions": list(action.get("companions") or [])}
     name = which or choice()
     module = aside_cli if name == "aside" else claude_cli
     started = time.monotonic()

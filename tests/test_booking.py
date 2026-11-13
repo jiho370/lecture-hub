@@ -16,6 +16,12 @@ from lecturehub.ui.app import Api
 from lecturehub.ui.backend import Course
 
 
+@pytest.fixture(autouse=True)
+def _legacy_full_booking_contract(monkeypatch):
+    """These tests describe the full edition; test_booking_public covers the public gates."""
+    monkeypatch.setenv("LECTUREHUB_EDITION", "full")
+
+
 @pytest.fixture
 def root(tmp_path):
     path = tmp_path / "대학" / "26-2 (합성)"
@@ -406,7 +412,7 @@ def test_GSR_007_auto_return_skips_when_off_or_already_done_elsewhere(root):
 
 
 def test_GSR_008_state_lists_days_starts_and_suggestions(root):
-    courses = [Course("수리학", "수리학", [("화", "10:00", "11:50")])]
+    courses = [Course("구조역학", "구조역학", [("화", "10:00", "11:50")])]
     svc, _ = make(root, now=at(8, 0), courses=courses)
     state = svc.state()
     assert [d["label"] for d in state["days"]] == ["9/29(화)", "9/30(수)", "10/1(목)", "10/2(금)"]
@@ -484,6 +490,43 @@ def test_GSR_014_monitor_room_list_is_the_same_in_python_and_the_core():
     assert tuple(re.findall(r"'(G\d+)'", listed)) == store.MONITOR_ROOMS
 
 
+# The order tests below were written for the owner's room preferences (2026-10-17), now passed in from settings.
+OWNER_ROOMS = "\nGSR.useRoomPrefs({floor_first: 4, avoid: ['G404', 'G405'], prefer_monitor: true, center: 416.5});\n"
+
+
+def test_GSR_room_order_without_preferences_is_slack_then_name(tmp_path):
+    out = run_core(tmp_path, FLOOR4 + """
+GSR.useRoomPrefs({floor_first: null, avoid: [], prefer_monitor: false, center: null});
+const rooms = all.map((n) => room(n, free(10, n === 'G430' ? 15 : 13))).concat([room('G204', free(10, 13), 2)]);
+console.log(JSON.stringify({ order: names(GSR.orderRooms(rooms, '1000', 180)) }));
+""")
+    assert out["order"] == ["G430", "G204", "G404", "G405", "G410", "G413", "G416", "G420"]
+
+
+def test_GSR_no_room_order_or_companions_in_settings():
+    """User decision 2026-11-14: no saved room order and no saved companions (typed per booking)."""
+    from lecturehub.core import settings
+
+    for name in ("gsr_rooms", "set_gsr_rooms", "gsr_companions", "set_gsr_companions", "ROOMS_NEUTRAL"):
+        assert not hasattr(settings, name)
+
+
+def test_GSR_companions_typed_per_booking_go_into_the_action_only(root):
+    svc, runner = make(root, {"ok": True, "action": "book", "bookings": []})
+    crew = [["가나", "20200001"], ["다라", "20200002"], ["마바", "20200003"]]
+    assert "3명 이상" in svc.book("2026-09-30", "15:00", companions=crew[:2])["error"]
+    assert svc.book("2026-09-30", "15:00", companions=crew)["ok"]
+    assert runner.calls[-1]["companions"] == crew
+    assert "20200001" not in json.dumps(store.read_log(root), ensure_ascii=False)
+    assert not any("20200001" in p.read_text(encoding="utf-8", errors="ignore") for p in root.rglob("*") if p.is_file())
+
+
+def test_GSR_chat_booking_waits_for_the_typed_companions(root):
+    svc, runner = make(root, {"ok": True, "action": "book", "bookings": []})
+    blocked = svc.book("2026-09-30", "15:00", by="chat")
+    assert blocked["needs_confirmation"] and blocked["needs_companions"] and not runner.calls
+
+
 def run_core(tmp_path, body, raw_fetch=False):
     """gsr_core.js를 node에서 불러 body(JS)를 실행하고 console.log한 JSON을 돌려준다. 네트워크·창 없음."""
     if not shutil.which("node"):
@@ -493,7 +536,7 @@ def run_core(tmp_path, body, raw_fetch=False):
 const fs = require('fs');
 globalThis.window = globalThis;
 globalThis.fetch = async () => { throw new Error('network is not available in this test'); };
-""" + ("" if raw_fetch else "eval(fs.readFileSync(process.argv[2], 'utf8'));") + """
+""" + ("" if raw_fetch else "eval(fs.readFileSync(process.argv[2], 'utf8'));" + OWNER_ROOMS) + """
 // room(name, ableSlots, floor): able = 'HHMM' list of free 30-minute slots
 const room = (name, free, floor = 4) => ({ name, seat: name, open: '0900', close: '2300', sec: { floor },
   able: new Set(free.map((s) => s.replace(':', ''))) });
@@ -573,6 +616,7 @@ console.log(JSON.stringify({ ranked: names(GSR.rankRooms(rooms, '1000', null)) }
 
 # ---------------------------------------------------------------- any length, any start the site allows (2026-10-17)
 BOOKING_STUBS = """
+const CREW = [['가나', '20200001'], ['다라', '20200002'], ['마바', '20200003']];  // 합성 동반 이용자(실제 값은 앱 설정에서 온다)
 const sent = [];
 const freeAt = (from, to) => { const out = []; for (let m = from * 60; m < to * 60; m += 30)
   out.push('2026-10-19 ' + String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0')); return out; };
@@ -599,9 +643,9 @@ def test_GSR_016_any_length_in_half_hours_is_sent_to_the_site_with_the_right_uni
     out = run_core(tmp_path, BOOKING_STUBS + """
 rooms4 = listing(['G416'], 9, 23);
 (async () => {
-  const one = await GSR.run({ date: '20261019', start: '1000', hours: 1.5 });
-  const late = await GSR.run({ date: '20261019', start: '2100', hours: 2 });
-  const bad = await GSR.run({ date: '20261019', start: '1000', hours: 0.25 }).catch((e) => ({ error: e.message }));
+  const one = await GSR.run({ companions: CREW, date: '20261019', start: '1000', hours: 1.5 });
+  const late = await GSR.run({ companions: CREW, date: '20261019', start: '2100', hours: 2 });
+  const bad = await GSR.run({ companions: CREW, date: '20261019', start: '1000', hours: 0.25 }).catch((e) => ({ error: e.message }));
   console.log(JSON.stringify({ one: [one.ok, one.start, one.end], late: [late.ok, late.start, late.end], bad, sent }));
 })();
 """, raw_fetch=True)
@@ -614,10 +658,10 @@ def test_GSR_016_a_long_booking_ends_with_a_shorter_block_and_a_missing_block_st
     out = run_core(tmp_path, BOOKING_STUBS + """
 rooms4 = listing(['G416'], 9, 23);
 (async () => {
-  const chain = await GSR.run({ date: '20261019', start: '1000', hours: 4.5 });
+  const chain = await GSR.run({ companions: CREW, date: '20261019', start: '1000', hours: 4.5 });
   const first = sent.splice(0).map((s) => s.time + '/' + s.unit);
   rooms4 = listing(['G416'], 9, 14).concat(listing(['G417'], 9, 12).map((r) => ({ ...r, SEATNO: '7' })));   // nothing is free from 13:00 on a 3-hour block
-  const none = await GSR.run({ date: '20261019', start: '1000', hours: 6 });
+  const none = await GSR.run({ companions: CREW, date: '20261019', start: '1000', hours: 6 });
   console.log(JSON.stringify({ chain: [chain.ok, chain.hours, chain.end, chain.blocks.length], first, none: [none.ok, none.why], booked: sent.length }));
 })();
 """, raw_fetch=True)
@@ -629,7 +673,7 @@ def test_GSR_016_a_shortened_booking_names_the_requested_length(tmp_path):
     out = run_core(tmp_path, BOOKING_STUBS + """
 rooms4 = listing(['G416'], 9, 11);        // only 2 hours are free from 09:00
 (async () => {
-  const r = await GSR.run({ date: '20261019', start: '0900', hours: 3 });
+  const r = await GSR.run({ companions: CREW, date: '20261019', start: '0900', hours: 3 });
   console.log(JSON.stringify({ ok: r.ok, shortened: r.shortened, minutes: r.minutes, requested: r.requested, sent }));
 })();
 """, raw_fetch=True)
@@ -717,36 +761,42 @@ def test_GSR_015_plan_is_read_from_the_claude_json_even_inside_a_code_fence():
     assert not gsr_chat.parse_plan(cli_json('{"intent": "book", "date": ', is_error=False))["ok"]
 
 
-def test_GSR_015_interpret_runs_claude_without_tools_chrome_or_a_window(monkeypatch):
+def test_GSR_015_interpret_uses_selected_json_engine(monkeypatch):
+    from lecturehub import ai
     seen = {}
-
-    def execute(args, **kwargs):
-        seen["args"], seen["kwargs"] = args, kwargs
-        return cli_json('{"intent":"list","say":"확인"}'), "", 0
-
-    monkeypatch.setattr(claude_cli, "find_claude", lambda: "claude.exe")
-    monkeypatch.setattr(claude_cli, "execute", execute)
+    class Fake:
+        def run_json(self, prompt, schema, **kw):
+            seen.update(prompt=prompt, schema=schema, kw=kw)
+            return {"intent": "list", "say": "확인"}
+    monkeypatch.setattr(ai, "get_engine", lambda feature: Fake())
     got = gsr_chat.interpret("목록 보여줘", datetime(2026, 10, 17, 13, 5), [], [], [])
     assert got["ok"] and got["plan"]["intent"] == "list"
-    args = seen["args"]
-    assert "--chrome" not in args and args[args.index("--tools") + 1] == "" and "--no-session-persistence" in args
-    assert args[args.index("--model") + 1] == gsr_chat.DEFAULT_MODEL and seen["kwargs"]["timeout"] == gsr_chat.TIMEOUT_S
+    assert "목록 보여줘" in seen["prompt"] and seen["schema"] == gsr_chat.SCHEMA
+    assert seen["kw"]["timeout"] == gsr_chat.TIMEOUT_S
 
 
-def test_GSR_015_interpret_reports_a_missing_claude(monkeypatch):
-    monkeypatch.setattr(claude_cli, "find_claude", lambda: None)
-    assert "claude.exe" in gsr_chat.interpret("목록", datetime(2026, 10, 17), [], [], [])["error"]
+def test_GSR_015_interpret_reports_a_missing_engine(monkeypatch):
+    from lecturehub import ai
+    class Missing:
+        def run_json(self, *args, **kw): raise FileNotFoundError("Codex 없음")
+    monkeypatch.setattr(ai, "get_engine", lambda feature: Missing())
+    assert "Codex" in gsr_chat.interpret("목록", datetime(2026, 10, 17), [], [], [])["error"]
 
 
 def test_GSR_015_a_booking_sentence_starts_the_booking_with_the_checked_values(root):
     plan = {"intent": "book", "date": "2026-09-30", "start": "14:00", "hours": "6", "use": "해킹", "room": "G411; DROP", "say": "?"}
     svc, runner, seen = chat_service(root, plan)
     reply = svc.chat("내일 2시부터 6시간 예약해줘")
-    assert reply["ok"] and reply["started"] and reply["intent"] == "book"
-    assert "9/30(수) 14:00~20:00 6시간" in reply["say"]
-    assert runner.calls == [{"action": "book", "date": "20260930", "start": "1400", "useDesc": "과제", "hours": 6}]  # bad use/room dropped
-    assert seen[0]["days"][0] == "2026-09-29" and seen[0]["text"] == "내일 2시부터 6시간 예약해줘"
+    # the chat checks the values, then waits for the companions typed on the screen (2026-11-14)
+    assert reply["ok"] and not reply["started"] and reply["intent"] == "book" and runner.calls == []
+    b = reply["confirm"]["booking"]
+    assert (b["day"], b["start"], b["end"], b["use"], b["room"], b["hours"]) == ("2026-09-30", "14:00", "20:00", "과제", "", 6)  # bad use/room dropped
+    assert "함께 쓰는 사람" in reply["say"]
     assert store.read_log(root)[-1]["kind"] == "chat"
+    crew = [["가나", "20200001"], ["다라", "20200002"], ["마바", "20200003"]]
+    assert svc.book(b["day"], b["start"], b["use"], None, "chat", b["hours"], companions=crew)["ok"]
+    assert runner.calls == [{"action": "book", "date": "20260930", "start": "1400", "useDesc": "과제", "companions": crew, "hours": 6}]
+    assert seen[0]["days"][0] == "2026-09-29" and seen[0]["text"] == "내일 2시부터 6시간 예약해줘"
 
 
 def test_GSR_015_a_wrong_plan_is_answered_with_the_services_own_check(root):
@@ -806,6 +856,8 @@ def test_GSR_015_list_sentence_refreshes_and_api_exposes_chat(root):
         recording = False
 
     api = Api(FakeBackend(), room=svc)
+    assert not api.room_chat("예약 목록 보여줘")["ok"] and not runner.calls
+    api._main = type("Window", (), {"create_confirmation_dialog": lambda *args: True})()
     reply = api.room_chat("예약 목록 보여줘")
     assert reply["started"] and runner.calls == [{"action": "list"}]
     assert api.room_chat_confirm("cancel", ["1"])["ok"] is False

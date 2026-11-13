@@ -37,7 +37,18 @@ from .scanner import SourceFile, scan_sources
 
 _KST = timezone(timedelta(hours=9))
 _WEEKDAYS = {day: index for index, day in enumerate("월화수목금토일")}
-_ABBR = {"수리학": "su", "저수지": "rw", "생환공": "sh", "그지계": "gj", "독일어": "de"}
+
+
+def _course_abbr(folder: str) -> str:
+    """A new course row's short code: the user's map in settings (``course_abbreviations``), else an ASCII slug of the
+    folder name, else the folder name itself (the old fallback). Existing rows are never rewritten."""
+    from lecturehub.core import settings
+
+    mapped = settings.course_abbreviations().get(folder)
+    if mapped:
+        return mapped
+    slug = re.sub(r"[^a-z0-9]+", "-", folder.lower()).strip("-")
+    return slug if slug and folder.isascii() else folder
 
 
 @dataclass(frozen=True)
@@ -202,7 +213,7 @@ def _load_schedule(root: Path, connection, report) -> dict[str, str]:
             if not found:
                 _insert(connection, "Course", {
                     "id": course_id, "code": folder, "folder_name": folder,
-                    "abbr": _ABBR.get(folder, folder), "term": term,
+                    "abbr": _course_abbr(folder), "term": term,
                 })
             courses[folder] = course_id
         course_id = courses[folder]
@@ -225,6 +236,35 @@ def _load_schedule(root: Path, connection, report) -> dict[str, str]:
         report.schedules += 1
     report.courses = len(courses)
     return courses
+
+
+def sync_schedule(root: Path, connection) -> dict:
+    """TT-001: after the user edits 시간표.csv in the app, make this term's weekly slots equal the file.
+
+    Courses, lectures and recordings stay; only Schedule rows of this term's courses that the file no longer lists
+    are removed, then the file's rows are loaded as in a normal index run. The caller commits.
+    """
+    root = Path(root)
+    term_match = re.search(r"\d{2,4}-[12]", root.name)
+    term = term_match[0] if term_match else root.name
+    wanted: dict[str, set] = {}
+    for row in csv.DictReader(io.StringIO(read_text_any(root / "시간표.csv"))):
+        try:
+            day = _WEEKDAYS[(row.get("요일") or "").strip().removesuffix("요일")]
+            wanted.setdefault((row.get("폴더") or "").strip(), set()).add((day, _clock_ms(row["시작"]), _clock_ms(row["종료"])))
+        except (KeyError, ValueError, AttributeError):
+            continue
+    removed = 0
+    for course_id, folder in connection.execute("SELECT id, folder_name FROM Course WHERE term=?", (term,)).fetchall():
+        for slot in connection.execute("SELECT weekday, start, end FROM Schedule WHERE course_id=?", (course_id,)).fetchall():
+            if tuple(slot) not in wanted.get(folder, set()):
+                connection.execute("DELETE FROM Schedule WHERE course_id=? AND weekday=? AND start=? AND end=?",
+                                   (course_id, *slot))
+                removed += 1
+    report = IndexReport(str(root))
+    _load_schedule(root, connection, report)
+    return {"removed": removed, "schedules": report.schedules, "courses": report.courses,
+            "failures": [f.reason for f in report.failures]}
 
 
 def _copy_lecture(connection, path: Path) -> str | None:

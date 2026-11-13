@@ -21,40 +21,56 @@ CONFIRMED, SYNTHETIC, INVALID = "confirmed_by_user", "synthetic_test", "invalid"
 UNSORTED = "미분류"  # core.extra_courses.UNSORTED: a recording without a course, shown under this name
 ALL_COURSES = "*"  # D-062: a provider-wide entry; a blank course is still asked per recording
 
+# Provider notices are separate from recording permission. Never promise that an upload grants rights.
+AUDIO_RIGHTS = "녹음에는 교수님의 강의와 다른 학생의 목소리·이름이 담길 수 있습니다. 외부 전송 허락을 확인하고 개인정보·사담을 빼 주세요.\n"
+TEXT_RIGHTS = "전사본·자료 글에도 사람 이름 등 개인정보가 있을 수 있습니다. 보낼 권한을 확인하고 개인정보를 빼 주세요.\n"
+CLAUDE_POLICY = ("개인 구독은 계정의 모델 개선 설정이 켜져 있으면 내용이 학습에 쓰일 수 있습니다. "
+                 "보관 기간은 계정 종류·설정·약관을 따릅니다. 소리는 보내지 않습니다.\n"
+                 "약관: https://www.anthropic.com/news/updates-to-our-consumer-terms")
 NOTICES = {
-    "gemini_transcribe": (
-        "이 과목의 녹음을 Google(Gemini API 무료 티어)로 보내 전사합니다.\n"
-        "무료 티어에서는 보낸 데이터가 Google 제품 개선에 쓰일 수 있습니다(Gemini API 약관).\n"
-        "업로드한 파일은 전사 후 삭제를 요청합니다."
-    ),
-    "whisper_groq": (
-        "이 과목의 녹음을 Groq(Whisper large-v3, 무료 티어)로 보내 전사합니다.\n"
-        "Groq 약관상 보낸 데이터는 모델 학습에 쓰이지 않고 기본적으로 보관되지 않습니다. 다만 오류·남용 조사 때는\n"
-        "최대 30일 로그가 남을 수 있습니다(Groq 설정의 Zero Data Retention을 켜면 남기지 않음)."
-    ),
-    "mai_playground": (
-        "이 과목의 녹음 조각(30분, 40 kbps)을 Microsoft MAI playground(playground.microsoft.ai)에 올려 전사합니다.\n"
-        "사용자 브라우저(Aside 또는 Chrome)에 로그인된 세션으로 앱(또는 Claude)이 올립니다. playground의 데이터 보관·활용 조건은\n"
-        "확인되지 않았습니다(Microsoft 정책을 따름)."
-    ),
-    "google_live": (
-        "실시간 자막: 이 과목 수업 중 마이크(또는 PC 소리)를 실시간으로 Google에 보내 글로 적습니다.\n"
-        "기본은 Gemini API(Gemini 3.5 Transcribe Live, 기존 Gemini 키 — 무료 티어면 Google 제품 개선에 쓰일 수 있음)로 갑니다.\n"
-        "[Chirp 3 확정 줄]을 켜면 Google Cloud Speech-to-Text(gcloud 로그인 프로젝트, 월 60분 무료 뒤 크레딧)로도 갑니다.\n"
-        "소리 파일은 남기지 않고 글만 _lecturehub\\captions에 저장합니다."
-    ),
-    "claude_qa": (
-        "발표 질의응답 도우미: 고른 폴더의 발표 자료 글, 그날 수업 실시간 자막(전사), 질의응답 동안 받아 적은 말을\n"
-        "Claude Code(Anthropic, 사용자 구독 계정)로 보내 답할 거리를 받습니다. 소리는 보내지 않습니다(소리는 실시간 자막 동의).\n"
-        "보낸 전사와 받은 답은 _lecturehub\\qa에만 저장합니다."
-    ),
+    "gemini_transcribe": AUDIO_RIGHTS + (
+        "이 과목의 녹음과 전사 글을 Google(Gemini API)에 보내 전사와 수업 공지 후보를 찾습니다.\n"
+        "무료 서비스는 모델·제품 개선과 사람의 검토에 쓰일 수 있으며, 개인정보·민감정보·기밀정보를 보내면 안 됩니다. "
+        "유료 서비스는 해당 계정 약관을 확인하세요. 보관도 해당 약관을 따릅니다.\n"
+        "업로드한 오디오 파일은 처리 후 삭제를 요청하지만, 서비스 측 사본의 삭제까지 보장하지는 않습니다.\n"
+        "약관: https://aistudio.google.com/docs/terms"),
+    "whisper_groq": AUDIO_RIGHTS + (
+        "이 과목의 녹음을 Groq(Whisper)로 보내 전사합니다. Groq는 자체 모델 학습에 고객 데이터를 쓰지 않는다고 밝힙니다.\n"
+        "일반 추론의 입력·출력은 기본 미보관입니다. 오류·남용 조사 때는 최대 30일(법적 예외 가능) 보관될 수 있습니다. "
+        "Data Controls의 Zero Data Retention 설정을 확인하세요.\n"
+        "정책: https://console.groq.com/docs/your-data · https://trust.groq.com/"),
+    "mai_playground": AUDIO_RIGHTS + (
+        "이 과목의 녹음 조각을 Microsoft MAI playground에 올립니다. "
+        "이 서비스의 학습 사용·보관 조건은 앱에서 확인하지 못했습니다. 조건을 직접 확인한 자료만 보내세요.\n"
+        "서비스: https://playground.microsoft.ai/"),
+    "google_live": AUDIO_RIGHTS + (
+        "수업 소리를 Google에 실시간으로 보내 자막을 만듭니다. 기본 Gemini API 무료 서비스는 제품 개선·사람의 검토에 "
+        "쓰일 수 있으므로 개인정보·민감정보·기밀정보를 보내면 안 됩니다.\n"
+        "Chirp를 켜면 Google Cloud Speech-to-Text로도 보냅니다. 본인 프로젝트의 요금·보관 정책을 확인하세요. "
+        "소리 파일은 남기지 않고 자막 글만 이 PC에 저장합니다. 자리를 비우거나 사담이 나오면 멈추세요.\n"
+        "정책: https://aistudio.google.com/docs/terms · https://cloud.google.com/speech-to-text/docs/data-usage-faq"),
+    "codex_note": TEXT_RIGHTS + (
+        "이 과목의 전사본·강의자료 글을 Codex(OpenAI)로 보내 노트를 만듭니다. HTML 도우미에서는 자료 파일·그림도 읽을 수 있습니다. 소리는 보내지 않습니다.\n"
+        "로그인한 ChatGPT 계정과 작업 공간 정책을 따릅니다. ChatGPT Edu는 기본적으로 업무 데이터를 모델 학습에 쓰지 않습니다. "
+        "개인 계정은 해당 계정의 데이터 설정을 확인하세요. 보관 기간도 작업 공간의 정책을 따릅니다.\n"
+        "CLI 로그인 상태만으로는 Edu 작업 공간인지 알 수 없습니다. 계정에서 직접 확인하세요.\n"
+        "정책: https://learn.chatgpt.com/docs/pricing"),
+    "claude_note": TEXT_RIGHTS + "이 과목의 전사본·강의자료 글을 Claude Code(Anthropic)로 보내 노트를 만듭니다. HTML 도우미에서는 자료 파일·그림도 읽을 수 있습니다.\n" + CLAUDE_POLICY,
+    "claude_qa": TEXT_RIGHTS + "발표 자료 글과 실시간 자막 글을 Claude Code(Anthropic)로 보내 답할 거리를 받습니다.\n" + CLAUDE_POLICY,
+    "claude_assignment": TEXT_RIGHTS + "과제 파일·강의계획서·노트·슬라이드 글과 전사를 Claude Code(Anthropic)로 보냅니다.\n" + CLAUDE_POLICY,
 }
+
+
+def _public() -> bool:
+    from lecturehub.core import edition
+
+    return edition.name() == "public"
 
 
 def named(course: str | None) -> bool:
     """A real course name. Blank and "미분류" are not: a yes there is for one recording and is never stored."""
     name = (course or "").strip()
-    return bool(name) and name != UNSORTED and name[0] not in "\u0000\ufffd"  # a menu marker is not a name
+    return bool(name) and name not in (UNSORTED, ALL_COURSES) and name[0] not in "\u0000\ufffd"  # a menu marker is not a name
 
 
 def authority_of(course: str, entry: dict) -> str:
@@ -74,17 +90,21 @@ class ConsentStore:
         return read_json(self.path, {}) or {}
 
     def granted(self, provider: str, course: str, *, allow_synthetic: bool = False) -> bool:
+        if _public() and course == ALL_COURSES:
+            return False
         courses = self.entries().get(provider, {})
         entry = courses.get(course)
         if entry is None:
             # D-062: the user's standing consent for every named course. Never covers a blank course.
             every = courses.get(ALL_COURSES)
-            return bool(named(course)) and every is not None and every.get("authority") == CONFIRMED
+            return not _public() and bool(named(course)) and every is not None and every.get("authority") == CONFIRMED
         authority = authority_of(course, entry)
         return authority == CONFIRMED or (allow_synthetic and authority == SYNTHETIC)
 
     def grant_all(self, provider: str, at_ms: int, by: str, reason: str) -> None:
         """Standing consent for every named course of this provider (user decision D-062)."""
+        if _public():
+            raise ValueError("공개판에서는 상시 동의를 저장하지 않습니다. 제공자·과목마다 따로 확인해 주세요.")
         data = self.entries()
         data.setdefault(provider, {})[ALL_COURSES] = {
             "granted_at": at_ms, "granted_by": by, "notice": NOTICES.get(provider, provider),

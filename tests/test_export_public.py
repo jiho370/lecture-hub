@@ -1,0 +1,85 @@
+"""Release regression: retain synthetic parser evidence while sanitizing exports."""
+import codecs
+import importlib.util
+from pathlib import Path
+
+import pytest
+
+spec = importlib.util.spec_from_file_location("export_public", Path(__file__).parents[1] / "tools/export_public.py")
+export = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(export)
+
+
+@pytest.mark.parametrize("raw", [
+    codecs.BOM_UTF8 + "합성 전사\r\n00:01\r\n합성 문장\r\n".encode(),
+    "합성 문서\n다음 줄\n".encode(),
+    codecs.BOM_UTF16_LE + "합성 전사\r\n".encode("utf-16-le"),
+])
+def test_PARSE_001_export_preserves_encoding_and_line_endings(tmp_path, monkeypatch, raw):
+    source = tmp_path / "source"
+    rel = Path("tests/fixtures/transcripts/synthetic.txt")
+    (source / rel).parent.mkdir(parents=True)
+    (source / rel).write_bytes(raw)
+    monkeypatch.setattr(export, "REPO", source)
+    monkeypatch.setattr(export, "tracked", lambda paths: [rel])
+    out = tmp_path / "public"
+    export.copy_tree(out)
+    assert (out / rel).read_bytes() == raw
+
+
+@pytest.mark.parametrize("raw", [codecs.BOM_UTF8 + b"00:01\r\nsynthetic\r\n", b"synthetic\r\n", codecs.BOM_UTF16_LE + "합성\r\n".encode("utf-16-le")])
+def test_PARSE_001_public_git_keeps_fixture_bytes_under_autocrlf(tmp_path, raw):
+    import hashlib
+    import subprocess
+
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True, capture_output=True)
+    attrs = Path(__file__).parents[1] / "tools/public_docs/.gitattributes"
+    (tmp_path / ".gitattributes").write_bytes(attrs.read_bytes())
+    rel = "tests/fixtures/transcripts/synthetic.txt"
+    output = subprocess.run(["git", "-c", "core.autocrlf=true", "hash-object", f"--path={rel}", "--stdin"],
+                            cwd=tmp_path, input=raw, capture_output=True, check=True)
+    expected = hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest()
+    assert output.stdout.decode().strip() == expected
+
+
+def test_PUB_scan_covers_sql_spec_and_private_terms(tmp_path):
+    assert {".sql", ".spec"} <= export.TEXT
+    private = tmp_path / "terms.txt"
+    private.write_text("# synthetic list\n합성비밀어\n\nSyntheticName\n", encoding="utf-8")
+    table = tmp_path / "시간표.csv"
+    table.write_text("과목,폴더\n합성과목명,합성폴더명\n", encoding="utf-8")
+    terms = export.course_terms([private, table])
+    assert {"합성비밀어", "SyntheticName", "합성과목명", "합성폴더명"} <= set(terms) and "# synthetic list" not in terms
+    out = tmp_path / "out"
+    (out / "packaging").mkdir(parents=True)
+    (out / "packaging" / "app.spec").write_text("name = 'SyntheticName'\n", encoding="utf-8")
+    (out / "schema.sql").write_text("-- 합성과목명\n", encoding="utf-8")
+    hits = export.scan(out, terms)
+    assert any(h.startswith("packaging/app.spec") for h in hits) and any(h.startswith("schema.sql") for h in hits)
+
+
+def _build_app():
+    spec = importlib.util.spec_from_file_location("build_app", Path(__file__).parents[1] / "tools/build_app.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_PUB_build_passes_private_terms_and_warns_without_them(tmp_path, monkeypatch, capsys):
+    build = _build_app()
+    monkeypatch.setenv("LECTUREHUB_SETTINGS", str(tmp_path / "settings.json"))  # no configured semester
+    monkeypatch.delenv("LECTUREHUB_ROOT", raising=False)
+    monkeypatch.delenv("LECTUREHUB_PRIVATE_TERMS", raising=False)
+    assert build.private_term_sources() == []
+    assert "WARNING" in capsys.readouterr().err
+    private = tmp_path / "terms.txt"
+    private.write_text("합성비밀어\n", encoding="utf-8")
+    monkeypatch.setenv("LECTUREHUB_PRIVATE_TERMS", str(private))
+    root = tmp_path / "학기"
+    root.mkdir()
+    (root / "시간표.csv").write_text("과목,폴더\n합성과목명,합성과목명\n", encoding="utf-8")
+    monkeypatch.setenv("LECTUREHUB_ROOT", str(root))
+    assert build.private_term_sources() == [private.resolve(), root / "시간표.csv"]
+    monkeypatch.setenv("LECTUREHUB_PRIVATE_TERMS", str(build.REPO / "terms.txt"))
+    with pytest.raises(SystemExit):
+        build.private_term_sources()

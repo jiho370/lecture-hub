@@ -126,14 +126,14 @@ def deps(client, sleeps=None, total_ms=75 * MIN):
 @pytest.fixture
 def semester(tmp_path):
     root = tmp_path / "대학" / "26-2 (합성)"
-    (root / "녹음본" / "그지계").mkdir(parents=True)
-    source = root / "녹음본" / "그지계" / "26.9.28 그지계.m4a"
+    (root / "녹음본" / "도시계").mkdir(parents=True)
+    source = root / "녹음본" / "도시계" / "26.9.28 도시계.m4a"
     source.write_bytes(b"synthetic audio bytes")
     return root, source
 
 
 def whisper_job(root, source):
-    return Job.create(source, root, "whisper_groq", load_preset("whisper"), course="그지계", now_ms=0)
+    return Job.create(source, root, "whisper_groq", load_preset("whisper"), course="도시계", now_ms=0)
 
 
 def test_whisper_job_lives_apart_from_google_jobs_and_writes_a_whisper_output(semester):
@@ -148,7 +148,7 @@ def test_whisper_job_lives_apart_from_google_jobs_and_writes_a_whisper_output(se
     assert not (root / "_lecturehub" / "jobs").exists()
     assert client.calls == ["chunk_01", "chunk_02", "chunk_03"]  # 75 min → three ≤30-min chunks
     out = Path(state["output"])
-    assert out.name == "26.9.28 그지계 (Whisper).txt"
+    assert out.name == "26.9.28 도시계 (Whisper).txt"
     data = out.read_bytes()
     assert data.startswith(codecs.BOM_UTF8) and b"\r\n" in data
     parsed = parse_file(out)
@@ -184,7 +184,7 @@ def test_whisper_needs_its_own_consent(semester):
     from lecturehub.transcription.consent import ConsentStore
 
     root, source = semester
-    ConsentStore(root / "_lecturehub" / "consent.json").grant("gemini_transcribe", "그지계", 0, "google")
+    ConsentStore(root / "_lecturehub" / "consent.json").grant("gemini_transcribe", "도시계", 0, "google")
     client = FakeWhisper()
     asked = []
     job = whisper_job(root, source)
@@ -192,7 +192,7 @@ def test_whisper_needs_its_own_consent(semester):
     d.confirm = lambda text: asked.append(text) or False
     state = run(job, d)
     assert state["state"] == "waiting_user" and client.calls == []
-    assert "Groq" in asked[0] and "그지계" in asked[0]
+    assert "Groq" in asked[0] and "도시계" in asked[0]
 
 
 def test_cli_refuses_to_send_the_same_recording_to_whisper_twice(semester, monkeypatch):
@@ -208,7 +208,7 @@ def test_cli_refuses_to_send_the_same_recording_to_whisper_twice(semester, monke
     job.save()
     monkeypatch.setattr(tcli, "_deps", lambda *a, **k: pytest.fail("must not start a second job"))
     result = CliRunner().invoke(cli.app, ["transcribe", "run", str(source), "--provider", "whisper",
-                                          "--course", "그지계", "--root", str(root)])
+                                          "--course", "도시계", "--root", str(root)])
     assert result.exit_code == 1 and "이미 같은 엔진의 작업" in result.output
 
 
@@ -249,13 +249,13 @@ def test_whisper_output_registers_as_reference_and_never_outranks_google(tmp_pat
 
     with closing(db.connect(tmp_path / "lecturehub.sqlite")) as connection:
         db.migrate(connection)
-        connection.execute("INSERT INTO Course VALUES ('su','SU','수리학','su','26-2')")
+        connection.execute("INSERT INTO Course VALUES ('su','SU','구조역학','su','26-2')")
         connection.execute("INSERT INTO Schedule (course_id,weekday,start,end,id) VALUES ('su',1,?,?,'s1')",
                            (10 * 3_600_000, 12 * 3_600_000))
-        linked = app_ingest.link_recording(connection, make_session(tmp_path, "수리학", "2026-09-29T10:05:00+09:00"))
+        linked = app_ingest.link_recording(connection, make_session(tmp_path, "구조역학", "2026-09-29T10:05:00+09:00"))
         google = {"job_id": "g", "state": "done", "audio": linked["master"], "provider": "gemini_transcribe",
-                  "output": str(_job_output(tmp_path, "26.9.29 수리학.txt"))}
-        whisper_out = tmp_path / "out" / "26.9.29 수리학 (Whisper).txt"
+                  "output": str(_job_output(tmp_path, "26.9.29 구조역학.txt"))}
+        whisper_out = tmp_path / "out" / "26.9.29 구조역학 (Whisper).txt"
         whisper_out.write_bytes(codecs.BOM_UTF8 + "00:00 \r\n합성 Whisper 문단입니다.\r\n".encode())
         whisper = {"job_id": "w", "state": "qa_warning", "audio": "C:/elsewhere/copy.mp3",
                    "audio_sha256": connection.execute("SELECT sha256 FROM MediaAsset").fetchone()[0],
@@ -295,7 +295,7 @@ def test_D063_whisper_may_start_during_a_recording_but_google_may_not(semester, 
     with SessionLock(live):
         google = CliRunner().invoke(cli.app, ["transcribe", "run", str(source), "--root", str(root)])
         whisper = CliRunner().invoke(cli.app, ["transcribe", "run", str(source), "--provider", "whisper",
-                                               "--course", "그지계", "--root", str(root)])
+                                               "--course", "도시계", "--root", str(root)])
     assert google.exit_code == 1 and "녹음 중" in google.output
     assert whisper.exit_code == 0, whisper.output
     assert started == ["whisper_groq"] and lowered == [True]

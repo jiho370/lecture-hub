@@ -20,14 +20,14 @@ def pages(path):
 
 @pytest.fixture
 def library(tmp_path):
-    folder = tmp_path / "수리학"
+    folder = tmp_path / "구조역학"
     folder.mkdir()
     with closing(db.connect(tmp_path / "lecturehub.sqlite")) as connection:
         db.migrate(connection)
-        connection.execute("INSERT INTO Course VALUES ('su','SU','수리학','su','26-2')")
+        connection.execute("INSERT INTO Course VALUES ('su','SU','구조역학','su','26-2')")
         connection.execute("INSERT INTO Schedule (course_id,weekday,start,end,id) VALUES ('su',1,?,?,?)",
                            (10 * H, 11 * H + 50 * 60_000, new_ulid()))
-        for mid, title in (("syl", "2026-2 강의계획서_수리학"), ("w4", "Week 4 Viscous flow"),
+        for mid, title in (("syl", "2026-2 강의계획서_구조역학"), ("w4", "Week 4 Viscous flow"),
                            ("w5", "Week 5 Pipe friction"), ("w6", "Week 6 Pipe system")):
             path = folder / f"{title}.pdf"
             path.write_bytes(b"%PDF-1.4 synthetic")
@@ -76,7 +76,7 @@ def test_S3_user_override_wins_today_and_is_continued_next_time(library):
 
 
 def test_S3_new_upload_within_24h_before_class(library, tmp_path):
-    path = tmp_path / "수리학" / "Week 7 Water hammer.pdf"
+    path = tmp_path / "구조역학" / "Week 7 Water hammer.pdf"
     path.write_bytes(b"%PDF-1.4 synthetic")
     uploaded = start_ms("2026-09-29") - 3 * H
     library.execute("INSERT INTO Material (id,course_id,path,sha256,kind,title,page_count,etl_uploaded_at) "
@@ -111,8 +111,8 @@ def test_S3_no_record_falls_back_to_first_in_teaching_order(library):
 
 @pytest.mark.parametrize("title, order", [
     ("Week 5 Hydraulics - Pipe line friction", 5), ("Wk 2-1 사업 만들기", 2), ("3주차 실습", 3),
-    ("제04장 재무보고", 4), ("그린지역_05_수자원계획_2026", 5), ("1_댐 일반_수공구조물", 1),
-    ("091726 생물환경조절공학 2주차 실습", 20260917), ("농업용저수지(백곡) 둑높임사업", None),
+    ("제04장 재무보고", 4), ("도시계획_05_수자원계획_2026", 5), ("1_댐 일반_수공구조물", 1),
+    ("091726 환경조절공학 2주차 실습", 20260917), ("농업용토질역학(백곡) 둑높임사업", None),
 ])
 def test_S3_teaching_order_from_file_names(title, order):
     assert mp.order_of(title) == order
@@ -121,7 +121,7 @@ def test_S3_teaching_order_from_file_names(title, order):
 def test_S3_class_for_now_is_current_or_next_class(library):
     tz = datetime.now().astimezone().tzinfo
     before = mp.class_for_now(library, datetime(2026, 9, 29, 9, 0, tzinfo=tz))
-    assert before["date"] == "2026-09-29" and not before["current"] and before["course"] == "수리학"
+    assert before["date"] == "2026-09-29" and not before["current"] and before["course"] == "구조역학"
     during = mp.class_for_now(library, datetime(2026, 9, 29, 10, 30, tzinfo=tz))
     assert during["current"]
     after = mp.class_for_now(library, datetime(2026, 9, 29, 12, 0, tzinfo=tz))
@@ -132,7 +132,7 @@ def test_S3_render_and_open_stay_inside_cache(tmp_path, monkeypatch):
     pymupdf = pytest.importorskip("pymupdf")
     from lecturehub.materials import opener
 
-    pdf = tmp_path / "수리학" / "합성 자료.pdf"
+    pdf = tmp_path / "구조역학" / "합성 자료.pdf"
     pdf.parent.mkdir()
     document = pymupdf.open()
     for n in range(3):
@@ -164,7 +164,7 @@ def test_S3_powerpoint_is_quit_only_if_we_started_it():
 
     from lecturehub.materials import opener
 
-    command, env = opener.convert_command(Path("C:/수리학/it's.pptx"), Path("C:/cache/x.pdf"))
+    command, env = opener.convert_command(Path("C:/구조역학/it's.pptx"), Path("C:/cache/x.pdf"))
     assert "Get-Process POWERPNT" in command and "if (-not $running) { $app.Quit() }" in command
     assert "finally" in command and "$doc.Close()" in command and env["LH_SRC"].endswith("it's.pptx")
     assert command.count("$app.Quit()") == 1
@@ -205,7 +205,7 @@ def test_S3_no_powerpoint_conversion_while_recording(tmp_path, monkeypatch):
     from lecturehub.ui.app import Api
     from lecturehub.ui.library import Library
 
-    slides = tmp_path / "저수지" / "합성 슬라이드.pptx"
+    slides = tmp_path / "토질역학" / "합성 슬라이드.pptx"
     slides.parent.mkdir()
     slides.write_bytes(b"synthetic pptx")
     calls = []

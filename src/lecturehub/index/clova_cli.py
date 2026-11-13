@@ -12,8 +12,9 @@ from typing import Annotated
 
 import typer
 
-DEFAULT_ROOT = Path(r"C:\Users\JH\Documents\대학\26-2")
-Root = Annotated[Path, typer.Option("--root", help="학기 폴더")]
+from lecturehub.core.settings import root_option_callback
+
+Root = Annotated[Path, typer.Option("--root", callback=root_option_callback, help="학기 폴더(비우면 설정의 학기 폴더)")]
 
 
 def _echo(data) -> None:
@@ -24,7 +25,7 @@ def register(app: typer.Typer) -> None:
     clova = typer.Typer(no_args_is_help=True, help="클로바노트에서 새 노트 받기 — Aside 브라우저")
 
     @clova.command("sync")
-    def sync_command(root: Root = DEFAULT_ROOT,
+    def sync_command(root: Root = None,
                      limit: Annotated[int, typer.Option("--limit", min=1, max=10, help="한 번에 받을 노트 수")] = 3) -> None:
         from lecturehub.core import db
 
@@ -39,7 +40,7 @@ def register(app: typer.Typer) -> None:
             raise typer.Exit(1)
 
     @clova.command("status")
-    def status_command(root: Root = DEFAULT_ROOT) -> None:
+    def status_command(root: Root = None) -> None:
         from . import clova_fetch
 
         _echo(clova_fetch.load_status(Path(root)) or {"checked_at": None})

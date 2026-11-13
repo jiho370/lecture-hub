@@ -9,20 +9,21 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
+from lecturehub.core import edition
 
 from lecturehub.ui import backend as backend_module
 from lecturehub.ui.backend import Backend, find_running_session, load_courses, today_slots
 
-TIMETABLE = "폴더,과목,요일,시작,종료\r\n수리학,수리학 및 실험,화,10:00,11:50\r\n저수지,지역수자원시스템설계,화,14:00,17:50\r\n" \
-            "독일어,초급독일어 1,월,14:00,15:15\r\n"
+TIMETABLE = "폴더,과목,요일,시작,종료\r\n구조역학,구조역학 및 실험,화,10:00,11:50\r\n토질역학,수자원설계,화,14:00,17:50\r\n" \
+            "기초어학,기초어학 1,월,14:00,15:15\r\n"
 
 
 @pytest.fixture
 def semester(tmp_path, monkeypatch):
     root = tmp_path / "대학" / "26-2 (합성)"
-    (root / "녹음본" / "수리학").mkdir(parents=True)
-    for name in ("26.9.1 수리학.m4a", "26.9.8 수리학.m4a", "메모.txt"):
-        (root / "녹음본" / "수리학" / name).write_bytes(b"x")
+    (root / "녹음본" / "구조역학").mkdir(parents=True)
+    for name in ("26.9.1 구조역학.m4a", "26.9.8 구조역학.m4a", "메모.txt"):
+        (root / "녹음본" / "구조역학" / name).write_bytes(b"x")
     (root / "시간표.csv").write_bytes(codecs.BOM_UTF8 + TIMETABLE.encode("utf-8"))
     (root / "_lecturehub").mkdir(exist_ok=True)
     (root / "_lecturehub" / "synthetic_root").write_text("합성 시험 루트", encoding="utf-8")  # fake engine may link here
@@ -50,18 +51,18 @@ def wait_phase(app, *phases, timeout=30):
 
 def test_courses_and_today_from_timetable(semester):
     courses = load_courses(semester / "시간표.csv", semester)
-    assert [c.folder for c in courses] == ["수리학", "저수지", "독일어"]
+    assert [c.folder for c in courses] == ["구조역학", "토질역학", "기초어학"]
     assert courses[0].recordings == 2 and courses[1].recordings == 0  # counts audio only, reads only
-    assert [s["folder"] for s in today_slots(courses, tuesday())] == ["수리학", "저수지"]
+    assert [s["folder"] for s in today_slots(courses, tuesday())] == ["구조역학", "토질역학"]
     info = Backend(clock=tuesday, fake_engine=True).init_info()
-    assert info["course"] == "수리학" and info["date"] == "9/29(화)"
+    assert info["course"] == "구조역학" and info["date"] == "9/29(화)"
     assert info["devices"]["mic"][0]["name"].startswith("FakeSource")
 
 
 def test_record_bookmark_stop_summary(semester):
     app = Backend(clock=tuesday, fake_engine=True)
-    assert app.start("수리학")["ok"]
-    assert not app.start("수리학")["ok"]  # one recording at a time
+    assert app.start("구조역학")["ok"]
+    assert not app.start("구조역학")["ok"]  # one recording at a time
     wait_phase(app, "recording")
     time.sleep(0.6)
     assert app.bookmark()["ok"]
@@ -76,7 +77,7 @@ def test_record_bookmark_stop_summary(semester):
 
 def test_reopened_app_reattaches_and_stops(semester):
     out = semester / "_lecturehub" / "recordings"
-    engine = subprocess.Popen([sys.executable, "-m", "lecturehub.recorder.service", "--fake", "--course", "수리학",
+    engine = subprocess.Popen([sys.executable, "-m", "lecturehub.recorder.service", "--fake", "--course", "구조역학",
                                "--out", str(out)], stdout=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
     try:
         end = time.monotonic() + 20
@@ -87,7 +88,7 @@ def test_reopened_app_reattaches_and_stops(semester):
         while not (app.state()["status"] or {}).get("course") and time.monotonic() < end:
             time.sleep(0.1)
         state = app.state()
-        assert state["attached"] and state["phase"] == "recording" and state["status"]["course"] == "수리학"
+        assert state["attached"] and state["phase"] == "recording" and state["status"]["course"] == "구조역학"
         end = time.monotonic() + 20  # live.json is refreshed once a second; slow under a busy test run
         while (app.state()["status"] or {}).get("elapsed_ms", 0) <= 0 and time.monotonic() < end:
             time.sleep(0.1)
@@ -111,7 +112,7 @@ def test_CONSENT_001_transcription_needs_consent_before_any_upload(semester, mon
     master = semester / "_lecturehub" / "recordings" / "s" / "master.m4a"
     master.parent.mkdir(parents=True)
     master.write_bytes(b"x")
-    app._state.update(phase="done", summary={"master": str(master)}, status={"course": "수리학"})
+    app._state.update(phase="done", summary={"master": str(master)}, status={"course": "구조역학"})
     check = app.transcription_check()
     assert check["needs_consent"] and "Google" in check["notice"]
     assert not app.transcription_start(consent=False)["ok"] and spawned == []
@@ -119,7 +120,7 @@ def test_CONSENT_001_transcription_needs_consent_before_any_upload(semester, mon
     assert app.transcription_start(consent=True)["ok"]
     assert spawned and spawned[0][2:5] == ["lecturehub", "transcribe", "run"] and "--course" in spawned[0]
     consent = json.loads((semester / "_lecturehub" / "consent.json").read_text(encoding="utf-8"))
-    assert consent["gemini_transcribe"]["수리학"]["granted_by"] == "user_app_dialog"
+    assert consent["gemini_transcribe"]["구조역학"]["granted_by"] == "user_app_dialog"
     assert not app.transcription_check()["needs_consent"]
 
 
@@ -193,15 +194,15 @@ def test_S2_auto_transcription_only_for_a_real_course_with_user_consent(semester
     consent = semester / "_lecturehub" / "consent.json"
     consent.parent.mkdir(parents=True, exist_ok=True)
     consent.write_text(json.dumps({"gemini_transcribe": {
-        "수리학": {"granted_by": "user_app_dialog", "authority": "confirmed_by_user"},
+        "구조역학": {"granted_by": "user_app_dialog", "authority": "confirmed_by_user"},
         "합성 드라이런": {"granted_by": "user", "authority": "synthetic_test"},
         "": {"granted_by": "user_app_dialog", "authority": "invalid"}}}, ensure_ascii=False), encoding="utf-8")
-    app._maybe_auto_transcribe({"state": "linked", "master": "a.m4a", "course": "수리학"})
-    app._maybe_auto_transcribe({"state": "linked", "master": "b.m4a", "course": "저수지"})      # no consent
+    app._maybe_auto_transcribe({"state": "linked", "master": "a.m4a", "course": "구조역학"})
+    app._maybe_auto_transcribe({"state": "linked", "master": "b.m4a", "course": "토질역학"})      # no consent
     app._maybe_auto_transcribe({"state": "linked", "master": "c.m4a", "course": "합성 드라이런"})  # synthetic
     app._maybe_auto_transcribe({"state": "linked", "master": "d.m4a", "course": ""})         # blank
-    app._maybe_auto_transcribe({"state": "pending", "master": "e.m4a", "course": "수리학"})   # not linked
-    assert started == [("a.m4a", "수리학")]
+    app._maybe_auto_transcribe({"state": "pending", "master": "e.m4a", "course": "구조역학"})   # not linked
+    assert started == [("a.m4a", "구조역학")]
 
 
 def test_D061_whisper_after_class_only_with_groq_consent_and_key(semester, monkeypatch):
@@ -216,20 +217,20 @@ def test_D061_whisper_after_class_only_with_groq_consent_and_key(semester, monke
     consent = semester / "_lecturehub" / "consent.json"
     consent.parent.mkdir(parents=True, exist_ok=True)
     consent.write_text(json.dumps({
-        "gemini_transcribe": {"저수지": {"granted_by": "user_app_dialog", "authority": "confirmed_by_user"}},
-        "whisper_groq": {"그지계": {"granted_by": "user", "authority": "confirmed_by_user"}}},
+        "gemini_transcribe": {"토질역학": {"granted_by": "user_app_dialog", "authority": "confirmed_by_user"}},
+        "whisper_groq": {"도시계": {"granted_by": "user", "authority": "confirmed_by_user"}}},
         ensure_ascii=False), encoding="utf-8")
     monkeypatch.setattr(groq, "load_api_key", lambda: "gsk_SYNTHETIC")
-    app._maybe_auto_transcribe({"state": "linked", "master": "a.m4a", "course": "그지계"})
-    app._maybe_auto_transcribe({"state": "linked", "master": "b.m4a", "course": "저수지"})   # Google consent only
-    app._maybe_auto_transcribe({"state": "pending", "master": "c.m4a", "course": "그지계"})  # not linked
+    app._maybe_auto_transcribe({"state": "linked", "master": "a.m4a", "course": "도시계"})
+    app._maybe_auto_transcribe({"state": "linked", "master": "b.m4a", "course": "토질역학"})   # Google consent only
+    app._maybe_auto_transcribe({"state": "pending", "master": "c.m4a", "course": "도시계"})  # not linked
     assert [(a[a.index("run") + 1], a[a.index("--provider") + 1]) for a in spawned] == [("a.m4a", "whisper")]
 
     def no_key():
         raise groq.PermanentError("no key")
 
     monkeypatch.setattr(groq, "load_api_key", no_key)
-    app._maybe_auto_transcribe({"state": "linked", "master": "d.m4a", "course": "그지계"})
+    app._maybe_auto_transcribe({"state": "linked", "master": "d.m4a", "course": "도시계"})
     assert len(spawned) == 1 and app.engine_status()["whisper"] == "off"
 
 
@@ -315,9 +316,9 @@ def test_S2_pending_confirmation_links_then_transcribes_when_consented(semester,
     monkeypatch.setattr(app, "_cli", lambda *args, **kw: {"state": "linked", "lecture_id": "L", "media_id": "M",
                                                          "course": args[4], "master": "m.m4a"})
     started = []
-    monkeypatch.setattr(app, "auto_transcription_allowed", lambda course: course == "수리학")
+    monkeypatch.setattr(app, "auto_transcription_allowed", lambda course: course == "구조역학")
     monkeypatch.setattr(app, "transcription_start", lambda *a: started.append(a) or {"ok": True})
-    assert app.confirm_pending("ingest", "수리학")["ok"] and started == [(False, "m.m4a", "수리학")]
+    assert app.confirm_pending("ingest", "구조역학")["ok"] and started == [(False, "m.m4a", "구조역학")]
     assert app.state()["link"]["lecture_id"] == "L" and app.state()["library_version"] == 1
 
 
@@ -339,7 +340,7 @@ def test_S1_2_window_opens_even_if_the_library_layer_cannot_load(semester, monke
     api = app_module.Api(Backend(clock=tuesday, fake_engine=True), library, None)
     result = api.sidebar()
     assert result["ok"] is False and "synthetic index failure" in result["error"]
-    assert api.start("수리학")["ok"]  # recording still starts
+    assert api.start("구조역학")["ok"]  # recording still starts
     wait_phase(api._backend, "recording")
     assert api.stop()["ok"]
     wait_phase(api._backend, "done", timeout=60)
@@ -353,7 +354,7 @@ def test_review_A2_course_is_taken_when_recording_starts_not_when_the_app_opened
     app = Backend(clock=lambda: now["at"], fake_engine=True)
     assert app.init_info()["course"] == ""  # 08:00: no class yet
     now["at"] = tuesday()  # 10:05, window left open
-    assert app.suggest_course() == "수리학"
+    assert app.suggest_course() == "구조역학"
 
     def started(course, source):
         app._state["phase"] = "idle"
@@ -361,9 +362,9 @@ def test_review_A2_course_is_taken_when_recording_starts_not_when_the_app_opened
         args = spawned[-1]
         return args[args.index("--course") + 1], args[args.index("--course-source") + 1]
 
-    assert started("", "unknown") == ("수리학", "timetable_auto")
-    assert started("", "timetable_auto") == ("수리학", "timetable_auto")
-    assert started("저수지", "user_pick") == ("저수지", "user_pick")  # the user's pick is kept
+    assert started("", "unknown") == ("구조역학", "timetable_auto")
+    assert started("", "timetable_auto") == ("구조역학", "timetable_auto")
+    assert started("토질역학", "user_pick") == ("토질역학", "user_pick")  # the user's pick is kept
     assert started("", "user_pick") == ("", "unknown")  # "no course" is not a course choice
 
 
@@ -383,8 +384,8 @@ def test_review_duplicate_jobs_are_never_started_or_resumed(semester, monkeypatc
     monkeypatch.setattr(app, "_register_finished_jobs", lambda: None)
     monkeypatch.setattr(app, "_cli", lambda *a, **k: None)
     assert app.resume_jobs() == [] and spawned == []  # B is a duplicate of finished A
-    monkeypatch.setattr(app, "transcription_check", lambda master, course: {"master": audio, "course": "수리학"})
-    result = app.transcription_start(True, audio, "수리학")
+    monkeypatch.setattr(app, "transcription_check", lambda master, course: {"master": audio, "course": "구조역학"})
+    result = app.transcription_start(True, audio, "구조역학")
     assert not result["ok"] and result["job"] in ("A", "B") and spawned == []
 
 
@@ -396,9 +397,9 @@ def test_class_seems_over_notice_never_stops_by_itself(semester):
     app = Backend(clock=lambda: now["at"], fake_engine=True)
 
     def status(**extra):
-        app._on_event({"type": "status", "elapsed_ms": 1, "course": "수리학", "quiet": False, **extra})
+        app._on_event({"type": "status", "elapsed_ms": 1, "course": "구조역학", "quiet": False, **extra})
 
-    app._on_event({"type": "started", "device": "Fake", "course": "수리학", "mode": "mic", "session_dir": "s",
+    app._on_event({"type": "started", "device": "Fake", "course": "구조역학", "mode": "mic", "session_dir": "s",
                    "keep_awake": True})
     assert app.state()["keep_awake"] is True
     now["at"] = now["at"].replace(hour=11, minute=54)
@@ -425,10 +426,10 @@ def test_class_seems_over_after_long_silence(semester):
 
     now = {"at": datetime(2026, 9, 29, 10, 5).astimezone()}
     app = Backend(clock=lambda: now["at"], fake_engine=True)
-    app._on_event({"type": "started", "device": "Fake", "course": "수리학", "mode": "mic", "session_dir": "s"})
+    app._on_event({"type": "started", "device": "Fake", "course": "구조역학", "mode": "mic", "session_dir": "s"})
     for minutes in range(7):
         now["at"] = datetime(2026, 9, 29, 10, 20).astimezone() + timedelta(minutes=minutes)
-        app._on_event({"type": "status", "elapsed_ms": 1, "course": "수리학", "quiet": True, "paused": minutes == 6})
+        app._on_event({"type": "status", "elapsed_ms": 1, "course": "구조역학", "quiet": True, "paused": minutes == 6})
         if minutes == 5:
             assert "소리" in app.state()["class_over"]["reason"]
 
@@ -443,13 +444,13 @@ def test_mic_and_pc_sound_are_recorded_as_two_files_with_one_transcription(semes
     monkeypatch.setattr(backend_module.EngineLink, "spawn", fake_spawn)
     monkeypatch.setattr(backend_module.time, "sleep", lambda s: None)
     app = Backend(clock=tuesday, fake_engine=True)
-    assert app.start("수리학", "mic", "Fake", "user_pick", with_pc=True)["ok"]
+    assert app.start("구조역학", "mic", "Fake", "user_pick", with_pc=True)["ok"]
     assert [a[a.index("--mode") + 1] for a in spawned] == ["mic", "loopback"]
-    assert "--device-name" not in spawned[1] and spawned[1][spawned[1].index("--course") + 1] == "수리학"
+    assert "--device-name" not in spawned[1] and spawned[1][spawned[1].index("--course") + 1] == "구조역학"
     mic_dir, pc_dir = tmp_path / "mic", tmp_path / "pc"
     mic_dir.mkdir(), pc_dir.mkdir()
     app.engine.session_dir, app.pc_engine.session_dir = mic_dir, pc_dir
-    app._on_event({"type": "started", "device": "Fake", "course": "수리학", "mode": "mic", "session_dir": str(mic_dir)})
+    app._on_event({"type": "started", "device": "Fake", "course": "구조역학", "mode": "mic", "session_dir": str(mic_dir)})
     app._on_pc_event({"type": "started", "session_dir": str(pc_dir)})
     assert json.loads((mic_dir / "pair.json").read_text(encoding="utf-8")) == {"mic": str(mic_dir), "pc": str(pc_dir)}
     assert app.pause(True)["ok"] and (mic_dir / "control.pause").exists() and (pc_dir / "control.pause").exists()
@@ -457,7 +458,7 @@ def test_mic_and_pc_sound_are_recorded_as_two_files_with_one_transcription(semes
 
     transcribed = []
     monkeypatch.setattr(app, "_maybe_auto_transcribe", lambda link: transcribed.append(link["master"]))
-    monkeypatch.setattr(app, "_cli", lambda *a, **k: {"state": "linked", "master": a[2], "course": "수리학"})
+    monkeypatch.setattr(app, "_cli", lambda *a, **k: {"state": "linked", "master": a[2], "course": "구조역학"})
     app._after_recording(mic_dir, "main")
     assert transcribed == []  # waits: the PC sound is the one that gets transcribed
     app._after_recording(pc_dir, "pc")
@@ -468,12 +469,12 @@ def test_pc_sound_failure_falls_back_to_transcribing_the_mic(semester, monkeypat
     monkeypatch.setattr(backend_module.EngineLink, "spawn", lambda self, args, cwd=None: None)
     monkeypatch.setattr(backend_module.time, "sleep", lambda s: None)
     app = Backend(clock=tuesday, fake_engine=True)
-    app.start("수리학", "mic", "Fake", "user_pick", with_pc=True)
-    app._on_event({"type": "started", "device": "Fake", "course": "수리학", "mode": "mic", "session_dir": "m"})
+    app.start("구조역학", "mic", "Fake", "user_pick", with_pc=True)
+    app._on_event({"type": "started", "device": "Fake", "course": "구조역학", "mode": "mic", "session_dir": "m"})
     app._on_pc_event({"type": "started", "session_dir": "p"})
     transcribed = []
     monkeypatch.setattr(app, "_maybe_auto_transcribe", lambda link: transcribed.append(link["master"]))
-    monkeypatch.setattr(app, "_cli", lambda *a, **k: {"state": "linked", "master": a[2], "course": "수리학"})
+    monkeypatch.setattr(app, "_cli", lambda *a, **k: {"state": "linked", "master": a[2], "course": "구조역학"})
     app._after_recording(Path("m"), "main")
     app._on_pc_event({"type": "finalize_error", "message": "합성 실패"})
     deadline = time.monotonic() + 2
@@ -487,8 +488,8 @@ def test_pc_sound_copy_is_named_apart():
 
     from lecturehub.index.archive_copy import archive_name
 
-    assert archive_name(_date(2026, 10, 2), "회계원리", 1, ".mp3", " (PC 소리)") == "26.10.2 회계원리 (PC 소리).mp3"
-    assert archive_name(_date(2026, 10, 2), "회계원리", 2, ".mp3") == "26.10.2 회계원리 2.mp3"
+    assert archive_name(_date(2026, 10, 2), "경제학원론", 1, ".mp3", " (PC 소리)") == "26.10.2 경제학원론 (PC 소리).mp3"
+    assert archive_name(_date(2026, 10, 2), "경제학원론", 2, ".mp3") == "26.10.2 경제학원론 2.mp3"
 
 
 def test_recordings_under_a_minute_are_never_auto_sent(semester, monkeypatch, tmp_path):
@@ -501,8 +502,8 @@ def test_recordings_under_a_minute_are_never_auto_sent(semester, monkeypatch, tm
     started = []
     monkeypatch.setattr(app, "auto_transcription_allowed", lambda course: True)
     monkeypatch.setattr(app, "transcription_start", lambda consent, master, course: started.append(master) or {"ok": True})
-    app._maybe_auto_transcribe({"state": "linked", "master": str(short / "m.mp3"), "course": "수리학"})
-    app._maybe_auto_transcribe({"state": "linked", "master": str(long_ / "m.mp3"), "course": "수리학"})
+    app._maybe_auto_transcribe({"state": "linked", "master": str(short / "m.mp3"), "course": "구조역학"})
+    app._maybe_auto_transcribe({"state": "linked", "master": str(long_ / "m.mp3"), "course": "구조역학"})
     assert started == [str(long_ / "m.mp3")]
 
 
@@ -524,12 +525,12 @@ def test_live_transcription_starts_only_for_consented_courses_at_low_priority(se
     monkeypatch.setattr(backend_module, "spawn", fake_spawn)
     app = Backend(clock=tuesday, fake_engine=True)
     monkeypatch.setattr(app, "_register_finished_jobs", lambda: None)
-    monkeypatch.setattr(app, "auto_transcription_allowed", lambda course: course == "수리학")
-    app._start_live(str(tmp_path / "s1"), "저수지")
+    monkeypatch.setattr(app, "auto_transcription_allowed", lambda course: course == "구조역학")
+    app._start_live(str(tmp_path / "s1"), "토질역학")
     assert spawned == []  # no consent
     session = tmp_path / "s2"
     session.mkdir()
-    app._start_live(str(session), "수리학")
+    app._start_live(str(session), "구조역학")
     args, kw = spawned[0]
     assert args[3:6] == ["transcribe", "live", str(session)] and kw.get("below_normal") is True
     jobs = semester / "_lecturehub" / "jobs" / "L"
@@ -538,10 +539,10 @@ def test_live_transcription_starts_only_for_consented_courses_at_low_priority(se
                                                  "live": {"session_dir": str(session)}}), encoding="utf-8")
     master = str(session / "master.mp3")
     assert [s["job_id"] for s in app._jobs_for(master)] == ["L"]  # the live job counts: no second job
-    monkeypatch.setattr(app, "transcription_check", lambda m, c: {"master": master, "course": "수리학"})
-    assert app.transcription_start(True, master, "수리학")["ok"] is False  # alive: nothing new is started
+    monkeypatch.setattr(app, "transcription_check", lambda m, c: {"master": master, "course": "구조역학"})
+    assert app.transcription_start(True, master, "구조역학")["ok"] is False  # alive: nothing new is started
     app._live["process"].poll = lambda: 0  # the live process died (e.g. the app was killed)
-    result = app.transcription_start(True, master, "수리학")
+    result = app.transcription_start(True, master, "구조역학")
     assert result == {"ok": True, "resumed": "L"}  # review L2: the live job is resumed, never replaced
     assert spawned[-1][0][3:6] == ["transcribe", "resume", "L"]
 
@@ -554,9 +555,9 @@ def test_discard_while_recording_recycles_the_session_and_skips_linking(semester
     monkeypatch.setattr(app, "_after_recording", lambda *a, **k: linked.append(a))
     session = tmp_path / "20260929_174645_loopback"
     session.mkdir()
-    app.start("수리학", "mic", "Fake", "user_pick")
+    app.start("구조역학", "mic", "Fake", "user_pick")
     app.engine.session_dir = session
-    app._on_event({"type": "started", "device": "Fake", "course": "수리학", "mode": "mic", "session_dir": str(session)})
+    app._on_event({"type": "started", "device": "Fake", "course": "구조역학", "mode": "mic", "session_dir": str(session)})
     assert app.discard()["ok"] and (session / "control.discard").exists()
     app._on_event({"type": "discarded", "session_dir": str(session), "report": {"total_ms": 1000}})
     deadline = time.monotonic() + 2
@@ -604,11 +605,11 @@ def test_second_source_starts_and_stops_on_its_own(semester, monkeypatch, tmp_pa
 def test_main_stop_leaves_an_independent_second_source_running(semester, monkeypatch, tmp_path):
     monkeypatch.setattr(backend_module.EngineLink, "spawn", lambda self, args, cwd=None: None)
     app = Backend(clock=tuesday, fake_engine=True)
-    app.start("수리학", "mic", "Fake", "user_pick")
+    app.start("구조역학", "mic", "Fake", "user_pick")
     mic_dir, pc_dir = tmp_path / "m", tmp_path / "p"
     mic_dir.mkdir(), pc_dir.mkdir()
     app.engine.session_dir = mic_dir
-    app._on_event({"type": "started", "device": "Fake", "course": "수리학", "mode": "mic", "session_dir": str(mic_dir)})
+    app._on_event({"type": "started", "device": "Fake", "course": "구조역학", "mode": "mic", "session_dir": str(mic_dir)})
     app.start_companion()
     app.pc_engine.session_dir = pc_dir
     app._on_pc_event({"type": "started", "session_dir": str(pc_dir)})
@@ -616,7 +617,7 @@ def test_main_stop_leaves_an_independent_second_source_running(semester, monkeyp
     app._on_event({"type": "stopped", "report": {"total_ms": 1}, "session_dir": str(mic_dir)})
     app._on_event({"type": "finalized", "master": "m.mp3", "session_dir": str(mic_dir)})
     assert app.state()["phase"] == "done" and app.state()["pc"]["state"] == "recording" and app.recording
-    assert app.start("수리학", "mic", "Fake", "user_pick")["ok"] is False  # the second one is still running
+    assert app.start("구조역학", "mic", "Fake", "user_pick")["ok"] is False  # the second one is still running
 
 
 def test_fake_engine_never_touches_a_real_library(tmp_path, monkeypatch):
@@ -634,14 +635,14 @@ def test_fake_engine_never_touches_a_real_library(tmp_path, monkeypatch):
     monkeypatch.setattr(app, "_cli", lambda *a, **k: called.append(a) or {})
     monkeypatch.setattr(backend_module, "spawn", lambda *a, **k: called.append(a))
     app._after_recording(tmp_path / "rec" / "s")
-    app._start_live(str(tmp_path / "rec" / "s"), "수리학")
+    app._start_live(str(tmp_path / "rec" / "s"), "구조역학")
     assert called == [] and app.state()["link"]["state"] == "skipped"
 
 
 def test_a_synthetic_source_never_records_into_a_real_library(semester, tmp_path, monkeypatch):
     (semester / "_lecturehub" / "synthetic_root").unlink()  # now it looks like the user's real library
     app = Backend(clock=tuesday, fake_engine=True)
-    out = app.start("수리학", course_source="user_pick")
+    out = app.start("구조역학", course_source="user_pick")
     assert not out["ok"] and "실제 라이브러리" in out["reason"]
     assert app.state()["phase"] == "idle" and not (semester / "_lecturehub" / "recordings").exists()
     app.out_dir = tmp_path / "scratch_rec"  # outside any library: allowed
@@ -650,7 +651,7 @@ def test_a_synthetic_source_never_records_into_a_real_library(semester, tmp_path
     assert app._synthetic_out_refused() is None
 
 
-def _recording(app, folder, monkeypatch, course="수리학", mode="mic"):
+def _recording(app, folder, monkeypatch, course="구조역학", mode="mic"):
     monkeypatch.setattr(backend_module.EngineLink, "spawn", lambda self, args, cwd=None: None)
     assert app.start(course, mode, "Fake", "user_pick")["ok"]
     session = folder / f"s_{mode}"
@@ -671,7 +672,7 @@ def test_auto_stop_after_fifteen_quiet_minutes_saves_and_marks_the_point(semeste
 
     def minute(m, quiet=True):
         now["at"] = datetime(2026, 9, 29, 10, 20).astimezone() + timedelta(minutes=m)
-        app._on_event({"type": "status", "elapsed_ms": 900_000 + m * 60_000, "course": "수리학", "quiet": quiet})
+        app._on_event({"type": "status", "elapsed_ms": 900_000 + m * 60_000, "course": "구조역학", "quiet": quiet})
 
     minute(0)
     minute(5)
@@ -696,7 +697,7 @@ def test_auto_stop_after_fifteen_quiet_minutes_saves_and_marks_the_point(semeste
     muted.class_over_answer("mute")
     for m in range(40):
         now["at"] = datetime(2026, 9, 29, 13, 0).astimezone() + timedelta(minutes=m)
-        muted._on_event({"type": "status", "elapsed_ms": m * 60_000, "course": "수리학", "quiet": True})
+        muted._on_event({"type": "status", "elapsed_ms": m * 60_000, "course": "구조역학", "quiet": True})
     time.sleep(0.2)
     assert not (other / "control.stop").exists()
 
@@ -725,7 +726,7 @@ def test_a_long_pause_is_reminded_but_never_stopped(semester, monkeypatch, tmp_p
     session = _recording(app, tmp_path, monkeypatch)
     for m in range(40):
         now["at"] += timedelta(minutes=1)
-        app._on_event({"type": "status", "elapsed_ms": 1, "course": "수리학", "quiet": True, "paused": True})
+        app._on_event({"type": "status", "elapsed_ms": 1, "course": "구조역학", "quiet": True, "paused": True})
         if m == 8:
             assert app.state()["class_over"] is None
     time.sleep(0.2)
@@ -742,24 +743,24 @@ def test_next_class_is_offered_and_switch_saves_then_records_it(semester, monkey
     session = _recording(app, tmp_path, monkeypatch)
     monkeypatch.setattr(backend_module.EngineLink, "spawn", lambda self, args, cwd=None: spawned.append(args))
     monkeypatch.setattr(app, "_after_recording", lambda *a, **k: None)
-    app._on_event({"type": "status", "elapsed_ms": 1, "course": "수리학", "quiet": False})
+    app._on_event({"type": "status", "elapsed_ms": 1, "course": "구조역학", "quiet": False})
     assert app.state().get("next_class") is None  # 15 minutes before 14:00
     now["at"] = datetime(2026, 9, 29, 13, 51).astimezone()
-    app._on_event({"type": "status", "elapsed_ms": 1, "course": "수리학", "quiet": False})
+    app._on_event({"type": "status", "elapsed_ms": 1, "course": "구조역학", "quiet": False})
     offer = app.state()["next_class"]
-    assert offer["course"] == "저수지" and offer["start"] == "14:00"
+    assert offer["course"] == "토질역학" and offer["start"] == "14:00"
     result = app.next_class_answer("switch")
-    assert result == {"ok": True, "course": "저수지"} and (session / "control.stop").exists()
+    assert result == {"ok": True, "course": "토질역학"} and (session / "control.stop").exists()
     app._on_event({"type": "stopped", "report": {"total_ms": 1}, "session_dir": str(session)})
     app._on_event({"type": "finalized", "master": "m.mp3", "session_dir": str(session)})
     for _ in range(40):
         if spawned:
             break
         time.sleep(0.1)
-    assert spawned and spawned[-1][spawned[-1].index("--course") + 1] == "저수지"
+    assert spawned and spawned[-1][spawned[-1].index("--course") + 1] == "토질역학"
     assert spawned[-1][spawned[-1].index("--mode") + 1] == "mic"
-    app._on_event({"type": "started", "device": "Fake", "course": "저수지", "mode": "mic", "session_dir": str(session)})
-    app._on_event({"type": "status", "elapsed_ms": 1, "course": "저수지", "quiet": False})
+    app._on_event({"type": "started", "device": "Fake", "course": "토질역학", "mode": "mic", "session_dir": str(session)})
+    app._on_event({"type": "status", "elapsed_ms": 1, "course": "토질역학", "quiet": False})
     assert app.state().get("next_class") is None
 
 
@@ -787,14 +788,14 @@ def test_reattached_recording_gets_the_notice_and_the_auto_stop(semester, monkey
     session = tmp_path / "found"
     session.mkdir()
     started = int(datetime(2026, 9, 29, 10, 2).astimezone().timestamp() * 1000)
-    (session / "session.json").write_text(json.dumps({"started_at": started, "course": "수리학", "mode": "mic",
+    (session / "session.json").write_text(json.dumps({"started_at": started, "course": "구조역학", "mode": "mic",
                                                       "device_name": "Fake"}), encoding="utf-8")
     app._attach(session)
-    app._on_event({"type": "status", "elapsed_ms": 1, "course": "수리학", "quiet": False})
+    app._on_event({"type": "status", "elapsed_ms": 1, "course": "구조역학", "quiet": False})
     assert "11:50" in app.state()["class_over"]["reason"]
     for m in range(1, 17):
         now["at"] += timedelta(minutes=1)
-        app._on_event({"type": "status", "elapsed_ms": m, "course": "수리학", "quiet": True})
+        app._on_event({"type": "status", "elapsed_ms": m, "course": "구조역학", "quiet": True})
     time.sleep(0.3)
     assert (session / "control.stop").exists()
 
@@ -830,13 +831,13 @@ def test_recording_engines_say_why_a_button_is_off(semester, monkeypatch):
     from lecturehub.ui import backend as backend_module
 
     app = Backend(clock=tuesday, fake_engine=True)
-    master = semester / "녹음본" / "수리학" / "26.9.8 수리학.m4a"
+    master = semester / "녹음본" / "구조역학" / "26.9.8 구조역학.m4a"
     _job(semester, "jobs_whisper", "whisper_groq", str(master), "waiting_for_quota", next_eligible_at=123,
          chunks=[{"state": "done"}, {"state": "queued"}])
     monkeypatch.setattr(groq, "load_api_key", lambda: "gsk_SYNTHETIC")
     monkeypatch.setattr(backend_module, "_claude_exe", lambda: None)
     view = app.recording_engines(str(master))
-    assert view["course"] == "수리학"  # inferred from the 녹음본 folder
+    assert view["course"] == "구조역학"  # inferred from the 녹음본 folder
     w, m = view["engines"]["whisper"], view["engines"]["mai"]
     assert not w["can_start"] and "한도 대기" in w["why"] and w["job"]["next_eligible_at"] == 123
     assert w["job"]["chunks_done"] == 1 and w["job"]["chunks_total"] == 2
@@ -861,6 +862,7 @@ def test_engine_start_whisper_blank_course_needs_the_users_yes(semester, monkeyp
     assert "--consent-once" in spawned[0] and "whisper" in spawned[0]
 
 
+@pytest.mark.skipif(not edition.has("mai"), reason="MAI automation is excluded from the public edition")
 def test_MAI_ASIDE_006_mai_button_uploads_through_aside_without_claude(semester, monkeypatch):
     """[MAI 실행] with the Aside CLI: prepare, then `mai run` in the background — no Claude window (2026-11-06)."""
     app = Backend(clock=tuesday, fake_engine=True)
@@ -872,7 +874,7 @@ def test_MAI_ASIDE_006_mai_button_uploads_through_aside_without_claude(semester,
     monkeypatch.setattr(app, "_open_claude", lambda *a, **k: pytest.fail("Aside path must not open Claude"))
     spawned = []
     monkeypatch.setattr(backend_module, "spawn", lambda args, **kw: spawned.append((args, kw)) or _Done())
-    result = app._mai_start("x.m4a", "수리학", [])
+    result = app._mai_start("x.m4a", "구조역학", [])
     assert result["ok"] and result["via"] == "aside" and result["job_id"] == "01SYNTHETICJOB"
     args, kw = spawned[0]
     assert args[args.index("mai"):args.index("mai") + 3] == ["mai", "run", "01SYNTHETICJOB"] and kw["below_normal"]
@@ -880,6 +882,7 @@ def test_MAI_ASIDE_006_mai_button_uploads_through_aside_without_claude(semester,
     assert app.engine_status()["mai"] in ("agent", "manual")
 
 
+@pytest.mark.skipif(not edition.has("mai"), reason="MAI automation is excluded from the public edition")
 def test_MAI_ASIDE_006_again_after_a_stopped_aside_run_resumes_the_same_job(semester, monkeypatch):
     app = Backend(clock=tuesday, fake_engine=True)
     master = semester / "_lecturehub" / "recordings" / "s" / "master.m4a"
@@ -892,7 +895,7 @@ def test_MAI_ASIDE_006_again_after_a_stopped_aside_run_resumes_the_same_job(seme
     monkeypatch.setattr(app, "_mai_start", lambda *a, **k: pytest.fail("must not make new chunks"))
     spawned = []
     monkeypatch.setattr(backend_module, "spawn", lambda args, **kw: spawned.append(args) or _Done())
-    result = app.engine_start("mai", str(master), "수리학")
+    result = app.engine_start("mai", str(master), "구조역학")
     assert result["ok"] and result["job_id"] == "01STOPPEDJOB" and "01STOPPEDJOB" in spawned[0]
 
 
@@ -900,14 +903,14 @@ def test_CAP_007_captions_button_needs_consent_then_starts_in_the_background(sem
     app = Backend(clock=tuesday, fake_engine=True)
     spawned = []
     monkeypatch.setattr(backend_module, "spawn", lambda args, **kw: spawned.append(args) or _Done())
-    first = app.captions_start("수리학", "mic")
+    first = app.captions_start("구조역학", "mic")
     assert first["needs_consent"] and not first["once_only"] and spawned == []
-    assert app.captions_start("수리학", "mic", consent=True)["needs_consent"]  # a named course needs the native dialog
-    ok = app.captions_start("수리학", "pc", store_consent=True)
+    assert app.captions_start("구조역학", "mic", consent=True)["needs_consent"]  # a named course needs the native dialog
+    ok = app.captions_start("구조역학", "pc", store_consent=True)
     assert ok["ok"] and spawned[0][spawned[0].index("captions"):spawned[0].index("captions") + 2] == ["captions", "start"]
     assert spawned[0][spawned[0].index("--source") + 1] == "pc" and "--consent-once" not in spawned[0]
     consent = json.loads((semester / "_lecturehub" / "consent.json").read_text(encoding="utf-8"))
-    assert consent["google_live"]["수리학"]["granted_by"] == "user_app_dialog"
+    assert consent["google_live"]["구조역학"]["granted_by"] == "user_app_dialog"
     assert "--confirmed" not in spawned[0]  # Gemini Live alone unless Chirp is ticked
     blank = app.captions_start("", "mic", consent=True, chirp=True)
     assert blank["ok"] and "--consent-once" in spawned[1] and "--confirmed" in spawned[1]
@@ -923,33 +926,35 @@ def test_CAP_007_api_stores_course_consent_only_with_the_native_token(semester, 
     seen = []
     monkeypatch.setattr(app, "captions_start",
                         lambda course, source, consent, store, chirp, quick: seen.append((store, chirp)) or {"ok": True})
-    assert api.captions_start("수리학", "mic", True, "forged-token")["needs_confirm"]
-    api.captions_start("수리학", "mic", True, None)
+    assert api.captions_start("구조역학", "mic", True, "forged-token")["needs_confirm"]
+    api.captions_start("구조역학", "mic", True, None)
     api.captions_start("", "mic", True, None, True)
     assert seen == [(False, False), (False, True)]
 
 
+@pytest.mark.skipif(not edition.has("qa"), reason="Q&A is excluded from the public edition")
 def test_QA_006_helper_needs_consent_then_starts_captions_and_the_helper(semester, monkeypatch):
     """User 2026-11-07: presentation Q&A helper. Captions off: they start (Gemini Live) next to the helper."""
     app = Backend(clock=tuesday, fake_engine=True)
     spawned = []
     monkeypatch.setattr(backend_module, "spawn", lambda args, **kw: spawned.append(args) or _Done())
-    folder = semester / "수리학" / "과제" / "합성 발표"
+    folder = semester / "구조역학" / "과제" / "합성 발표"
     folder.mkdir(parents=True)
     (folder / "합성덱.pptx").write_bytes(b"x")
     assert not app.qa_start("", str(folder))["ok"]  # consent is per course
-    first = app.qa_start("수리학", str(folder))
+    first = app.qa_start("구조역학", str(folder))
     assert first["needs_consent"] and set(first["needs"]) == {"claude_qa", "google_live"} and spawned == []
-    ok = app.qa_start("수리학", str(folder), store_qa=True, store_live=True)
+    ok = app.qa_start("구조역학", str(folder), store_qa=True, store_live=True)
     assert ok["ok"] and len(spawned) == 2
     cap, helper = spawned
     assert cap[cap.index("captions"):cap.index("captions") + 2] == ["captions", "start"] and "--no-quick" not in cap
     assert helper[helper.index("qa"):helper.index("qa") + 2] == ["qa", "start"]
     assert helper[helper.index("--folder") + 1] == str(folder)
     consent = json.loads((semester / "_lecturehub" / "consent.json").read_text(encoding="utf-8"))
-    assert consent["claude_qa"]["수리학"]["granted_by"] == "user_app_dialog"
+    assert consent["claude_qa"]["구조역학"]["granted_by"] == "user_app_dialog"
 
 
+@pytest.mark.skipif(not edition.has("qa"), reason="Q&A is excluded from the public edition")
 def test_QA_006_running_chirp_gets_gemini_live_for_the_qa_and_back_after(semester, monkeypatch):
     from lecturehub.transcription import captions
 
@@ -960,12 +965,13 @@ def test_QA_006_running_chirp_gets_gemini_live_for_the_qa_and_back_after(semeste
     monkeypatch.setattr(captions, "request_quick", lambda root, on: switched.append(on))
     folder = semester / "합성 자료"
     folder.mkdir()
-    ok = app.qa_start("수리학", str(folder), store_qa=True)
+    ok = app.qa_start("구조역학", str(folder), store_qa=True)
     assert ok["ok"] and switched == [True] and len(spawned) == 1 and "qa" in spawned[0]
     app.qa_stop()
     assert switched == [True, False]  # Chirp alone again, as before the Q&A
 
 
+@pytest.mark.skipif(not edition.has("qa"), reason="Q&A is excluded from the public edition")
 def test_QA_007_api_stores_qa_consent_only_with_the_native_token(semester, monkeypatch):
     from lecturehub.ui.app import Api
 
@@ -973,12 +979,13 @@ def test_QA_007_api_stores_qa_consent_only_with_the_native_token(semester, monke
     api = Api(app)
     seen = []
     monkeypatch.setattr(app, "qa_start", lambda course, folder, store_qa, store_live, model, pack="": seen.append((store_qa, store_live)) or {"ok": True})
-    assert api.qa_start("수리학", "x", "forged", None)["needs_confirm"]
-    assert api.qa_start("수리학", "x", None, "forged")["needs_confirm"]
-    api.qa_start("수리학", "x", None, None)
+    assert api.qa_start("구조역학", "x", "forged", None)["needs_confirm"]
+    assert api.qa_start("구조역학", "x", None, "forged")["needs_confirm"]
+    api.qa_start("구조역학", "x", None, None)
     assert seen == [(False, False)]
 
 
+@pytest.mark.skipif(not edition.has("qa"), reason="Q&A is excluded from the public edition")
 def test_QA_008_helper_starts_from_a_presentation_pack_with_its_course(semester, monkeypatch):
     """P-046: the user picks a presentation, not a course; consent and captions use the pack's course."""
     from lecturehub.transcription import qa_packs
@@ -987,13 +994,13 @@ def test_QA_008_helper_starts_from_a_presentation_pack_with_its_course(semester,
     app = Backend(clock=tuesday, fake_engine=True)
     spawned = []
     monkeypatch.setattr(backend_module, "spawn", lambda args, **kw: spawned.append(args) or _Done())
-    folder = semester / "수리학" / "과제" / "합성 발표"
+    folder = semester / "구조역학" / "과제" / "합성 발표"
     folder.mkdir(parents=True)
     (folder / "대본.md").write_text("합성 대본", encoding="utf-8")
     made = qa_packs.create(semester, "합성 발표", folder)  # packs are made in Claude Code (P-049)
-    assert made["ok"] and made["course"] == "수리학" and [p["id"] for p in app.qa_packs()["packs"]] == [made["id"]]
+    assert made["ok"] and made["course"] == "구조역학" and [p["id"] for p in app.qa_packs()["packs"]] == [made["id"]]
     first = app.qa_start("", "", pack=made["id"])
-    assert first["needs_consent"] and first["course"] == "수리학" and spawned == []
+    assert first["needs_consent"] and first["course"] == "구조역학" and spawned == []
     assert app.qa_start("", "", store_qa=True, store_live=True, pack=made["id"])["ok"]
     helper = spawned[-1]
     assert helper[helper.index("--pack") + 1] == made["id"] and "--folder" not in helper and "--course" not in helper
@@ -1002,13 +1009,14 @@ def test_QA_008_helper_starts_from_a_presentation_pack_with_its_course(semester,
     api = Api(app)
     monkeypatch.setattr(app, "qa_start", lambda *a: seen.append(a) or {"ok": True})
     monkeypatch.setattr(api, "_take_consent_token", lambda token, provider, course: seen.append((provider, course)) or True)
-    api.qa_start("저수지", "", "tok", None, "sonnet", made["id"])  # the page's course is ignored for a pack
-    assert seen[0] == ("claude_qa", "수리학") and seen[1][0] == "수리학" and seen[1][-1] == made["id"]
+    api.qa_start("토질역학", "", "tok", None, "sonnet", made["id"])  # the page's course is ignored for a pack
+    assert seen[0] == ("claude_qa", "구조역학") and seen[1][0] == "구조역학" and seen[1][-1] == made["id"]
     assert qa_packs.load(semester, made["id"])["folder_ok"]
     for gone in ("qa_pack_create", "qa_pack_folder", "qa_pack_prepare", "qa_pack_open", "qa_pick_folder", "qa_suggest_folder"):
         assert not hasattr(api, gone) and not hasattr(app, gone), gone  # P-049: edited in Claude Code only
 
 
+@pytest.mark.skipif(not edition.has("mai"), reason="MAI automation is excluded from the public edition")
 def test_mai_button_never_consents_for_a_blank_course(semester, monkeypatch):
     app = Backend(clock=tuesday, fake_engine=True)
     master = semester / "_lecturehub" / "recordings" / "s" / "master.m4a"
@@ -1031,9 +1039,9 @@ def test_source_is_remembered_per_course_from_real_starts(semester, monkeypatch)
     assert app.init_info()["prefs"] == {"source_by_course": {}, "last_extra": None}
     assert app.start("AI 외부 강의", "loopback", None, "user_pick")["ok"]
     app._state["phase"] = "idle"
-    assert app.start("수리학", "mic", "Fake", "user_pick", with_pc=True)["ok"]
+    assert app.start("구조역학", "mic", "Fake", "user_pick", with_pc=True)["ok"]
     prefs = Backend(clock=tuesday, fake_engine=True).init_info()["prefs"]
-    assert prefs == {"source_by_course": {"AI 외부 강의": "pc", "수리학": "both"}, "last_extra": "AI 외부 강의"}
+    assert prefs == {"source_by_course": {"AI 외부 강의": "pc", "구조역학": "both"}, "last_extra": "AI 외부 강의"}
     assert json.loads((semester / "_lecturehub" / "ui_prefs.json").read_text(encoding="utf-8"))["last_extra"] == "AI 외부 강의"
 
 
@@ -1047,10 +1055,10 @@ def test_a_recording_under_a_minute_waits_for_keep_or_discard(semester, monkeypa
 
     def record(seconds, name):
         app._state["phase"] = "idle"
-        assert app.start("수리학", "mic", "Fake", "user_pick")["ok"]
+        assert app.start("구조역학", "mic", "Fake", "user_pick")["ok"]
         session = tmp_path / name
         session.mkdir()
-        app._on_event({"type": "started", "device": "Fake", "course": "수리학", "mode": "mic", "session_dir": str(session)})
+        app._on_event({"type": "started", "device": "Fake", "course": "구조역학", "mode": "mic", "session_dir": str(session)})
         app._on_event({"type": "stopped", "report": {"total_ms": seconds * 1000}, "session_dir": str(session)})
         app._on_event({"type": "finalized", "master": str(session / "m.mp3"), "session_dir": str(session)})
         return session
@@ -1084,13 +1092,13 @@ def test_IMPORT_011_an_imported_recording_is_sent_by_itself_only_as_the_lectures
     monkeypatch.setattr(app, "transcription_start", lambda consent, master=None, course=None: started.append(
         (consent, master, course)) or {"ok": True})
     (semester / "_lecturehub" / "consent.json").write_text(json.dumps({"gemini_transcribe": {
-        "수리학": {"granted_by": "user_app_dialog", "authority": "confirmed_by_user"}}}, ensure_ascii=False), encoding="utf-8")
-    link = {"state": "linked", "master": "a.m4a", "course": "수리학", "duration_ms": 75 * 60_000,
+        "구조역학": {"granted_by": "user_app_dialog", "authority": "confirmed_by_user"}}}, ensure_ascii=False), encoding="utf-8")
+    link = {"state": "linked", "master": "a.m4a", "course": "구조역학", "duration_ms": 75 * 60_000,
             "other_recordings": 0, "transcripts": 0}
     before = app.state()["library_version"]
     assert app.after_import(link) == {"started": ["google"], "why": ""}
-    assert started == [(False, "a.m4a", "수리학")] and app.state()["library_version"] == before + 1
-    assert app.after_import({**link, "course": "저수지"}) == {"started": [], "why": "이 과목은 아직 전사 동의가 없습니다"}
+    assert started == [(False, "a.m4a", "구조역학")] and app.state()["library_version"] == before + 1
+    assert app.after_import({**link, "course": "토질역학"}) == {"started": [], "why": "이 과목은 아직 전사 동의가 없습니다"}
     assert "이미 녹음이나 전사" in app.after_import({**link, "other_recordings": 1})["why"]
     assert "이미 녹음이나 전사" in app.after_import({**link, "transcripts": 1})["why"]
     assert "1분보다 짧은" in app.after_import({**link, "duration_ms": 20_000})["why"]
@@ -1114,7 +1122,7 @@ def test_IMPORT_012_a_file_that_needs_converting_waits_for_the_recording_to_end(
 
         def import_commit(self, item, today):
             self.seen.append(item["path"])
-            return {"ok": True, "master": item["path"], "course": "수리학"}
+            return {"ok": True, "master": item["path"], "course": "구조역학"}
 
     class Back:
         phase = "recording"
@@ -1158,22 +1166,22 @@ def test_TLANG_006_engine_buttons_carry_the_speech_language(semester, monkeypatc
     master = semester / "_lecturehub" / "recordings" / "s" / "master.mp3"
     master.parent.mkdir(parents=True)
     master.write_bytes(b"x")
-    (semester / "_lecturehub" / "transcribe_languages.json").write_text('{"수리학": "de"}', encoding="utf-8")
+    (semester / "_lecturehub" / "transcribe_languages.json").write_text('{"구조역학": "de"}', encoding="utf-8")
     monkeypatch.setattr(gemini, "load_api_key", lambda: "SYNTHETIC")
     monkeypatch.setattr(groq, "load_api_key", lambda: "gsk_SYNTHETIC")
     spawned = []
     monkeypatch.setattr(backend_module, "spawn", lambda args, **kw: spawned.append(args) or _Running())
-    view = app.recording_engines(str(master), "수리학")
+    view = app.recording_engines(str(master), "구조역학")
     assert view["language"] == "de" and "auto" in view["languages"]  # the course default is pre-selected
     _job(semester, "jobs", "gemini_transcribe", str(master), "done", preset={"language": "ko"})
-    assert app.recording_engines(str(master), "수리학")["engines"]["gemini_transcribe"]["job"]["language"] == "ko"
-    same = app.engine_start("google", str(master), "수리학", consent=True, language="ko")
+    assert app.recording_engines(str(master), "구조역학")["engines"]["gemini_transcribe"]["job"]["language"] == "ko"
+    same = app.engine_start("google", str(master), "구조역학", consent=True, language="ko")
     assert not same["ok"] and "같은 언어" in same["reason"] and spawned == []
-    other = app.engine_start("google", str(master), "수리학", consent=True, language="de")
+    other = app.engine_start("google", str(master), "구조역학", consent=True, language="de")
     assert other["ok"], other
     args = spawned[-1]
     assert args[args.index("--language") + 1] == "de" and "--again" in args
-    assert app.engine_start("whisper", str(master), "수리학", consent=True, language="auto")["ok"]
+    assert app.engine_start("whisper", str(master), "구조역학", consent=True, language="auto")["ok"]
     assert spawned[-1][spawned[-1].index("--language") + 1] == "auto"
 
 
@@ -1181,13 +1189,13 @@ def test_audit2_start_while_finalizing_says_so_and_a_stuck_merge_is_let_go(semes
     app = Backend(clock=tuesday, fake_engine=True)
     app._state.update(phase="finalizing", summary={"session_dir": "s"})
     app._finalizing_since = time.monotonic()
-    result = app.start("수리학")
+    result = app.start("구조역학")
     assert not result["ok"] and "이전 녹음을 정리하는 중" in result["reason"] and "최대 10분" in result["reason"]
     assert "이미 녹음 중" not in result["reason"]
     stale = object()
     app.engine = stale
     app._finalizing_since = time.monotonic() - app.FINALIZE_LIMIT_S - 1
-    assert app.start("수리학")["ok"]  # past the limit the next class records anyway
+    assert app.start("구조역학")["ok"]  # past the limit the next class records anyway
     try:
         state = wait_phase(app, "recording")
         assert state["phase"] == "recording"

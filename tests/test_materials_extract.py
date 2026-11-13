@@ -40,7 +40,7 @@ def _slides(path, titles, hidden=()):
 @pytest.fixture
 def library(tmp_path):
     root = tmp_path / "학기 (합성)"
-    folder = root / "수리학"
+    folder = root / "구조역학"
     folder.mkdir(parents=True)
     (root / "_lecturehub").mkdir()
     files = {
@@ -54,7 +54,7 @@ def library(tmp_path):
     path = root / "_lecturehub" / "lecturehub.sqlite"
     db.init_db(path)
     with closing(db.connect(path)) as connection:
-        connection.execute("INSERT INTO Course VALUES ('su','SU','수리학','su','26-2')")
+        connection.execute("INSERT INTO Course VALUES ('su','SU','구조역학','su','26-2')")
         for mid, key in (("m_pdf", "pdf"), ("m_pptx", "pptx"), ("m_hwp", "hwp")):
             connection.execute("INSERT INTO Material (id,course_id,path,sha256,kind,title,page_count) "
                                "VALUES (?,?,?,?,?,?,0)",

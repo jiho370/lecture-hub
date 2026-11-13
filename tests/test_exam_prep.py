@@ -11,7 +11,7 @@ from lecturehub.index import exam_prep
 
 
 def _bank(root, name="중간.json", **changes):
-    data = {"version": 1, "course": "회계원리", "bank": "중간고사 대비", "generator": "synthetic", "items": [
+    data = {"version": 1, "course": "경제학원론", "bank": "중간고사 대비", "generator": "synthetic", "items": [
         {"type": "ox", "question": "자산 = 부채 + 자본이다(합성).", "answer": "o", "topic": "1장", "origin": "claude",
          "explanation": "회계등식", "sources": ["합성 p.1"]},
         {"type": "mcq", "question": "차변에 오는 것은(합성)?", "choices": ["자산의 증가", "부채의 증가"], "answer": "자산의 증가",
@@ -19,7 +19,7 @@ def _bank(root, name="중간.json", **changes):
         {"type": "calc", "question": "100 + 20(합성)", "answer": "120", "topic": "2장", "origin": "class_example"},
     ]}
     data.update(changes)
-    path = root / "_lecturehub" / "quiz" / "회계원리" / name
+    path = root / "_lecturehub" / "quiz" / "경제학원론" / name
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     return path
@@ -30,7 +30,7 @@ def library(tmp_path):
     (tmp_path / "_lecturehub").mkdir()
     with closing(db.connect(tmp_path / "_lecturehub" / "lecturehub.sqlite")) as connection:
         db.migrate(connection)
-        connection.execute("INSERT INTO Course VALUES ('ac','AC','회계원리','ac','26-2')")
+        connection.execute("INSERT INTO Course VALUES ('ac','AC','경제학원론','ac','26-2')")
         connection.execute("INSERT INTO Course VALUES ('xx','XX','빈과목','xx','26-2')")
         connection.execute("INSERT INTO Schedule (course_id, weekday, start, end) VALUES ('ac', 4, 840, 1010)")
         connection.commit()
@@ -108,18 +108,18 @@ def test_board_shows_dates_heard_dates_cues_prep_files_and_practice(library):
     connection.execute("INSERT INTO Lecture VALUES ('L1','ac','2026-09-18',1,NULL,NULL)")
     connection.execute("INSERT INTO ExamCue VALUES ('c1','L1',1400000,'scope_notice','1 2 3단원만 퀴즈(합성)','','',NULL,2,'t','medium','rule')")
     connection.execute("INSERT INTO ExamCue VALUES ('c2','L1',900000,'assignment','과제 얘기(합성)','','',NULL,1,'t','low','rule')")
-    notes = root / "회계원리" / "정리본"
+    notes = root / "경제학원론" / "정리본"
     notes.mkdir(parents=True)
-    (notes / "회계원리_중간고사_대비.html").write_text("<p>합성</p>", encoding="utf-8")
-    (notes / "9.11_회계원리_강의노트.html").write_text("<p>합성</p>", encoding="utf-8")
+    (notes / "경제학원론_중간고사_대비.html").write_text("<p>합성</p>", encoding="utf-8")
+    (notes / "9.11_경제학원론_강의노트.html").write_text("<p>합성</p>", encoding="utf-8")
     exam_prep.import_bank(connection, root, _bank(root))
     found = exam_prep.board(connection, root, today)
-    assert [c["folder"] for c in found["courses"]] == ["회계원리"]  # a course with nothing is not listed
+    assert [c["folder"] for c in found["courses"]] == ["경제학원론"]  # a course with nothing is not listed
     course = found["courses"][0]
     assert [(e["title"], e["d_day"]) for e in course["exams"]] == [("퀴즈 1", 5)]
     assert [(c["date"], c["d_day"]) for c in course["candidates"]] == [("2026-10-30", 19)]
     assert [(c["id"], c["date"], c["kind_label"]) for c in course["cues"]] == [("c1", "2026-09-18", "일정·범위 언급")]
-    assert [f["name"] for f in course["files"]] == ["회계원리_중간고사_대비"]
+    assert [f["name"] for f in course["files"]] == ["경제학원론_중간고사_대비"]
     assert (course["quiz"]["total"], course["quiz"]["new"]) == (3, 3)
 
 
@@ -134,9 +134,9 @@ def test_cues_picked_by_an_ai_are_kept_only_when_the_transcript_holds_the_words(
             ("T2", 0, 1_385_000, "그래서 1 2 3단원만 퀴즈에요 4 5는 아니에요(합성)"), ("T2", 1, 3_000_000, "수정분개가 제일 중요합니다(합성)")]
     connection.executemany("INSERT INTO TranscriptSegment (transcript_id,seq,start_ms,end_ms,speaker,text,chunk_index) "
                            "VALUES (?,?,?,NULL,NULL,?,0)", rows)
-    path = root / "_lecturehub" / "quiz" / "회계원리" / "중간.cues.json"
+    path = root / "_lecturehub" / "quiz" / "경제학원론" / "중간.cues.json"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"version": 1, "course": "회계원리", "cues": [
+    path.write_text(json.dumps({"version": 1, "course": "경제학원론", "cues": [
         {"date": "2026-09-18", "at": "23:20", "kind": "scope_notice", "quote": "1 2 3단원만 퀴즈예요. 4 5는 아니에요(합성)", "note": "퀴즈 범위"},
         {"date": "2026-09-18", "at": "50:10", "kind": "emphasis", "quote": "수정분개가 제일 중요합니다(합성)"},
         {"date": "2026-09-18", "at": "10:00", "kind": "exam_mention", "quote": "이 문제는 시험에 그대로 냅니다(합성 — 전사에 없는 말)"},
@@ -167,11 +167,11 @@ def test_a_newer_cues_file_updates_the_note_of_a_cue_already_kept(library):
                             (2, 2_400_000, "혼합벽은 꼭 나옵니다(합성)")])
     connection.execute("INSERT INTO ExamCue VALUES ('r1','L1',1200000,'emphasis','원통 관 문제를 자주 냅니다(합성)','','',NULL,1,'t',"
                        "'low','user')")
-    path = root / "_lecturehub" / "quiz" / "회계원리" / "중간.cues.json"
+    path = root / "_lecturehub" / "quiz" / "경제학원론" / "중간.cues.json"
     path.parent.mkdir(parents=True, exist_ok=True)
 
     def write(*cues):
-        path.write_text(json.dumps({"version": 1, "course": "회계원리", "cues": [
+        path.write_text(json.dumps({"version": 1, "course": "경제학원론", "cues": [
             {"date": "2026-09-18", "at": at, "kind": kind, "quote": quote, "note": note} for at, kind, quote, note in cues]},
             ensure_ascii=False), encoding="utf-8")
         return exam_prep.import_cues(connection, root, path)

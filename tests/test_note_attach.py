@@ -1,4 +1,6 @@
 """A finished HTML note attached to a lecture by hand, and a lecture the user named (2026-10-02)."""
+import json
+import re
 from contextlib import closing
 from pathlib import Path
 
@@ -132,7 +134,7 @@ def test_clova_text_with_the_time_before_the_speaker_is_read_as_clova():
     from lecturehub.parsers import clova
     from lecturehub.parsers.detect import detect_engine
 
-    text = "00:11 참석자 1\n응 \n\n00:45 참석자 2\n합성 저수지를 설명합니다.\n10:30 참석자 1 명만 오세요\n\n01:02:03 참석자 1\n끝.\n"
+    text = "00:11 참석자 1\n응 \n\n00:45 참석자 2\n합성 토질역학를 설명합니다.\n10:30 참석자 1 명만 오세요\n\n01:02:03 참석자 1\n끝.\n"
     assert detect_engine(text.encode()) == "clova"
     segments = clova.parse(text)
     assert [(s.start_ms, s.speaker) for s in segments] == [(11_000, "참석자 1"), (45_000, "참석자 2"), (3_723_000, "참석자 1")]
@@ -180,7 +182,7 @@ def test_restoring_the_mai_window_finds_nothing_when_there_is_none():
     assert mai_window.restore("이런 제목의 창은 없음 9f3c") == []
 
 
-def test_the_note_button_opens_claude_code_with_the_lecture(library):
+def test_the_note_button_opens_selected_codex_with_the_lecture(library, monkeypatch):
     from lecturehub.ui.library import Library
 
     root, connection = library
@@ -191,9 +193,25 @@ def test_the_note_button_opens_claude_code_with_the_lecture(library):
     assert Library(root).note_claude("a1", launcher=lambda command, repo: opened.append(command))["ok"] is False  # no transcript yet
     note_attach.attach_transcript(connection, root, "a1", text, engine="clova")
     connection.commit()
+    from lecturehub.transcription.consent import ConsentStore
+    from lecturehub.ai.codex import CodexEngine
+
+    info = Library(root).note_check("a1")
+    ConsentStore(root / "_lecturehub" / "consent.json").grant(info["provider"], info["course"], 0, "synthetic test")
+    monkeypatch.setattr(CodexEngine, "executable", lambda self: "codex.cmd")
     made = Library(root).note_claude("a1", launcher=lambda command, repo: opened.append(command))
     assert made["ok"] and made["transcripts"] == 1 and not made["revise"]
-    assert len(opened) == 1 and opened[0][-1] == "/lecture-note a1"
+    assert len(opened) == 1 and "$lecture-note a1" in opened[0] and "workspace-write" in opened[0]
+    # write access: the course's 정리본 folder and its cues folder only, never the semester folder (M2)
+    added = re.findall(r'"--add-dir" "([^"]+)"', opened[0])
+    resolved = root.resolve()
+    assert added and str(resolved) not in added and str(root) not in added
+    assert all(Path(a).is_dir() and Path(a).is_relative_to(resolved) for a in added)
+    assert any(Path(a).name == "정리본" for a in added)
+    assert any(Path(a).parent == resolved / "_lecturehub" / "quiz" for a in added)
+    assert '"-a" "on-request"' in opened[0]
+    packs = list((root / "_lecturehub" / "jobs").glob("note_console_a1_*/pack.json"))
+    assert len(packs) == 1 and json.loads(packs[0].read_text(encoding="utf-8"))["lecture_id"] == "a1"
 
     from lecturehub.ui.app import Api
 
@@ -213,15 +231,33 @@ def test_the_style_and_name_follow_the_course_notes_not_the_exam_pages(library):
 
     root, connection = library
     notes = root / "AI강의" / "정리본"
-    (notes / "생환공_1008_실습노트.html").write_text("<p>합성</p>", encoding="utf-8")
-    later = notes / "생환공_중간고사_대비.html"
+    (notes / "환경공_1008_실습노트.html").write_text("<p>합성</p>", encoding="utf-8")
+    later = notes / "환경공_중간고사_대비.html"
     later.write_text("<p>합성</p>", encoding="utf-8")
     os.utime(later, (time.time() + 60, time.time() + 60))   # newer, but not a lecture note
     connection.execute("UPDATE Course SET folder_name = 'AI강의' WHERE id = 'ai'")
     made = note_pack.pack(connection, root, "a3")           # 2026-10-02
-    assert made["style_from"].endswith("생환공_1008_실습노트.html")
-    assert made["target"].endswith("생환공_1002_실습노트.html")
-    for style, name in (("26.10.12_독일어_강의노트", "26.10.2_독일어_강의노트"), ("9.28_농촌수자원계획_강의노트", "10.2_농촌수자원계획_강의노트"),
-                        ("수리학_0929_강의노트", "수리학_1002_강의노트"), ("26-09-04 회계원리 제1장", "26-10-02 회계원리 제1장")):
+    assert made["style_from"].endswith("환경공_1008_실습노트.html")
+    assert made["target"].endswith("환경공_1002_실습노트.html")
+    for style, name in (("26.10.12_기초어학_강의노트", "26.10.2_기초어학_강의노트"), ("9.28_농촌수자원계획_강의노트", "10.2_농촌수자원계획_강의노트"),
+                        ("구조역학_0929_강의노트", "구조역학_1002_강의노트"), ("26-09-04 경제학원론 제1장", "26-10-02 경제학원론 제1장")):
         assert note_pack._named_like(Path(style + ".html"), "x", "2026-10-02", "3강") == name
-    assert note_pack._named_like(None, "수리학", "2026-10-02", "3강") == "수리학_1002_강의노트"
+    assert note_pack._named_like(None, "구조역학", "2026-10-02", "3강") == "구조역학_1002_강의노트"
+
+
+def test_file_sort_never_moves_the_app_data_folder(library):
+    """Security review 2026-11-13 (L5): the sort button cannot move _lecturehub\\lecturehub.sqlite or job files."""
+    from lecturehub.ui.library import Library
+
+    root, _connection = library
+    lib = Library(root)
+    database = root / "_lecturehub" / "lecturehub.sqlite"
+    for path in (database, root / "_LectureHub" / "lecturehub.sqlite"):
+        result = lib.file_sort(str(path), "강의자료")
+        assert result["ok"] is False and "_lecturehub" in result["error"]
+    assert database.is_file() and not (root / "_lecturehub" / "강의자료").exists()
+    slide = root / "AI 외부 강의" / "합성.pdf"
+    slide.parent.mkdir()
+    slide.write_bytes(b"%PDF synthetic")
+    moved = lib.file_sort(str(slide), "강의자료")
+    assert moved["ok"] and not slide.exists()

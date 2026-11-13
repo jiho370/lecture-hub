@@ -16,6 +16,7 @@ import sqlite3
 import time
 from pathlib import Path
 
+from lecturehub.core import settings
 from lecturehub.core.events import append
 from lecturehub.core.ids import new_ulid
 from lecturehub.parsers.dedupe import sha256_file
@@ -24,20 +25,24 @@ from .scanner import MATERIAL_EXTENSIONS
 
 CATEGORIES = ("강의자료", "실습자료", "과제", "정리본", "참고자료", "교재")
 PICKABLE = ("강의자료", "실습자료")  # what a class's material may be picked from (plus unsorted files)
-_NOTE_FOLDER = "수업정리html"       # the old notes folder (수리학·회계원리): read as 정리본
-_STAYS = re.compile(r"강의\s*계획|계획서")  # the syllabus stays at the top of the course folder
+_STAYS = re.compile(r"(?i)강의\s*계획|계획서|syllabus")  # the syllabus stays at the top of the course folder
 _GUESS = (
-    ("정리본", re.compile(r"(?i)\.html?$|강의\s*노트|실습\s*노트|강의\s*정리|수업\s*정리")),
-    ("과제", re.compile(r"(?i)assmt|assignment|과제|소논문|제출|레포트|report")),
-    ("실습자료", re.compile(r"(?i)실습|mesh|\.msh$|\.wbpz$|\.xlsx?$|예제")),
-    ("참고자료", re.compile(r"족보|논문|지침|참고|매뉴얼")),
-    ("교재", re.compile(r"(?i)교재|음원|lektion")),
+    ("정리본", re.compile(r"(?i)\.html?$|강의\s*노트|실습\s*노트|강의\s*정리|수업\s*정리|lecture[ _-]?notes?|study[ _-]?notes?")),
+    ("과제", re.compile(r"(?i)assmt|assignment|homework|\bhw\d|problem[ _-]?set|pset|과제|소논문|제출|레포트|report")),
+    ("실습자료", re.compile(r"(?i)실습|\blab\b|tutorial|exercise|practice|mesh|\.msh$|\.wbpz$|\.xlsx?$|예제")),
+    ("참고자료", re.compile(r"(?i)족보|논문|지침|참고|매뉴얼|reference|paper|journal|manual|guideline")),
+    ("교재", re.compile(r"(?i)교재|음원|textbook|chapter|lektion")),
 )
 _HIDDEN = re.compile(r"(?i)^(?:[._]|~\$|desktop\.ini$|thumbs\.db$)")
 
 
 def _plain(name: str) -> str:
     return name.replace(" ", "")
+
+
+def _is_old_notes_folder(name: str) -> bool:
+    """A folder an earlier semester used for lecture notes (configured in settings; none on a new install)."""
+    return _plain(name) in settings.legacy_note_folders()
 
 
 def category_of(course_dir: Path, path: Path) -> str | None:
@@ -48,25 +53,32 @@ def category_of(course_dir: Path, path: Path) -> str | None:
         return None
     if len(parts) < 2:
         return None
-    return parts[0] if parts[0] in CATEGORIES else "정리본" if _plain(parts[0]) == _NOTE_FOLDER else None
+    return parts[0] if parts[0] in CATEGORIES else "정리본" if _is_old_notes_folder(parts[0]) else None
 
 
 def folder_for(course_dir: Path, category: str) -> Path:
     """The folder that holds a category: the older notes folder while it is the only one for 정리본."""
     if category == "정리본" and not (course_dir / category).is_dir():
-        old = [p for p in Path(course_dir).iterdir() if p.is_dir() and _plain(p.name) == _NOTE_FOLDER]
+        old = [p for p in Path(course_dir).iterdir() if p.is_dir() and _is_old_notes_folder(p.name)]
         if old:
             return old[0]
     return Path(course_dir) / category
 
 
+def active_categories() -> tuple[str, ...]:
+    """The categories the chosen folder layout uses (기본: 강의자료·과제·정리본). All of CATEGORIES are still read."""
+    return tuple(settings.folder_layout()["categories"])
+
+
 def guess(name: str) -> str | None:
-    """Where an unsorted file or folder probably belongs, from its name alone. A suggestion, never applied by itself."""
+    """Where an unsorted file or folder probably belongs, from its name alone. A suggestion, never applied by itself.
+
+    A category the layout does not use folds into 강의자료 (기본 has no 실습자료·참고자료·교재 folders)."""
     if _STAYS.search(name):
         return None
     for category, pattern in _GUESS:
         if pattern.search(name):
-            return category
+            return category if category in active_categories() else "강의자료"
     return "강의자료" if Path(name).suffix.lower() in MATERIAL_EXTENSIONS else None
 
 
@@ -114,7 +126,7 @@ def inventory(connection: sqlite3.Connection, root: Path, course: str) -> dict:
             continue
         if path.is_dir() and path.name in CATEGORIES:
             groups[path.name] += listing(path)
-        elif path.is_dir() and _plain(path.name) == _NOTE_FOLDER:
+        elif path.is_dir() and _is_old_notes_folder(path.name):
             groups["정리본"] += listing(path)
         elif path.is_file() and _STAYS.search(path.name):
             top.append(entry(path))

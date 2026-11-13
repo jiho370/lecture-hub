@@ -6,7 +6,7 @@ pastes into the app. The token lives in Windows Credential Manager (keyring ``le
 never in the course folder or the repository, and is never logged.
 
 Courses are matched by the timetable (시간표.csv 과목 → 폴더): eTL names look like
-"2026-2 그린지역계획론 (001)". The file this writes is what ``calendar_events.import_etl`` already reads
+"2026-2 도시계획론 (001)". The file this writes is what ``calendar_events.import_etl`` already reads
 (add / update due date; nothing is deleted). A run at most every ``MIN_INTERVAL_S`` unless forced.
 """
 from __future__ import annotations

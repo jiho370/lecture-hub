@@ -28,6 +28,12 @@ def _safe(method):
     return wrapper
 
 
+def _move_targets(organize, course_dir: Path) -> list[str]:
+    """Categories offered as move targets: the layout's own, plus any other category folder that already exists."""
+    active = organize.active_categories()
+    return [c for c in organize.CATEGORIES if c in active or (course_dir / c).is_dir()]
+
+
 class Library:
     def __init__(self, root: Path):
         self.root = Path(root)
@@ -53,6 +59,13 @@ class Library:
             from lecturehub.index import holds
 
             waiting = holds.open_count(connection)
+            from datetime import datetime as _dt, time as _time
+
+            from lecturehub.core import timetable
+
+            slots = {c["folder"]: c["slots"] for c in timetable.read(self.root)}
+            noon = _dt.combine(today, _time(12))  # TT-001: today's classes first, then the week, then the rest
+            courses.sort(key=lambda c: (c["extra"], timetable.order_key(c["folder"], slots.get(c["folder"], []), noon)))
             reviewable = {r[0] for r in connection.execute(
                 "SELECT DISTINCT lecture_id FROM Transcript t WHERE EXISTS "
                 "(SELECT 1 FROM TranscriptSegment s WHERE s.transcript_id = t.id)")}
@@ -94,6 +107,43 @@ class Library:
                                 "decided": media_range.decided_range(connection, master)} if master else None)
         return {"lecture": detail}
 
+    @_safe
+    def note_collection(self) -> dict:
+        """Per course, its lectures by date with the HTML 정리본 attached to each (the rail's 정리본 button, 2026-11-13).
+        A lecture can get one with [정리본 만들기] once it has a transcript with text."""
+        import json
+
+        from lecturehub.index import lectures
+
+        with self._open() as connection:
+            items = lectures.lecture_list(connection)
+            courses = [{"id": r[0], "folder": r[1]} for r in connection.execute(
+                "SELECT id, folder_name FROM Course ORDER BY rowid")]
+            readable = {r[0] for r in connection.execute(
+                "SELECT DISTINCT lecture_id FROM Transcript t WHERE EXISTS "
+                "(SELECT 1 FROM TranscriptSegment s WHERE s.transcript_id = t.id)")}
+            attached: dict[str, list[dict]] = {}
+            for artifact_id, path, ids in connection.execute(
+                    "SELECT id, path, lecture_ids FROM StudyArtifact WHERE kind != 'lecture_note' ORDER BY rowid"):
+                if not str(path).lower().endswith((".html", ".htm")):
+                    continue
+                try:
+                    linked = json.loads(ids or "[]")
+                except ValueError:
+                    linked = []
+                for lecture_id in linked if isinstance(linked, list) else []:
+                    attached.setdefault(lecture_id, []).append(
+                        {"id": artifact_id, "path": path, "name": Path(path).name, "exists": Path(path).is_file()})
+        by_course: dict[str, list[dict]] = {}
+        for item in sorted(items, key=lambda x: (x["date"], x["session_index"] or 0)):
+            by_course.setdefault(item["course_id"], []).append({
+                "id": item["id"], "date": item["date"], "label": item["label"],
+                "notes": attached.get(item["id"], []), "can_make": item["id"] in readable})
+        out = [{**c, "lectures": by_course.get(c["id"], [])} for c in courses]
+        for course in out:
+            course["with_notes"] = sum(1 for x in course["lectures"] if any(n["exists"] for n in x["notes"]))
+        return {"courses": [c for c in out if c["lectures"]]}
+
     @staticmethod
     def _note(connection, lecture_id: str, notes) -> dict | None:
         """The latest evidence-linked note, with material titles/paths so chips can open the page (D-056)."""
@@ -106,6 +156,55 @@ class Library:
                 if cite["kind"] == "material":
                     cite.update(materials.get(cite["material_id"], {"title": "", "path": None}))
         return note
+
+    # ---------- TT-001: after the timetable is edited in settings, weekly slots follow 시간표.csv
+    @_safe
+    def sync_timetable(self) -> dict:
+        from lecturehub.index.ingest import sync_schedule
+
+        if not self.path.is_file():
+            return {"skipped": "아직 색인된 라이브러리가 없습니다"}
+        with self._open() as connection:
+            result = sync_schedule(self.root, connection)
+            connection.commit()
+        return result
+
+    # ---------- trial semester (index/demo.py): a new user tries the whole flow without their own data
+    @staticmethod
+    def make_trial() -> dict:
+        """Build the synthetic trial semester in the app's own folder and point the app at it (restart to open)."""
+        from lecturehub.core import settings
+        from lecturehub.index import demo
+
+        current = settings.data_root()
+        if current is not None and not settings.get("trial"):
+            return {"ok": False, "error": "이미 학기 폴더가 정해져 있어 체험 학기로 바꾸지 않습니다."}
+        try:
+            result = demo.make()
+        except (OSError, RuntimeError, ValueError) as exc:
+            return {"ok": False, "error": f"체험 학기를 만들지 못했습니다: {exc}"}
+        from lecturehub.ui.setup import write_recorder_config
+
+        root = Path(result["root"])
+        table = root / "시간표.csv"
+        try:  # without recorder.toml the window refuses to record; a config of the user's own stays as it is
+            write_recorder_config(root, table if table.is_file() else None, replace=bool(settings.get("trial")))
+        except OSError as exc:
+            return {"ok": False, "error": f"체험 학기 녹음 설정을 쓰지 못했습니다: {exc}"}
+        settings.save({"data_root": result["root"], "trial": True})
+        return {"ok": True, **result}
+
+    # ---------- recordings to the Recycle Bin some days after the Google transcript (index/audio_cleanup.py)
+    @_safe
+    def audio_cleanup(self) -> dict:
+        from lecturehub.index import audio_cleanup
+
+        if not self.path.is_file():
+            return {"state": "no_library", "recycled": 0, "bytes": 0}
+        with self._open() as connection:
+            result = audio_cleanup.run(connection, self.root)
+            connection.commit()
+        return result
 
     # ---------- S5: hold inbox (answer once, then only that file is registered)
     @_safe
@@ -175,12 +274,12 @@ class Library:
         return {"artifact_id": artifact_id}
 
     @_safe
-    def make_note(self, lecture_id: str, block: str | None, busy) -> dict:
+    def make_note(self, lecture_id: str, block: str | None, busy, consent_provider=None) -> dict:
         """Run the note job (minutes; the app calls this off the UI thread)."""
         from lecturehub.study import note_job
 
         with self._open() as connection:
-            return note_job.run(connection, self.root, lecture_id, only_key=block or None, busy=busy)
+            return note_job.run(connection, self.root, lecture_id, only_key=block or None, busy=busy, consent_provider=consent_provider)
 
     @_safe
     def transcript(self, transcript_id: str) -> dict:
@@ -344,9 +443,10 @@ class Library:
         """[클로바노트 확인] or the weekly check: new notes go to Downloads (1~2 minutes, network only: allowed while
         recording). One check at a time; the weekly one runs only when ``clova_fetch.due`` and Aside CLI is there."""
         from lecturehub.booking import aside_cli
+        from lecturehub.core import settings
         from lecturehub.index import clova_fetch
 
-        if auto and (not aside_cli.find_aside() or not clova_fetch.due(self.root)):
+        if auto and (not settings.labs()["clova"] or not aside_cli.find_aside() or not clova_fetch.due(self.root)):
             return {"result": None, "clova": self._clova_status()}
         if not _CLOVA_LOCK.acquire(blocking=False):
             return {"result": {"ok": False, "message": "이미 확인하는 중입니다"}, "clova": self._clova_status()}
@@ -559,7 +659,7 @@ class Library:
         from lecturehub.index import organize
 
         with self._open() as connection:
-            return {**organize.inventory(connection, self.root, course), "categories": list(organize.CATEGORIES),
+            return {**organize.inventory(connection, self.root, course), "categories": _move_targets(organize, self.root / course),
                     "undo": (organize.batches(connection) or [None])[0]}
 
     @_safe
@@ -572,10 +672,11 @@ class Library:
         if category not in organize.CATEGORIES or not source.is_relative_to(root) or len(source.relative_to(root).parts) < 2:
             raise ValueError("과목 폴더 안의 파일을 정해진 분류로만 옮깁니다.")
         relative = source.relative_to(root)
+        target = organize.folder_for(root / relative.parts[0], category).resolve().relative_to(root) / source.name
+        if any(p.parts[0].casefold() == "_lecturehub" for p in (relative, target)):  # the app's DB and job folders
+            raise ValueError("앱 데이터 폴더(_lecturehub)의 파일은 옮기지 않습니다.")
         with self._open() as connection:
-            result = organize.apply(connection, root, [
-                {"from": str(relative),
-                 "to": str(organize.folder_for(root / relative.parts[0], category).relative_to(root) / source.name)}])
+            result = organize.apply(connection, root, [{"from": str(relative), "to": str(target)}])
         if result.get("stopped"):
             raise ValueError(f"옮기지 못했습니다 — {result['stopped']} (파일이 열려 있으면 닫고 다시 해 보세요)")
         return result
@@ -686,6 +787,10 @@ class Library:
     @_safe
     def assignment_prepare(self, event_id: str) -> dict:
         """Build the pack. Returns {"need_consent": course, "notice": ...} when the course is not agreed yet."""
+        from lecturehub.core import edition
+
+        if not edition.has("assignment"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         from lecturehub.index import assignment_pack
 
         try:
@@ -702,12 +807,20 @@ class Library:
 
     def assignment_notice(self) -> str:
         """The consent text the native confirmation window shows (ui/app.py consent_confirm)."""
+        from lecturehub.core import edition
+
+        if not edition.has("assignment"):
+            raise ValueError("공개판에 포함되지 않은 기능입니다.")
         from lecturehub.index import assignment_pack
 
         return assignment_pack.CONSENT_NOTICE
 
     @_safe
     def assignment_consent(self, course: str) -> dict:
+        from lecturehub.core import edition
+
+        if not edition.has("assignment"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         import time
 
         from lecturehub.index import assignment_pack
@@ -729,15 +842,23 @@ class Library:
 
     @_safe
     def assignment_open(self, event_id: str, opener=None) -> dict:
-        import os
+        from lecturehub.core import edition
+
+        if not edition.has("assignment"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
+        from lecturehub.core import safe_open
 
         pack, _ref = self._pack_of(event_id)
-        (opener or os.startfile)(str(pack))
+        safe_open.startfile(pack, opener)  # a folder; the allow-list refuses anything that could run
         return {"pack": str(pack)}
 
     @_safe
     def assignment_claude(self, event_id: str, launcher=None) -> dict:
         """Open a console with Claude Code in this app's repository, running /assignment for this pack."""
+        from lecturehub.core import edition
+
+        if not edition.has("assignment"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         import shutil
         import subprocess
 
@@ -754,27 +875,62 @@ class Library:
         return {"ref": ref, "repo": str(repo)}
 
     @_safe
-    def note_claude(self, lecture_id: str, launcher=None) -> dict:
-        """[정리본 만들기]: open a console with Claude Code running /lecture-note for this lecture (index/note_pack.py)."""
-        import shutil
-        import subprocess
-
-        from lecturehub.index import note_pack
+    def note_check(self, lecture_id: str) -> dict:
+        from lecturehub.study.note_job import consent_info
 
         with self._open() as connection:
+            return consent_info(connection, self.root, lecture_id)
+
+    @_safe
+    def note_grant(self, lecture_id: str, provider: str) -> dict:
+        from lecturehub.study.note_job import consent_info
+        from lecturehub.transcription.consent import ConsentStore
+        import time
+
+        with self._open() as connection:
+            info = consent_info(connection, self.root, lecture_id)
+        if provider != info["provider"]:
+            raise PermissionError("AI 엔진이 바뀌었습니다. 동의를 다시 확인하세요.")
+        if not info["once_only"]:
+            ConsentStore(self.root / "_lecturehub" / "consent.json").grant(
+                provider, info["course"], time.time_ns() // 1_000_000, info["notice"], by="user_app_dialog")
+        return info
+
+    @_safe
+    def note_claude(self, lecture_id: str, launcher=None, consent_provider=None) -> dict:
+        """Compatibility API name; opens the selected engine's packaged lecture-note skill."""
+        from lecturehub.ai import get_engine
+        from lecturehub.core import agent_workspace
+        from lecturehub.index import note_pack
+        from lecturehub.study.note_job import consent_info
+
+        with self._open() as connection:
+            info = consent_info(connection, self.root, lecture_id)
+            if info["needs_consent"] and not (info["once_only"] and consent_provider == info["provider"]):
+                raise PermissionError("전사본·자료 글을 보내기 전에 제공자·과목별 동의를 확인하세요.")
             found = note_pack.pack(connection, self.root, lecture_id)
         if not found["ready"]:
             raise ValueError("전사가 아직 없습니다. 전사를 먼저 만든 뒤 눌러 주세요.")
-        repo = Path(__file__).resolve().parents[3]  # src/lecturehub/ui/library.py → repository
-        claude = shutil.which("claude") or str(Path.home() / ".local" / "bin" / "claude.exe")
-        command = ["cmd", "/c", "start", "Lecture Hub 정리본", "cmd", "/k", claude, f"/lecture-note {lecture_id}"]
-        if launcher:
-            launcher(command, repo)
-        else:
-            if not Path(claude).is_file():
-                raise ValueError("Claude Code(claude)를 찾지 못했습니다. 터미널에서 claude를 설치했는지 확인하세요.")
-            subprocess.Popen(command, cwd=str(repo), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        return {"target": found["target"], "revise": bool(found["attached_notes"]), "transcripts": len(found["transcripts"])}
+        if found["recording_now"]:
+            raise RuntimeError("녹음 중에는 정리본 도우미를 열지 않습니다.")
+        engine = get_engine("notes")
+        if f"{engine.name}_note" != info["provider"]:
+            raise PermissionError("AI 엔진이 바뀌었습니다. 다시 확인하세요.")
+        import json
+        from datetime import datetime
+
+        notes_dir, cues_dir = Path(found["notes_folder"]), Path(found["cues_file"]).parent
+        writable = agent_workspace.note_write_dirs(self.root, [notes_dir, cues_dir])  # never the semester folder
+        for folder in writable:
+            folder.mkdir(parents=True, exist_ok=True)  # the sandbox can only grant folders that exist
+        job = self.root / "_lecturehub" / "jobs" / f"note_console_{lecture_id}_{datetime.now():%Y%m%d_%H%M%S_%f}"
+        job.mkdir(parents=True, exist_ok=False)
+        pack_file = job / "pack.json"
+        pack_file.write_text(json.dumps(found, ensure_ascii=False), encoding="utf-8")
+        repo = agent_workspace.ensure()
+        engine.open_console(repo, self.root, lecture_id, launcher=launcher, writable=writable, pack=pack_file)
+        return {"engine": engine.name, "target": found["target"], "revise": bool(found["attached_notes"]),
+                "transcripts": len(found["transcripts"])}
 
     @_safe
     def calendar_status(self, event_id: str, status: str) -> dict:

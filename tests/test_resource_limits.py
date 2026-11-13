@@ -9,8 +9,12 @@ import threading
 import time
 from types import SimpleNamespace
 
+import pytest
+
+from lecturehub.core import edition
 from lecturehub.core import parent_watch
-from lecturehub.transcription import qa_assist
+if edition.has("qa"):
+    from lecturehub.transcription import qa_assist
 from lecturehub.ui.backend import Backend
 
 
@@ -21,6 +25,7 @@ def test_openblas_threads_limited_on_import():
     assert out.stdout.strip() == "1"
 
 
+@pytest.mark.skipif(not edition.has("qa"), reason="Q&A is excluded from the public edition")
 def test_streamed_answer_is_written_at_most_every_interval_and_flushed(tmp_path, monkeypatch):
     board = qa_assist.Board(tmp_path, "합성 과목", None, "sonnet")
     index = board.add_card({"answer": "", "done": False})
@@ -40,6 +45,7 @@ def test_streamed_answer_is_written_at_most_every_interval_and_flushed(tmp_path,
     assert saved["cards"][index]["answer"] == "합성 답 " * 60
 
 
+@pytest.mark.skipif(not edition.has("qa"), reason="Q&A is excluded from the public edition")
 def test_final_card_write_is_immediate_and_cancels_the_timer(tmp_path):
     board = qa_assist.Board(tmp_path, "합성 과목", None, "sonnet")
     index = board.add_card({"answer": "", "done": False})
@@ -59,6 +65,7 @@ class ReadySession:
         pass
 
 
+@pytest.mark.skipif(not edition.has("qa"), reason="Q&A is excluded from the public edition")
 def test_helper_stops_by_itself_after_max_hours(tmp_path):
     folder = tmp_path / "자료"
     folder.mkdir()
@@ -90,7 +97,8 @@ def test_app_close_stops_running_helpers_only(tmp_path, monkeypatch):
     from lecturehub.transcription import captions
 
     calls = []
-    monkeypatch.setattr(qa_assist, "request_stop", lambda root: calls.append("qa"))
+    if edition.has("qa"):
+        monkeypatch.setattr(qa_assist, "request_stop", lambda root: calls.append("qa"))
     monkeypatch.setattr(captions, "request_stop", lambda root: calls.append("captions"))
     fake = SimpleNamespace(root=tmp_path, qa_status=lambda: {"running": False},
                            captions_status=lambda: {"running": True})

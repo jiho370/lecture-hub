@@ -37,7 +37,7 @@ def closure_answer(line="E1#0", text="그 주 금요일도 제가 학기가 있�
 def library(tmp_path):
     with closing(db.connect(tmp_path / "lecturehub.sqlite")) as connection:
         db.migrate(connection)
-        connection.execute("INSERT INTO Course VALUES ('sr','SR','수리학','sr','26-2')")
+        connection.execute("INSERT INTO Course VALUES ('sr','SR','구조역학','sr','26-2')")
         connection.execute("INSERT INTO Schedule (course_id, weekday, start, end) VALUES ('sr', 1, 37800000, 42300000)")  # Tue 10:30–11:45
         connection.execute("INSERT INTO Schedule (course_id, weekday, start, end) VALUES ('sr', 4, 37800000, 42300000)")  # Fri
         connection.execute("INSERT INTO Lecture VALUES ('l16','sr','2026-10-16',1,NULL,NULL)")
@@ -107,7 +107,7 @@ def test_no_consent_sends_nothing(library, tmp_path):
 
 
 def test_what_the_calendar_already_has_is_not_added_or_announced(library, tmp_path):
-    cal.add(library, kind="closure", title="수리학 휴강", day="2026-10-30", course_id="sr")
+    cal.add(library, kind="closure", title="구조역학 휴강", day="2026-10-30", course_id="sr")
     result = cn.scan(library, tmp_path, date(2026, 10, 20), client=cn.FakeText(closure_answer()), consent=Consent())
     assert result["added"] == [] and cal.candidates(library) == []
 
@@ -149,12 +149,12 @@ def test_mark_seen(library, tmp_path):
 def test_confirmed_calendar_closure_cancels_that_days_class(library):
     """TODAY: a whole-day closure the user confirmed removes the class; an approximate one or a candidate does not."""
     friday = date(2026, 10, 30)
-    assert [c.course for c in schedule.daily_schedule(library, friday)] == ["수리학"]
+    assert [c.course for c in schedule.daily_schedule(library, friday)] == ["구조역학"]
     approx = cal.add(library, kind="closure", title="학회 주", day="2026-10-30", course_id="sr", date_precision="approx",
                      date_text="10월 말")
     cal.add(library, kind="closure", title="후보", day="2026-10-30", course_id="sr", source="transcript",
             source_ref="r1", status="candidate")
-    assert [c.course for c in schedule.daily_schedule(library, friday)] == ["수리학"]
+    assert [c.course for c in schedule.daily_schedule(library, friday)] == ["구조역학"]
     cal.set_status(library, approx, "cancelled")
     cal.add(library, kind="closure", title="휴강", day="2026-10-30", course_id="sr")
     assert schedule.daily_schedule(library, friday) == []

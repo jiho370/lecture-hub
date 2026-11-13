@@ -9,20 +9,19 @@
 // 호출: JSON.stringify(await GSR.act({action: 'list' | 'book' | 'return' | 'cancel', ...}))
 (() => {
   const CFG = {
-    companions: [            // 신청인(로그인 계정)은 자동으로 맨 앞에 들어간다
-      ['가나다', '202000011'],
-      ['라마바', '202000012'],
-      ['사아자', '202000013'],
-    ],
+    companions: [],          // [이름, 학번] 목록은 예약 화면에서 그때그때 적어 req.companions로 들어온다(저장하지 않는다). 신청인(로그인 계정)은 자동으로 맨 앞에 들어간다
     // 구역(sector) 목록: 4층 우선, 2층은 보조(4명 가능한 12103만. 12101 G201 최소 11명·12102 G203/207/208 최소 7명은 제외)
     sectors: [
       { roomNo: '141', sectorNo: '14103', sectorName: '6인실', floor: 4 },   // 4층 6인실 (14101 = 402/403/423/425, 14102 = 401은 제외)
       { roomNo: '121', sectorNo: '12103', sectorName: '6인실', floor: 2 },   // 2층 G204/205/206/211 (최소 4명)
     ],
-    center: 416.5,           // 복도 중간(416~417)에 가까운 방부터
-    monitorRooms: ['G405', 'G407', 'G411', 'G413'],  // TV 모니터가 있는 4층 방(사용자 예전 스크립트 기준, 사이트로 미확인)
+    monitorRooms: ['G405', 'G407', 'G411', 'G413'],  // TV 모니터가 있는 4층 방(시설 정보, 사이트로 미확인)
     slackMin: 30,            // 예약이 끝난 뒤에도 이만큼(분) 이상 비어 있으면 '뒤에 여유 있음'
-    endRooms: ['G404', 'G405'],  // 4층 양끝 방(사용자 지정 2026-10-17): 다른 방이 있으면 뒤로 — 뒤에 여유가 있어도, 모니터 방(G405)이어도
+    // 방 고르는 취향(req.rooms, useRoomPrefs)은 앱이 보내지 않는다. 기본은 취향 없음.
+    preferFloor: null,       // 이 층을 먼저(예: 4)
+    endRooms: [],            // 다른 방이 있으면 뒤로 미룰 방(예: 양끝 방) — 뒤에 여유가 있어도, 모니터 방이어도
+    monitorFirst: false,     // 모니터 방을 먼저
+    center: null,            // 이 방 번호(예: 416.5)에 가까운 방부터 — 같은 층에서만
     exclude: ['G431'],       // 개방형(예약 없이 선착순)
     dur: 180,                // 기본 3시간·한 번에 최대 3시간(사이트 규정). 원하는 길이가 안 되면 같은 시작에서 가장 긴 시간으로 줄여 예약
     minDur: 30,
@@ -86,7 +85,8 @@
 
   const fits = (room, start, dur) => slotsOf(start, dur).every((s) => room.able.has(s));
 
-  // ---- 방 고르는 순서(사용자 지정 2026-10-17): 4층 우선 → (양끝 방 G404·G405는 맨 뒤) → 뒤에 여유 있는 방 → 모니터 방 → 복도 가운데에 가까운 방.
+  // ---- 방 고르는 순서: (설정한 층 먼저) → (미룰 방은 맨 뒤) → 뒤에 여유 있는 방 → (모니터 방) → (설정한 방 번호에 가까운 방) → 이름순.
+  // 괄호 안은 설정(req.rooms)이 있을 때만 쓴다.
   // 순수 함수: 방 목록·시작·길이만 보고 정한다(네트워크·시계 없음). rooms = {name, able:Set, sec:{floor}}.
   const roomNo = (name) => Number(String(name).replace(/\D/g, ''));
   // 예약이 끝난 뒤에도 slackMin분 이상 이어서 비어 있나
@@ -97,12 +97,13 @@
   };
   // dur가 null이면 '뒤에 여유'는 보지 않는다(줄여 잡을 때의 동률 정리용)
   function rankRooms(rooms, start, dur) {
+    const centerFloor = CFG.center == null ? null : Math.floor(CFG.center / 100);
     const key = (r) => [
-      r.sec.floor === 4 ? 0 : 1,
-      r.sec.floor === 4 && CFG.endRooms.includes(r.name) ? 1 : 0,
+      CFG.preferFloor == null || r.sec.floor === CFG.preferFloor ? 0 : 1,
+      CFG.endRooms.includes(r.name) ? 1 : 0,
       dur != null && hasSlack(r, start, dur) ? 0 : 1,
-      CFG.monitorRooms.includes(r.name) ? 0 : 1,
-      r.sec.floor === 4 ? Math.abs(roomNo(r.name) - CFG.center) : 0,
+      CFG.monitorFirst && CFG.monitorRooms.includes(r.name) ? 0 : 1,
+      r.sec.floor === centerFloor ? Math.abs(roomNo(r.name) - CFG.center) : 0,
     ];
     return rooms.map((r) => ({ r, k: key(r) })).sort((a, b) => {
       for (let i = 0; i < a.k.length; i++) if (a.k[i] !== b.k[i]) return a.k[i] - b.k[i];
@@ -172,7 +173,7 @@
       if (j.successYN !== 'Y') throw new Error(`동반이용자 확인 실패: ${n} (${j.msg || '사유 미상'})`);
       members.push([j.useCheckInfo.NAME, j.useCheckInfo.SCHOOLNO]);
     }
-    if (members.length < 4) throw new Error(`최소 4명 필요 (현재 ${members.length}명)`);
+    if (members.length < 4) throw new Error(`최소 4명 필요 (현재 ${members.length}명) — 예약 화면의 '함께 쓰는 사람'에 이름과 학번을 적어 주세요`);
 
     // 3) 예약
     const end = toHHMM(toMin(start) + dur);
@@ -231,8 +232,11 @@
   }
 
   // 조건(날짜·시작·길이, 선택: 방)에 맞는 빈 방 중 고르는 순서(orderRooms)의 첫 방을 예약. 없으면 가장 길게 비는 방을 그 길이만큼
-  async function run({ date, start, useDesc = '과제', room: want, hours = 3 } = {}) {
+  async function run(req = {}) {
+    useCompanions(req);
+    const { date, start, useDesc = '과제', room: want, hours = 3 } = req;
     const minutes = Math.round(Number(hours) * 60);
+    if (Number(req.maxHours) === 3 && minutes > 180) throw new Error('공개판 예약은 최대 3시간입니다');
     if (!(minutes >= CFG.minDur && minutes <= 720 && minutes % 30 === 0)) throw new Error(`길이는 30분 단위로 30분~12시간입니다 (${hours})`);
     const rooms = await getRooms(date);
     const pool = rooms.filter((r) => !want || r.name === want);
@@ -240,6 +244,9 @@
     const dur = minutes;
     const cand = orderRooms(pool, start, dur); // 4층 → 양끝 방은 뒤로 → 뒤에 여유 → 모니터 → 가운데
     if (!cand.length) {
+      if (Number(req.maxHours) === 3) {
+        return { ok: false, date, start, why: '확인한 방과 시각에 예약할 수 없습니다. 다른 시각을 골라 다시 확인하세요', alternatives: alternatives(rooms, start, dur) };
+      }
       // 원하는 길이가 안 되면 같은 시작 시각에서 가장 길게 이어지는 방. 4층에서 먼저 찾고, 없을 때만 2층(동률이면 고르는 순서의 앞 방)
       let best = null, bestDur = 0;
       for (const floor of [...new Set(CFG.sectors.map((x) => x.floor))]) {
@@ -297,9 +304,26 @@
       .map((b) => [b.id, b.seat, b.start.slice(0, 16), b.end.slice(0, 16), b.status, b.returnable ? 1 : 0, b.statusName]);
   }
 
+  function useCompanions(req) {
+    if (!req || !Array.isArray(req.companions)) return;
+    CFG.companions = req.companions.filter((c) => Array.isArray(c) && c.length === 2 && c[0] && /^\d{6,12}$/.test(String(c[1])))
+      .map((c) => [String(c[0]), String(c[1])]);
+  }
+
+  // 방 취향: {floor_first: 4 | null, avoid: ['G404'], prefer_monitor: bool, center: 416.5 | null}. 없는 칸은 그대로 둔다.
+  function useRoomPrefs(prefs) {
+    if (!prefs || typeof prefs !== 'object') return;
+    if ('floor_first' in prefs) CFG.preferFloor = Number.isInteger(prefs.floor_first) ? prefs.floor_first : null;
+    if (Array.isArray(prefs.avoid)) CFG.endRooms = prefs.avoid.filter((n) => /^G\d{3}$/.test(String(n))).map(String);
+    if ('prefer_monitor' in prefs) CFG.monitorFirst = !!prefs.prefer_monitor;
+    if ('center' in prefs) CFG.center = Number.isFinite(prefs.center) ? prefs.center : null;
+  }
+
   // 한 번의 호출로 작업 + 최신 예약 목록을 돌려준다(앱의 status.json 갱신용)
   async function act(req = {}) {
     let out = { ok: false, action: req.action };
+    useCompanions(req);
+    useRoomPrefs(req.rooms);
     try {
       if (req.action === 'list') {
         out.ok = true;
@@ -324,5 +348,5 @@
     return out;
   }
 
-  window.GSR = { CFG, getRooms, fits, orderRooms, rankRooms, alternatives, durText, myList, book, run, returnBooking, cancelBookings, act };
+  window.GSR = { CFG, getRooms, fits, orderRooms, rankRooms, alternatives, durText, myList, book, run, returnBooking, cancelBookings, act, useRoomPrefs };
 })();

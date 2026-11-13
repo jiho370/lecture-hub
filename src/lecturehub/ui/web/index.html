@@ -35,6 +35,7 @@
   <symbol id="i-exam" viewBox="0 0 24 24"><path d="M9 4h6l1 2h3v15H5V6h3z"/><path d="m9 13.5 2 2 4-4.5"/></symbol>
   <symbol id="i-door" viewBox="0 0 24 24"><path d="M4 21h16M6 21V4.5A1.5 1.5 0 0 1 7.5 3h9A1.5 1.5 0 0 1 18 4.5V21"/><path d="M14.5 12v.5"/></symbol>
   <symbol id="i-cards" viewBox="0 0 24 24"><rect x="7" y="4" width="13" height="16" rx="2"/><path d="M4 7v11a2 2 0 0 0 2 2"/><path d="M10.5 10h6M10.5 14h4"/></symbol>
+<symbol id="i-gear" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
 </svg>
 
 <div class="app">
@@ -43,14 +44,15 @@
     <button class="rb" id="homeBtn" title="오늘 — 이번 달 달력과 할 일(날짜를 누르면 일정 추가)"><svg><use href="#i-cal"/></svg><span>달력</span></button>
     <button class="rb" id="sideBtn" title="강의 목록 열기/닫기"><svg><use href="#i-folder"/></svg><span>강의</span></button>
     <button class="rb" id="searchBtn" title="전사·자료·노트 검색 (Ctrl K)"><svg><use href="#i-search"/></svg><span>검색</span></button>
-    <button class="rb" id="examBtn" title="시험 대비 — 과목별 시험 일정·시험 페이지·대비 자료·수업 중 발언"><svg><use href="#i-exam"/></svg><span>시험</span></button>
-    <button class="rb" id="roomBtn" title="그스룸 예약 — 관정관 4층 6인실 (정기 예약은 창 안에서)"><svg><use href="#i-door"/></svg><span>그스룸</span></button>
-    <button class="rb" id="memBtn" title="독일어 암기장 — 휴대폰과 진도가 이어지는 claude.ai 암기장을 창으로 엽니다"><svg><use href="#i-cards"/></svg><span>암기장</span></button>
+    <button class="rb" id="examBtn" title="정리본 모음 — 과목별로 회차마다 만든 정리본을 모아 봅니다(시험 대비도 이 안에서)"><svg><use href="#i-exam"/></svg><span>정리본</span></button>
+    <button class="rb" id="roomBtn" title="그스룸 예약 — 관정관 그룹스터디룸"><svg><use href="#i-door"/></svg><span>그스룸</span></button>
+    <button class="rb" id="memBtn" title="암기장 — 휴대폰과 진도가 이어지는 claude.ai 암기장을 창으로 엽니다"><svg><use href="#i-cards"/></svg><span>암기장</span></button>
     <button class="rb" id="inboxBtn" title="확인함 — 앱이 확신하지 못한 것"><svg><use href="#i-check"/></svg><span>확인</span><i class="badge num" id="inboxBadge" hidden></i></button>
     <span class="grow"></span>
     <button class="rb" id="importBtn" title="녹음 가져오기 — 휴대폰 등 앱 밖에서 녹음한 파일(창에 끌어다 놓아도 됩니다)"><svg><use href="#i-import"/></svg><span>가져오기</span></button>
     <button class="rb" id="sessionsBtn" title="녹음 정리 — 세션 폴더·버리기·되살리기"><svg><use href="#i-wave"/></svg><span>녹음</span></button>
     <button class="rb" id="miniBtn" title="미니 녹음 창으로"><svg><use href="#i-mini"/></svg><span>미니</span></button>
+    <button class="rb" id="settingsBtn" title="설정 — 계정 연결(키·토큰)과 프로그램 확인"><svg><use href="#i-gear"/></svg><span>설정</span></button>
     <button class="rb" id="themeBtn" title="밝게/어둡게"><svg><use href="#i-moon"/></svg><span>테마</span></button>
   </nav>
   <!-- top bar -->
@@ -61,11 +63,11 @@
       <button class="exam-chip" id="examChip" hidden></button>
       <button class="cap-chip" id="qaBtn" title="발표 질의응답 도우미 — 자료와 실시간 자막으로 Claude가 답할 거리를 줌">질의응답</button>
       <button class="cap-chip" id="capBtn" title="실시간 자막 — 말하는 것을 바로 글로(Google)">자막</button>
-      <div class="status-chip" title="전사 엔진 상태" id="engines"><span><i class="dot"></i>전사</span></div>
+      <div class="status-chip" title="녹음을 글로 바꾸는 서비스의 남은 양 — 누르면 자세히" id="engines" role="button" tabindex="0"><span><i class="dot"></i>전사</span></div>
     </div>
   </header>
 
-  <div class="body" id="body">
+  <main class="body" id="body">
     <!-- sidebar -->
     <aside class="pane side">
       <div class="side-head">강의</div>
@@ -77,46 +79,29 @@
     <!-- center -->
     <section class="center">
       <div class="pane home" id="home">
-        <div class="phead"><b id="homeTitle"></b><span class="grow"></span><button class="ibtn" id="homePrev" title="이전 달"><svg><use href="#i-left"/></svg></button><button class="ibtn" id="homeNext" title="다음 달"><svg><use href="#i-right"/></svg></button><button class="ghost" id="homeAdd">+ 일정</button></div>
+        <div class="phead"><b id="homeTitle"></b><span class="grow"></span><button class="ibtn" id="homePrev" title="이전 달" aria-label="이전 달"><svg><use href="#i-left"/></svg></button><button class="ibtn" id="homeNext" title="다음 달" aria-label="다음 달"><svg><use href="#i-right"/></svg></button><button class="ghost" id="homeAdd">+ 일정</button></div>
         <div class="cal-grid home-grid" id="homeGrid"></div>
       </div>
       <div class="pane">
         <div class="phead">
           <div class="seg" data-group="c">
-            <button class="on" data-t="c-slide">슬라이드</button><button data-t="c-html" id="htmlTab" hidden>정리본</button><button data-t="c-note">강의 노트</button><button data-t="c-files">자료</button>
+            <button class="on" data-t="c-live" id="liveTab">실시간 전사</button><button data-t="c-html" id="htmlTab" hidden>정리본</button><button data-t="c-files" id="filesTab" hidden>자료·녹음</button>
           </div>
-          <div class="tools html-tools" id="htmlTools" hidden><select id="htmlSel"></select><span class="size-seg" id="htmlSize"><button data-size="full" title="창 전체(Esc로 축소)">전체화면</button><button data-size="wide" title="사이드바와 전사를 접고 넓게">넓게</button><button data-size="pane" title="가운데 칸에서 보기">보통</button></span><button class="pick-more" id="htmlOpen" title="평소 쓰는 브라우저로 엽니다">새 창</button></div>
-          <div class="tools"><span class="sync pick" id="pickChip" hidden></span><button class="pick-more" id="pickMore" hidden>다른 자료 ▾</button></div>
+          <div class="tools html-tools" id="htmlTools" hidden><select id="htmlSel"></select><span class="size-seg" id="htmlSize"><button data-size="full" title="창 전체(Esc로 축소)">전체화면</button><button data-size="wide" title="사이드바와 전사를 접고 넓게">넓게</button><button data-size="pane" title="가운데 칸에서 보기">보통</button></span><button class="pick-more" id="htmlOpen" title="평소 쓰는 브라우저로 엽니다">새 창</button><button class="pick-more" id="noteRemake" title="전사로 정리본을 새로 만듭니다(직접 고친 정리본 파일은 덮어쓰지 않습니다)">다시 만들기</button></div>
         </div>
-        <div class="tab on" id="c-slide">
-          <div class="viewer" id="pickViewer" hidden>
-            <div class="slide page" id="pickSlide"><img id="pickImg" alt=""><div class="noprev" id="pickNoPrev" hidden></div></div>
-            <div class="vnav"><button class="ibtn" id="pickPrev" title="이전 쪽"><svg><use href="#i-left"/></svg></button><span class="num" id="pickNum"></span><button class="ibtn" id="pickNext" title="다음 쪽"><svg><use href="#i-right"/></svg></button><span class="why" id="pickWhy"></span></div>
-            <button class="ghost" id="pickOpen"></button>
-          </div>
-          <div class="viewer" id="pickEmpty">
-            <div class="empty">
-              <svg style="width:34px;height:34px;color:var(--faint)"><use href="#i-file"/></svg>
-              <div class="big" id="pickEmptyBig">이번 수업 자료가 아직 정해지지 않았습니다</div>
-              <div id="pickEmptySub">회차를 열면 "자료" 탭에서 연결된 파일을<br>평소 쓰는 PDF 프로그램으로 열 수 있습니다.</div>
-            </div>
-          </div>
+        <div class="tab on" id="c-live">
+          <div class="live-head" id="liveHead"></div>
+          <div class="live-body body-scroll" id="liveBody"></div>
         </div>
-        <div class="tab" id="c-html"><div class="html-float" id="htmlFloat"><span id="htmlFloatName"></span><span class="size-seg"><button data-size="wide">넓게</button><button data-size="pane">보통</button></span><button class="float-trash" id="htmlDiscard" title="이 회차 버리기 — 녹음을 휴지통으로(되살릴 수 있음)">버리기</button><button data-size="pane" title="축소 (Esc)">✕</button></div><iframe id="htmlFrame" title="정리본" sandbox="allow-same-origin"></iframe></div>
-        <div class="tab" id="c-note">
-          <div class="notes" id="noteList" style="display:none"></div>
-          <div class="empty" id="noteEmpty">
-            <svg style="width:34px;height:34px;color:var(--faint)"><use href="#i-file"/></svg>
-            <div class="big">강의 노트가 아직 없습니다</div>
-            <div>전사가 끝나면 녹음과 자료를 근거로 노트를 만듭니다.<br>외부 지식은 따로 표시합니다.</div>
-          </div>
+        <div class="tab" id="c-html"><div class="html-float" id="htmlFloat"><span id="htmlFloatName"></span><span class="size-seg"><button data-size="wide">넓게</button><button data-size="pane">보통</button></span><button class="float-trash" id="htmlDiscard" title="이 회차 버리기 — 녹음을 휴지통으로(되살릴 수 있음)">버리기</button><button data-size="pane" title="축소 (Esc)">✕</button></div><iframe id="htmlFrame" title="정리본" sandbox="allow-same-origin"></iframe>
+          <div class="empty note-empty" id="noteEmpty" hidden></div>
         </div>
         <div class="tab" id="c-files">
           <div class="notes" id="filesList" style="display:none"></div>
           <div class="empty" id="filesEmpty">
             <svg style="width:34px;height:34px;color:var(--faint)"><use href="#i-folder"/></svg>
             <div class="big">연결된 자료가 없습니다</div>
-            <div>이 회차에 연결된 자료가 없습니다.<br>슬라이드 탭의 [다른 자료 ▾]에서 과목 폴더의 자료를 고를 수 있습니다.</div>
+            <div>이 회차에 연결된 자료와 녹음이 여기에 나옵니다.<br>자료는 평소 쓰는 프로그램으로 엽니다.</div>
           </div>
         </div>
       </div>
@@ -176,11 +161,11 @@
         </div>
       </div>
     </section>
-  </div>
+  </main>
 </div>
 <button class="fixbtn" id="fixBtn" hidden>고치기</button>
 <div class="notice-bar" id="noticeBar" hidden></div>
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script src="german.js"></script>
 <script src="app.js"></script>
 </body>

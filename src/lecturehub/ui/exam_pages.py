@@ -1,7 +1,7 @@
 """과목별 시험 페이지 링크 (사용자 요청 2026-11-07, DECISIONS P-045).
 
 시험 대비는 과목마다 너무 달라서 앱 안의 문제 풀기 화면 대신, 과목별로 따로 만든 시험 페이지
-(claude.ai 아티팩트나 학기 폴더 안의 HTML)를 [시험] 화면에서 링크로 연다. 독일어 암기장
+(claude.ai 아티팩트나 학기 폴더 안의 HTML)를 [시험] 화면에서 링크로 연다. 단어 암기장
 (memorizer_link.py, P-037)의 여는 방식을 과목 여러 개로 넓힌 것이다.
 
 Rules kept here:
@@ -24,7 +24,7 @@ from pathlib import Path, PureWindowsPath
 
 from lecturehub.core.textio import EncodingSuspectError, read_text_any
 
-from .memorizer_link import MemorizerLink, is_allowed_url
+from .browser_links import BrowserFinder, is_allowed_url
 
 FOLDER = ("_lecturehub", "exam")
 FILE = "pages.json"
@@ -45,8 +45,7 @@ class ExamPages:
         self._popen = popen or subprocess.Popen
         self._open_default = open_default or webbrowser.open
         self._new_id = new_id or (lambda: uuid.uuid4().hex[:10])
-        # the memorizer link already knows where Edge/Chrome live; only its browser search is used
-        self._browsers = MemorizerLink(root, env=env, which=which, isfile=isfile)
+        self._browsers = BrowserFinder(env=env, which=which, isfile=isfile)
 
     @property
     def path(self) -> Path:

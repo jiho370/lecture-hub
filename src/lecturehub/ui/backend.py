@@ -34,12 +34,13 @@ AUDIO_SUFFIXES = {".m4a", ".mp3", ".wav"}
 CREATE_NO_WINDOW = 0x08000000
 CREATE_BREAKAWAY_FROM_JOB = 0x01000000
 BELOW_NORMAL_PRIORITY = 0x00004000  # live transcription never competes with the recorder
-DEFAULT_ROOT = Path(os.environ.get("LECTUREHUB_ROOT", r"C:\Users\JH\Documents\대학\26-2"))
 
 
 def console_python() -> str:
     """python.exe next to the running interpreter (the app itself runs under pythonw)."""
     exe = Path(sys.executable)
+    if getattr(sys, "frozen", False):  # installed build: the console helper takes the same "-m module" arguments
+        return str(exe.with_name("LectureHubWorker.exe"))
     candidate = exe.with_name("python.exe")
     return str(candidate if candidate.exists() else exe)
 
@@ -184,13 +185,26 @@ class EngineLink:
 AUTO_MIN_MS = 60_000  # a recording shorter than a minute (a mis-press) is never sent automatically
 
 
+_UPLOADER: dict[tuple, tuple[float, str]] = {}
+
+
 def _mai_uploader() -> str:
-    """Who uploads MAI chunks: the app through Aside (default when the CLI is there), a Claude window, or the user."""
+    """Who uploads MAI chunks: the app through Aside (default when the CLI is there), a Claude window, or the user.
+
+    Remembered for two minutes: each answer costs two PATH scans (~60 ms) and init/engines ask on every call."""
     from lecturehub.booking import aside_cli
 
+    key = (aside_cli.find_aside, *(os.environ.get(name, "") for name in (
+        "LECTUREHUB_MAI_BROWSER", "LECTUREHUB_ASIDE_EXE", "LECTUREHUB_CLAUDE_EXE", "PATH", "PYTEST_CURRENT_TEST")))
+    hit = _UPLOADER.get(key)
+    if hit and time.monotonic() - hit[0] < 120:
+        return hit[1]
     if os.environ.get("LECTUREHUB_MAI_BROWSER", "").lower() != "chrome" and aside_cli.find_aside():
-        return "aside"
-    return "agent" if _claude_exe() else "manual"
+        answer = "aside"
+    else:
+        answer = "agent" if _claude_exe() else "manual"
+    _UPLOADER[key] = (time.monotonic(), answer)
+    return answer
 
 
 def _claude_exe() -> str | None:
@@ -269,9 +283,17 @@ class Backend:
         except ConfigError as exc:
             self.config, self.config_error = None, str(exc)
         timetable = self.config.timetable if self.config else None
-        self.root = timetable.parent if timetable else DEFAULT_ROOT
+        from lecturehub.core.settings import NEEDS_SETUP, data_root, parking_root
+
+        self.root = timetable.parent if timetable else data_root()
+        self.needs_setup = self.root is None
+        if self.needs_setup:  # inert, app-private folder until the first-run setup picks a real one
+            self.root = parking_root()
+            self.config_error = self.config_error or NEEDS_SETUP
         self.out_dir = self.config.out_dir if self.config else self.root / "_lecturehub" / "recordings"
-        self.courses = load_courses(timetable, self.root)
+        # TT-001: a recorder.toml written before the timetable existed has no path; the semester's file still counts
+        self.timetable_path = timetable or self.root / "시간표.csv"
+        self.courses = load_courses(self.timetable_path, self.root)
         self._lock = threading.RLock()
         self._state: dict = {"phase": "idle", "probe": None, "status": None, "summary": None,
                              "bookmarks": [], "error": None, "attached": False, "transcription": None,
@@ -290,20 +312,100 @@ class Backend:
     # ---------- info for the first render
     def suggest_course(self) -> str:
         """The timetable's class for right now (lead window included), or ""."""
+        from lecturehub.core import timetable
         from lecturehub.recorder.classconfig import current_course
 
-        if not (self.config and self.config.timetable):
+        now = self.clock()
+        if not self.timetable_path.is_file() or not timetable.in_term(self.root, now.date()):
             return ""
         try:
-            return current_course(self.config.timetable, self.clock(), self.config.lead_minutes) or ""
+            return current_course(self.timetable_path, now, self.config.lead_minutes if self.config else 15) or ""
         except (OSError, ValueError):
             return ""
+
+    def ordered_courses(self) -> list[Course]:
+        from lecturehub.core.timetable import order_key
+
+        now = self.clock()
+        return sorted(self.courses, key=lambda c: order_key(c.name, c.slots, now))
+
+    # ---------- timetable and term (TT-001): edited in settings, 시간표.csv stays the source
+    def timetable_get(self) -> dict:
+        from lecturehub.core import settings, timetable
+
+        return {"ok": True, "courses": timetable.read(self.root), "term": timetable.load_term(self.root),
+                "reminder": bool(settings.get("class_reminder", True)), "days": list(timetable.DAYS)}
+
+    def timetable_save(self, courses: list, term_start: str = "", term_end: str = "") -> dict:
+        """Write the file only (D-050: this module never opens the database); app.py asks the library to follow."""
+        from lecturehub.core import timetable
+
+        if self.needs_setup:
+            return {"ok": False, "error": "처음 설정을 먼저 마치세요."}
+        try:
+            timetable.save_term(self.root, term_start, term_end)  # validate dates before touching the timetable
+            result = timetable.write(self.root, list(courses or []))
+        except (OSError, ValueError) as exc:
+            return {"ok": False, "error": str(exc)}
+        self.courses = load_courses(self.timetable_path, self.root)
+        return {"ok": True, "courses": [c["folder"] for c in result["courses"]], "new_folders": result["new_folders"],
+                "backup": result["backup"], "term": timetable.load_term(self.root), "library": None}
+
+    # ---------- course folder layout (2026-11-13): 기본 · 자세히 · 이미 쓰는 폴더
+    def folder_layout_get(self, term: str = "", courses: list | None = None) -> dict:
+        from lecturehub.core import settings
+        from lecturehub.ui import setup
+
+        current = settings.folder_layout()
+        names = courses if courses is not None else [c.folder for c in self.courses]
+        return {"ok": True, **current, "choices": settings.LAYOUT_NAMES,
+                "previews": {style: setup.layout_preview(term or self.root.name, names, style)["lines"]
+                             for style in settings.LAYOUTS}}
+
+    def folder_layout_set(self, style: str, archive_copies=None) -> dict:
+        from lecturehub.core import settings
+
+        try:
+            return {"ok": True, **settings.set_folder_layout(style, archive_copies)}
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+
+    # ---------- recordings to the Recycle Bin after the Google transcript (index/audio_cleanup.py runs it)
+    @staticmethod
+    def audio_cleanup_get() -> dict:
+        from lecturehub.core import settings
+
+        return {"ok": True, **settings.audio_cleanup(), "keep_lossless": settings.keep_lossless()}
+
+    @staticmethod
+    def audio_cleanup_set(enabled: bool, days=None) -> dict:
+        from lecturehub.core import settings
+
+        try:
+            days = settings.AUDIO_CLEANUP_DAYS if days in (None, "") else int(days)
+            return {"ok": True, **settings.set_audio_cleanup(bool(enabled), days)}
+        except (TypeError, ValueError) as exc:
+            return {"ok": False, "error": str(exc) if isinstance(exc, ValueError) and "1~365" in str(exc)
+                    else "며칠 뒤에 정리할지 1~365 사이로 고르세요"}
+
+    @staticmethod
+    def _class_reminder() -> bool:
+        from lecturehub.core import settings
+
+        return bool(settings.get("class_reminder", True))
+
+    def class_reminder_set(self, on: bool) -> dict:
+        from lecturehub.core import settings
+
+        settings.save({"class_reminder": bool(on)})
+        return {"ok": True, "reminder": bool(on)}
 
     def init_info(self) -> dict:
         now = self.clock()
         guess = self.suggest_course()
         return {
-            "courses": [{"folder": c.folder, "name": c.name, "recordings": c.recordings} for c in self.courses],
+            "courses": [{"folder": c.folder, "name": c.name, "recordings": c.recordings} for c in self.ordered_courses()],
+            "class_reminder": self._class_reminder(),
             "extras": self.extras(),
             "today": today_slots(self.courses, now),
             "course": guess,
@@ -313,9 +415,81 @@ class Backend:
             "device_name": self.config.device_name if self.config else None,
             "out_dir": str(self.out_dir),
             "config_error": self.config_error,
+            "needs_setup": self.needs_setup,
+            "labs": self._labs(),
+            "features": self._features(),
+            "edition": self._edition(),
             "engines": self.engine_status(),
             "prefs": self.prefs(),
         }
+
+    def _edition(self) -> dict:
+        from lecturehub.core import edition
+
+        return {"name": edition.name(), **edition.flags()}
+
+    def _labs(self) -> dict:
+        from lecturehub.core import settings
+
+        return settings.labs()
+
+    def _features(self) -> dict:
+        """feature id -> {state, via, hint}, so the window can grey out what cannot work on this PC."""
+        try:
+            from lecturehub.core import connections
+
+            return {f["id"]: f for f in connections.features()}
+        except Exception:  # noqa: BLE001 - the window still opens without it
+            return {}
+
+    def lab_set(self, name: str, on: bool) -> dict:
+        from lecturehub.core import settings
+
+        try:
+            return {"ok": True, "labs": settings.set_lab(str(name), bool(on))}
+        except KeyError:
+            return {"ok": False, "error": "알 수 없는 기능입니다."}
+
+    # ---------- first run (release prep 2026-11): folder, timetable, recorder settings
+    def setup_info(self) -> dict:
+        from lecturehub.ui import setup
+
+        return {"ok": True, **setup.info()}
+
+    def setup_apply(self, parent: str, term: str, courses: list, term_start: str = "", term_end: str = "",
+                    layout: str = "") -> dict:
+        from lecturehub.ui import setup
+
+        if not self.needs_setup:
+            return {"ok": False, "error": "이미 설정되어 있습니다. 설정 화면에서 바꾸세요."}
+        try:
+            return setup.apply(parent, term, courses, term_start, term_end, layout)
+        except setup.SetupError as exc:
+            return {"ok": False, "error": str(exc)}
+
+    # ---------- connections: keys, tools, what each feature needs (settings screen)
+    def conn_status(self, check_login: bool = False) -> dict:
+        from lecturehub.core import connections, settings, tools
+
+        rows = tools.status(check_login=bool(check_login))
+        keys = connections.status()
+        return {"ok": True, "keys": keys, "tools": [{"id": name, **row} for name, row in rows.items()],
+                "features": connections.features(rows, keys), "labs": self._labs(), "lab_names": {key: label for key, label in settings.LABS.items() if self._edition().get(key, True)}}
+
+    def conn_connect(self, provider: str, key: str) -> dict:
+        from lecturehub.core import connections
+
+        return connections.connect(provider, key)
+
+    def conn_test(self, provider: str) -> dict:
+        from lecturehub.core import connections
+
+        return connections.test(provider)
+
+    def conn_remove(self, provider: str) -> dict:
+        from lecturehub.core import connections
+
+        return connections.remove(provider)
 
     # ---------- small UI memory (user 2026-09-30): the source each course was last recorded with
     def _prefs_path(self) -> Path:
@@ -324,6 +498,19 @@ class Backend:
     def prefs(self) -> dict:
         data = _read_json(self._prefs_path()) or {}
         return {"source_by_course": data.get("source_by_course") or {}, "last_extra": data.get("last_extra")}
+
+    def appearance(self, theme=None, text_size=None) -> dict:
+        from lecturehub.core import settings
+
+        current = settings.get("appearance", {})
+        current = current if isinstance(current, dict) else {}
+        value = {"theme": current.get("theme", "system"), "text_size": current.get("text_size", "normal")}
+        if theme is not None or text_size is not None:
+            value.update({k: v for k, v in (("theme", theme), ("text_size", text_size)) if v is not None})
+            if value["theme"] not in ("system", "light", "dark") or value["text_size"] not in ("normal", "large", "larger"):
+                return {"ok": False, "error": "테마와 글자 크기를 확인하세요."}
+            settings.save({"appearance": value})
+        return {"ok": True, **value}
 
     def _remember_source(self, course: str, mode: str, with_pc: bool) -> None:
         """Remembered from a recording that actually started, not from menu clicks; never blocks a recording."""
@@ -350,6 +537,22 @@ class Backend:
         try:
             return {"ok": True, "extras": extra_courses.add(self.root, name, [c.folder for c in self.courses])}
         except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def recording_permissions(self) -> dict:
+        from lecturehub.core import recording_permission as permission
+
+        courses = list(dict.fromkeys([c.folder for c in self.courses] + self.extras()))
+        return {"ok": True, "states": permission.STATES,
+                "courses": [permission.check(self.root, c) for c in courses]}
+
+    def recording_permission(self, course: str, state: str | None = None) -> dict:
+        from lecturehub.core import recording_permission as permission
+
+        try:
+            value = permission.set_state(self.root, course, state) if state is not None else permission.check(self.root, course)
+            return {"ok": True, **value}
+        except (OSError, ValueError) as exc:
             return {"ok": False, "error": str(exc)}
 
     def devices(self) -> dict:
@@ -499,6 +702,10 @@ class Backend:
 
     def _mai_start(self, master: str, course: str, extra: list[str]) -> dict:
         """mai prepare (chunks + manifest), then a console with Claude Code running /mai-transcribe for it."""
+        from lecturehub.core import edition
+
+        if not edition.has("mai"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         try:
             result = subprocess.run(
                 [self.python, "-m", "lecturehub", "mai", "prepare", master, "--course", course or "",
@@ -529,6 +736,10 @@ class Backend:
 
     # ---------- live captions (user request 2026-11-06): Gemini 3.5 Transcribe Live; Chirp 3 confirmed line opt-in
     def captions_status(self) -> dict:
+        from lecturehub.transcription.store import app_dir
+
+        if not (app_dir(self.root) / "captions" / "live.json").exists():  # never started: skip importing numpy (~0.6 s)
+            return {"state": "none", "running": False, "paused": False}
         from lecturehub.transcription import captions
 
         data = captions.status(self.root)
@@ -552,6 +763,9 @@ class Backend:
         from lecturehub.transcription import captions
         from lecturehub.transcription.consent import NOTICES, ConsentStore, named
 
+        permission = self.recording_permission(course)
+        if not permission.get("allowed"):
+            return {"ok": False, "reason": permission.get("reason")}
         if self.captions_status()["running"]:
             return {"ok": False, "reason": "실시간 자막이 이미 돌고 있습니다"}
         check = self.captions_check(course)
@@ -591,6 +805,10 @@ class Backend:
 
     # ---------- presentation Q&A helper (user request 2026-11-07): materials + live captions → Claude answer cards
     def qa_status(self) -> dict:
+        from lecturehub.core import edition
+
+        if not edition.has("qa"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         from lecturehub.transcription import qa_assist
 
         data = qa_assist.status(self.root)
@@ -610,6 +828,10 @@ class Backend:
         return data
 
     def qa_check(self, course: str) -> dict:
+        from lecturehub.core import edition
+
+        if not edition.has("qa"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         from lecturehub.transcription import captions, qa_assist
         from lecturehub.transcription.consent import ConsentStore, named
 
@@ -624,6 +846,10 @@ class Backend:
     # presentation packs (P-046): the helper is set up per presentation, the course comes from its materials folder;
     # packs are made and edited in Claude Code (skill qa-pack, P-049), so the app only lists them
     def qa_packs(self) -> dict:
+        from lecturehub.core import edition
+
+        if not edition.has("qa"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         from lecturehub.transcription import qa_packs
 
         return {"ok": True, "packs": qa_packs.list_packs(self.root)}
@@ -632,6 +858,10 @@ class Backend:
                  model: str = "sonnet", pack: str = "") -> dict:
         """Start the helper; Gemini Live is switched on in the running captions, or captions start with it.
         With ``pack`` the course and folder come from the presentation pack."""
+        from lecturehub.core import edition
+
+        if not edition.has("qa"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         from lecturehub.transcription import captions, qa_assist, qa_packs
         from lecturehub.transcription.consent import NOTICES, ConsentStore, named
 
@@ -674,6 +904,10 @@ class Backend:
         return {"ok": True, "course": course, "folder": str(folder), "pack": pack}
 
     def qa_ask(self, text: str = "", start: float | None = None) -> dict:
+        from lecturehub.core import edition
+
+        if not edition.has("qa"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         from lecturehub.transcription import qa_assist
 
         if not self.qa_status()["running"]:
@@ -682,6 +916,10 @@ class Backend:
         return {"ok": True}
 
     def qa_stop(self) -> dict:
+        from lecturehub.core import edition
+
+        if not edition.has("qa"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         from lecturehub.transcription import captions, qa_assist
 
         qa_assist.request_stop(self.root)
@@ -692,11 +930,18 @@ class Backend:
     def stop_live_helpers(self) -> list[str]:
         """The app is closing (user decision 2026-11-09, P-053): the Q&A helper and live captions stop with it.
         A recording goes on as before. Never raises — closing must not be blocked."""
-        from lecturehub.transcription import captions, qa_assist
+        from lecturehub.core import edition
+        from lecturehub.transcription import captions
+
+        def stop_qa():
+            if edition.has("qa"):
+                from lecturehub.transcription import qa_assist
+
+                qa_assist.request_stop(self.root)
 
         stopped = []
         for name, running, stop in (
-                ("qa", lambda: self.qa_status()["running"], lambda: qa_assist.request_stop(self.root)),
+                ("qa", lambda: edition.has("qa") and self.qa_status()["running"], stop_qa),
                 ("captions", lambda: self.captions_status()["running"], lambda: captions.request_stop(self.root))):
             try:
                 if running():
@@ -1164,6 +1409,9 @@ class Backend:
             course_source = "timetable_auto" if course else "unknown"
         elif not course:
             course_source = "unknown"  # "no course" is not a course choice (D-052)
+        permission = self.recording_permission(course)
+        if not permission.get("allowed"):
+            return {"ok": False, "reason": permission.get("reason")}
         with_pc = bool(with_pc) and mode == "mic"
         with self._lock:
             if self._companion_active():
@@ -1201,7 +1449,7 @@ class Backend:
             time.sleep(0.3)  # distinct session folder names (one per second)
             self.pc_engine = EngineLink(self._on_pc_event)
             self.pc_engine.spawn(self._engine_args("loopback", None) + common)
-        return {"ok": True}
+        return {"ok": True, "warning": permission.get("warning", "")}
 
     FINALIZE_LIMIT_S = 600  # the most a merge may hold back the next recording (recorder/finalize.py)
 
@@ -1240,6 +1488,9 @@ class Backend:
             if self._companion_active():
                 return {"ok": False, "reason": "이미 함께 녹음 중입니다."}
             status = self._state.get("status") or {}
+            permission = self.recording_permission(status.get("course") or "")
+            if not permission.get("allowed"):
+                return {"ok": False, "reason": permission.get("reason")}
             main_mode = status.get("mode") or "mic"
             mode = "loopback" if main_mode == "mic" else "mic"
             main_session = status.get("session_dir")
@@ -1685,6 +1936,10 @@ class Backend:
 
     def mai_prepare(self, master: str) -> dict:
         """[MAI 보강]: chunks + manifest (mai prepare), then Claude Code runs /mai-transcribe (§8.6, D-064)."""
+        from lecturehub.core import edition
+
+        if not edition.has("mai"):
+            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
         self._set(mai={"state": "running", "master": master})
 
         def work():
@@ -1718,6 +1973,11 @@ class Backend:
         target = Path(path)
         if not target.exists() or not target.resolve().is_relative_to((self.root / "_lecturehub").resolve()):
             return {"ok": False}
+        from lecturehub.core import safe_open
+
+        reason = safe_open.refusal(target)
+        if reason:
+            return {"ok": False, "error": reason}
         os.startfile(str(target))
         return {"ok": True}
 

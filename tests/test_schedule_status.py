@@ -23,7 +23,7 @@ def insert(connection, table, **values):
 def connection(tmp_path):
     with closing(connect(tmp_path / "상태 합성 (26-2).sqlite")) as connection:
         migrate(connection)
-        for course_id, name, abbr in [("su", "수리학", "su"), ("gj", "그지계", "gj")]:
+        for course_id, name, abbr in [("su", "구조역학", "su"), ("gj", "도시계", "gj")]:
             insert(connection, "Course", id=course_id, code=course_id, folder_name=name, abbr=abbr, term="26-2")
         insert(connection, "Schedule", id=new_ulid(), course_id="su", weekday=1,
                start=(10 * 60 + 5) * 60_000, end=(11 * 60 + 10) * 60_000)
@@ -37,7 +37,7 @@ def test_today_001_upcoming_tuesday_and_wednesday_replacement(connection):
     """TODAY-001: Tuesday 10:00 shows hydraulics; replaced Wednesday has no card."""
     morning = today(connection, datetime(2026, 9, 29, 10, 0, tzinfo=KST))
     assert morning.current == []
-    assert morning.next.course == "수리학"
+    assert morning.next.course == "구조역학"
     assert morning.next.start_ms == (10 * 60 + 5) * 60_000
     insert(connection, "ScheduleException", id=new_ulid(), course_id="gj", date="2026-09-30",
            kind="대체", note="수요일 수업은 대체 일정으로 진행")

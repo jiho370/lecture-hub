@@ -152,6 +152,13 @@ def record(args, emit: Emitter) -> int:
     for signum, handler in handlers.items():
         signal.signal(signum, handler)
     try:
+        from lecturehub.core.recording_permission import for_output
+
+        permission = for_output(Path(args.out), args.course)
+        if not permission["allowed"]:
+            raise PermissionError(permission["reason"])
+        if permission.get("warning"):
+            emit("warning", message=permission["warning"])
         source = _make_source(args)
         session = RecordingSession(source, Path(args.out), mode=args.mode, course=args.course,
                                    course_source=args.course_source,

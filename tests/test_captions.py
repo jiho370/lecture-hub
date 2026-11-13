@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 from typer.testing import CliRunner
 
+from lecturehub.core import edition
 from lecturehub.transcription import captions
 
 RATE = captions.RATE
@@ -137,7 +138,7 @@ def test_CAP_006_cli_never_starts_without_consent(tmp_path, monkeypatch):
 
     cli._register_all()
     monkeypatch.setattr(captions, "chirp_recognizer", lambda project, phrases=(): pytest.fail("must not reach the engine"))
-    result = CliRunner().invoke(cli.app, ["captions", "start", "--course", "수리학", "--root", str(tmp_path)], input="n\n")
+    result = CliRunner().invoke(cli.app, ["captions", "start", "--course", "구조역학", "--root", str(tmp_path)], input="n\n")
     assert result.exit_code == 1 and "동의하지 않아" in result.output
     assert not (tmp_path / "_lecturehub" / "captions").exists()
 
@@ -150,13 +151,14 @@ def test_CAP_006_cli_runs_a_synthetic_file_in_a_synthetic_root(tmp_path, monkeyp
     (tmp_path / "_lecturehub" / "synthetic_root").write_text("합성", encoding="utf-8")
     pcm = tmp_path / "합성.pcm"
     pcm.write_bytes(tone(3).tobytes())
-    from lecturehub.transcription import qa_packs
+    if edition.has("qa"):
+        from lecturehub.transcription import qa_packs
 
-    (tmp_path / "합성 실시간" / "발표").mkdir(parents=True)  # a pack of this course with terms (P-051)
-    made = qa_packs.create(tmp_path, "합성 발표", tmp_path / "합성 실시간" / "발표")
-    meta = json.loads((tmp_path / "_lecturehub" / "qa" / "packs" / made["id"] / "pack.json").read_text(encoding="utf-8"))
-    meta["terms"] = ["합성용어", "사수위"]
-    (tmp_path / "_lecturehub" / "qa" / "packs" / made["id"] / "pack.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        (tmp_path / "합성 실시간" / "발표").mkdir(parents=True)  # a pack of this course with terms (P-051)
+        made = qa_packs.create(tmp_path, "합성 발표", tmp_path / "합성 실시간" / "발표")
+        meta = json.loads((tmp_path / "_lecturehub" / "qa" / "packs" / made["id"] / "pack.json").read_text(encoding="utf-8"))
+        meta["terms"] = ["합성용어", "사수위"]
+        (tmp_path / "_lecturehub" / "qa" / "packs" / made["id"] / "pack.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
     given = []
     monkeypatch.setattr(captions, "chirp_recognizer",
                         lambda project, phrases=(): given.append(list(phrases)) or (lambda chunk: "합성 확정 줄"))
@@ -165,8 +167,9 @@ def test_CAP_006_cli_runs_a_synthetic_file_in_a_synthetic_root(tmp_path, monkeyp
                                           "--no-quick", "--confirmed", "--root", str(tmp_path)])
     assert result.exit_code == 0, result.output
     assert "합성 확정 줄" in result.output
-    assert given == [["합성용어", "사수위"]] and "용어 힌트 2개" in result.output
-    assert json.loads((tmp_path / "_lecturehub" / "captions" / "live.json").read_text(encoding="utf-8"))["hints"] == 2
+    expected = ["합성용어", "사수위"] if edition.has("qa") else []
+    assert given == [expected]
+    assert json.loads((tmp_path / "_lecturehub" / "captions" / "live.json").read_text(encoding="utf-8"))["hints"] == len(expected)
     consent = json.loads((tmp_path / "_lecturehub" / "consent.json").read_text(encoding="utf-8"))
     assert consent["google_live"]["합성 실시간"]["authority"] == "synthetic_test"
 
@@ -253,9 +256,10 @@ def test_CAP_009_pause_sends_nothing_and_resume_goes_on_in_the_same_file(tmp_pat
     body = open(result["file"], encoding="utf-8-sig").read()
     assert "# 일시중단 00:0" in body and "# 이어서 00:0" in body and body.count("합성 조각") == 2
     assert len(list((tmp_path / "_lecturehub" / "captions").glob("* 합성 과목.txt"))) == 1  # same file
-    from lecturehub.transcription import qa_assist
+    if edition.has("qa"):
+        from lecturehub.transcription import qa_assist
 
-    assert "일시중단" not in qa_assist.class_text_of({"file": result["file"]})  # the helper skips the marks
+        assert "일시중단" not in qa_assist.class_text_of({"file": result["file"]})  # the helper skips the marks
 
 
 def test_CAP_010_a_switch_file_still_held_by_windows_is_taken_at_the_next_check(tmp_path, monkeypatch):
@@ -288,3 +292,27 @@ def test_CAP_011_chirp_gets_the_course_words_as_phrase_hints():
     phrases = hinted.adaptation.phrase_sets[0].inline_phrase_set.phrases
     assert [p.value for p in phrases] == ["유효저수량", "사수위"] and phrases[0].boost == captions.HINT_BOOST
     assert hinted.language_codes == ["ko-KR"]
+
+
+def test_CAP_gemini_live_sends_the_key_in_a_header_not_the_url(monkeypatch):
+    """Security review 2026-11-13 (L6): a key in the URL ends up in proxy logs and error text."""
+    client = pytest.importorskip("websockets.sync.client")
+    seen, errors = {}, []
+
+    class FakeSocket:
+        def __enter__(self): return self
+        def __exit__(self, *exc): return False
+        def send(self, text): seen.setdefault("sent", []).append(text)
+        def recv(self, timeout=None): return json.dumps({"setupComplete": {}})
+        def __iter__(self): return iter(())
+
+    def connect(url, **kw):
+        seen.update(url=url, **kw)
+        return FakeSocket()
+
+    monkeypatch.setattr(client, "connect", connect)
+    live = captions.GeminiLive("synthetic-not-a-key", lambda *a: None, errors.append)
+    live.feed(None)
+    live._run()
+    assert "synthetic-not-a-key" not in seen["url"] and "key=" not in seen["url"]
+    assert seen["additional_headers"] == {"x-goog-api-key": "synthetic-not-a-key"} and errors == []

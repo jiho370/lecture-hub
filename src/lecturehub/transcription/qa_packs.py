@@ -268,7 +268,7 @@ def create(root: Path, title: str, folder) -> dict:
     target = Path(str(folder or "")).expanduser()
     course = course_of(root, target) if target.is_dir() else None
     if not course:
-        return {"ok": False, "error": "학기 폴더 안의 과목 폴더(예: 저수지\\과제\\…)를 골라 주세요"}
+        return {"ok": False, "error": "학기 폴더 안의 과목 폴더(예: 과목A\\과제\\…)를 골라 주세요"}
     name = name or target.name
     pack_id = _new_id(root, name)
     meta = {"version": 1, "title": name, "course": course,
