@@ -503,12 +503,27 @@ console.log(JSON.stringify({ order: names(GSR.orderRooms(rooms, '1000', 180)) })
     assert out["order"] == ["G430", "G204", "G404", "G405", "G410", "G413", "G416", "G420"]
 
 
-def test_GSR_no_room_order_or_companions_in_settings():
-    """User decision 2026-11-14: no saved room order and no saved companions (typed per booking)."""
+def test_GSR_saved_companions_and_room_order_full_build_only(monkeypatch):
+    """User 2026-11-14: the owner's app keeps saved companions and the room order; only the public build drops them."""
+    from lecturehub.booking import browser
     from lecturehub.core import settings
+    from lecturehub.ui.backend import Backend
 
-    for name in ("gsr_rooms", "set_gsr_rooms", "gsr_companions", "set_gsr_companions", "ROOMS_NEUTRAL"):
-        assert not hasattr(settings, name)
+    api = Backend.__new__(Backend)
+    assert api.gsr_companions_set("가나 202000001\n다라 202000002")["count"] == 2
+    assert api.gsr_companions_get()["rows"][0] == ["가나", "202000001"]
+    assert api.gsr_rooms_set({"floor_first": 4, "avoid": "g404, G405", "center": "416.5", "prefer_monitor": True})["ok"]
+    assert settings.gsr_rooms() == {"floor_first": 4, "avoid": ["G404", "G405"], "prefer_monitor": True, "center": 416.5}
+    assert not api.gsr_rooms_set({"floor_first": 3})["ok"]
+    seen = []
+    monkeypatch.setattr(browser.claude_cli, "run", lambda action, stop=None: seen.append(action) or {"ok": True})
+    browser.run({"action": "book"}, which="chrome")
+    assert seen[-1]["rooms"]["avoid"] == ["G404", "G405"]
+
+    monkeypatch.setenv("LECTUREHUB_EDITION", "public")
+    assert not api.gsr_companions_get()["ok"] and not api.gsr_rooms_set({})["ok"]
+    browser.run({"action": "list"}, which="chrome")
+    assert "rooms" not in seen[-1]
 
 
 def test_GSR_companions_typed_per_booking_go_into_the_action_only(root):

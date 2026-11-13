@@ -62,6 +62,7 @@
     <div class="right">
       <button class="exam-chip" id="examChip" hidden></button>
       <button class="cap-chip" id="qaBtn" title="발표 질의응답 도우미 — 자료와 실시간 자막으로 Claude가 답할 거리를 줌">질의응답</button>
+      <button class="cap-chip" id="sideViewBtn" title="옆으로 보기 — 창을 화면 오른쪽 1/3로 줄여 실시간 전사와 전사만 봅니다. 왼쪽에는 PDF·크롬을 띄우세요">옆으로 보기</button>
       <button class="cap-chip" id="capBtn" title="실시간 자막 — 말하는 것을 바로 글로(Google)">자막</button>
       <div class="status-chip" title="녹음을 글로 바꾸는 서비스의 남은 양 — 누르면 자세히" id="engines" role="button" tabindex="0"><span><i class="dot"></i>전사</span></div>
     </div>
@@ -166,6 +167,12 @@
 <button class="fixbtn" id="fixBtn" hidden>고치기</button>
 <div class="notice-bar" id="noticeBar" hidden></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
+<!-- 옆으로 보기 (2026-11-14): the window on the right third of the screen, live transcript above, a transcript below -->
+<div class="sideview" id="sideView" hidden>
+  <header class="sv-top"><b>옆으로 보기</b><span class="grow"></span><button class="recmini" id="svRec"><i class="dot"></i><span id="svRecText">녹음 시작</span></button><button class="ghost" id="svBack" title="원래 창으로">원래대로</button></header>
+  <section class="sv-sec sv-live"><div class="sv-h"><b>실시간 전사</b><small id="svLiveInfo"></small><span class="grow"></span><button class="ghost" id="svLiveBtn">켜기</button></div><div class="sv-body body-scroll" id="svLive"></div></section>
+  <section class="sv-sec sv-tr"><div class="sv-h"><select id="svCourse" aria-label="과목"></select><select id="svLec" aria-label="회차"></select></div><div class="sv-body body-scroll" id="svTr"></div></section>
+</div>
 <script src="german.js"></script>
 <script src="app.js"></script>
 </body>

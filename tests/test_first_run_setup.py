@@ -1,4 +1,4 @@
-﻿"""Tests for the first-run setup pieces (settings resolver, write guard, setup.apply, root callback)."""
+"""Tests for the first-run setup pieces (settings resolver, write guard, setup.apply, root callback)."""
 import json
 
 import pytest
@@ -170,4 +170,4 @@ def test_browser_run_hands_the_typed_companions_to_the_adapter(monkeypatch):
     monkeypatch.setattr(browser, "aside_cli", Fake)
     crew = [["가나", "20200001"], ["다라", "20200002"]]
     result = browser.run({"action": "book", "companions": crew}, which="aside")
-    assert result["ok"] and seen["companions"] == crew and "rooms" not in seen
+    assert result["ok"] and seen["companions"] == crew  # rooms: full build only (test_booking)

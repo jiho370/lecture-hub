@@ -374,7 +374,7 @@
     renderCaptions(s);
     const running = !!(s && s.running);
     clearTimeout(cap.timer);
-    cap.timer = setTimeout(pollCaptions, running || cap.shown ? 700 : 15000);  // idle: only notices captions started elsewhere
+    cap.timer = setTimeout(pollCaptions, running || cap.shown || sv.on ? 700 : 15000);  // idle: only notices captions started elsewhere
   }
   /* ---------- live transcription in the middle pane while recording (2026-11-13, replaces the slide pane).
      Gemini Live only, started with the recording when the Gemini key is connected and the course said yes;
@@ -435,6 +435,7 @@
     }
   }
   function renderLive() {
+    renderSideLive();
     const head = $("liveHead"), body = $("liveBody");
     if (!head || ui.view === "lecture" || ui.view === "home") return;
     const s = cap.status || {}, st = ui.state || {}, recording = ["starting", "recording", "stopping"].includes(st.phase);
@@ -483,6 +484,66 @@
     else if (act === "stop") { cap.auto = false; await api.captions_stop(); toast("마지막 조각까지 적고 끕니다"); pollCaptions(); }
     else if (act === "pause") { const r = await api.captions_pause(!cap.paused); if (!r.ok) toast(r.reason); pollCaptions(); }
     else if (act === "file") { if (cap.status && cap.status.file) api.open_folder(cap.status.file.replace(/[\\/][^\\/]*$/, "")); }
+  }
+
+  /* ---------- 옆으로 보기 (user 2026-11-14): the window on the right third of the screen (PDF·Chrome on the left);
+     live transcript above, any lecture's transcript below (chosen by course and date) ---------- */
+  const sv = { on: false, course: "", lec: "", timer: null, liveHtml: "" };
+  async function sideView(on) {
+    const r = await api.side_view(on);
+    if (!r.ok) { toast(r.error || "창을 옮기지 못했습니다"); return; }
+    sv.on = on; $("sideView").hidden = !on; document.body.classList.toggle("sv-on", on);
+    $("sideView").classList.toggle("no-live", !ed("captions"));
+    clearInterval(sv.timer);
+    if (!on) return;
+    sv.liveHtml = ""; svFill(); renderSideLive(); svRecSync();
+    sv.timer = setInterval(svRecSync, 1000);
+    pollCaptions();
+  }
+  function svRecSync() {
+    const st = ui.state || {}, live = ["starting", "recording", "stopping"].includes(st.phase), b = $("svRec");
+    b.classList.toggle("on", live); b.disabled = $("recBtn").disabled;
+    $("svRecText").textContent = live ? `녹음 중 ${$("timer").textContent}` : st.phase === "finalizing" ? "저장 중…" : "녹음 시작";
+  }
+  function svItems() {
+    const by = {};
+    ((ui.side && ui.side.groups) || []).forEach((g) => g.items.forEach((it) => { (by[it.course] = by[it.course] || []).push(it); }));
+    Object.values(by).forEach((list) => list.sort((a, b) => b.date.localeCompare(a.date) || b.n - a.n));
+    return by;
+  }
+  function svFill() {
+    const by = svItems(), names = Object.keys(by), cc = capCourse();
+    if (!by[sv.course]) sv.course = (ui.lecture && by[ui.lecture.course] && ui.lecture.course) || (by[cc] && cc) || names[0] || "";
+    $("svCourse").innerHTML = names.map((n) => `<option${n === sv.course ? " selected" : ""}>${esc(n)}</option>`).join("") || "<option>회차 없음</option>";
+    const items = by[sv.course] || [];
+    if (!items.some((it) => it.id === sv.lec)) sv.lec = ui.lecture && items.some((it) => it.id === ui.lecture.id) ? ui.lecture.id : (items[0] || {}).id || "";
+    $("svLec").innerHTML = items.map((it) => `<option value="${it.id}"${it.id === sv.lec ? " selected" : ""}>${esc(mdText(it.date))} ${esc(it.label)}</option>`).join("");
+    svLoad();
+  }
+  async function svLoad() {
+    const box = $("svTr"), id = sv.lec;
+    if (!id) { box.innerHTML = `<div class="empty">회차를 고르세요</div>`; return; }
+    box.innerHTML = `<div class="empty">불러오는 중…</div>`;
+    const r = await api.lecture(id);
+    if (id !== sv.lec) return;
+    if (!r.ok) { box.innerHTML = `<div class="empty">${esc(r.error || "회차를 열 수 없습니다")}</div>`; return; }
+    const segs = r.lecture.segments || [];
+    box.innerHTML = segs.length ? segs.map((g) => `<p class="sv-seg"><small class="num">${clock(g.start_ms)}</small>${g.speaker ? `<b>${esc(g.speaker)}</b> ` : ""}${esc(g.text)}</p>`).join("")
+      : `<div class="empty">이 회차는 아직 전사가 없습니다</div>`;
+    box.scrollTop = 0;
+  }
+  function renderSideLive() {
+    if (!sv.on) return;
+    const s = cap.status || {}, running = !!s.running;
+    $("svLiveInfo").textContent = running ? `${({ finishing: "마무리 중", paused: "일시중단" })[s.state] || "듣는 중"} · ${clock((s.elapsed_s || 0) * 1000)}` : liveReady() ? "꺼짐" : "Gemini 키를 연결하면 켤 수 있습니다";
+    const b = $("svLiveBtn");
+    b.textContent = running ? "끄기" : "켜기"; b.disabled = s.state === "finishing" || (!running && !liveReady());
+    const html = (s.lines || []).map((l) => `<p class="cap-line"><small>${clock(l.at * 1000)}</small>${esc(l.text)}</p>`).join("") + (running && s.interim ? `<p class="cap-interim">${esc(s.interim)}</p>` : "");
+    if (html === sv.liveHtml) return;
+    const body = $("svLive"), atBottom = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
+    body.innerHTML = html || `<div class="empty">${running ? "듣는 중… 첫 줄은 몇 초 뒤에 나옵니다" : "켜면 수업에서 하는 말이 여기에 바로 글로 나옵니다"}</div>`;
+    sv.liveHtml = html;
+    if (atBottom) body.scrollTop = body.scrollHeight;
   }
 
   async function onCaptions() {
@@ -1437,7 +1498,7 @@
       const taken = new Set(imp.items.map((x) => x.path));
       const when = (ms) => { const d = new Date(ms); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
       const C = R.clova, cw = C && C.checked_at ? C.checked_at.slice(5, 16).replace("-", "/").replace("T", " ") : "";
-      const clova = `<div class="srow clova${C && C.login_required ? " warn" : ""}"><span>클로바노트</span><span class="nsub">${imp.clovaBusy ? "확인하는 중… (1~2분)" : C ? `${esc(cw)} · ${esc(C.message)}` : "아직 확인하지 않음"}</span>` +
+      const clova = `<div class="srow clova${C && C.login_required ? " warn" : ""}"><span>클로바노트</span><span class="nsub"${C && C.message ? ` title="${esc(C.message)}"` : ""}>${imp.clovaBusy ? "확인하는 중… (1~2분)" : C ? `${esc(cw)} · ${esc(C.message)}` : "아직 확인하지 않음"}</span>` +
         (imp.clovaBusy ? "" : `<span class="link" id="impClova" title="Aside 브라우저로 클로바노트의 새 노트(녹음+전사)를 다운로드 폴더에 받습니다. 받은 노트는 다시 받지 않습니다. 앱이 열려 있으면 일주일마다(실패하면 하루 뒤) 저절로 확인합니다">확인</span>`) + `</div>`;
       rec.innerHTML = clova + `<div class="sl">최근 받은 파일 <small>${R.folders.map((f) => esc(f.split("\\").pop())).join(" · ") || "받은 파일 폴더를 찾지 못함"}</small></div>` +
         (R.items.length ? R.items.map((f) => `<div class="srow${f.imported ? " discarded" : ""}"><span class="num">${when(f.mtime_ms)}</span><span>${esc(f.folder === "Downloads" ? "다운로드" : "카카오톡")}</span><span title="${esc(f.path)}">${esc(f.name)} <small class="nsub">${mb(f.bytes)}</small></span>` +
@@ -2207,12 +2268,34 @@
     load();
   }
 
+  /* 그스룸 함께 쓰는 사람: 이름 | 학번 연도 - 나머지 칸 (user 2026-11-14). rows: [[이름, 연도, 나머지], ...] */
+  const mateRow = (m, i) => `<div class="mate" data-i="${i}"><input class="ask m-name" data-f="0" value="${esc(m[0])}" placeholder="이름" maxlength="20" autocomplete="off" aria-label="이름"><input class="ask m-y" data-f="1" value="${esc(m[1])}" placeholder="2022" inputmode="numeric" autocomplete="off" aria-label="학번 앞 4자리(입학 연도)"><span class="m-dash">-</span><input class="ask m-n" data-f="2" value="${esc(m[2])}" placeholder="12345" maxlength="8" inputmode="numeric" autocomplete="off" aria-label="학번 뒤 자리"><button class="ibtn m-del" data-mdel="${i}" title="이 줄 지우기" aria-label="이 줄 지우기">✕</button></div>`;
+  const matesHtml = (rows) => `<div class="mates">${rows.map(mateRow).join("")}</div><button class="ghost m-add" data-madd="1">+ 사람 추가</button>`;
+  const matesText = (rows) => rows.filter((m) => m[0].trim() || m[1] || m[2]).map((m) => `${m[0].trim().replace(/\s+/g, " ") || "?"} ${m[1]}${m[2]}`).join("\n");
+  const matesFrom = (pairs) => { const out = (pairs || []).map(([n, no]) => [String(n), String(no).slice(0, 4), String(no).slice(4)]); while (out.length < 3) out.push(["", "", ""]); return out; };
+  // typing in a row: keeps rows in step; 4 digits of the year (or a pasted 'YYYY-NNNNN') moves on to the second box
+  const matesInput = (e, rows) => {
+    const inp = e.target.closest(".mate input"); if (!inp) return false;
+    const i = +inp.closest(".mate").dataset.i, f = +inp.dataset.f, row = rows[i]; if (!row) return true;
+    let v = inp.value;
+    if (f) { v = v.replace(/\D/g, ""); if (v !== inp.value) inp.value = v; }
+    if (f === 1 && v.length > 4) { const rest = inp.parentNode.querySelector(".m-n"); row[2] = rest.value = v.slice(4, 12); v = inp.value = v.slice(0, 4); rest.focus(); }
+    else if (f === 1 && v.length === 4 && e.inputType !== "deleteContentBackward") inp.parentNode.querySelector(".m-n").focus();
+    row[f] = v; return true;
+  };
+  const matesClick = (t, rows) => {
+    if (t.closest("[data-madd]")) { if (rows.length < 8) rows.push(["", "", ""]); return true; }
+    const del = t.closest("[data-mdel]"); if (!del) return false;
+    rows.splice(+del.dataset.mdel, 1); while (rows.length < 3) rows.push(["", "", ""]); return true;
+  };
+
   /* ---------- 그스룸 예약 (P-019): Aside(기본, D-069) 또는 Claude in Chrome이 예약·반납하고, 앱은 결과만 보여 준다 ---------- */
   function openRoom(only) {
     document.querySelectorAll(".room-scrim").forEach((s) => s.remove());
     const publicRooms = (ui.info.edition || {}).name === "public";
+    const prefs = !publicRooms && (ui.info.edition || {}).gsr_prefs !== false;  // full build: saved companions prefill the form
     const rulesOnly = only === "rules" && !publicRooms;  // 사이드바 정기 예약 버튼: 규칙·다음 시도·정기 예약 기록만
-    const st = { data: null, day: null, start: "15:00", hours: 3, use: "과제", room: "", mates: "", rules: [], auto: true, dirty: false, lastJob: null, alts: null, notice: null, chat: [], thinking: false };
+    const st = { data: null, day: null, start: "15:00", hours: 3, use: "과제", room: "", mates: matesFrom([]), saved: [], rules: [], auto: true, dirty: false, lastJob: null, alts: null, notice: null, chat: [], thinking: false };
     const scrim = document.createElement("div");
     scrim.className = "scrim cal-scrim room-scrim";
     scrim.innerHTML = rulesOnly
@@ -2224,6 +2307,11 @@
     const close = () => { clearTimeout(timer); scrim.remove(); document.removeEventListener("keydown", key); };
     const key = (e) => { if (e.key === "Escape" && isTop(scrim)) close(); };
     document.addEventListener("keydown", key);
+    if (prefs && !rulesOnly) api.gsr_companions_get().then((r) => {
+      if (!r.ok || !r.rows.length) return;
+      st.saved = r.rows;
+      if (!matesText(st.mates)) { st.mates = matesFrom(r.rows); if (st.data && main.querySelector(".room-mates")) draw(); }
+    });
     const hm = (t) => (t && t.length === 4 ? `${t.slice(0, 2)}:${t.slice(2)}` : t || "");
     const viaAside = () => ((st.data || {}).browser || "aside") === "aside";
     const browserName = () => (viaAside() ? "Aside" : "Chrome");
@@ -2343,7 +2431,7 @@
       const seen = r.updated_at ? `마지막 확인 ${stamp(r.updated_at)}${r.updated_by ? " · " + (BY[r.updated_by] || r.updated_by) : ""}` : "아직 확인 안 함 — 위 [예약 목록 확인]";
       main.innerHTML = `<div class="sl">날짜 (3일 뒤까지)</div><div class="chips">${days}</div>
         <div class="room-form">${r.public ? `<label>방<input id="rRoom" value="${esc(st.room)}" maxlength="4" placeholder="방 번호" style="width:76px"></label>` : ""}<label>시작<select id="rStart">${opt(r.starts, st.start)}</select></label><label>길이<select id="rHours">${hopt(st.hours)}</select></label><span class="room-end">~ ${plus3h(st.start, st.hours)}</span><label>용도<select id="rUse">${opt(r.uses, st.use)}</select></label><button class="primary" data-c="book"${dis}>${hText(st.hours)} 예약</button></div>
-        <label class="room-mates"><span class="sl">함께 쓰는 사람 <small>한 줄에 한 명 '이름 학번', 나를 빼고 3명 이상 · 이번 예약에만 쓰고 저장하지 않습니다</small></span><textarea id="rMates" rows="3" class="ask" placeholder="이름 학번">${esc(st.mates)}</textarea></label>
+        <div class="room-mates"><div class="sl">함께 쓰는 사람 <small>나를 빼고 3명 이상 · 학번은 앞 4자리와 뒷자리를 나눠 적습니다 · ${prefs ? "설정에 저장한 사람이 미리 채워집니다. 여기서 바꾸면 이번 예약에만 씁니다" : "이번 예약에만 쓰고 저장하지 않습니다"}</small></div>${matesHtml(st.mates)}</div>
         <div class="sl">시간표 공강 추천 — 누르면 위에 채워짐</div><div class="chips">${sug}</div>${alts}
         <div class="sl">내 예약 <small>${esc(seen)}</small></div>${r.active.map((b) => row(b, dis)).join("") || `<div class="hint">다가오는 예약이 없습니다.</div>`}
         ${r.past.length ? `<div class="sl">지난 예약</div>${r.past.map((b) => row(b, dis)).join("")}` : ""}`;
@@ -2356,10 +2444,10 @@
     const start = async (call, booking = false) => {
       const r = await call;
       if (!r.ok) { toast(r.error || "시작하지 못했습니다"); return; }
-      if (booking) st.mates = "";  // names and student numbers are typed for each booking, never kept
+      if (booking) st.mates = matesFrom(st.saved);  // typed for each booking (full build: back to the saved list)
       st.notice = null; st.lastJob = "running"; load();
     };
-    scrim.addEventListener("input", (e) => { if (e.target.id === "rMates") st.mates = e.target.value; });
+    scrim.addEventListener("input", (e) => { matesInput(e, st.mates); });
     scrim.addEventListener("keydown", (e) => { if (e.target.id === "rChat" && e.key === "Enter" && !e.isComposing) { e.preventDefault(); sendChat(); } });
     scrim.addEventListener("change", (e) => {
       const t = e.target;
@@ -2372,6 +2460,7 @@
     });
     scrim.addEventListener("click", async (e) => {
       if (e.target === scrim) { close(); return; }
+      if (matesClick(e.target, st.mates)) return draw();
       const t = e.target.closest("[data-c],[data-day],[data-sday],[data-alt-room],[data-ret],[data-cancel],[data-rdel],[data-chat-do],[data-chat-no]"); if (!t || t.disabled) return;
       const c = t.dataset.c;
       if (c === "close") return close();
@@ -2386,7 +2475,7 @@
         if (!r.ok) toast(r.error || "중지하지 못했습니다");
         return load();
       }
-      if (c === "book") return start(api.room_book(st.day, st.start, st.use, publicRooms ? st.room : null, st.hours, st.mates), true);
+      if (c === "book") return start(api.room_book(st.day, st.start, st.use, publicRooms ? st.room : null, st.hours, matesText(st.mates)), true);
       if (c === "radd") { st.rules.push({ weekday: "월", start: "15:00", use: "과제", hours: 3, enabled: true }); st.dirty = true; return draw(); }
       if (c === "rsave") {
         const r = await api.room_rules(st.rules, st.auto);
@@ -2395,7 +2484,7 @@
       }
       if (t.dataset.day) { st.day = t.dataset.day; st.alts = null; return draw(); }
       if (t.dataset.sday) { st.day = t.dataset.sday; st.start = t.dataset.sstart; st.alts = null; return draw(); }
-      if (t.dataset.altRoom) return start(api.room_book(st.day, t.dataset.altStart, st.use, t.dataset.altRoom, publicRooms ? st.hours : 3, st.mates), true);
+      if (t.dataset.altRoom) return start(api.room_book(st.day, t.dataset.altStart, st.use, t.dataset.altRoom, publicRooms ? st.hours : 3, matesText(st.mates)), true);
       if (t.dataset.ret) {
         const ok = await dialog({ title: `${t.dataset.seat} 반납`, body: "지금 반납하면 이 예약이 끝납니다. 방에서 나왔을 때만 누르세요.", ok: "반납", tone: "danger" });
         if (ok) start(api.room_return(t.dataset.ret));
@@ -2411,9 +2500,9 @@
         const m = st.chat[st.chat.length - 1];
         if (!m || !m.confirm) return;
         const go = m.confirm; m.confirm = null; drawChat();
-        const r = await api.room_chat_confirm(go.intent, go.ids, go.booking || null, go.intent === "book" ? st.mates : "");
+        const r = await api.room_chat_confirm(go.intent, go.ids, go.booking || null, go.intent === "book" ? matesText(st.mates) : "");
         if (!r.ok) { if (go.intent === "book") m.confirm = go; st.chat.push({ who: "bot", text: r.error || "실행하지 못했습니다" }); return drawChat(); }
-        if (go.intent === "book") { st.mates = ""; draw(); }
+        if (go.intent === "book") { st.mates = matesFrom(st.saved); draw(); }
         st.chat.push({ who: "bot", text: go.intent === "book" ? "예약을 시작합니다." : go.intent === "cancel" ? "취소를 시작합니다. 1분쯤 걸립니다." : "반납을 시작합니다." }); drawChat();
         st.notice = null; st.lastJob = "running"; return load();
       }
@@ -2720,6 +2809,12 @@
     $("memBtn").onclick = () => { if (window.LHGerman) window.LHGerman.openFromRail($("memBtn"), toast, openExam); };  // 암기장 바로 열기(german.js)
     $("examChip").onclick = () => openExam();
     $("capBtn").onclick = () => onCaptions();
+    $("sideViewBtn").onclick = () => sideView(true);
+    $("svBack").onclick = () => sideView(false);
+    $("svRec").onclick = () => $("recBtn").click();
+    $("svLiveBtn").onclick = async () => { if ((cap.status || {}).running) { cap.auto = false; await api.captions_stop(); } else await startLive(false); pollCaptions(); };
+    $("svCourse").onchange = (e) => { sv.course = e.target.value; sv.lec = ""; svFill(); };
+    $("svLec").onchange = (e) => { sv.lec = e.target.value; svLoad(); };
     pollCaptions();
     $("qaBtn").onclick = () => onQa();
     pollQa();
@@ -2973,7 +3068,8 @@
   const ed = (k) => !(ui.info && ui.info.edition && ui.info.edition[k] === false);  // public edition: no assignment / mai / qa
 
   function applyLabs() {
-    { const qa = $("qaBtn"); if (qa) qa.hidden = !ed("qa"); }
+    // the top-bar 질의응답 and 자막 buttons are gone (user 2026-11-14): live transcript shows in the middle pane and 옆으로 보기
+    ["qaBtn", "capBtn"].forEach((id) => { const el = $(id); if (el) { el.hidden = true; el.style.display = "none"; } });
     const labs = (ui.info && ui.info.labs) || {}, feats = (ui.info && ui.info.features) || {};
     const rules = [["roomBtn", "gsr", "gsr"], ["memBtn", "memorizer", null]];
     rules.forEach(([id, lab, feat]) => {
@@ -3029,11 +3125,18 @@
       s.ai = await api.ai_status(login);
       s.layout = await api.folder_layout_get();
       s.cleanup = await api.audio_cleanup_get();
+      const gsrPrefs = s.labs.gsr && (ui.info.edition || {}).name !== "public";
+      if (gsrPrefs && !gsr) {  // the owner's 그스룸 list and room order (full build only), loaded once and kept while typing
+        const [c, r] = [await api.gsr_companions_get(), await api.gsr_rooms_get()];
+        if (c.ok && r.ok) gsr = { rows: matesFrom(c.rows), rooms: { ...r.rooms, avoid: r.rooms.avoid.join(" "), center: r.rooms.center == null ? "" : String(r.rooms.center), floor_first: r.rooms.floor_first ? String(r.rooms.floor_first) : "" }, msg: "", rmsg: "" };
+      }
+      s.gsr = gsrPrefs ? gsr : null;
       ui.ai = s.ai;
       if (ui.info && Array.isArray(s.features)) { ui.info.features = Object.fromEntries(s.features.map((f) => [f.id, f])); renderLive(); }
       last = s;
       draw(s);
     }
+    let gsr = null;  // 그스룸 saved companions + room order being edited (full build)
     let last = null;  // the whole screen state: a "checking…" redraw reuses it (conn_status alone lacks the AI/layout parts)
     function draw(s) {
       const old = scrim.querySelector(".dialog"), keep = old ? [old.scrollTop, scrim.scrollTop] : null;  // a redraw keeps the place
@@ -3063,6 +3166,14 @@
         <h5>프로그램</h5><table class="tools">${tools}</table>
         <h5>실험실 (선택 기능)</h5><div class="labs">${Object.entries(s.lab_names).map(([k, name]) => `<label class="dlg-check"><input type="checkbox" data-lab="${esc(k)}"${s.labs[k] ? " checked" : ""}> ${esc(name)}</label>`).join("")}
           <small>켜면 왼쪽 메뉴에 나타납니다. 필요한 프로그램이 없으면 위 '기능 상태'에 안내가 나옵니다.</small></div>
+        ${s.gsr ? `<h5>그스룸</h5><div class="gsrc"><b>함께 쓰는 사람 (미리 채우기)</b><small>예약 화면의 '함께 쓰는 사람' 칸에 미리 채워집니다. 이 PC 설정 파일에만 저장되고 앱 코드나 기록에는 들어가지 않습니다. 본인이 직접 아는 사람만 넣으세요.</small>
+          ${matesHtml(s.gsr.rows)}<div class="ca"><button data-a="gsrsave">저장</button><span class="cmsg">${esc(s.gsr.msg)}</span></div>
+          <b>빈 방 고르는 순서</b><small>여러 방이 비어 있을 때 먼저 잡을 방입니다. 비워 두면 '예약 뒤에도 비는 방 → 방 이름순'으로 고릅니다.</small>
+          <div class="gsr-rooms"><label>먼저 볼 층 <select data-g="floor_first">${[["", "상관없음"], ["4", "4층"], ["2", "2층"]].map(([k, v]) => `<option value="${k}"${s.gsr.rooms.floor_first === k ? " selected" : ""}>${v}</option>`).join("")}</select></label>
+            <label>뒤로 미룰 방 <input class="ask" data-g="avoid" value="${esc(s.gsr.rooms.avoid)}" placeholder="예: G404 G405"></label>
+            <label>가까운 방 번호 <input class="ask short" data-g="center" value="${esc(s.gsr.rooms.center)}" placeholder="416" inputmode="decimal"></label>
+            <label class="dlg-check"><input type="checkbox" data-g="prefer_monitor"${s.gsr.rooms.prefer_monitor ? " checked" : ""}> 모니터 있는 방 먼저</label></div>
+          <div class="ca"><button data-a="gsrrooms">순서 저장</button><span class="cmsg">${esc(s.gsr.rmsg)}</span></div></div>` : ""}
         <div class="acts"><button data-a="refind">프로그램 다시 찾기</button><button class="primary" data-a="done">닫기</button></div></div>`;
       const dlg = scrim.querySelector(".dialog");
       if (dlg && keep) { dlg.scrollTop = keep[0]; scrim.scrollTop = keep[1]; }
@@ -3097,7 +3208,13 @@
       const r = await api.lab_set(box.dataset.lab, box.checked);
       if (r.ok) { ui.info.labs = r.labs; applyLabs(); await load(); } else toast(r.error);
     });
+    scrim.addEventListener("input", (e) => {
+      if (!gsr) return;
+      if (matesInput(e, gsr.rows)) return;
+      const g = e.target.closest("[data-g]"); if (g) gsr.rooms[g.dataset.g] = g.type === "checkbox" ? g.checked : g.value;
+    });
     scrim.addEventListener("click", async (e) => {
+      if (gsr && matesClick(e.target, gsr.rows)) return draw(last);
       const b = e.target.closest("button[data-a]");
       if (!b) { if (e.target === scrim) scrim.remove(); return; }
       const a = b.dataset.a, row = b.closest(".conn"), id = row ? row.dataset.id : b.dataset.id;
@@ -3105,6 +3222,11 @@
       if (a === "done") { scrim.remove(); loadEngines(); return; }
       if (a === "tt") { if (await openTimetable()) await load(); return; }
       if (a === "refind") { await load(true); return; }
+      if (a === "gsrsave" && gsr) { const r = await api.gsr_companions_set(matesText(gsr.rows)); gsr.msg = r.ok ? `저장했습니다(${r.count}명)` : r.error; return draw(last); }
+      if (a === "gsrrooms" && gsr) {
+        const q = gsr.rooms, r = await api.gsr_rooms_set({ floor_first: q.floor_first, avoid: q.avoid, center: String(q.center).trim(), prefer_monitor: !!q.prefer_monitor });
+        gsr.rmsg = r.ok ? "저장했습니다" : r.error; return draw(last);
+      }
       if (a === "help" || a === "thelp") { await api.conn_open_help(id); return; }
       if (a === "remove") {
         if (!(await dialog({ title: "연결 끊기", body: "이 PC에 저장된 키를 지웁니다. 서비스 쪽 키는 그대로이니 필요하면 그곳에서 지우세요.", ok: "끊기", tone: "danger" }))) return;
