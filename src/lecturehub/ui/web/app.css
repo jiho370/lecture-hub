@@ -1013,9 +1013,9 @@ body:has(.qa-panel.with-deck) .cap-panel{display:none}
 .cmsg.warn { color: var(--warn); opacity: 1; }
 /* 그스룸 함께 쓰는 사람: 이름 | 연도 - 뒷자리 (2026-11-14) */
 .room-mates { margin: 8px 0 4px; }
-.mates { display: grid; gap: 6px; margin: 6px 0 4px; max-width: 460px; }
-.mate { display: grid; grid-template-columns: minmax(0, 1fr) 4.6em auto 5.6em 32px; align-items: center; gap: 6px; }
-.mate input.ask, .dialog .mate input.ask { width: 100%; min-width: 0; margin: 0; box-sizing: border-box; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; background: var(--panel-2); color: var(--ink); font: inherit; font-size: 13.5px; }
+.mates { display: grid; gap: 6px; margin: 6px 0 4px; }
+.mate { display: grid; grid-template-columns: auto 4.4em auto 5.4em 32px; justify-content: start; align-items: center; gap: 6px; }
+.mate input.ask, .dialog .mate input.ask { width: 100%; min-width: 0; max-width: 12em; margin: 0; box-sizing: border-box; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; background: var(--panel-2); color: var(--ink); font: inherit; font-size: 13.5px; }
 .mate .m-y, .mate .m-n { font-variant-numeric: tabular-nums; text-align: center; }
 .mate .m-dash { color: var(--sub); }
 .mate .m-del, .mate .ibtn.m-del { width: 32px; height: 32px; min-width: 32px; min-height: 32px; border-radius: 8px; }
@@ -1057,3 +1057,5 @@ body:has(.qa-panel.with-deck) .cap-panel{display:none}
 .recmini { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; white-space: nowrap; }
 .recmini.on { color: var(--rec); border-color: var(--rec); font-weight: 600; }
 .recmini.on .dot { background: var(--rec); }
+
+.mate input.m-name, .dialog .mate input.m-name { width: 4.6em; text-align: center; }
