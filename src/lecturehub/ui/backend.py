@@ -442,6 +442,48 @@ class Backend:
         except Exception:  # noqa: BLE001 - the window still opens without it
             return {}
 
+    # 그스룸 saved companions and room order: the full (owner's) build only; the public build types companions per booking
+    def _gsr_prefs_off(self) -> dict | None:
+        from lecturehub.core import edition
+
+        return None if edition.has("gsr_prefs") else {"ok": False, "error": "공개판에는 없는 기능입니다"}
+
+    def gsr_companions_get(self) -> dict:
+        from lecturehub.core import settings
+
+        if (off := self._gsr_prefs_off()) is not None:
+            return off
+        rows = settings.gsr_companions()
+        return {"ok": True, "rows": rows, "text": "\n".join(f"{n} {no}" for n, no in rows), "count": len(rows)}
+
+    def gsr_companions_set(self, text) -> dict:
+        from lecturehub.core import settings
+
+        if (off := self._gsr_prefs_off()) is not None:
+            return off
+        try:
+            rows = settings.set_gsr_companions(text)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        return {"ok": True, "count": len(rows)}
+
+    def gsr_rooms_get(self) -> dict:
+        from lecturehub.core import settings
+
+        if (off := self._gsr_prefs_off()) is not None:
+            return off
+        return {"ok": True, "rooms": settings.gsr_rooms()}
+
+    def gsr_rooms_set(self, prefs: dict) -> dict:
+        from lecturehub.core import settings
+
+        if (off := self._gsr_prefs_off()) is not None:
+            return off
+        try:
+            return {"ok": True, "rooms": settings.set_gsr_rooms(prefs)}
+        except (TypeError, ValueError) as exc:
+            return {"ok": False, "error": str(exc) if isinstance(exc, ValueError) and str(exc) else "방 순서 값을 확인하세요"}
+
     def lab_set(self, name: str, on: bool) -> dict:
         from lecturehub.core import settings
 
@@ -474,7 +516,7 @@ class Backend:
         rows = tools.status(check_login=bool(check_login))
         keys = connections.status()
         return {"ok": True, "keys": keys, "tools": [{"id": name, **row} for name, row in rows.items()],
-                "features": connections.features(rows, keys), "labs": self._labs(), "lab_names": {key: label for key, label in settings.LABS.items() if self._edition().get(key, True)}}
+                "features": [f for f in connections.features(rows, keys) if f["id"] != "captions" or self._edition().get("captions", True)], "labs": self._labs(), "lab_names": {key: label for key, label in settings.LABS.items() if self._edition().get(key, True)}}
 
     def conn_connect(self, provider: str, key: str) -> dict:
         from lecturehub.core import connections
@@ -765,9 +807,12 @@ class Backend:
                        chirp: bool = False, quick: bool = True) -> dict:
         """Start ``lecturehub captions start`` in the background. Consent is stored only when the native dialog said
         yes (``store_consent``, checked by the Api); a blank course gets a yes for this run only (never stored)."""
+        from lecturehub.core import edition
         from lecturehub.transcription import captions
         from lecturehub.transcription.consent import NOTICES, ConsentStore, named
 
+        if not edition.has("captions"):  # the public build has no live captions (user 2026-11-14)
+            return {"ok": False, "error": "공개판에는 실시간 자막이 없습니다"}
         permission = self.recording_permission(course)
         if not permission.get("allowed"):
             return {"ok": False, "reason": permission.get("reason")}

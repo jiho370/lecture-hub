@@ -36,6 +36,10 @@ def run(action: dict, *, stop=None, which: str | None = None) -> dict:
 
     # companions: typed on the 그스룸 screen for this booking (service.book puts them in the action); never saved or logged
     action = {**action, "companions": list(action.get("companions") or [])}
+    from lecturehub.core import edition, settings
+
+    if edition.has("gsr_prefs") and "rooms" not in action:  # the owner's room order (full build; gsr_core.js useRoomPrefs)
+        action = {**action, "rooms": settings.gsr_rooms()}
     name = which or choice()
     module = aside_cli if name == "aside" else claude_cli
     started = time.monotonic()

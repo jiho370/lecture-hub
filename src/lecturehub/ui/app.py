@@ -99,6 +99,23 @@ class Api:
     def state(self):
         return self._backend.state()
 
+    # 그스룸 saved companions and room order (full build only; backend refuses in public)
+    def gsr_companions_get(self):
+        return self._backend.gsr_companions_get()
+
+    def gsr_companions_set(self, text):
+        if not isinstance(text, (str, list)):
+            return {"ok": False, "error": "형식이 맞지 않습니다"}
+        return self._backend.gsr_companions_set(text)
+
+    def gsr_rooms_get(self):
+        return self._backend.gsr_rooms_get()
+
+    def gsr_rooms_set(self, prefs):
+        if not isinstance(prefs, dict):
+            return {"ok": False, "error": "형식이 맞지 않습니다"}
+        return self._backend.gsr_rooms_set(prefs)
+
     def lab_set(self, name, on):
         return self._backend.lab_set(str(name), bool(on))
 

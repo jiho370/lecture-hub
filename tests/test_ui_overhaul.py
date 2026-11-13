@@ -94,4 +94,4 @@ def test_hold_screen_asks_one_question_at_a_time_with_the_plain_reason():
 
 
 def test_qa_helper_stays_out_of_the_public_edition():
-    assert '{ const qa = $("qaBtn"); if (qa) qa.hidden = !ed("qa"); }' in JS
+    assert 'const qa = $("qaBtn"); if (qa) qa.hidden = !ed("qa");' in JS

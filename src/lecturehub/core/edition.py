@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 
 MARKER = Path(__file__).with_name("edition.json")
-PUBLIC_OFF = ("assignment", "mai", "qa", "memorizer")  # features the public edition does not have
+PUBLIC_OFF = ("assignment", "mai", "qa", "memorizer", "gsr_prefs", "captions")  # features the public edition does not have (gsr_prefs: saved companions + room order)
 
 
 def name() -> str:
