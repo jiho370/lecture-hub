@@ -132,6 +132,10 @@ def add_public_files(out: Path) -> None:
             target = out / base / skill.parent.name
             target.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(skill, target / "SKILL.md")
+    assets = out / "src" / "lecturehub" / "ui" / "assets"  # the public app has its own logo (user 2026-11-14: linked pages)
+    for ext in ("ico", "png"):
+        if (assets / f"app_public.{ext}").is_file():
+            (assets / f"app_public.{ext}").replace(assets / f"app.{ext}")
     (out / "src" / "lecturehub" / "core" / "edition.json").write_text(
         json.dumps({"edition": "public"}, ensure_ascii=False) + "\n", encoding="utf-8")
 

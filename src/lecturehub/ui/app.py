@@ -19,6 +19,7 @@ ICON = Path(__file__).resolve().parent / "assets" / "app.ico"
 # Windows groups taskbar buttons by this id; without it the button shows pythonw's icon.
 # The "수업 녹음 (새 앱)" shortcuts carry the same id (tools/shortcut_app_id.py) so pinning works.
 APP_ID = "LectureHub.App"
+APP_ID_PUBLIC = "LectureHub.Public"  # the public app gets its own taskbar button and pin (user 2026-11-14)
 CONSENT_UNCONFIRMED = "동의 확인 창을 거치지 않아 동의를 저장하지 않았습니다. 다시 눌러 주세요."
 CONSENT_TOKEN_TTL_S = 300
 ASSIGNMENT_PROVIDER = "claude_assignment"  # = index.assignment_pack.PROVIDER (D-050: no index import here)
@@ -34,7 +35,9 @@ def _set_app_id() -> None:
     if sys.platform == "win32":
         import ctypes
 
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
+        from lecturehub.core import edition
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID_PUBLIC if edition.name() == "public" else APP_ID)
 
 
 def _now():
