@@ -3068,8 +3068,8 @@
   const ed = (k) => !(ui.info && ui.info.edition && ui.info.edition[k] === false);  // public edition: no assignment / mai / qa
 
   function applyLabs() {
-    // the top-bar 질의응답 and 자막 buttons are gone (user 2026-11-14): live transcript shows in the middle pane and 옆으로 보기
-    ["qaBtn", "capBtn"].forEach((id) => { const el = $(id); if (el) { el.hidden = true; el.style.display = "none"; } });
+    // the public edition has no 질의응답 and no 자막 buttons (user 2026-11-14); the owner's app keeps both
+    [["qaBtn", "qa"], ["capBtn", "captions"]].forEach(([id, k]) => { const el = $(id); if (el && !ed(k)) { el.hidden = true; el.style.display = "none"; } });
     const labs = (ui.info && ui.info.labs) || {}, feats = (ui.info && ui.info.features) || {};
     const rules = [["roomBtn", "gsr", "gsr"], ["memBtn", "memorizer", null]];
     rules.forEach(([id, lab, feat]) => {
