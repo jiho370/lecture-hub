@@ -84,6 +84,7 @@ class Api:
         self._main = None
         self._mini = None
         self._quitting = False
+        self._side_restore = None  # 옆으로 보기: (was maximized, (x, y, w, h)) to go back to
         self._consent_tokens = {}  # one-time tokens from consent_confirm (security review 2026-11-05)
 
     # data
@@ -1072,6 +1073,16 @@ class Api:
         self._main.show()
         return {"ok": True}
 
+    def side_view(self, on):
+        """옆으로 보기 (user 2026-11-14): the main window takes the right third of its screen at full height, so a
+        PDF or Chrome fits on the left; ``on=False`` puts it back the way it was (maximized or the old rectangle)."""
+        if sys.platform != "win32" or self._main is None:
+            return {"ok": False, "error": "Windows에서만 됩니다"}
+        try:
+            return _side_view(self, bool(on))
+        except Exception as exc:  # noqa: BLE001 - a window that cannot move must not break the app
+            return {"ok": False, "error": f"창을 옮기지 못했습니다: {exc}"}
+
     def set_on_top(self, on):
         if self._mini is not None:
             self._mini.on_top = bool(on)
@@ -1137,6 +1148,66 @@ class Api:
         return False
 
 
+MAIN_MIN = (760, 640)  # the normal window's smallest size (logical px); 옆으로 보기 lowers it while on
+SIDE_MIN = (300, 420)
+
+
+def _side_view(api, on: bool) -> dict:
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    hwnd = user32.FindWindowW(None, "Lecture Hub")
+    if not hwnd:
+        return {"ok": False, "error": "창을 찾지 못했습니다"}
+    form = api._main.native
+
+    def set_min(size):
+        if form is None:
+            return
+        from System import Action  # pythonnet, WinForms: change the minimum size on the window's own thread
+        from System.Drawing import Size
+
+        scale = getattr(form, "_scale", 1) or 1
+        form.Invoke(Action(lambda: setattr(form, "MinimumSize", Size(int(size[0] * scale), int(size[1] * scale)))))
+
+    class RECT(ctypes.Structure):
+        _fields_ = [("left", wintypes.LONG), ("top", wintypes.LONG), ("right", wintypes.LONG), ("bottom", wintypes.LONG)]
+
+    class MONITORINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", RECT), ("rcWork", RECT), ("dwFlags", wintypes.DWORD)]
+
+    SWP = 0x0004 | 0x0040  # NOZORDER | SHOWWINDOW
+    if on:
+        if api._side_restore is None:
+            rect = RECT()
+            user32.GetWindowRect(hwnd, ctypes.byref(rect))
+            api._side_restore = (bool(user32.IsZoomed(hwnd)), (rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top))
+        set_min(SIDE_MIN)
+        user32.ShowWindow(hwnd, 9)  # SW_RESTORE: a maximized window cannot be placed
+        info = MONITORINFO()
+        info.cbSize = ctypes.sizeof(MONITORINFO)
+        user32.GetMonitorInfoW(user32.MonitorFromWindow(hwnd, 2), ctypes.byref(info))
+        work = info.rcWork
+        width, height = (work.right - work.left) // 3, work.bottom - work.top
+        x, y = work.right - width, work.top
+        user32.SetWindowPos(hwnd, None, x, y, width, height, SWP)
+        # Windows 10/11 windows have an invisible border: line the visible frame up with the screen edges
+        frame, rect = RECT(), RECT()
+        user32.GetWindowRect(hwnd, ctypes.byref(rect))
+        if ctypes.windll.dwmapi.DwmGetWindowAttribute(hwnd, 9, ctypes.byref(frame), ctypes.sizeof(frame)) == 0:
+            dl, dt, dr, db = frame.left - rect.left, frame.top - rect.top, rect.right - frame.right, rect.bottom - frame.bottom
+            user32.SetWindowPos(hwnd, None, x - dl, y - dt, width + dl + dr, height + dt + db, SWP)
+        return {"ok": True, "on": True, "width": width}
+    saved, api._side_restore = api._side_restore, None
+    set_min(MAIN_MIN)
+    if saved is None or saved[0]:
+        user32.ShowWindow(hwnd, 3)  # SW_MAXIMIZE (the app opens maximized)
+    else:
+        user32.SetWindowPos(hwnd, None, *saved[1], SWP)
+    return {"ok": True, "on": False}
+
+
 def main() -> int:
     import webview
 
@@ -1166,7 +1237,7 @@ def main() -> int:
     width, height = (int(v) for v in size.split("x")) if size else (1280, 760)
     main_window = webview.create_window(
         "Lecture Hub", url=str(WEB / "index.html"), js_api=api, width=width, height=height,
-        min_size=(760, 640), maximized=not size, background_color="#f5f0e8", text_select=True)
+        min_size=MAIN_MIN, maximized=not size, background_color="#f5f0e8", text_select=True)
     mini = webview.create_window(
         "수업 녹음 · 미니", url=str(WEB / "mini.html"), js_api=api, width=340, height=150,
         resizable=False, hidden=True, on_top=True, background_color="#f5f0e8")

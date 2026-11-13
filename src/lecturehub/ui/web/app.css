@@ -1037,3 +1037,23 @@ body:has(.qa-panel.with-deck) .cap-panel{display:none}
 #impRecent .srow.clova { grid-template-columns: 86px minmax(0, 1fr) auto; }
 #impRecent .srow.clova > .nsub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .td .what small { overflow: hidden; text-overflow: ellipsis; }
+/* 옆으로 보기 (2026-11-14): the whole window while the app sits on the right third of the screen */
+.sideview { position: fixed; inset: 0; z-index: 29; background: var(--bg); display: flex; flex-direction: column; }
+.sideview[hidden] { display: none; }
+.sv-top { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.sv-top b { white-space: nowrap; }
+.sv-sec { display: flex; flex-direction: column; min-height: 0; border-bottom: 1px solid var(--line); }
+.sv-live { flex: 1 1 45%; }
+.sv-tr { flex: 1 1 55%; }
+.sideview.no-live .sv-live { display: none; }
+.sv-h { display: flex; align-items: center; gap: 8px; padding: 8px 12px; flex-wrap: wrap; }
+.sv-h b { white-space: nowrap; }
+.sv-h small { color: var(--sub); }
+.sv-h select { flex: 1 1 120px; min-width: 0; font: inherit; color: var(--ink); background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 5px 6px; }
+.sv-body { flex: 1; min-height: 0; overflow: auto; padding: 4px 14px 12px; }
+.sv-body .empty { padding: 18px 4px; color: var(--sub); }
+.sv-seg { margin: 0 0 8px; line-height: 1.6; overflow-wrap: anywhere; }
+.sv-seg small { color: var(--faint); margin-right: 6px; }
+.recmini { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; white-space: nowrap; }
+.recmini.on { color: var(--rec); border-color: var(--rec); font-weight: 600; }
+.recmini.on .dot { background: var(--rec); }

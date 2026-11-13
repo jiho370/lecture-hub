@@ -94,4 +94,16 @@ def test_hold_screen_asks_one_question_at_a_time_with_the_plain_reason():
 
 
 def test_qa_helper_stays_out_of_the_public_edition():
-    assert 'const qa = $("qaBtn"); if (qa) qa.hidden = !ed("qa");' in JS
+    assert '["qaBtn", "capBtn"].forEach((id) => { const el = $(id); if (el) { el.hidden = true; el.style.display = "none"; } });' in JS
+
+def test_side_view_takes_the_right_third_and_comes_back():
+    """User 2026-11-14: [옆으로 보기] puts the window on the right third at full height, live transcript + a transcript."""
+    from lecturehub.ui import app as ui_app
+
+    web = (Path(ui_app.__file__).parent / "web")
+    html, js = (web / "index.html").read_text(encoding="utf-8"), (web / "app.js").read_text(encoding="utf-8")
+    assert 'id="sideViewBtn"' in html and 'id="svLive"' in html and 'id="svTr"' in html
+    assert "api.side_view(on)" in js and 'classList.toggle("no-live", !ed("captions"))' in js
+    assert hasattr(ui_app.Api, "side_view") and ui_app.SIDE_MIN[0] < ui_app.MAIN_MIN[0]
+    src = Path(ui_app.__file__).read_text(encoding="utf-8")
+    assert "(work.right - work.left) // 3" in src

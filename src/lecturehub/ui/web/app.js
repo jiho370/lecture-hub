@@ -374,7 +374,7 @@
     renderCaptions(s);
     const running = !!(s && s.running);
     clearTimeout(cap.timer);
-    cap.timer = setTimeout(pollCaptions, running || cap.shown ? 700 : 15000);  // idle: only notices captions started elsewhere
+    cap.timer = setTimeout(pollCaptions, running || cap.shown || sv.on ? 700 : 15000);  // idle: only notices captions started elsewhere
   }
   /* ---------- live transcription in the middle pane while recording (2026-11-13, replaces the slide pane).
      Gemini Live only, started with the recording when the Gemini key is connected and the course said yes;
@@ -435,6 +435,7 @@
     }
   }
   function renderLive() {
+    renderSideLive();
     const head = $("liveHead"), body = $("liveBody");
     if (!head || ui.view === "lecture" || ui.view === "home") return;
     const s = cap.status || {}, st = ui.state || {}, recording = ["starting", "recording", "stopping"].includes(st.phase);
@@ -483,6 +484,66 @@
     else if (act === "stop") { cap.auto = false; await api.captions_stop(); toast("마지막 조각까지 적고 끕니다"); pollCaptions(); }
     else if (act === "pause") { const r = await api.captions_pause(!cap.paused); if (!r.ok) toast(r.reason); pollCaptions(); }
     else if (act === "file") { if (cap.status && cap.status.file) api.open_folder(cap.status.file.replace(/[\\/][^\\/]*$/, "")); }
+  }
+
+  /* ---------- 옆으로 보기 (user 2026-11-14): the window on the right third of the screen (PDF·Chrome on the left);
+     live transcript above, any lecture's transcript below (chosen by course and date) ---------- */
+  const sv = { on: false, course: "", lec: "", timer: null, liveHtml: "" };
+  async function sideView(on) {
+    const r = await api.side_view(on);
+    if (!r.ok) { toast(r.error || "창을 옮기지 못했습니다"); return; }
+    sv.on = on; $("sideView").hidden = !on; document.body.classList.toggle("sv-on", on);
+    $("sideView").classList.toggle("no-live", !ed("captions"));
+    clearInterval(sv.timer);
+    if (!on) return;
+    sv.liveHtml = ""; svFill(); renderSideLive(); svRecSync();
+    sv.timer = setInterval(svRecSync, 1000);
+    pollCaptions();
+  }
+  function svRecSync() {
+    const st = ui.state || {}, live = ["starting", "recording", "stopping"].includes(st.phase), b = $("svRec");
+    b.classList.toggle("on", live); b.disabled = $("recBtn").disabled;
+    $("svRecText").textContent = live ? `녹음 중 ${$("timer").textContent}` : st.phase === "finalizing" ? "저장 중…" : "녹음 시작";
+  }
+  function svItems() {
+    const by = {};
+    ((ui.side && ui.side.groups) || []).forEach((g) => g.items.forEach((it) => { (by[it.course] = by[it.course] || []).push(it); }));
+    Object.values(by).forEach((list) => list.sort((a, b) => b.date.localeCompare(a.date) || b.n - a.n));
+    return by;
+  }
+  function svFill() {
+    const by = svItems(), names = Object.keys(by), cc = capCourse();
+    if (!by[sv.course]) sv.course = (ui.lecture && by[ui.lecture.course] && ui.lecture.course) || (by[cc] && cc) || names[0] || "";
+    $("svCourse").innerHTML = names.map((n) => `<option${n === sv.course ? " selected" : ""}>${esc(n)}</option>`).join("") || "<option>회차 없음</option>";
+    const items = by[sv.course] || [];
+    if (!items.some((it) => it.id === sv.lec)) sv.lec = ui.lecture && items.some((it) => it.id === ui.lecture.id) ? ui.lecture.id : (items[0] || {}).id || "";
+    $("svLec").innerHTML = items.map((it) => `<option value="${it.id}"${it.id === sv.lec ? " selected" : ""}>${esc(mdText(it.date))} ${esc(it.label)}</option>`).join("");
+    svLoad();
+  }
+  async function svLoad() {
+    const box = $("svTr"), id = sv.lec;
+    if (!id) { box.innerHTML = `<div class="empty">회차를 고르세요</div>`; return; }
+    box.innerHTML = `<div class="empty">불러오는 중…</div>`;
+    const r = await api.lecture(id);
+    if (id !== sv.lec) return;
+    if (!r.ok) { box.innerHTML = `<div class="empty">${esc(r.error || "회차를 열 수 없습니다")}</div>`; return; }
+    const segs = r.lecture.segments || [];
+    box.innerHTML = segs.length ? segs.map((g) => `<p class="sv-seg"><small class="num">${clock(g.start_ms)}</small>${g.speaker ? `<b>${esc(g.speaker)}</b> ` : ""}${esc(g.text)}</p>`).join("")
+      : `<div class="empty">이 회차는 아직 전사가 없습니다</div>`;
+    box.scrollTop = 0;
+  }
+  function renderSideLive() {
+    if (!sv.on) return;
+    const s = cap.status || {}, running = !!s.running;
+    $("svLiveInfo").textContent = running ? `${({ finishing: "마무리 중", paused: "일시중단" })[s.state] || "듣는 중"} · ${clock((s.elapsed_s || 0) * 1000)}` : liveReady() ? "꺼짐" : "Gemini 키를 연결하면 켤 수 있습니다";
+    const b = $("svLiveBtn");
+    b.textContent = running ? "끄기" : "켜기"; b.disabled = s.state === "finishing" || (!running && !liveReady());
+    const html = (s.lines || []).map((l) => `<p class="cap-line"><small>${clock(l.at * 1000)}</small>${esc(l.text)}</p>`).join("") + (running && s.interim ? `<p class="cap-interim">${esc(s.interim)}</p>` : "");
+    if (html === sv.liveHtml) return;
+    const body = $("svLive"), atBottom = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
+    body.innerHTML = html || `<div class="empty">${running ? "듣는 중… 첫 줄은 몇 초 뒤에 나옵니다" : "켜면 수업에서 하는 말이 여기에 바로 글로 나옵니다"}</div>`;
+    sv.liveHtml = html;
+    if (atBottom) body.scrollTop = body.scrollHeight;
   }
 
   async function onCaptions() {
@@ -2748,6 +2809,12 @@
     $("memBtn").onclick = () => { if (window.LHGerman) window.LHGerman.openFromRail($("memBtn"), toast, openExam); };  // 암기장 바로 열기(german.js)
     $("examChip").onclick = () => openExam();
     $("capBtn").onclick = () => onCaptions();
+    $("sideViewBtn").onclick = () => sideView(true);
+    $("svBack").onclick = () => sideView(false);
+    $("svRec").onclick = () => $("recBtn").click();
+    $("svLiveBtn").onclick = async () => { if ((cap.status || {}).running) { cap.auto = false; await api.captions_stop(); } else await startLive(false); pollCaptions(); };
+    $("svCourse").onchange = (e) => { sv.course = e.target.value; sv.lec = ""; svFill(); };
+    $("svLec").onchange = (e) => { sv.lec = e.target.value; svLoad(); };
     pollCaptions();
     $("qaBtn").onclick = () => onQa();
     pollQa();
@@ -3001,7 +3068,8 @@
   const ed = (k) => !(ui.info && ui.info.edition && ui.info.edition[k] === false);  // public edition: no assignment / mai / qa
 
   function applyLabs() {
-    { const qa = $("qaBtn"); if (qa) qa.hidden = !ed("qa"); const cap = $("capBtn"); if (cap) cap.hidden = !ed("captions"); }
+    // the top-bar 질의응답 and 자막 buttons are gone (user 2026-11-14): live transcript shows in the middle pane and 옆으로 보기
+    ["qaBtn", "capBtn"].forEach((id) => { const el = $(id); if (el) { el.hidden = true; el.style.display = "none"; } });
     const labs = (ui.info && ui.info.labs) || {}, feats = (ui.info && ui.info.features) || {};
     const rules = [["roomBtn", "gsr", "gsr"], ["memBtn", "memorizer", null]];
     rules.forEach(([id, lab, feat]) => {
