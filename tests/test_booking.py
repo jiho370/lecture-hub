@@ -1044,3 +1044,17 @@ def test_GSR_017_aside_retries_once_when_the_tab_detaches_before_acting(monkeypa
     assert not res["ok"] and "acted" not in res and len(outs) == 1
     outs[:] = [early, early]  # a second detach is reported, not retried forever
     assert "detached" in aside_cli.run({"action": "list"})["error"] and not outs
+
+def test_public_edition_has_no_study_room_chat(monkeypatch):
+    """user 2026-11-14: the public edition books by hand only (no chat box)."""
+    from pathlib import Path
+
+    from lecturehub.core import edition
+    from lecturehub.ui.app import Api
+
+    monkeypatch.setattr(edition, "name", lambda: "public")
+    r = Api(object()).room_chat("내일 3시부터 2시간")
+    assert r["ok"] is False and "직접" in r["error"]
+    js = (Path(__file__).resolve().parents[1] / "src" / "lecturehub" / "ui" / "web" / "app.js").read_text(encoding="utf-8")
+    assert '${publicRooms ? "" : `<div class="room-chat">' in js and 'placeholder="2022"' not in js
+

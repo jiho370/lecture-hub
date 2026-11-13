@@ -1006,7 +1006,10 @@ class Api:
 
     def room_chat(self, text):
         from lecturehub.ai import selected
+        from lecturehub.core import edition
 
+        if edition.name() == "public":  # public edition: manual booking only (user 2026-11-14)
+            return {"ok": False, "error": "이 판에서는 예약 칸에서 직접 예약하세요."}
         try:
             engine = selected("gsr_chat")
         except ValueError as exc:
