@@ -61,10 +61,12 @@ def layout_preview(term: str, courses: list[str], style: str) -> dict:
     if style == "existing":
         lines += ["  (고른 폴더를 그대로 읽습니다. 옮기지 않고, 정리는 제안 → 확인 → 되돌리기로만 합니다)"]
     else:
-        lines += [f"  {name}\\   {cats}  (파일이 생길 때 만듦)" for name in names]
+        lines += [f"  {name}\\   {cats}" for name in names]  # short lines: the wizard's preview box is narrow
         if style == "detailed":
-            lines += ["  녹음본\\과목\\   녹음 보관용 복사본", "  전사본\\과목\\"]
-    lines += ["  시간표.csv", "  _lecturehub\\   앱이 쓰는 폴더 (녹음 원본·전사·기록)"]
+            lines += ["  녹음본\\과목\\   보관용 복사본", "  전사본\\과목\\"]
+    lines += ["  시간표.csv", "  _lecturehub\\   앱이 쓰는 폴더"]
+    if style != "existing":
+        lines += ["", "과목 안 폴더는 파일이 생길 때 만듭니다."]
     return {"style": style, "label": settings.LAYOUT_NAMES[style], "lines": lines}
 
 

@@ -225,9 +225,6 @@ class Api:
         return {"ok": True}
 
     # first run
-    def etl_courses(self, term="", token=""):
-        return self._backend.etl_courses(str(term or ""), str(token or ""))
-
     def setup_info(self):
         return self._backend.setup_info()
 

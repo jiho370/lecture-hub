@@ -118,19 +118,6 @@ def term_prefix(root: Path) -> str:
     return f"{year}-{found[2]}"
 
 
-def term_courses(prefix: str, token: str, fetch: Fetch = _http) -> list[str]:
-    """This term's eTL course names ("2026-2 유체역학 (001)" -> "유체역학"), for filling the timetable.
-    eTL does not give class days or times, so those stay for the user to type."""
-    names: list[str] = []
-    for course in _all(fetch, f"{BASE}/api/v1/courses?enrollment_state=active&per_page=100", token):
-        name = str(course.get("name") or "")
-        if name.startswith(prefix + " "):
-            subject = _SECTION.sub("", name[len(prefix) + 1:]).strip()
-            if subject and subject not in names:
-                names.append(subject)
-    return names
-
-
 def fetch_assignments(root: Path, token: str, fetch: Fetch = _http) -> dict:
     prefix, subjects = term_prefix(root), timetable(root)
     items, unmatched, courses = [], [], 0

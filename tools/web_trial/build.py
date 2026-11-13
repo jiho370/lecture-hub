@@ -57,5 +57,9 @@ html = html.replace('<script src="app.js"></script>', '<script src="demo-bridge.
 if not (WEB / "german.js").is_file():
     html = re.sub(r'\s*<script src="german.js"></script>', "", html)
 assert "demo-bridge.js" in html
+if (WEB / "mini.html").is_file():  # the mini window floats inside the page and talks to the same recorded bridge
+    mini = (WEB / "mini.html").read_text(encoding="utf-8")
+    mini = mini.replace("<script", "<script>window.pywebview = parent.pywebview;</script>\n<script", 1)
+    (DIST / "mini.html").write_text(mini, encoding="utf-8")
 (DIST / "index.html").write_text(html, encoding="utf-8")
 print("dist:", DIST, sum(p.stat().st_size for p in DIST.rglob("*") if p.is_file()) // 1024, "KB")

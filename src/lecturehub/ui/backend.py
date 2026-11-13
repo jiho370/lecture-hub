@@ -507,35 +507,6 @@ class Backend:
             return {"ok": False, "error": "알 수 없는 기능입니다."}
 
     # ---------- first run (release prep 2026-11): folder, timetable, recorder settings
-    def etl_courses(self, term: str = "", token: str = "", fetch=None) -> dict:
-        """This term's course names from eTL (Canvas) for the timetable; a pasted token is kept only when eTL accepts it."""
-        import urllib.error
-
-        from lecturehub.index import etl_sync
-
-        pasted = (token or "").strip()
-        use = pasted or etl_sync.load_token()
-        if not use:
-            return {"ok": False, "error": "eTL 액세스 토큰을 붙여 넣거나 설정 › 계정 연결에서 eTL을 먼저 연결하세요."}
-        try:
-            prefix = etl_sync.term_prefix(Path(term.strip() or str(self.root)))
-        except ValueError:
-            return {"ok": False, "error": "학기 이름에서 연도와 학기를 알 수 없습니다 (예: 26-2)."}
-        try:
-            names = etl_sync.term_courses(prefix, use, **({"fetch": fetch} if fetch else {}))
-        except urllib.error.HTTPError as exc:
-            return {"ok": False, "error": "eTL이 토큰을 받지 않았습니다. 토큰을 다시 확인하세요." if exc.code in (401, 403) else f"eTL 오류 {exc.code}"}
-        except (urllib.error.URLError, OSError, ValueError) as exc:
-            return {"ok": False, "error": f"eTL에 닿지 못했습니다: {exc}"}
-        saved = False
-        if pasted:
-            try:
-                etl_sync.save_token(pasted)
-                saved = True
-            except Exception:  # noqa: BLE001 - a broken keyring: the names still help
-                saved = False
-        return {"ok": True, "courses": names, "term": prefix, "saved": saved}
-
     def setup_info(self) -> dict:
         from lecturehub.ui import setup
 
