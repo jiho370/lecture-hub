@@ -510,8 +510,8 @@ def test_GSR_saved_companions_and_room_order_full_build_only(monkeypatch):
     from lecturehub.ui.backend import Backend
 
     api = Backend.__new__(Backend)
-    assert api.gsr_companions_set("가나 202000001\n다라 202000002")["count"] == 2
-    assert api.gsr_companions_get()["rows"][0] == ["가나", "202000001"]
+    assert api.gsr_companions_set("가나 20200001\n다라 20200002")["count"] == 2
+    assert api.gsr_companions_get()["rows"][0] == ["가나", "20200001"]
     assert api.gsr_rooms_set({"floor_first": 4, "avoid": "g404, G405", "center": "416.5", "prefer_monitor": True})["ok"]
     assert settings.gsr_rooms() == {"floor_first": 4, "avoid": ["G404", "G405"], "prefer_monitor": True, "center": 416.5}
     assert not api.gsr_rooms_set({"floor_first": 3})["ok"]
