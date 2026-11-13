@@ -118,6 +118,11 @@ def open_material(path: str | Path, page: int, root: Path, allow_convert: bool =
     path = Path(path)
     if not path.is_file():
         return {"ok": False, "error": f"파일이 없습니다: {path.name}"}
+    from lecturehub.core import safe_open
+
+    reason = safe_open.refusal(path)  # every os.startfile below opens this path or its PDF export
+    if reason:
+        return {"ok": False, "error": reason}
     suffix = path.suffix.lower()
     if suffix in SLIDES and not allow_convert:
         cached = cached_pdf(path, root)

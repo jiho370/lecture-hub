@@ -672,10 +672,11 @@ class Library:
         if category not in organize.CATEGORIES or not source.is_relative_to(root) or len(source.relative_to(root).parts) < 2:
             raise ValueError("과목 폴더 안의 파일을 정해진 분류로만 옮깁니다.")
         relative = source.relative_to(root)
+        target = organize.folder_for(root / relative.parts[0], category).resolve().relative_to(root) / source.name
+        if any(p.parts[0].casefold() == "_lecturehub" for p in (relative, target)):  # the app's DB and job folders
+            raise ValueError("앱 데이터 폴더(_lecturehub)의 파일은 옮기지 않습니다.")
         with self._open() as connection:
-            result = organize.apply(connection, root, [
-                {"from": str(relative),
-                 "to": str(organize.folder_for(root / relative.parts[0], category).relative_to(root) / source.name)}])
+            result = organize.apply(connection, root, [{"from": str(relative), "to": str(target)}])
         if result.get("stopped"):
             raise ValueError(f"옮기지 못했습니다 — {result['stopped']} (파일이 열려 있으면 닫고 다시 해 보세요)")
         return result
@@ -845,10 +846,10 @@ class Library:
 
         if not edition.has("assignment"):
             return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
-        import os
+        from lecturehub.core import safe_open
 
         pack, _ref = self._pack_of(event_id)
-        (opener or os.startfile)(str(pack))
+        safe_open.startfile(pack, opener)  # a folder; the allow-list refuses anything that could run
         return {"pack": str(pack)}
 
     @_safe
@@ -915,8 +916,19 @@ class Library:
         engine = get_engine("notes")
         if f"{engine.name}_note" != info["provider"]:
             raise PermissionError("AI 엔진이 바뀌었습니다. 다시 확인하세요.")
+        import json
+        from datetime import datetime
+
+        notes_dir, cues_dir = Path(found["notes_folder"]), Path(found["cues_file"]).parent
+        writable = agent_workspace.note_write_dirs(self.root, [notes_dir, cues_dir])  # never the semester folder
+        for folder in writable:
+            folder.mkdir(parents=True, exist_ok=True)  # the sandbox can only grant folders that exist
+        job = self.root / "_lecturehub" / "jobs" / f"note_console_{lecture_id}_{datetime.now():%Y%m%d_%H%M%S_%f}"
+        job.mkdir(parents=True, exist_ok=False)
+        pack_file = job / "pack.json"
+        pack_file.write_text(json.dumps(found, ensure_ascii=False), encoding="utf-8")
         repo = agent_workspace.ensure()
-        engine.open_console(repo, self.root, lecture_id, launcher=launcher)
+        engine.open_console(repo, self.root, lecture_id, launcher=launcher, writable=writable, pack=pack_file)
         return {"engine": engine.name, "target": found["target"], "revise": bool(found["attached_notes"]),
                 "transcripts": len(found["transcripts"])}
 

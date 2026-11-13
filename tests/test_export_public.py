@@ -40,3 +40,46 @@ def test_PARSE_001_public_git_keeps_fixture_bytes_under_autocrlf(tmp_path, raw):
                             cwd=tmp_path, input=raw, capture_output=True, check=True)
     expected = hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest()
     assert output.stdout.decode().strip() == expected
+
+
+def test_PUB_scan_covers_sql_spec_and_private_terms(tmp_path):
+    assert {".sql", ".spec"} <= export.TEXT
+    private = tmp_path / "terms.txt"
+    private.write_text("# synthetic list\n합성비밀어\n\nSyntheticName\n", encoding="utf-8")
+    table = tmp_path / "시간표.csv"
+    table.write_text("과목,폴더\n합성과목명,합성폴더명\n", encoding="utf-8")
+    terms = export.course_terms([private, table])
+    assert {"합성비밀어", "SyntheticName", "합성과목명", "합성폴더명"} <= set(terms) and "# synthetic list" not in terms
+    out = tmp_path / "out"
+    (out / "packaging").mkdir(parents=True)
+    (out / "packaging" / "app.spec").write_text("name = 'SyntheticName'\n", encoding="utf-8")
+    (out / "schema.sql").write_text("-- 합성과목명\n", encoding="utf-8")
+    hits = export.scan(out, terms)
+    assert any(h.startswith("packaging/app.spec") for h in hits) and any(h.startswith("schema.sql") for h in hits)
+
+
+def _build_app():
+    spec = importlib.util.spec_from_file_location("build_app", Path(__file__).parents[1] / "tools/build_app.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_PUB_build_passes_private_terms_and_warns_without_them(tmp_path, monkeypatch, capsys):
+    build = _build_app()
+    monkeypatch.setenv("LECTUREHUB_SETTINGS", str(tmp_path / "settings.json"))  # no configured semester
+    monkeypatch.delenv("LECTUREHUB_ROOT", raising=False)
+    monkeypatch.delenv("LECTUREHUB_PRIVATE_TERMS", raising=False)
+    assert build.private_term_sources() == []
+    assert "WARNING" in capsys.readouterr().err
+    private = tmp_path / "terms.txt"
+    private.write_text("합성비밀어\n", encoding="utf-8")
+    monkeypatch.setenv("LECTUREHUB_PRIVATE_TERMS", str(private))
+    root = tmp_path / "학기"
+    root.mkdir()
+    (root / "시간표.csv").write_text("과목,폴더\n합성과목명,합성과목명\n", encoding="utf-8")
+    monkeypatch.setenv("LECTUREHUB_ROOT", str(root))
+    assert build.private_term_sources() == [private.resolve(), root / "시간표.csv"]
+    monkeypatch.setenv("LECTUREHUB_PRIVATE_TERMS", str(build.REPO / "terms.txt"))
+    with pytest.raises(SystemExit):
+        build.private_term_sources()

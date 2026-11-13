@@ -2001,6 +2001,11 @@ class Backend:
         target = Path(path)
         if not target.exists() or not target.resolve().is_relative_to((self.root / "_lecturehub").resolve()):
             return {"ok": False}
+        from lecturehub.core import safe_open
+
+        reason = safe_open.refusal(target)
+        if reason:
+            return {"ok": False, "error": reason}
         os.startfile(str(target))
         return {"ok": True}
 

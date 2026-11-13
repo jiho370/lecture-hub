@@ -20,7 +20,8 @@ GUIDE = """# Lecture Hub 도우미 작업 폴더
 이 폴더는 Lecture Hub 앱이 AI 도우미(Codex 또는 Claude Code)를 열 때 쓰는 곳입니다. 스킬은 앱이 매번 새로 복사합니다.
 
 - 환경 변수 `LECTUREHUB_PY`(앱 파이썬)와 `LECTUREHUB_ROOT`(학기 폴더)를 앱이 넣어 줍니다.
-- 학기 폴더는 읽기 전용입니다. 스킬이 허용한 파일만 새로 씁니다.
+- 학기 폴더는 읽기 전용입니다. 쓸 수 있는 곳은 그 과목의 `정리본` 폴더와 `_lecturehub\\quiz\\<과목>` 폴더뿐입니다.
+- 데이터베이스를 쓰는 명령(`attach-note`, `quiz cues`)은 Codex가 실행 전에 승인을 묻습니다. 명령을 확인하고 승인하세요.
 - 강의 내용은 이 작업 폴더에 복사하지 않습니다. 사용자가 동의한 전사·자료 글만 선택한 AI 제공자에게 보냅니다.
 """
 
@@ -58,6 +59,29 @@ def ensure(target: Path | None = None) -> Path:
     return target
 
 
-def launch_env(root: Path) -> dict[str, str]:
-    """Environment for the helper's console: the app's own python and the chosen data folder."""
-    return {**os.environ, "LECTUREHUB_PY": sys.executable, "LECTUREHUB_ROOT": str(root), "PYTHONUTF8": "1"}
+def note_write_dirs(root: Path, folders) -> list[Path]:
+    """The only semester folders the note helper may write: inside the semester folder but never the folder itself,
+    and under ``_lecturehub`` only a course folder of ``_lecturehub\\quiz`` (cues files the exam screen imports)."""
+    base = Path(root).resolve()
+    app = base / "_lecturehub"
+    quiz = app / "quiz"
+    result: list[Path] = []
+    for folder in folders or ():
+        path = Path(folder).resolve()
+        if path == base or not path.is_relative_to(base):
+            raise ValueError("도우미가 쓸 폴더는 학기 폴더 안의 정리본 폴더여야 합니다.")
+        if path.is_relative_to(app) and (path == quiz or not path.is_relative_to(quiz)):
+            raise ValueError("도우미는 _lecturehub 안에서는 발언 파일 폴더에만 씁니다.")
+        if path not in result:
+            result.append(path)
+    return result
+
+
+def launch_env(root: Path, pack: Path | None = None) -> dict[str, str]:
+    """Environment for the helper's console: the app's own python, the chosen data folder and, when the app
+    already made it, the note pack JSON (the sandboxed helper then need not open the database to read it)."""
+    env = {**os.environ, "LECTUREHUB_PY": sys.executable, "LECTUREHUB_ROOT": str(root), "PYTHONUTF8": "1"}
+    env.pop("LECTUREHUB_NOTE_PACK", None)
+    if pack:
+        env["LECTUREHUB_NOTE_PACK"] = str(pack)
+    return env

@@ -19,11 +19,6 @@ ICON = Path(__file__).resolve().parent / "assets" / "app.ico"
 # Windows groups taskbar buttons by this id; without it the button shows pythonw's icon.
 # The "수업 녹음 (새 앱)" shortcuts carry the same id (tools/shortcut_app_id.py) so pinning works.
 APP_ID = "LectureHub.App"
-# open_path never starts these (programs, scripts, shortcuts) — security review 2026-11-05
-BLOCKED_OPEN_SUFFIXES = frozenset((
-    ".exe", ".bat", ".cmd", ".com", ".lnk", ".url", ".hta", ".js", ".jse", ".vbs", ".vbe", ".wsf", ".wsh", ".ps1",
-    ".psm1", ".msi", ".msp", ".scr", ".pif", ".cpl", ".jar", ".reg", ".appref-ms", ".application", ".gadget", ".inf",
-    ".scf"))
 CONSENT_UNCONFIRMED = "동의 확인 창을 거치지 않아 동의를 저장하지 않았습니다. 다시 눌러 주세요."
 CONSENT_TOKEN_TTL_S = 300
 ASSIGNMENT_PROVIDER = "claude_assignment"  # = index.assignment_pack.PROVIDER (D-050: no index import here)
@@ -701,9 +696,11 @@ class Api:
         root = self._library.root.resolve()
         if not target.exists() or not target.resolve().is_relative_to(root):
             return {"ok": False, "error": "학기 폴더 안의 파일만 열 수 있습니다."}
-        if target.suffix.lower() in BLOCKED_OPEN_SUFFIXES:  # security review 2026-11-05: never run programs
-            return {"ok": False, "error": f"실행 파일·바로가기({target.suffix.lower()})는 앱에서 열지 않습니다. "
-                                          "필요하면 [폴더 열기]로 탐색기에서 직접 확인하세요."}
+        from lecturehub.core import safe_open
+
+        reason = safe_open.refusal(target)  # allow-list: never run programs, scripts or macro documents
+        if reason:
+            return {"ok": False, "error": reason}
         os.startfile(str(target))
         return {"ok": True}
 

@@ -2,7 +2,9 @@
 
     python tools/build_app.py [--out FOLDER] [--no-ffmpeg]
 
-1. exports the public edition into FOLDER/public (tools/export_public.py; personal-data scan must be clean),
+1. exports the public edition into FOLDER/public (tools/export_public.py; personal-data scan must be clean). The scan
+   also looks for the terms in LECTUREHUB_PRIVATE_TERMS (a local text file OUTSIDE the repository, one term per line)
+   and the course names in the configured semester's 시간표.csv; it warns when it has neither,
 2. runs PyInstaller (packaging/lecturehub.spec) on that export: FOLDER/dist/LectureHub with LectureHub.exe and
    LectureHubWorker.exe,
 3. copies ffmpeg.exe / ffprobe.exe found on this PC into LectureHub/bin with their license notice (GPL builds:
@@ -62,6 +64,40 @@ def copy_ffmpeg(target: Path) -> list[str]:
     return copied
 
 
+ENV_TERMS = "LECTUREHUB_PRIVATE_TERMS"
+
+
+def private_term_sources() -> list[Path]:
+    """Files whose terms the public scan must not find: the private list in ``LECTUREHUB_PRIVATE_TERMS`` (one term
+    per line, kept outside the repository: names, course names, anything personal) and the configured semester's
+    시간표.csv. Never a file inside the repository. Prints a warning when there is none."""
+    found: list[Path] = []
+    value = os.environ.get(ENV_TERMS)
+    if value:
+        path = Path(value).expanduser().resolve()
+        if path == REPO or REPO in path.parents:
+            raise SystemExit(f"{ENV_TERMS} must point outside the repository (private terms never go into it)")
+        if path.is_file():
+            found.append(path)
+        else:
+            print(f"WARNING: {ENV_TERMS} is set but the file does not exist: {path}", file=sys.stderr)
+    try:
+        sys.path.insert(0, str(REPO / "src"))
+        from lecturehub.core import settings, timetable
+
+        root = settings.data_root()
+        table = (root / timetable.FILE) if root else None
+        if table and table.is_file() and REPO not in table.resolve().parents:
+            found.append(table)
+    except Exception as exc:  # noqa: BLE001 - a missing timetable only weakens the scan; the warning says so
+        print(f"WARNING: could not read the configured timetable ({exc.__class__.__name__})", file=sys.stderr)
+    if not found:
+        print("WARNING: no private terms for the public scan (no timetable of the configured semester and no "
+              f"{ENV_TERMS} file). Course names and personal names will NOT be checked. Set {ENV_TERMS} to a "
+              "local text file outside the repository, one term per line.", file=sys.stderr)
+    return found
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", type=Path, default=None)
@@ -74,7 +110,10 @@ def main(argv: list[str] | None = None) -> int:
     sys.path.insert(0, str(REPO / "tools"))
     import export_public  # noqa: E402
 
-    if export_public.main([str(public)]) != 0:
+    terms = []
+    for source in private_term_sources():
+        terms += ["--terms-from", str(source)]
+    if export_public.main([str(public), *terms]) != 0:
         raise SystemExit("public export failed (see the scan above)")
     version = tomllib.loads((public / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
     env = {**os.environ, "LECTUREHUB_BUILD_SRC": str(public / "src")}

@@ -38,8 +38,9 @@ class ClaudeEngine:
         return self.run_json(prompt, {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
                              timeout=timeout, stop=stop)["text"]
 
-    def open_console(self, workspace: Path, root: Path, lecture_id: str, *, launcher=None) -> None:
-        process.open_console(self.name, tools.find("claude"), workspace, root, lecture_id, launcher=launcher)
+    def open_console(self, workspace: Path, root: Path, lecture_id: str, *, launcher=None, writable=(), pack=None) -> None:
+        process.open_console(self.name, tools.find("claude"), workspace, root, lecture_id, launcher=launcher,
+                             writable=writable, pack=pack)
 
     def session(self):
         return None

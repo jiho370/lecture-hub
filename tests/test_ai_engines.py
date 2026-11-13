@@ -67,6 +67,10 @@ def test_AI_002_codex_cmd_empty_readonly_workspace_and_final_output(monkeypatch)
     assert args[:2] == ["codex.cmd", "exec"] and args[-1] == "-"
     assert args[args.index("--sandbox") + 1] == "read-only"
     assert "--ephemeral" in args and "--ignore-user-config" in args and "--skip-git-repo-check" in args
+    assert "--ignore-rules" in args
+    disabled = {args[i + 1] for i, a in enumerate(args) if a == "--disable"}
+    assert {"shell_tool", "unified_exec", "view_image", "browser_use", "computer_use"} <= disabled  # no shell for a JSON answer
+    assert "--add-dir" not in args and "--dangerously-bypass-approvals-and-sandbox" not in args
     assert args[args.index("-c") + 1] == 'model_reasoning_effort="low"'
     assert "합성 입력만" not in args and seen["prompt"] == "합성 입력만"
     assert result["usage"]["output_tokens"] == 2 and "cites" not in result["blocks"][0]
@@ -127,14 +131,21 @@ def test_AI_002_console_quotes_korean_space_parentheses_and_copies_skills(tmp_pa
     seen = []
     root = tmp_path / "학기 (합성 공백)"
     root.mkdir()
-    CodexEngine().open_console(workspace, root, "lecture_01", launcher=lambda cmd, cwd: seen.append(cmd))
+    notes = root / "합성 과목" / "정리본"
+    cues = root / "_lecturehub" / "quiz" / "합성 과목"
+    CodexEngine().open_console(workspace, root, "lecture_01", launcher=lambda cmd, cwd: seen.append(cmd),
+                               writable=[notes, cues])
     cmd = seen[0]
-    assert "workspace-write" in cmd and "$lecture-note lecture_01" in cmd
-    assert str(root) in cmd
+    assert "workspace-write" in cmd and "$lecture-note lecture_01" in cmd and '"-a" "on-request"' in cmd
+    assert f'"--add-dir" "{notes.resolve()}"' in cmd and f'"--add-dir" "{cues.resolve()}"' in cmd
+    assert f'"{root}"' not in cmd and f'"{root.resolve()}"' not in cmd   # the semester folder is never writable
     if os.name == "nt":
         result = subprocess.run(cmd.replace(" /k ", " /c ", 1), capture_output=True, encoding="utf-8", check=True)
-        assert "$lecture-note lecture_01" in result.stdout and str(root) in result.stdout
+        assert "$lecture-note lecture_01" in result.stdout and str(notes.resolve()) in result.stdout
     with pytest.raises(ValueError): CodexEngine().open_console(workspace, root, "x&whoami", launcher=lambda *a: None)
+    for bad in (root, tmp_path, root / "_lecturehub", root / "_lecturehub" / "quiz", root / "_lecturehub" / "recordings"):
+        with pytest.raises(ValueError):
+            CodexEngine().open_console(workspace, root, "lecture_01", launcher=lambda *a: None, writable=[bad])
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows cmd argument round trip")
