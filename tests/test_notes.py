@@ -19,7 +19,7 @@ SEGMENTS = {
 def library(tmp_path):
     with closing(db.connect(tmp_path / "lecturehub.sqlite")) as connection:
         db.migrate(connection)
-        connection.execute("INSERT INTO Course VALUES ('su','SU','수리학','su','26-2')")
+        connection.execute("INSERT INTO Course VALUES ('su','SU','구조역학','su','26-2')")
         connection.execute("INSERT INTO Lecture VALUES ('l2','su','2026-09-22',1,NULL,NULL)")
         connection.execute("INSERT INTO Lecture VALUES ('l3','su','2026-09-29',1,NULL,NULL)")
         for tid, engine in (("m", "mai"), ("g", "gemini_transcribe")):

@@ -95,7 +95,7 @@ def test_v3_preserves_all_legacy_rows_ids_references_and_fts(version_two, tmp_pa
         "SELECT name FROM sqlite_schema WHERE type='trigger' AND tbl_name='Transcript'"
     )} == old_guards
     assert version_two.execute("SELECT no_media FROM Transcript").fetchone()[0] == 0
-    assert version_two.execute("SELECT count(*) FROM SearchIndex WHERE SearchIndex MATCH '수리학'").fetchone()[0] == 2
+    assert version_two.execute("SELECT count(*) FROM SearchIndex WHERE SearchIndex MATCH '구조역학'").fetchone()[0] == 2
     assert "media_id" in {row[3] for row in version_two.execute("PRAGMA foreign_key_list(Transcript)")}
 
 

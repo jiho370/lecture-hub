@@ -1,7 +1,7 @@
 """그스룸 예약 파일: ``_lecturehub\\gsr\\`` 안에서만 읽고 쓴다(AGENTS 규칙 1). DB는 쓰지 않는다.
 
-- ``rules.json``  정기 예약 규칙 + 앱 자동반납 켜기/끄기 (앱이 쓰고, Claude 예약 작업이 읽는다)
-- ``status.json`` 마지막으로 받아 온 내 예약 목록 (앱과 Claude 예약 작업이 둘 다 쓴다)
+- ``rules.json``  정기 예약 규칙 + 앱 자동반납 켜기/끄기 (앱이 쓰고, 예약 작업이 읽는다)
+- ``status.json`` 마지막으로 받아 온 내 예약 목록 (앱과 예약 작업이 둘 다 쓴다)
 - ``log.jsonl``   작업 기록 한 줄 = JSON 하나 (추가만 한다)
 """
 from __future__ import annotations
@@ -201,7 +201,7 @@ def cancelled_rows(entry: dict) -> list[list]:
 
 
 def return_attempted(root: Path, booking_id: str) -> bool:
-    """누가(앱·Claude 예약 작업) 이미 이 예약의 반납을 시도했나 — 두 쪽이 같은 반납을 두 번 돌리지 않게.
+    """누가(앱·예약 작업) 이미 이 예약의 반납을 시도했나 — 두 쪽이 같은 반납을 두 번 돌리지 않게.
     취소한 예약도 같다(반납할 것이 없다)."""
     wanted = str(booking_id)
     return any((e.get("kind") == "return" and str(e.get("id")) == wanted and (e.get("ok") or e.get("skipped")))

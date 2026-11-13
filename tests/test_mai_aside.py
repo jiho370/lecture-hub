@@ -86,7 +86,7 @@ def test_MAI_ASIDE_002_refusal_is_recorded_retried_once_and_two_stop(semester): 
     assert result["ok"] and mai_aside.REFUSED_WAIT_S in no_sleep.calls
     assert sum(e["type"] == "provider_rejection" for e in job.state["events"]) == 1
 
-    other = semester[0] / "녹음본" / "그지계" / "26.10.5 그지계.m4a"
+    other = semester[0] / "녹음본" / "도시계" / "26.10.5 도시계.m4a"
     other.write_bytes(b"other synthetic audio")
     job = make_job(root, other, runs=1)
     stopped = mai_aside.run(job, deps(), execute=browser([ok(), refused, refused], seen), sleep=no_sleep)

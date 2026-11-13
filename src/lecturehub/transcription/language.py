@@ -3,7 +3,7 @@
 Both engines were told "Korean" unconditionally (Gemini ``language_codes: ["ko-KR"]``, Whisper ``language: ko``),
 so other languages were mostly dropped. The language now travels in the job's preset (``preset["language"]``),
 so a resumed job keeps it. Order: explicit ``--language`` → the course default in
-``_lecturehub\\transcribe_languages.json`` (``{"독일어": "ko", "기타": "de"}``; the user's file, read only) → ``ko``.
+``_lecturehub\\transcribe_languages.json`` (``{"과목A": "ko", "과목B": "de"}``; the user's file, read only) → ``ko``.
 ``auto`` lets Whisper detect the language; Gemini needs a language code, so ``auto`` is refused there.
 """
 from __future__ import annotations

@@ -28,7 +28,7 @@ def test_note_collection_lists_each_lecture_by_date_with_its_html_note(library):
     shown = Api(object(), Library(root)).note_collection()
     assert shown["ok"], shown
     (course,) = shown["courses"]
-    assert course["folder"] == "수리학" and course["with_notes"] == 1
+    assert course["folder"] == "구조역학" and course["with_notes"] == 1
     first, second = course["lectures"]
     assert (first["id"], second["id"]) == ("l2", "l3")  # oldest first, like a course's notes
     assert [n["path"] for n in first["notes"]] == [made["html"]] and first["notes"][0]["exists"]

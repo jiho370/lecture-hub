@@ -25,7 +25,7 @@ from .schedule import daily_schedule
 # From _노트도구\match_materials.py (legacy, verified): not lecture slides.
 SKIP = re.compile(r"강의계획|계획서|assmt|소논문|족보|K-HAS|수문학실습참고|예비타당성|과제|목록|양식")
 _WEEK = re.compile(r"(?i)\bweek\s*(\d+)|\bwk\s*(\d+)|(\d+)\s*주차|제\s*(\d+)\s*장|_(\d{2})_|^(\d{1,2})[_ ]")
-_DATED = re.compile(r"^(\d{2})(\d{2})(\d{2})\s")  # "091026 …" = 2026-09-10 (생환공 naming)
+_DATED = re.compile(r"^(\d{2})(\d{2})(\d{2})\s")  # "091526 …" = 2026-09-15 (MMDDYY naming)
 NEW_UPLOAD_WINDOW = timedelta(hours=24)
 BULK_WINDOW_MS = 120_000
 

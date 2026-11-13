@@ -58,24 +58,24 @@ def _timetable(path, rows):
 
 def test_current_course_from_timetable(tmp_path):
     table = _timetable(tmp_path / "시간 표 (읽기전용).csv", [
-        "수리학,수리학 및 실험,화,10:00,11:50",
-        "저수지,지역수자원시스템설계,화,14:00,17:50",
-        "생환공,생물환경조절공학 및 실험,목,13:00,14:50",
-        "생환공,생물환경조절공학 및 실험,목,15:00,16:50",
-        "독일어,초급독일어 1,수,14:00,15:15",
-        "그지계,그린지역계획론,수,15:30,16:45",
+        "구조역학,구조역학 및 실험,화,10:00,11:50",
+        "토질역학,수자원설계,화,14:00,17:50",
+        "환경공,환경조절공학 및 실험,목,13:00,14:50",
+        "환경공,환경조절공학 및 실험,목,15:00,16:50",
+        "기초어학,기초어학 1,수,14:00,15:15",
+        "도시계,도시계획론,수,15:30,16:45",
         "갑,합성 과목 갑,금,09:00,10:30",
         "을,합성 과목 을,금,10:00,11:00",
     ])
     tuesday = datetime(2026, 9, 29, 10, 5)
-    assert current_course(table, tuesday) == "수리학"
-    assert current_course(table, tuesday.replace(hour=9, minute=46)) == "수리학"  # 15 min lead
+    assert current_course(table, tuesday) == "구조역학"
+    assert current_course(table, tuesday.replace(hour=9, minute=46)) == "구조역학"  # 15 min lead
     assert current_course(table, tuesday.replace(hour=9, minute=44)) == ""
     assert current_course(table, tuesday.replace(hour=12, minute=0)) == ""
-    assert current_course(table, datetime(2026, 10, 1, 14, 55)) == "생환공"  # same folder twice
-    assert current_course(table, datetime(2026, 9, 30, 15, 14)) == "독일어"
-    assert current_course(table, datetime(2026, 9, 30, 15, 15)) == ""  # 독일어 end = 그지계 lead start
-    assert current_course(table, datetime(2026, 9, 30, 15, 16)) == "그지계"
+    assert current_course(table, datetime(2026, 10, 1, 14, 55)) == "환경공"  # same folder twice
+    assert current_course(table, datetime(2026, 9, 30, 15, 14)) == "기초어학"
+    assert current_course(table, datetime(2026, 9, 30, 15, 15)) == ""  # 기초어학 end = 도시계 lead start
+    assert current_course(table, datetime(2026, 9, 30, 15, 16)) == "도시계"
     assert current_course(table, datetime(2026, 10, 2, 10, 15)) == ""  # overlap → blank, not guessed
     assert current_course(table, datetime(2026, 10, 4, 10, 5)) == ""  # Sunday
     assert table.read_bytes().startswith(codecs.BOM_UTF8)  # read only
@@ -240,7 +240,7 @@ def test_class_command_falls_back_to_default_device_loudly(tmp_path, monkeypatch
     calls = []
     monkeypatch.setattr(capture, "WasapiSource", _fake_factory(calls))
     result = CliRunner().invoke(cli.app, ["recorder", "class", "--config", str(config),
-                                          "--duration", "0.3", "--no-finalize", "--course", "수리학"])
+                                          "--duration", "0.3", "--no-finalize", "--course", "구조역학"])
     assert result.exit_code == 0, result.output
     assert calls == ["없는 장치", None]
     assert "기본 장치로 녹음합니다" in result.output
@@ -312,7 +312,7 @@ def test_review_S2_2b_console_class_marks_a_timetable_prefill(tmp_path, monkeypa
     everyday = [f"합성과목,합성 과목,{day},00:00,23:59" for day in "월화수목금토일"]
     config = _config(tmp_path, tmp_path / "rec", timetable=_timetable(tmp_path / "시간표.csv", everyday))
     monkeypatch.setattr(capture, "WasapiSource", _fake_factory([]))
-    for extra, expected in (([], "timetable_auto"), (["--course", "수리학"], "user_pick")):
+    for extra, expected in (([], "timetable_auto"), (["--course", "구조역학"], "user_pick")):
         result = CliRunner().invoke(cli.app, ["recorder", "class", "--config", str(config), "--duration", "0.3",
                                               "--no-finalize", *extra])
         assert result.exit_code == 0, result.output

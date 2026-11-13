@@ -15,7 +15,7 @@ def library(tmp_path):
     audio.write_bytes(b"synthetic")
     with closing(db.connect(tmp_path / "lecturehub.sqlite")) as connection:
         db.migrate(connection)
-        connection.execute("INSERT INTO Course VALUES ('su','SU','수리학','su','26-2')")
+        connection.execute("INSERT INTO Course VALUES ('su','SU','구조역학','su','26-2')")
         for lecture_id, day in (("l1", "2026-09-15"), ("l2", "2026-09-22"), ("l3", "2026-09-29")):
             connection.execute("INSERT INTO Lecture VALUES (?, 'su', ?, 1, NULL, NULL)", (lecture_id, day))
         connection.execute(
@@ -60,7 +60,7 @@ def test_pointer_must_stay_inside_its_lecture(library):
 
 def test_lecture_detail_state_badges_and_media_link(library):
     detail = lectures.lecture_detail(library, "l2")
-    assert detail["n"] == 2 and detail["course"] == "수리학" and detail["weekday"] == "화"
+    assert detail["n"] == 2 and detail["course"] == "구조역학" and detail["weekday"] == "화"
     assert {t["label"] for t in detail["transcripts"]} == {"Google", "MAI", "다글로"}
     assert [t["id"] for t in detail["transcripts"] if t["in_use"]] == ["m"]
     assert detail["state"]["key"] == "reviewable"

@@ -25,7 +25,7 @@ def library(tmp_path):
     path = root / "_lecturehub" / "lecturehub.sqlite"
     db.init_db(path)
     with closing(db.connect(path)) as connection:
-        connection.execute("INSERT INTO Course VALUES ('su','SU','수리학','su','26-2')")
+        connection.execute("INSERT INTO Course VALUES ('su','SU','구조역학','su','26-2')")
         connection.execute("INSERT INTO Schedule (course_id,weekday,start,end,id) VALUES ('su',1,?,?,?)",
                            (10 * 3_600_000, 11 * 3_600_000 + 50 * MIN, new_ulid()))
         connection.execute("INSERT INTO Lecture VALUES ('l','su','2026-09-29',1,NULL,NULL)")

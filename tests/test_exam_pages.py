@@ -17,7 +17,7 @@ GOOD2 = "https://claude.ai/code/artifact/0b1c2d3e-aaaa-bbbb"
 WIN_ENV = {"ProgramFiles(x86)": r"C:\Program Files (x86)", "ProgramFiles": r"C:\Program Files",
            "LOCALAPPDATA": r"C:\Users\학생 (합성)\AppData\Local"}
 EDGE = str(Path(WIN_ENV["ProgramFiles(x86)"]).joinpath("Microsoft", "Edge", "Application", "msedge.exe"))
-COURSE = "회계원리 (합성)"
+COURSE = "경제학원론 (합성)"
 WEB = Path(__file__).resolve().parents[1] / "src" / "lecturehub" / "ui" / "web"
 
 

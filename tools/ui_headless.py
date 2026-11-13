@@ -1,6 +1,6 @@
 """Run the app's screen (ui/web) in a normal browser, without pywebview (dev tool; Linux/cloud friendly).
 
-  serve   build a synthetic semester (Korean + space path, timetable with 독일어, a short sine recording with a
+  serve   build a synthetic semester (Korean + space path, timetable with 기초어학, a short sine recording with a
           synthetic transcript, generated slide PDFs, a synthetic 암기장 page), then serve ui/web on
           http://127.0.0.1:PORT/ with ``window.pywebview.api`` bridged to the real ``Api`` object over HTTP.
           /memo serves the 암기장 page chosen in the app, with mem_load/mem_save bridged to the real MemoStore.
@@ -68,7 +68,7 @@ DEMO = {
               "질문 있으면 해 주세요. 없으면 여기서 마칩니다."],
 }
 SYNTH = {  # the default dev profile
-    "courses": [("수리학", "수리학 및 실험(합성)"), ("독일어", "초급독일어 1(합성)"), ("저수지", "지역수자원시스템설계(합성)")],
+    "courses": [("구조역학", "구조역학 및 실험(합성)"), ("기초어학", "기초어학 1(합성)"), ("토질역학", "수자원설계(합성)")],
     "title": "Week {week} Hydraulics - {topic}",
     "topics": ((4, "Viscous flow"), (5, "Pipe friction")),
     "lines": ["합성 강의를 시작합니다. 오늘은 가상의 관로 흐름을 봅니다.",

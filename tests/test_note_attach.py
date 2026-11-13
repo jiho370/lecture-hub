@@ -134,7 +134,7 @@ def test_clova_text_with_the_time_before_the_speaker_is_read_as_clova():
     from lecturehub.parsers import clova
     from lecturehub.parsers.detect import detect_engine
 
-    text = "00:11 참석자 1\n응 \n\n00:45 참석자 2\n합성 저수지를 설명합니다.\n10:30 참석자 1 명만 오세요\n\n01:02:03 참석자 1\n끝.\n"
+    text = "00:11 참석자 1\n응 \n\n00:45 참석자 2\n합성 토질역학를 설명합니다.\n10:30 참석자 1 명만 오세요\n\n01:02:03 참석자 1\n끝.\n"
     assert detect_engine(text.encode()) == "clova"
     segments = clova.parse(text)
     assert [(s.start_ms, s.speaker) for s in segments] == [(11_000, "참석자 1"), (45_000, "참석자 2"), (3_723_000, "참석자 1")]
@@ -231,18 +231,18 @@ def test_the_style_and_name_follow_the_course_notes_not_the_exam_pages(library):
 
     root, connection = library
     notes = root / "AI강의" / "정리본"
-    (notes / "생환공_1008_실습노트.html").write_text("<p>합성</p>", encoding="utf-8")
-    later = notes / "생환공_중간고사_대비.html"
+    (notes / "환경공_1008_실습노트.html").write_text("<p>합성</p>", encoding="utf-8")
+    later = notes / "환경공_중간고사_대비.html"
     later.write_text("<p>합성</p>", encoding="utf-8")
     os.utime(later, (time.time() + 60, time.time() + 60))   # newer, but not a lecture note
     connection.execute("UPDATE Course SET folder_name = 'AI강의' WHERE id = 'ai'")
     made = note_pack.pack(connection, root, "a3")           # 2026-10-02
-    assert made["style_from"].endswith("생환공_1008_실습노트.html")
-    assert made["target"].endswith("생환공_1002_실습노트.html")
-    for style, name in (("26.10.12_독일어_강의노트", "26.10.2_독일어_강의노트"), ("9.28_농촌수자원계획_강의노트", "10.2_농촌수자원계획_강의노트"),
-                        ("수리학_0929_강의노트", "수리학_1002_강의노트"), ("26-09-04 회계원리 제1장", "26-10-02 회계원리 제1장")):
+    assert made["style_from"].endswith("환경공_1008_실습노트.html")
+    assert made["target"].endswith("환경공_1002_실습노트.html")
+    for style, name in (("26.10.12_기초어학_강의노트", "26.10.2_기초어학_강의노트"), ("9.28_농촌수자원계획_강의노트", "10.2_농촌수자원계획_강의노트"),
+                        ("구조역학_0929_강의노트", "구조역학_1002_강의노트"), ("26-09-04 경제학원론 제1장", "26-10-02 경제학원론 제1장")):
         assert note_pack._named_like(Path(style + ".html"), "x", "2026-10-02", "3강") == name
-    assert note_pack._named_like(None, "수리학", "2026-10-02", "3강") == "수리학_1002_강의노트"
+    assert note_pack._named_like(None, "구조역학", "2026-10-02", "3강") == "구조역학_1002_강의노트"
 
 
 def test_file_sort_never_moves_the_app_data_folder(library):

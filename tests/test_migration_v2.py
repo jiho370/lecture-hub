@@ -33,10 +33,10 @@ def seed_legacy(connection):
     insert(connection, "Transcript", id="transcript", lecture_id="lecture", media_id="media", engine="synthetic",
            role="timeline", role_decided_by="user", status="done", source_file="합성.txt", sha256="text-hash")
     insert(connection, "TranscriptSegment", transcript_id="transcript", seq=0, start_ms=0, end_ms=1000,
-           text="수리학 합성 원문", chunk_index=0)
+           text="구조역학 합성 원문", chunk_index=0)
     insert(connection, "Material", id="material", course_id="course", path="합성.pdf", sha256="pdf-hash",
            kind="pdf", title="합성", page_count=1)
-    insert(connection, "MaterialPage", material_id="material", page_no=1, text="수리학 합성 자료", terms="[]")
+    insert(connection, "MaterialPage", material_id="material", page_no=1, text="구조역학 합성 자료", terms="[]")
     insert(connection, "StudyArtifact", id="artifact", lecture_ids='["lecture"]', path="합성.html", kind="note",
            version=1, mode="new", inputs='{}', created_by="user", qa_status="pending")
     insert(connection, "CanonicalTranscript", id="canonical", lecture_id="lecture", version=1, created_at=1000,
@@ -44,7 +44,7 @@ def seed_legacy(connection):
     insert(connection, "QuizSet", id="quiz-set", course_id="course", scope="{}", created_by="ai", created_at=1000,
            generator_version="synthetic")
     insert(connection, "QuizItem", id="quiz", quiz_set_id="quiz-set", type="short", question="합성 질문",
-           answer="합성 답", explanation="합성 설명", sources="[]", quoted_evidence="수리학", difficulty="easy",
+           answer="합성 답", explanation="합성 설명", sources="[]", quoted_evidence="구조역학", difficulty="easy",
            flags="[]", status="active")
     insert(connection, "Bookmark", timestamp=1234, optional_label="합성 북마크")
     insert(connection, "AlignmentAnchor", lecture_id="lecture", start_time_ms=0, end_time_ms=1000,
@@ -306,7 +306,7 @@ def test_immutability_survives_id_backfill(upgraded, statement):
 
 def test_fts_backfill_and_material_change_delete_are_synchronized(upgraded):
     """B-2/SEARCH-001: existing and future text is available to trigram search."""
-    assert upgraded.execute("SELECT count(*) FROM SearchIndex WHERE SearchIndex MATCH '수리학'").fetchone()[0] == 2
+    assert upgraded.execute("SELECT count(*) FROM SearchIndex WHERE SearchIndex MATCH '구조역학'").fetchone()[0] == 2
     insert(upgraded, "TranscriptSegment", transcript_id="transcript", seq=1, start_ms=1000,
            text="새로운 합성구문", chunk_index=0)
     assert upgraded.execute("SELECT count(*) FROM SearchIndex WHERE SearchIndex MATCH '합성구문'").fetchone()[0] == 1

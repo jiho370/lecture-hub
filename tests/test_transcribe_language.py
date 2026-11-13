@@ -19,9 +19,9 @@ def test_TLANG_001_explicit_then_course_default_then_korean(tmp_path):
     root = tmp_path / "합성 학기"
     (root / "_lecturehub").mkdir(parents=True)
     assert lang.resolve(root, "기타", None, "gemini_transcribe") == "ko"
-    (root / "_lecturehub" / lang.MAP_FILE).write_text(json.dumps({"기타": "de", "독일어": "bogus"}), encoding="utf-8")
+    (root / "_lecturehub" / lang.MAP_FILE).write_text(json.dumps({"기타": "de", "기초어학": "bogus"}), encoding="utf-8")
     assert lang.resolve(root, "기타", None, "gemini_transcribe") == "de"
-    assert lang.resolve(root, "독일어", None, "gemini_transcribe") == "ko"  # a bad value is ignored, not trusted
+    assert lang.resolve(root, "기초어학", None, "gemini_transcribe") == "ko"  # a bad value is ignored, not trusted
     assert lang.resolve(root, "기타", "EN", "whisper_groq") == "en"
     assert lang.resolve(root, "기타", "auto", "whisper_groq") == "auto"
     with pytest.raises(ValueError):
@@ -80,7 +80,7 @@ def test_TLANG_005_cli_language_is_kept_in_the_job(tmp_path, monkeypatch):
     root = tmp_path / "합성 학기"
     (root / "_lecturehub").mkdir(parents=True)
     (root / "_lecturehub" / "synthetic_root").write_text("synthetic", encoding="utf-8")
-    source = root / "독일어 영상 (합성).mp3"
+    source = root / "기초어학 영상 (합성).mp3"
     subprocess.run([shutil.which("ffmpeg"), "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=70",
                     "-ac", "1", str(source)], check=True)
     monkeypatch.setenv("LECTUREHUB_FAKE_GROQ", "1")

@@ -23,7 +23,7 @@ def root(tmp_path):
     init_db(database_path(root))
     with closing(connect(database_path(root))) as connection, connection:
         connection.execute(
-            "INSERT INTO Course(id,code,folder_name,abbr,term) VALUES ('course','GJ','그지계','gj','26-2')"
+            "INSERT INTO Course(id,code,folder_name,abbr,term) VALUES ('course','GJ','도시계','gj','26-2')"
         )
         connection.execute(
             "INSERT INTO Schedule(course_id,weekday,start,end) VALUES ('course',2,57600000,61200000)"
@@ -61,7 +61,7 @@ def test_single_all_course_holiday_is_idempotent_with_user_evidence_and_event(ro
 def test_bounded_weekly_replacement_uses_korean_course_and_inclusive_end(root):
     """SCHEDULE-002/TODAY-001: expand only the requested Wednesdays, without inference."""
     result = invoke(root, "--from", "2026-09-30", "--until", "2026-12-21", "--weekday", "수",
-                    "--course", "그지계", "--kind", "대체", "--note", "합성 과제 대체", "--json")
+                    "--course", "도시계", "--kind", "대체", "--note", "합성 과제 대체", "--json")
     assert result.exit_code == 0, result.output
     payload = json.loads(result.stdout)
     assert len(payload["created"]) == 12
@@ -89,18 +89,18 @@ def test_invalid_or_unbounded_dates_are_rejected_without_rows(root, date_argumen
         assert connection.execute("SELECT count(*) FROM Event").fetchone()[0] == 0
 
 
-@pytest.mark.parametrize("scope", [[], ["--all-courses", "--course", "그지계"]])
+@pytest.mark.parametrize("scope", [[], ["--all-courses", "--course", "도시계"]])
 def test_scope_must_be_explicit_and_unambiguous(root, scope):
     result = invoke(root, "--date", "2026-09-30", "--kind", "휴강", "--note", "합성", *scope)
     assert result.exit_code == 2, result.output
 
 
 def test_unknown_or_ambiguous_course_never_registers(root):
-    for name in ["없는과목", "그지계"]:
-        if name == "그지계":
+    for name in ["없는과목", "도시계"]:
+        if name == "도시계":
             with closing(connect(database_path(root))) as connection, connection:
                 connection.execute(
-                    "INSERT INTO Course(id,code,folder_name,abbr,term) VALUES ('other','OTHER','그지계','other','27-1')"
+                    "INSERT INTO Course(id,code,folder_name,abbr,term) VALUES ('other','OTHER','도시계','other','27-1')"
                 )
         result = invoke(root, "--date", "2026-09-30", "--course", name, "--kind", "휴강", "--note", "합성")
         assert result.exit_code == 1, result.output
@@ -128,9 +128,9 @@ def test_multi_date_registration_is_atomic_and_does_not_commit_callers_work(root
 
 
 def test_makeup_requires_explicit_clock_time(root):
-    absent = invoke(root, "--date", "2026-10-01", "--course", "그지계", "--kind", "보강", "--note", "미정")
+    absent = invoke(root, "--date", "2026-10-01", "--course", "도시계", "--kind", "보강", "--note", "미정")
     assert absent.exit_code == 1
-    valid = invoke(root, "--date", "2026-10-01", "--course", "그지계", "--kind", "보강",
+    valid = invoke(root, "--date", "2026-10-01", "--course", "도시계", "--kind", "보강",
                    "--note", "합성 보강 13:00-14:00")
     assert valid.exit_code == 0, valid.output
     with closing(connect(database_path(root))) as connection:

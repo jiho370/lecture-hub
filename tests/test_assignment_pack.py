@@ -36,7 +36,7 @@ def _pdf(path, text):
 @pytest.fixture
 def semester(tmp_path):
     root = tmp_path / "26-2 (합성)"
-    course = root / "그지계"
+    course = root / "도시계"
     course.mkdir(parents=True)
     _pdf(course / "2026_assmt02.pdf", "과제 #2 토지적성구분 개념 환지 설명")
     with zipfile.ZipFile(course / "assignment_02.zip", "w") as archive:
@@ -53,7 +53,7 @@ def semester(tmp_path):
     (root / "_lecturehub").mkdir()
     with closing(db.connect(root / "_lecturehub" / "lecturehub.sqlite")) as connection:
         db.migrate(connection)
-        connection.execute("INSERT INTO Course VALUES ('gj','GJ','그지계','gj','26-2')")
+        connection.execute("INSERT INTO Course VALUES ('gj','GJ','도시계','gj','26-2')")
         for lid, day in (("l1", "2026-09-14"), ("l2", "2026-09-21"), ("l3", "2026-10-05")):
             connection.execute("INSERT INTO Lecture VALUES (?, 'gj', ?, 1, NULL, NULL)", (lid, day))
         for lid, name in (("l1", "9.14_토지이용계획_강의노트.html"), ("l2", "9.21_기타_강의노트.html")):
@@ -63,7 +63,7 @@ def semester(tmp_path):
                            "VALUES ('m1','gj',?, 'sha-m1','pdf','슬라이드_03',1)", (str(course / "슬라이드_03.pdf"),))
         connection.execute("INSERT INTO MaterialMatch (lecture_id,material_id,page_from,page_to,confidence_class,decided_by) "
                            "VALUES ('l1','m1',1,1,'high','user')")
-        cal.add(connection, kind="assignment", title="그린지역계획론 과제 #2", day="2026-09-30", course_id="gj",
+        cal.add(connection, kind="assignment", title="도시계획론 과제 #2", day="2026-09-30", course_id="gj",
                 source="etl", source_ref="etl:380150")
         connection.commit()
     (root / "_lecturehub" / "etl").mkdir()
@@ -77,8 +77,8 @@ def _open(root):
 
 
 def test_assign_001_numbers_and_file_matching():
-    assert ap.number_of("그린지역계획론 과제 #2") == (2, False)
-    assert ap.number_of("생물환경조절공학 3주차 과제") == (3, True)
+    assert ap.number_of("도시계획론 과제 #2") == (2, False)
+    assert ap.number_of("환경조절공학 3주차 과제") == (3, True)
     assert ap.number_of("(관개) 과제제출") == (None, False)
     assert ap._is_for("assignment_02", 2, False) and ap._is_for("2026_assmt02", 2, False)
     assert not ap._is_for("2026_assmt01_작성요령", 2, False) and not ap._is_for("assignment_12", 2, False)
@@ -90,13 +90,13 @@ def test_assign_001_numbers_and_file_matching():
 def test_assign_002_consent_is_required(semester):
     with _open(semester) as connection, pytest.raises(ap.ConsentNeeded) as caught:
         ap.build(connection, semester, "etl:380150", consent=Consent(), fetch_etl=False)
-    assert caught.value.course == "그지계"
+    assert caught.value.course == "도시계"
     assert not (semester / "_lecturehub" / "assignments").exists()
 
 
 def test_assign_003_pack_gathers_files_notes_slides_and_policy(semester):
     with _open(semester) as connection:
-        m = ap.build(connection, semester, "etl-380150", consent=Consent("그지계"), fetch_etl=False,
+        m = ap.build(connection, semester, "etl-380150", consent=Consent("도시계"), fetch_etl=False,
                      today=date(2026, 9, 29))
     pack = semester / "_lecturehub" / "assignments" / "etl-380150"
     assert m["pack"] == str(pack.resolve()) and (pack / "README.md").is_file() and (pack / "pack.json").is_file()
@@ -116,19 +116,19 @@ def test_assign_003_pack_gathers_files_notes_slides_and_policy(semester):
     assert m["ai_policy"]["ai"] and "AI" in m["ai_policy"]["ai"][0]["line"]
     assert m["url"].endswith("/assignments/380150")
     # the course folder is only read
-    assert sorted(p.name for p in (semester / "그지계").iterdir()) == sorted([
+    assert sorted(p.name for p in (semester / "도시계").iterdir()) == sorted([
         "2026_assmt02.pdf", "assignment_02.zip", "과제작성요령.docx", "강의계획2026.pdf", "9.14_토지이용계획_강의노트.html",
         "9.21_기타_강의노트.html", "슬라이드_03.pdf", "과제1_소논문.hwp"])
 
 
 def test_assign_004_rebuild_keeps_the_users_drafts(semester):
     with _open(semester) as connection:
-        m = ap.build(connection, semester, "etl:380150", consent=Consent("그지계"), fetch_etl=False)
+        m = ap.build(connection, semester, "etl:380150", consent=Consent("도시계"), fetch_etl=False)
         draft = semester / "_lecturehub" / "assignments" / "etl-380150" / "drafts" / "v1.md"
         draft.write_text("내 초안(합성)", encoding="utf-8")
         stale = semester / "_lecturehub" / "assignments" / "etl-380150" / "sources" / "text" / "old.txt"
         stale.write_text("x", encoding="utf-8")
-        ap.build(connection, semester, "etl:380150", consent=Consent("그지계"), fetch_etl=False)
+        ap.build(connection, semester, "etl:380150", consent=Consent("도시계"), fetch_etl=False)
     assert draft.read_text(encoding="utf-8") == "내 초안(합성)" and not stale.exists() and m["drafts"].endswith("drafts")
 
 
@@ -156,12 +156,12 @@ def test_assign_005_etl_description_with_fake_fetch(semester, monkeypatch):
 
     monkeypatch.setattr(etl_sync, "load_token", lambda: None)
     with _open(semester) as connection:  # not connected: nothing fetched, the README says so instead of guessing
-        m = ap.build(connection, semester, "etl:380150", consent=Consent("그지계"), fetch_etl=fetch)
+        m = ap.build(connection, semester, "etl:380150", consent=Consent("도시계"), fetch_etl=fetch)
     readme = semester / "_lecturehub" / "assignments" / "etl-380150" / "README.md"
     assert m["etl"] is None and "가져오지 않음" in readme.read_text(encoding="utf-8")
     monkeypatch.setattr(etl_sync, "load_token", lambda: "t-synthetic")
     with _open(semester) as connection:
-        m = ap.build(connection, semester, "etl:380150", consent=Consent("그지계"), fetch_etl=fetch)
+        m = ap.build(connection, semester, "etl:380150", consent=Consent("도시계"), fetch_etl=fetch)
     first = m["files"]["assignment"][0]
     assert first["name"] == "eTL 과제 설명" and "정리" in Path(first["text"]).read_text(encoding="utf-8")
     assert m["etl"]["points"] == 10 and "가져오지 않음" not in readme.read_text(encoding="utf-8")
@@ -200,7 +200,7 @@ def test_assign_007_zip_xml_formats(tmp_path):
 
 
 def test_assign_008_docx_and_html_export(tmp_path):
-    draft = ("토지적성평가와 토지이용계획\n\n그린지역계획론 과제 #2\n\n홍길동 (합성) 2026-00000\n\n"
+    draft = ("토지적성평가와 토지이용계획\n\n도시계획론 과제 #2\n\n홍길동 (합성) 2026-00000\n\n"
              "# 1. 토지적성평가\n\n첫 문단은 **굵게** 시작한다.\n둘째 줄은 이어진다.\n\n- 물리적 평가법\n1. 목적\n\n"
              "| 구분 | 내용 |\n|---|---|\n| LE | 토양 |\n")
     kinds = [k for k, _ in docx_export.blocks(draft)]
@@ -221,11 +221,11 @@ def test_assign_009_library_prepare_consent_and_claude(semester, monkeypatch):
 
     library = Library(semester)
     first = library.assignment_prepare("etl:380150")
-    assert first["ok"] and first["need_consent"] == "그지계" and "Claude" in first["notice"]
+    assert first["ok"] and first["need_consent"] == "도시계" and "Claude" in first["notice"]
     assert library.assignment_claude("etl:380150")["ok"] is False  # no pack yet
-    assert library.assignment_consent("그지계")["ok"]
+    assert library.assignment_consent("도시계")["ok"]
     consent = json.loads((semester / "_lecturehub" / "consent.json").read_text(encoding="utf-8"))
-    assert consent[ap.PROVIDER]["그지계"]["granted_by"] == "user-app"
+    assert consent[ap.PROVIDER]["도시계"]["granted_by"] == "user-app"
     monkeypatch.setattr(ap, "etl_description", lambda url, fetch=None, token=None: None)  # no network in tests
     ready = library.assignment_prepare("etl:380150")
     assert ready["ok"] and ready["counts"] == {"assignment": 2, "guide": 1, "syllabus": 1} and ready["lectures"] == 2
@@ -237,7 +237,7 @@ def test_assign_009_library_prepare_consent_and_claude(semester, monkeypatch):
 
 # ---------- playbook (user request 2026-09-29: 과목별·유형별 과제 준비 체계화)
 def test_assign_010_classify_types_from_title_sheet_and_extensions():
-    qa = ap.classify("그린지역계획론 과제 #2", ["토지이용계획의 목적에 대하여 설명하시오.\n환지란 무엇인가 정리하시오."], [])
+    qa = ap.classify("도시계획론 과제 #2", ["토지이용계획의 목적에 대하여 설명하시오.\n환지란 무엇인가 정리하시오."], [])
     assert qa["type"] == "qa" and qa["section"] == "3.2" and qa["source"] == "auto"
     assert ap.classify("소논문 제출", [], [])["type"] == "report"
     assert ap.classify("화학실험 결과보고서", ["측정값과 오차를 고찰하라"], [])["type"] == "lab"
@@ -271,20 +271,20 @@ def test_assign_012_submit_rules_and_schedule():
 def test_assign_013_pack_reads_guide_inputs_style_and_keeps_type(semester):
     from lecturehub.index import assignment_guides as ag
 
-    guide = ag.guide_path(semester, "그지계")
+    guide = ag.guide_path(semester, "도시계")
     assert guide.parent.name == semester.name  # current semester = the root folder's own name
     guide.parent.mkdir(parents=True)
-    guide.write_text("# 그지계 — 그린지역계획론 (합성)\n\n- 유형: qa, report\n- AI 규정: 조건부: 사용 방법 명시(합성)\n"
+    guide.write_text("# 도시계 — 도시계획론 (합성)\n\n- 유형: qa, report\n- AI 규정: 조건부: 사용 방법 명시(합성)\n"
                      "- 내보내기: --font \"합성 바탕\" --size 10.5 --line 170\n\n## 메모\n- 합성 메모\n", encoding="utf-8")
-    _pdf(semester / "그지계" / "소논문_2020-12345_합성.pdf", "이전 제출물 합성 문장이다")
-    (semester / "수리학").mkdir()
-    (semester / "수리학" / "HW1_2020-12345_합성.pdf").write_bytes(b"%PDF-1.4 damaged")  # unreadable: noted, not fatal
-    (semester / "그지계" / "강의노트_합성.txt").write_text("학번 없는 파일", encoding="utf-8")
+    _pdf(semester / "도시계" / "소논문_2020-12345_합성.pdf", "이전 제출물 합성 문장이다")
+    (semester / "구조역학").mkdir()
+    (semester / "구조역학" / "HW1_2020-12345_합성.pdf").write_bytes(b"%PDF-1.4 damaged")  # unreadable: noted, not fatal
+    (semester / "도시계" / "강의노트_합성.txt").write_text("학번 없는 파일", encoding="utf-8")
     pack = semester / "_lecturehub" / "assignments" / "etl-380150"
     (pack / "inputs").mkdir(parents=True)
     (pack / "inputs" / "eTL_과제설명.txt").write_text("제출 파일명: 과제02_학번_이름.pdf\n환지에 대하여 설명하시오.", encoding="utf-8")
     with _open(semester) as connection:
-        m = ap.build(connection, semester, "etl:380150", consent=Consent("그지계"), fetch_etl=False,
+        m = ap.build(connection, semester, "etl:380150", consent=Consent("도시계"), fetch_etl=False,
                      today=date(2026, 9, 29), kind="qa")
         assert m["type"]["type"] == "qa" and m["type"]["source"] == "user"
         assert m["course_guide"]["fields"]["AI 규정"].startswith("조건부")
@@ -292,9 +292,9 @@ def test_assign_013_pack_reads_guide_inputs_style_and_keeps_type(semester):
         assert [Path(e["path"]).name for e in m["style"]] == ["소논문_2020-12345_합성.pdf", "HW1_2020-12345_합성.pdf"]
         assert "합성 문장" in Path(m["style"][0]["text"]).read_text(encoding="utf-8") and "읽지 못함" in m["style"][1]["note"]
         assert any("과제02_" in r["line"] for r in m["submit_rules"])
-        again = ap.build(connection, semester, "etl:380150", consent=Consent("그지계"), fetch_etl=False)
+        again = ap.build(connection, semester, "etl:380150", consent=Consent("도시계"), fetch_etl=False)
         with pytest.raises(ValueError):
-            ap.build(connection, semester, "etl:380150", consent=Consent("그지계"), fetch_etl=False, kind="novel")
+            ap.build(connection, semester, "etl:380150", consent=Consent("도시계"), fetch_etl=False, kind="novel")
     assert again["type"]["source"] == "user" and (pack / "inputs" / "eTL_과제설명.txt").is_file()
     readme = (pack / "README.md").read_text(encoding="utf-8")
     assert "## 유형과 절차" in readme and "플레이북 §3.2" in readme and "## 일정 제안" in readme
@@ -305,10 +305,10 @@ def test_assign_013_pack_reads_guide_inputs_style_and_keeps_type(semester):
 def test_assign_014_guides_by_semester_template_and_html(semester):
     from lecturehub.index import assignment_guides as ag
 
-    made = ag.init(semester, ["그지계", "저수지"])
-    assert [p.name for p in made] == ["그지계.md", "저수지.md"]
+    made = ag.init(semester, ["도시계", "토질역학"])
+    assert [p.name for p in made] == ["도시계.md", "토질역학.md"]
     made[0].write_text(made[0].read_text(encoding="utf-8").replace("- 유형: (report", "- 유형: qa (report"), encoding="utf-8")
-    assert ag.init(semester, ["그지계"]) == []  # never overwritten
+    assert ag.init(semester, ["도시계"]) == []  # never overwritten
     assert ag.fields(made[0].read_text(encoding="utf-8")) == {"유형": "qa (report · qa · calc · excel · lab · design · slides · code · language 중에서)"}
     assert ag.fields(made[1].read_text(encoding="utf-8")) == {}  # placeholders are not values
     old = ag.guide_path(semester, "재료역학", "2025-2")

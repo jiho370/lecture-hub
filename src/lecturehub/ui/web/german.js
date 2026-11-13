@@ -1,12 +1,12 @@
-/* 독일어 암기장 아티팩트 창 (DECISIONS P-037 제안).
-   시험 대비 화면에서 독일어 과목을 고르면 [암기장 열기] 칸을 붙인다. 누르면 앱이 Edge(없으면 Chrome, 그것도 없으면
+/* 단어 암기장 아티팩트 창 (DECISIONS P-037 제안).
+   시험 대비 화면에서 암기장 과목(memorizer.json의 course, 아직 없으면 아무 과목)을 고르면 [암기장 열기] 칸을 붙인다. 누르면 앱이 Edge(없으면 Chrome, 그것도 없으면
    기본 브라우저)를 claude.ai 아티팩트 주소로 연다. 주소는 _lecturehub\german\memorizer.json에만 있고 저장소에는 없다.
    app.js는 renderCourse 끝에서 window.LHGerman.mountExam(box, folder, toast) 한 줄만 부른다. */
 (function () {
   "use strict";
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const api = () => (window.pywebview && window.pywebview.api) || null;
-  const matches = (folder, course) => !!folder && !!course && (folder === course || folder.includes(course));
+  const matches = (folder, course) => !!folder && (!course || folder === course || folder.includes(course));
 
   function render(slot, s, toast, editing) {
     const say = typeof toast === "function" ? toast : () => {};
@@ -17,7 +17,7 @@
         (s.first_run ? hint : `<div class="hint">${s.browser_found === "default" ? "기본 브라우저" : s.browser_found === "chrome" ? "Chrome" : "Edge"} 창으로 열립니다.</div>`);
     } else {
       slot.innerHTML = `<h5>암기장</h5>` +
-        `<div class="hint">휴대폰에서 쓰는 독일어 암기장의 주소(https://claude.ai/artifact/…)를 넣어 주세요. 이 PC에만 저장됩니다.</div>` +
+        `<div class="hint">휴대폰에서 쓰는 암기장의 주소(https://claude.ai/artifact/…)를 넣어 주세요. 이 PC에만 저장됩니다.</div>` +
         `<div class="exacts"><input class="ask" data-mem-url="1" value="${esc(s.url || "")}" placeholder="https://claude.ai/artifact/…" spellcheck="false" autocomplete="off" style="flex:1;min-width:0">` +
         `<button class="ghost primary" data-mem-save="1">저장</button>${s.configured ? `<button class="ghost" data-mem-cancel="1">취소</button>` : ""}</div>` + hint;
     }
@@ -28,7 +28,7 @@
       if (d.memEdit) render(slot, s, toast, true);
       else if (d.memCancel) render(slot, s, toast, false);
       else if (d.memSave) {
-        const r = await api().memorizer_config(slot.querySelector("[data-mem-url]").value, null, null);
+        const r = await api().memorizer_config(slot.querySelector("[data-mem-url]").value, null, s.course ? null : (slot.dataset.folder || null));
         if (!r.ok) { say(r.error); return; }
         render(slot, r, toast, false);
       } else if (d.memOpen) {
@@ -47,6 +47,7 @@
     if (!box || !a || typeof a.memorizer_status !== "function") return;
     const slot = document.createElement("div");
     slot.className = "exsec german-mem";
+    slot.dataset.folder = folder || "";  // names the memorizer's course on the first save when none is stored
     const first = box.querySelector(".exsec");  // right under 시험 일정; added now so a later re-render simply drops it
     if (first) first.after(slot); else box.appendChild(slot);
     let s;
@@ -64,7 +65,7 @@
     try {
       const s = await a.memorizer_status();
       if (!s || !s.configured) {
-        say("암기장 주소가 없어요. 시험 → 독일어에서 주소를 넣어 주세요");
+        say("암기장 주소가 없어요. 시험 → 암기장을 쓸 과목에서 주소를 넣어 주세요");
         if (typeof openExam === "function") openExam();
         return;
       }

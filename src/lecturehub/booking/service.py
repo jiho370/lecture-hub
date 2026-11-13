@@ -1,7 +1,7 @@
 """그스룸 화면의 뒤쪽: Claude 작업 하나씩 돌리기, 결과를 status/log에 남기기, 앱이 켜져 있을 때 자동반납(P-019).
 
 Claude 한 번에 1분 안팎이 걸리므로 작업은 스레드에서 돌리고 화면은 ``state()``를 다시 부른다.
-자동반납은 종료 7분 전에 한다. Claude 데스크톱 예약 작업(종료 5분 전)은 log.jsonl에 반납 기록이 있으면
+자동반납은 종료 7분 전에 한다. 앱 밖의 예약 작업(종료 5분 전)은 log.jsonl에 반납 기록이 있으면
 건너뛰므로 같은 예약을 두 번 반납하지 않는다(반납 API는 예약취소와 같아서 코어가 사용중일 때만 보낸다).
 """
 from __future__ import annotations
@@ -285,7 +285,7 @@ class RoomService:
         return out
 
     def rules_for(self, day: date) -> dict:
-        """정기 예약: 그날 요일의 켜진 규칙, 그날 이미 있는 예약(있으면 정기 예약은 건너뜀 — 00:05·09:05 두 번 돌아도 겹치지 않게)."""
+        """정기 예약: 그날 요일의 켜진 규칙, 그날 이미 있는 예약(있으면 정기 예약은 건너뜀 — 예약 작업이 하루 두 번 돌아도 겹치지 않게)."""
         weekday = store.WEEKDAYS[day.weekday()]
         if store.public_mode():
             return {"date": day.isoformat(), "weekday": weekday, "rules": [], "existing": [], "disabled": True}

@@ -24,16 +24,16 @@ QUESTIONS = {"version": 1, "questions": [
 @pytest.fixture
 def root(tmp_path):
     path = tmp_path / "26-2 (합성)"
-    (path / "저수지" / "과제" / "최종발표").mkdir(parents=True)
-    (path / "저수지" / "과제" / "최종발표" / "대본.md").write_text("합성 대본: 총사업비 454.5억", encoding="utf-8")
-    (path / "저수지" / "과제" / "다음발표").mkdir()
-    (path / "수리학").mkdir()
+    (path / "토질역학" / "과제" / "최종발표").mkdir(parents=True)
+    (path / "토질역학" / "과제" / "최종발표" / "대본.md").write_text("합성 대본: 총사업비 454.5억", encoding="utf-8")
+    (path / "토질역학" / "과제" / "다음발표").mkdir()
+    (path / "구조역학").mkdir()
     (path / "_lecturehub").mkdir()
     return path
 
 
 def make_pack(root, digest="# 합성 요약\n총사업비 454.5억 [합성덱.pptx · 슬라이드 3]", questions=QUESTIONS):
-    made = qa_packs.create(root, "저수지 2조 발표", root / "저수지" / "과제" / "최종발표")
+    made = qa_packs.create(root, "토질역학 2조 발표", root / "토질역학" / "과제" / "최종발표")
     base = Path(made["path"])
     if digest is not None:
         (base / "digest.md").write_text(digest, encoding="utf-8")
@@ -44,20 +44,20 @@ def make_pack(root, digest="# 합성 요약\n총사업비 454.5억 [합성덱.pp
 
 def test_PACK_001_a_pack_takes_its_course_from_the_materials_folder(root, tmp_path):
     made = make_pack(root, digest=None, questions=None)
-    assert made["ok"] and made["course"] == "저수지" and made["folder"] == "저수지/과제/최종발표" and made["id"] == "저수지_2조_발표"
+    assert made["ok"] and made["course"] == "토질역학" and made["folder"] == "토질역학/과제/최종발표" and made["id"] == "토질역학_2조_발표"
     assert made["folder_ok"] and made["questions"] == 0 and made["digest_chars"] == 0
-    stored = json.loads((root / "_lecturehub" / "qa" / "packs" / "저수지_2조_발표" / "pack.json").read_text(encoding="utf-8"))
-    assert stored["course"] == "저수지" and stored["version"] == 1
-    assert qa_packs.create(root, "저수지 2조 발표", root / "저수지")["id"] == "저수지_2조_발표_2"  # same title, new id
+    stored = json.loads((root / "_lecturehub" / "qa" / "packs" / "토질역학_2조_발표" / "pack.json").read_text(encoding="utf-8"))
+    assert stored["course"] == "토질역학" and stored["version"] == 1
+    assert qa_packs.create(root, "토질역학 2조 발표", root / "토질역학")["id"] == "토질역학_2조_발표_2"  # same title, new id
     outside = tmp_path / "밖"
     outside.mkdir()
     for bad in (outside, root / "_lecturehub", root, root / "없는 폴더"):
         assert not qa_packs.create(root, "x", bad)["ok"], bad
     # the next presentation: a newer folder of the same course, never another course
-    assert qa_packs.set_folder(root, made["id"], root / "저수지" / "과제" / "다음발표")["folder"] == "저수지/과제/다음발표"
-    assert "저수지 과목" in qa_packs.set_folder(root, made["id"], root / "수리학")["error"]
-    assert not qa_packs.set_folder(root, "../밖", root / "수리학")["ok"]
-    assert {p["id"] for p in qa_packs.list_packs(root)} == {"저수지_2조_발표", "저수지_2조_발표_2"}
+    assert qa_packs.set_folder(root, made["id"], root / "토질역학" / "과제" / "다음발표")["folder"] == "토질역학/과제/다음발표"
+    assert "토질역학 과목" in qa_packs.set_folder(root, made["id"], root / "구조역학")["error"]
+    assert not qa_packs.set_folder(root, "../밖", root / "구조역학")["ok"]
+    assert {p["id"] for p in qa_packs.list_packs(root)} == {"토질역학_2조_발표", "토질역학_2조_발표_2"}
 
 
 def test_PACK_002_questions_are_cleaned_and_files_stay_inside_the_pack(root):
@@ -65,7 +65,7 @@ def test_PACK_002_questions_are_cleaned_and_files_stay_inside_the_pack(root):
     pack = qa_packs.load(root, made["id"])
     assert [q["id"] for q in pack["question_list"]] == ["Q01", "Q02", "Q03"] and pack["dropped"] == 2
     assert pack["question_list"][2]["priority"] == 2 and pack["digest"].startswith("# 합성 요약")
-    assert pack["folder_path"] == root / "저수지" / "과제" / "최종발표"
+    assert pack["folder_path"] == root / "토질역학" / "과제" / "최종발표"
     base = Path(made["path"])
     meta = json.loads((base / "pack.json").read_text(encoding="utf-8"))
     (root / "비밀.md").write_text("밖의 파일", encoding="utf-8")
@@ -148,10 +148,10 @@ def test_PACK_004_run_with_a_pack_puts_digest_and_questions_first_and_shows_prep
     while qa_assist.status(root).get("state") != "ready" and time.monotonic() < deadline:
         time.sleep(0.02)
     first = session.sent[0]
-    assert "발표: 저수지 2조 발표 · 과목: 저수지" in first
+    assert "발표: 토질역학 2조 발표 · 과목: 토질역학" in first
     assert first.index("[요약본") < first.index("[예상 질문과 준비한 답]") < first.index("[원자료]") < first.index("합성 대본: 총사업비 454.5억")
     state = qa_assist.status(root)
-    assert state["course"] == "저수지" and state["pack"] == {"id": made["id"], "title": "저수지 2조 발표", "questions": 3,
+    assert state["course"] == "토질역학" and state["pack"] == {"id": made["id"], "title": "토질역학 2조 발표", "questions": 3,
                                                            "digest_chars": len("# 합성 요약\n총사업비 454.5억 [합성덱.pptx · 슬라이드 3]"),
                                                            "deck": ""}
     qa_assist.request_answer(root)
@@ -166,8 +166,8 @@ def test_PACK_004_run_with_a_pack_puts_digest_and_questions_first_and_shows_prep
 
 def test_PACK_004_a_pack_with_only_questions_still_starts_and_a_missing_pack_never_starts_claude(root):
     made = make_pack(root, digest=None)
-    (root / "저수지" / "과제" / "최종발표" / "대본.md").unlink()
-    (root / "저수지" / "과제" / "최종발표").rmdir()  # the folder moved away: questions alone are enough
+    (root / "토질역학" / "과제" / "최종발표" / "대본.md").unlink()
+    (root / "토질역학" / "과제" / "최종발표").rmdir()  # the folder moved away: questions alone are enough
     assert not qa_packs.load(root, made["id"])["folder_ok"]
     session = FakeSession(root)
     stop = threading.Event()
@@ -276,7 +276,7 @@ def test_PACK_005_ui_picks_a_presentation_and_skill_describes_the_format():
 def test_PACK_008_the_deck_to_flip_through_in_the_panel(root):
     """P-050 (user 2026-11-07: 발표 ppt 내가 넘겨가며 보면서 아래에 답변): the pack names the slides the panel shows."""
     made = make_pack(root)
-    folder = root / "저수지" / "과제" / "최종발표"
+    folder = root / "토질역학" / "과제" / "최종발표"
     assert qa_packs.load(root, made["id"])["deck"] == ""  # no deck in the folder
     (folder / "옛판.pptx").write_bytes(b"x")
     (folder / "~$잠금.pptx").write_bytes(b"x")
@@ -284,11 +284,11 @@ def test_PACK_008_the_deck_to_flip_through_in_the_panel(root):
     base = Path(made["path"])
     meta = json.loads((base / "pack.json").read_text(encoding="utf-8"))
     (folder / "최종.pdf").write_bytes(b"%PDF")
-    meta["deck"] = "저수지/과제/최종발표/최종.pdf"
+    meta["deck"] = "토질역학/과제/최종발표/최종.pdf"
     (base / "pack.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
     assert qa_packs.load(root, made["id"])["deck"] == str((folder / "최종.pdf").resolve())
     (root.parent / "밖.pptx").write_bytes(b"x")
-    for bad in ("../밖.pptx", "저수지/과제/최종발표/대본.md", "없는.pptx"):
+    for bad in ("../밖.pptx", "토질역학/과제/최종발표/대본.md", "없는.pptx"):
         meta["deck"] = bad
         (base / "pack.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
         assert qa_packs.load(root, made["id"])["deck"] == "", bad
@@ -302,10 +302,10 @@ def test_PACK_009_pack_terms_become_chirp_hints_for_the_course(root):
     meta["terms"] = ["유효저수량", " 사수위 ", "유효저수량", "", "가" * 41, 7]
     (base / "pack.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
     assert qa_packs.load(root, made["id"])["terms"] == ["유효저수량", "사수위", "7"]
-    other = qa_packs.create(root, "저수지 3조 발표", root / "저수지" / "과제" / "최종발표")
+    other = qa_packs.create(root, "토질역학 3조 발표", root / "토질역학" / "과제" / "최종발표")
     meta2 = json.loads((Path(other["path"]) / "pack.json").read_text(encoding="utf-8"))
     meta2["terms"] = ["사수위", "필지용수량"]
     (Path(other["path"]) / "pack.json").write_text(json.dumps(meta2, ensure_ascii=False), encoding="utf-8")
-    assert set(qa_packs.terms_for(root, "저수지")) == {"유효저수량", "사수위", "7", "필지용수량"}
-    assert len(qa_packs.terms_for(root, "저수지")) == 4  # no repeats across packs
+    assert set(qa_packs.terms_for(root, "토질역학")) == {"유효저수량", "사수위", "7", "필지용수량"}
+    assert len(qa_packs.terms_for(root, "토질역학")) == 4  # no repeats across packs
     assert qa_packs.terms_for(root, "다른 과목") == [] and qa_packs.terms_for(root, "") == []

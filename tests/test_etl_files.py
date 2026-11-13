@@ -15,7 +15,7 @@ def semester(tmp_path):
     root = tmp_path / "26-2"
     (root / "합성수리" / "강의자료").mkdir(parents=True)
     (root / "_lecturehub").mkdir()
-    (root / "시간표.csv").write_text("폴더,과목,요일,시작,끝\n합성수리,합성 수리학,화,10:00,11:50\n닫힌과목,닫힌 과목,수,10:00,11:50\n",
+    (root / "시간표.csv").write_text("폴더,과목,요일,시작,끝\n합성수리,합성 구조역학,화,10:00,11:50\n닫힌과목,닫힌 과목,수,10:00,11:50\n",
                                    encoding="utf-8")
     downloads = tmp_path / "Downloads"
     downloads.mkdir()
@@ -26,8 +26,8 @@ def canvas(files):
     def fetch(url, token):
         assert token == "합성토큰"
         if url.startswith(f"{BASE}/api/v1/courses?"):
-            return [{"id": 1, "name": "2026-2 합성 수리학 (001)"}, {"id": 2, "name": "2026-2 닫힌 과목 (001)"},
-                    {"id": 3, "name": "2026-2 시간표에 없는 과목 (001)"}, {"id": 4, "name": "2025-2 합성 수리학 (001)"}], None
+            return [{"id": 1, "name": "2026-2 합성 구조역학 (001)"}, {"id": 2, "name": "2026-2 닫힌 과목 (001)"},
+                    {"id": 3, "name": "2026-2 시간표에 없는 과목 (001)"}, {"id": 4, "name": "2025-2 합성 구조역학 (001)"}], None
         if "/announcements?" in url:
             if "course_2" in url:
                 return [], None

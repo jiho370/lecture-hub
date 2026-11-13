@@ -170,18 +170,18 @@ def test_SEC_005_assignment_consent_is_stored_only_with_the_native_dialog_token(
     monkeypatch.setenv("LECTUREHUB_EDITION", "full")  # mock-only legacy consent contract
     library = _Library(tmp_path)
     api = Api(object(), library)
-    assert api.assignment_consent("그지계")["ok"] is False  # straight from page JS: refused
-    assert api.assignment_consent("그지계", "made-up")["ok"] is False
+    assert api.assignment_consent("도시계")["ok"] is False  # straight from page JS: refused
+    assert api.assignment_consent("도시계", "made-up")["ok"] is False
     api._main = _Window(False)
-    assert api.consent_confirm("claude_assignment", "그지계") == {"ok": True, "yes": False}
+    assert api.consent_confirm("claude_assignment", "도시계") == {"ok": True, "yes": False}
     api._main = _Window(True)
-    q = api.consent_confirm("claude_assignment", "그지계")
-    assert q["yes"] and "그지계" in api._main.asked[0][1]
-    assert api.assignment_consent("수리학", q["token"])["ok"] is False  # token is for another course (and is used up)
-    q = api.consent_confirm("claude_assignment", "그지계")
-    assert api.assignment_consent("그지계", q["token"])["ok"] and library.granted == ["그지계"]
-    assert api.assignment_consent("그지계", q["token"])["ok"] is False  # one time only
-    assert api.consent_confirm("other", "그지계")["ok"] is False
+    q = api.consent_confirm("claude_assignment", "도시계")
+    assert q["yes"] and "도시계" in api._main.asked[0][1]
+    assert api.assignment_consent("구조역학", q["token"])["ok"] is False  # token is for another course (and is used up)
+    q = api.consent_confirm("claude_assignment", "도시계")
+    assert api.assignment_consent("도시계", q["token"])["ok"] and library.granted == ["도시계"]
+    assert api.assignment_consent("도시계", q["token"])["ok"] is False  # one time only
+    assert api.consent_confirm("other", "도시계")["ok"] is False
 
 
 class _Backend:
@@ -204,20 +204,20 @@ class _Backend:
 
 
 def test_SEC_006_stored_transcription_consent_needs_the_token_but_once_only_and_granted_flows_work(tmp_path):
-    backend = _Backend("수리학")
+    backend = _Backend("구조역학")
     api = Api(backend, _Library(tmp_path))
     result = api.transcription_start(True)  # a page script passing consent=true
     assert result["ok"] is False and result["needs_confirm"] and backend.started == []
-    assert api.engine_start("google", "m.mp3", "수리학", True)["ok"] is False and backend.started == []
+    assert api.engine_start("google", "m.mp3", "구조역학", True)["ok"] is False and backend.started == []
     api._main = _Window(True)
-    q = api.consent_confirm("gemini_transcribe", "수리학")
+    q = api.consent_confirm("gemini_transcribe", "구조역학")
     assert api.transcription_start(True, None, None, q["token"])["ok"] and backend.started == [(True, None, None)]
-    q = api.consent_confirm("gemini_transcribe", "수리학")
-    assert api.engine_start("google", "m.mp3", "수리학", True, "ko", q["token"])["ok"]
+    q = api.consent_confirm("gemini_transcribe", "구조역학")
+    assert api.engine_start("google", "m.mp3", "구조역학", True, "ko", q["token"])["ok"]
     # nothing is stored for a blank course (asked each time) or an already-agreed course: no token needed
     blank = _Backend("")
     assert Api(blank, _Library(tmp_path)).transcription_start(True)["ok"] and blank.started
-    agreed = _Backend("수리학", granted=True)
+    agreed = _Backend("구조역학", granted=True)
     assert Api(agreed, _Library(tmp_path)).transcription_start(True)["ok"]
     assert Api(agreed, _Library(tmp_path)).transcription_start(False)["ok"]
 

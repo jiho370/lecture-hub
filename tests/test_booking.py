@@ -412,7 +412,7 @@ def test_GSR_007_auto_return_skips_when_off_or_already_done_elsewhere(root):
 
 
 def test_GSR_008_state_lists_days_starts_and_suggestions(root):
-    courses = [Course("수리학", "수리학", [("화", "10:00", "11:50")])]
+    courses = [Course("구조역학", "구조역학", [("화", "10:00", "11:50")])]
     svc, _ = make(root, now=at(8, 0), courses=courses)
     state = svc.state()
     assert [d["label"] for d in state["days"]] == ["9/29(화)", "9/30(수)", "10/1(목)", "10/2(금)"]

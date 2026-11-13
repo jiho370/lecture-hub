@@ -138,7 +138,7 @@ def test_CAP_006_cli_never_starts_without_consent(tmp_path, monkeypatch):
 
     cli._register_all()
     monkeypatch.setattr(captions, "chirp_recognizer", lambda project, phrases=(): pytest.fail("must not reach the engine"))
-    result = CliRunner().invoke(cli.app, ["captions", "start", "--course", "수리학", "--root", str(tmp_path)], input="n\n")
+    result = CliRunner().invoke(cli.app, ["captions", "start", "--course", "구조역학", "--root", str(tmp_path)], input="n\n")
     assert result.exit_code == 1 and "동의하지 않아" in result.output
     assert not (tmp_path / "_lecturehub" / "captions").exists()
 
