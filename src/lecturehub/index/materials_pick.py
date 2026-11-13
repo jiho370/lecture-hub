@@ -23,7 +23,17 @@ from lecturehub.core.ids import new_ulid
 from .schedule import daily_schedule
 
 # From _노트도구\match_materials.py (legacy, verified): not lecture slides.
-SKIP = re.compile(r"강의계획|계획서|assmt|소논문|족보|K-HAS|수문학실습참고|예비타당성|과제|목록|양식")
+SKIP = re.compile(r"강의계획|계획서|assmt|소논문|족보|과제|목록|양식")
+
+
+def _skip(text: str) -> bool:
+    """Not lecture slides: the built-in words, plus the user's own ``materials_skip`` words in settings.json."""
+    if SKIP.search(text):
+        return True
+    from lecturehub.core import settings
+
+    extra = settings.get("materials_skip") or []
+    return isinstance(extra, list) and any(str(w) and str(w) in text for w in extra)
 _WEEK = re.compile(r"(?i)\bweek\s*(\d+)|\bwk\s*(\d+)|(\d+)\s*주차|제\s*(\d+)\s*장|_(\d{2})_|^(\d{1,2})[_ ]")
 _DATED = re.compile(r"^(\d{2})(\d{2})(\d{2})\s")  # "091526 …" = 2026-09-15 (MMDDYY naming)
 NEW_UPLOAD_WINDOW = timedelta(hours=24)
@@ -115,7 +125,7 @@ def _materials(connection, course_id: str) -> list[dict]:
     for r in rows:
         title = r[1] or Path(r[2]).stem
         inside = _inside(folder[0] if folder else None, r[2])
-        if SKIP.search(title) or (len(inside) > 1 and (inside[0] not in PICKABLE or SKIP.search("/".join(inside[1:-1])))):
+        if _skip(title) or (len(inside) > 1 and (inside[0] not in PICKABLE or _skip("/".join(inside[1:-1])))):
             continue
         items.append({"id": r[0], "title": title, "path": r[2], "kind": r[3], "page_count": r[4] or None,
                       "uploaded_ms": r[5], "week": order_of(title),
