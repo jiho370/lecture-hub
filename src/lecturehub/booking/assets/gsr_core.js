@@ -86,7 +86,7 @@
   const fits = (room, start, dur) => slotsOf(start, dur).every((s) => room.able.has(s));
 
   // ---- 방 고르는 순서: (설정한 층 먼저) → (미룰 방은 맨 뒤) → 뒤에 여유 있는 방 → (모니터 방) → (설정한 방 번호에 가까운 방) → 이름순.
-  // 괄호 안은 설정(req.rooms)이 있을 때만 쓴다. 예전 사용자 지정(2026-10-17): 4층, 양끝 G404·G405 뒤로, 모니터, 416.5.
+  // 괄호 안은 설정(req.rooms)이 있을 때만 쓴다.
   // 순수 함수: 방 목록·시작·길이만 보고 정한다(네트워크·시계 없음). rooms = {name, able:Set, sec:{floor}}.
   const roomNo = (name) => Number(String(name).replace(/\D/g, ''));
   // 예약이 끝난 뒤에도 slackMin분 이상 이어서 비어 있나

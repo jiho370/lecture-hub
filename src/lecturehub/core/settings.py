@@ -208,16 +208,12 @@ def keep_lossless() -> bool:
 
 
 ROOMS_NEUTRAL = {"floor_first": None, "avoid": [], "prefer_monitor": False, "center": None}
-# The owner's order (2026-10-17): 4th floor, the end rooms last, monitor rooms, near the corridor middle. Full build only.
-ROOMS_OWNER = {"floor_first": 4, "avoid": ["G404", "G405"], "prefer_monitor": True, "center": 416.5}
 
 
 def gsr_rooms() -> dict:
-    """How 그스룸 picks among free rooms (gsr_core.js useRoomPrefs). Unset: no preference in the public build."""
-    from lecturehub.core import edition
-
+    """How 그스룸 picks among free rooms (gsr_core.js useRoomPrefs). Unset: no preference (settings › 그스룸 sets it)."""
     saved = (load().get("gsr") or {}).get("rooms") if isinstance(load().get("gsr"), dict) else None
-    base = ROOMS_NEUTRAL if edition.name() == "public" else ROOMS_OWNER
+    base = ROOMS_NEUTRAL
     try:
         return clean_gsr_rooms({**base, **saved}) if isinstance(saved, dict) else dict(base)
     except ValueError:

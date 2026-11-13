@@ -509,7 +509,7 @@ def test_GSR_room_preferences_from_settings(monkeypatch):
     monkeypatch.setenv("LECTUREHUB_EDITION", "public")
     assert settings.gsr_rooms() == settings.ROOMS_NEUTRAL
     monkeypatch.setenv("LECTUREHUB_EDITION", "full")
-    assert settings.gsr_rooms() == settings.ROOMS_OWNER
+    assert settings.gsr_rooms() == settings.ROOMS_NEUTRAL  # no built-in personal order in any edition
     saved = settings.set_gsr_rooms({"floor_first": "2", "avoid": "g204, G211", "center": "", "prefer_monitor": False})
     assert saved == {"floor_first": 2, "avoid": ["G204", "G211"], "prefer_monitor": False, "center": None}
     monkeypatch.setenv("LECTUREHUB_EDITION", "public")
