@@ -3021,6 +3021,7 @@
     scrim.className = "scrim setup";
     document.body.appendChild(scrim); keepFocus(scrim, () => { scrim.remove(); loadEngines(); });
     let busy = "";
+    const note = {};  // per connection: the last result line, kept across redraws ({text, tone})
     async function load(login = false) {
       const s = await api.conn_status(login);
       s.permissions = await api.recording_permissions();
@@ -3040,7 +3041,7 @@
         <div class="cn">${esc(k.steps)} ${esc(k.note)}</div>
         <div class="ca"><button data-a="connect" ${busy ? "disabled" : ""}>${k.connected ? "키 바꾸기" : "연결"}</button>
           ${k.connected ? `<button data-a="test" ${busy ? "disabled" : ""}>테스트</button><button class="ghost" data-a="remove">연결 끊기</button>` : ""}
-          <button class="ghost" data-a="help">키 받는 곳 ↗</button><span class="cmsg" id="cm-${esc(k.id)}">${busy === k.id ? "확인하는 중…" : ""}</span></div></div>`).join("");
+          <button class="ghost" data-a="help">키 받는 곳 ↗</button><span class="cmsg${note[k.id] ? " " + note[k.id].tone : ""}" id="cm-${esc(k.id)}">${busy === k.id ? "서비스에 확인하는 중… (몇 초)" : note[k.id] ? esc(note[k.id].text) : ""}</span></div></div>`).join("");
       const tools = s.tools.map((t) => `<tr><td>${esc(t.label)}</td><td>${t.found ? "✔ 있음" : t.required ? "✖ 필요" : "– 없음(선택)"}${t.signed_in === true ? " · 로그인됨" : t.signed_in === false ? " · 로그인 필요" : ""}</td>
         <td>${esc(t.needed_for)}${t.found ? "" : `<br><small>${esc(t.hint)}</small>`}</td><td>${t.help_url && !t.found ? `<button class="ghost" data-a="thelp" data-id="${esc(t.id)}">설치 안내 ↗</button>` : ""}</td></tr>`).join("");
       scrim.innerHTML = `<div class="dialog wide" role="dialog"><h4>설정 · 연결</h4>
@@ -3108,12 +3109,33 @@
         const r = await api.conn_remove(id); toast(r.ok ? (r.still_from_env ? "저장된 키를 지웠습니다. 환경 변수의 키는 남아 있습니다." : "끊었습니다") : r.error); await load(); return;
       }
       if (a === "connect") {
-        const key = await askText({ title: "연결", ok: "확인 후 저장", secret: true, body: "붙여 넣은 키는 이 서비스에 맞는지 확인한 뒤 이 PC의 Windows 자격 증명 관리자에만 저장합니다." });
-        if (!key || !key.trim()) return;
-        busy = id; draw(await api.conn_status()); const r = await api.conn_connect(id, key.trim()); busy = "";
-        await load(); say(r.ok ? "연결했습니다" : r.error); return;
+        const label = (row && row.querySelector(".ct b") || {}).textContent || "연결";
+        for (;;) {  // a failed try says clearly that nothing was saved and offers to paste again
+          const key = await askText({ title: `${label} 연결`, ok: "확인 후 저장", secret: true, body: "붙여 넣은 키가 이 서비스에서 통하는지 먼저 확인하고, 통할 때만 이 PC의 Windows 자격 증명 관리자에 저장합니다." });
+          if (!key || !key.trim()) return;
+          busy = id; delete note[id]; draw(await api.conn_status());
+          const r = await api.conn_connect(id, key.trim()); busy = "";
+          if (r.ok && r.saved) {
+            note[id] = { tone: "ok", text: `연결했습니다${r.account ? ` — ${r.account} 계정으로 확인` : ""} · 저장됨` };
+            toast(`${label}: 연결하고 저장했습니다`); await load(); return;
+          }
+          note[id] = { tone: "bad", text: "저장하지 않았습니다 — " + (r.error || "이유 미상") };
+          await load();
+          const again = await dialog({ title: "연결하지 못했습니다 · 저장 안 됨", body: `${r.error || "이유 미상"} 키는 저장하지 않았습니다. [다시 붙여 넣기]를 누르면 처음부터 다시 확인합니다.`,
+            ok: "다시 붙여 넣기", cancel: "닫기", extra: r.can_save_anyway ? "확인 없이 저장" : "" });
+          if (again === "extra") {
+            const s = await api.conn_save_unchecked(id, key.trim());
+            note[id] = s.saved ? { tone: "warn", text: "확인하지 못한 채 저장했습니다 — 인터넷이 되면 [테스트]를 눌러 보세요" } : { tone: "bad", text: s.error };
+            await load(); return;
+          }
+          if (again !== true) return;
+        }
       }
-      if (a === "test") { busy = id; draw(await api.conn_status()); const r = await api.conn_test(id); busy = ""; await load(); say(r.ok ? "정상입니다" : r.error); }
+      if (a === "test") {
+        busy = id; delete note[id]; draw(await api.conn_status()); const r = await api.conn_test(id); busy = "";
+        note[id] = r.ok ? { tone: "ok", text: `정상입니다${r.account ? ` — ${r.account} 계정` : ""}` } : { tone: "bad", text: r.error };
+        await load();
+      }
     });
     await load();
   }

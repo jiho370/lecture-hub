@@ -67,7 +67,8 @@ def test_status_never_contains_the_key(fake_keyring):
 
 def test_connect_keeps_the_key_only_when_the_service_accepts_it(fake_keyring):
     bad = connections.connect("groq", "gsk_bad", opener=opener_failing(401))
-    assert not bad["ok"] and "거절" in bad["error"] and not fake_keyring
+    assert not bad["ok"] and "받지 않았습니다" in bad["error"] and bad["saved"] is False and not fake_keyring
+    assert bad["kind"] == "rejected" and not bad["can_save_anyway"]
     seen = []
     good = connections.connect("groq", "gsk_good", opener=opener_returning(seen=seen))
     assert good["ok"] and fake_keyring[("lecturehub", "groq")] == "gsk_good"
@@ -90,9 +91,30 @@ def test_test_handles_network_and_server_errors():
     assert "연결된 키가 없습니다" in connections.test("gemini")["error"]
 
 
-@pytest.mark.parametrize("key", ["", "has space", "x" * 401, "tab\there"])
+@pytest.mark.parametrize("key", ["", "   ", "x" * 401, '""'])
 def test_save_rejects_odd_keys(key, fake_keyring):
     assert not connections.save("gemini", key)["ok"] and not fake_keyring
+
+
+@pytest.mark.parametrize("pasted", ['"tok123"', "Bearer tok123", " tok\n123 ", "'tok123'\n"])
+def test_pasted_keys_are_cleaned_before_the_check_and_the_save(pasted, fake_keyring):
+    seen = []
+    assert connections.connect("etl", pasted, opener=opener_returning(seen=seen))["saved"]
+    assert seen[0].get_header("Authorization") == "Bearer tok123" and fake_keyring[("lecturehub", "etl-canvas")] == "tok123"
+
+
+def test_etl_connect_says_clearly_what_happened(fake_keyring):
+    rejected = connections.connect("etl", "tok", opener=opener_failing(401))
+    assert rejected["saved"] is False and "eTL이 이 토큰을 받지 않았습니다" in rejected["error"] and not fake_keyring
+
+    def down(request, timeout=0):
+        raise urllib.error.URLError("no route")
+    offline = connections.connect("etl", "tok", opener=down)
+    assert offline["saved"] is False and offline["can_save_anyway"] and not fake_keyring
+    assert connections.save_unchecked("etl", "tok")["saved"] and fake_keyring[("lecturehub", "etl-canvas")] == "tok"
+
+    good = connections.connect("etl", "tok2", opener=opener_returning(body='{"id": 1, "name": "홍길동"}'.encode()))
+    assert good["saved"] and good["account"] == "홍길동"
 
 
 def test_remove_and_env_source(fake_keyring, monkeypatch):

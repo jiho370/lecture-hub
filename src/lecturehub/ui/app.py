@@ -161,6 +161,9 @@ class Api:
     def conn_connect(self, provider, key):
         return self._backend.conn_connect(str(provider), str(key))
 
+    def conn_save_unchecked(self, provider, key):
+        return self._backend.conn_save_unchecked(str(provider), str(key))
+
     def conn_test(self, provider):
         return self._backend.conn_test(str(provider))
 
