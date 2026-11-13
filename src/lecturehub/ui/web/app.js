@@ -3047,7 +3047,7 @@
         <h5>녹음 자동 정리</h5>${cleanupRow(s.cleanup)}
         <h5>AI 엔진</h5><p>전사·자료 글의 정리와 그스룸 지시 해석에 쓸 엔진입니다. 녹음 전사는 별도 Google/Groq 연결을 씁니다.</p>
         ${[["default", "기본"], ["notes", "정리본·HTML 도우미"], ["gsr_chat", "그스룸 지시 해석"]].map(([key,label]) => `<label class="permission-row">${label}<select data-ai-feature="${key}">${(key === "default" ? [] : [["inherit", "기본값 따름"]]).concat(Object.entries(s.ai.choices)).map(([k,v]) => `<option value="${k}"${(s.ai.settings[key] || (key === "default" ? "codex" : "inherit")) === k ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`).join("")}
-        <small>${s.ai.env_override ? "환경 변수로 엔진이 고정되어 있습니다. " : ""}${esc(s.ai.account_notice)}<br>Codex 로그인: ${s.ai.codex_signed_in === true ? "확인됨" : s.ai.codex_signed_in === false ? "로그인 필요" : "확인하지 않음 (프로그램 다시 찾기로 확인)"}</small>
+        ${s.ai.env_override ? `<small>환경 변수로 엔진이 고정되어 있습니다.</small>` : ""}
         <h5>기능 상태</h5><table class="tools">${features}</table>
         <h5>과목별 녹음 허락</h5><p>녹음 허락과 외부 AI 전송 동의는 따로 확인합니다. 허락 상태는 이 학기 폴더에 저장합니다.</p>
         ${(s.permissions?.courses || []).map((c) => `<label class="permission-row">${esc(c.course)} <select data-permission="${esc(c.course)}">${Object.entries(s.permissions.states).map(([key, label]) => `<option value="${key}"${c.state === key ? " selected" : ""}>${esc(label)}</option>`).join("")}</select></label>`).join("") || "<small>시간표에 과목을 먼저 추가하세요.</small>"}
