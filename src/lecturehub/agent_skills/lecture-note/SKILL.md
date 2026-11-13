@@ -18,7 +18,11 @@ LECTUREHUB_ROOT  학기 폴더 (사용자가 첫 실행 설정에서 고른 폴�
 "%LECTUREHUB_PY%" -m lecturehub quiz cues "<발언 파일>" --root "%LECTUREHUB_ROOT%"            (7단계)
 ```
 `note-pack`이 "No such command"로 실패하면 멈추고 그렇게 말한다(앱 버전이 맞지 않는 것이다).
-**녹음 중에는 시작하지 않는다**(PDF 렌더가 무겁다): `note-pack`의 `recording_now`가 true면 멈추고 녹음이 끝난 뒤에 한다(쓰기 직전에 한 번 더 본다).
+앱이 `LECTUREHUB_NOTE_PACK`(앱이 미리 만든 묶음 JSON 파일)을 넣어 주면 `note-pack`을 실행하지 말고 그 파일을 읽는다(`utf-8`).
+Codex에서는 학기 폴더 중 `notes_folder`(정리본)와 `cues_file`의 폴더만 쓸 수 있다. `attach-note`·`quiz cues`는 데이터베이스를 쓰므로
+실행할 때 승인을 묻는다 — 사용자에게 무슨 명령인지 한 줄로 말하고 승인을 받는다. 승인 없이 우회하지 않는다.
+**녹음 중에는 시작하지 않는다**(PDF 렌더가 무겁다): 묶음의 `recording_now`가 true면 멈추고 녹음이 끝난 뒤에 한다. 쓰기 직전에 한 번 더 본다:
+`%LECTUREHUB_ROOT%\_lecturehub\recordings\*\` 중 `.recording.lock`은 있고 `stop.json`은 없는 폴더가 있으면 녹음 중이다.
 
 ## 지킬 것 (먼저)
 1. **학기 폴더는 읽기 전용**이다. 쓰는 것은 묶음의 `target`(과목 폴더의 `정리본\` 안 새 HTML)과, 7단계의 `cues_file`(`_lecturehub` 안) 둘뿐. 전사·녹음·슬라이드·기존 노트는 고치지 않는다.
@@ -32,7 +36,7 @@ LECTUREHUB_ROOT  학기 폴더 (사용자가 첫 실행 설정에서 고른 폴�
 7. 이 노트는 **개인 학습용**이다. 슬라이드와 시험 자료에는 저작권이 있으므로 노트 끝에 "개인 학습용 · 공유 금지" 한 줄을 넣는다.
 
 ## 절차
-1. `note-pack`으로 묶음을 받는다. `ready`가 false면(전사 없음) 멈추고 그렇게 말한다.
+1. `LECTUREHUB_NOTE_PACK` 파일(없으면 `note-pack`)로 묶음을 받는다. `ready`가 false면(전사 없음) 멈추고 그렇게 말한다.
 2. `lecture-notes-html` 스킬이 있으면 불러 그 절차(녹취 충실성, 이미지 추출, QA)를 따른다.
 3. **전사를 모두 읽고 나란히 대조**한다(`transcripts`: 엔진마다 한 파일, `in_use`가 사용본, `qa`에 경고).
    - PC 소리 녹음(`recordings[].mode`)은 소리가 날 때만 저장된다. 전사 시각은 녹음 안의 시각이라고 노트에 한 번 밝힌다.

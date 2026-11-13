@@ -1742,7 +1742,7 @@
 
   /* A note is untrusted HTML (security review 2026-11-05): the frame is sandboxed without allow-scripts, and this
      policy goes first so nothing in the note can run scripts, fetch, embed plugins or change the base address. */
-  const NOTE_CSP = `<meta http-equiv="Content-Security-Policy" content="script-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">`;
+  const NOTE_CSP = `<meta http-equiv="Content-Security-Policy" content="script-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; img-src 'self' data:; font-src 'self' data:; media-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-src 'none'">`;
   /* organized HTML note: full window by default, Esc shrinks (user 2026-09-29) */
   async function showHtml(note) {
     $("htmlFrame").dataset.path = note.path; $("htmlFloatName").textContent = note.path.split("\\").pop();

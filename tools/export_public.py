@@ -1,6 +1,9 @@
 """Build the public edition of Lecture Hub into a new, empty folder (release prep, 2026-11).
 
-    python tools/export_public.py OUT_DIR [--terms-from 시간표.csv] [--git]
+    python tools/export_public.py OUT_DIR [--terms-from 시간표.csv|terms.txt ...] [--git]
+
+``--terms-from`` may be repeated: a ``.csv`` is a timetable (its 과목/폴더 columns), any other file is a private list
+with one term per line (``#`` starts a comment). Keep such a list OUTSIDE the repository.
 
 What it does:
   1. copies the tracked files of an allowlist (src, tests, tools, pyproject, LICENSE, notices, .gitignore) - never the
@@ -31,7 +34,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 
 KEEP = ["src", "tests", "tools", "packaging", "pyproject.toml", "LICENSE", "THIRD_PARTY_NOTICES.md", ".gitignore"]
-TEXT = {".py", ".js", ".html", ".css", ".md", ".txt", ".toml", ".yaml", ".yml", ".json", ".csv", ".svg"}
+TEXT = {".py", ".js", ".html", ".css", ".md", ".txt", ".toml", ".yaml", ".yml", ".json", ".csv", ".svg", ".sql", ".spec",
+        ".ps1", ".bat", ".cmd", ".ini", ".cfg", ".xml", ".tsv"}
 
 # Removed from the public edition (user decision 2026-11-10). Patterns are repo-relative globs.
 DROP = [
@@ -132,24 +136,32 @@ def add_public_files(out: Path) -> None:
         json.dumps({"edition": "public"}, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
-def course_terms(path: Path | None) -> list[str]:
-    if not path:
+def course_terms(paths) -> list[str]:
+    """Terms that must not remain in the export: course names of a timetable ``.csv``, or every line of a private
+    list (any other file). ``paths`` is one path, a list of paths, or ``None``."""
+    if not paths:
         return []
-    rows = csv.DictReader(io.StringIO(path.read_text(encoding="utf-8-sig")))
-    names = set()
-    for row in rows:
-        for key in ("과목", "폴더"):
-            if row.get(key) and row[key].strip():
-                names.add(row[key].strip())
+    if isinstance(paths, (str, Path)):
+        paths = [paths]
+    names, private = set(), set()
+    for path in map(Path, paths):
+        text = path.read_text(encoding="utf-8-sig")
+        if path.suffix.lower() != ".csv":
+            private |= {line.strip() for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")}
+            continue
+        for row in csv.DictReader(io.StringIO(text)):
+            for key in ("과목", "폴더"):
+                if row.get(key) and row[key].strip():
+                    names.add(row[key].strip())
     old = {o for o, _ in NEUTRAL}
-    return sorted(n for n in names if n in old or n not in {"수리학", "저수지", "회계원리", "독일어"})
+    return sorted({n for n in names if n in old or n not in {"수리학", "저수지", "회계원리", "독일어"}} | private)
 
 
 def scan(out: Path, terms: list[str]) -> list[str]:
     found = []
     for path in sorted(out.rglob("*")):
-        if not path.is_file() or ".git" in path.parts or path.suffix.lower() not in TEXT:
-            continue
+        if not path.is_file() or ".git" in path.parts or (path.suffix.lower() not in TEXT and path.suffix):
+            continue  # extensionless files (.gitignore, LICENSE) are scanned too; undecodable ones are skipped below
         try:
             text = path.read_text(encoding="utf-8-sig")
         except UnicodeDecodeError:
@@ -160,14 +172,15 @@ def scan(out: Path, terms: list[str]) -> list[str]:
                 found.append(f"{rel}:{text.count(chr(10), 0, match.start()) + 1}: {label}")
         for term in terms:
             if term in text:
-                found.append(f"{rel}: course name from the timetable ({term!r})")
+                found.append(f"{rel}: private term from --terms-from ({term!r})")
     return found
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("out", type=Path)
-    parser.add_argument("--terms-from", type=Path, help="시간표.csv: its course names must not remain in the export")
+    parser.add_argument("--terms-from", type=Path, action="append", default=[],
+                        help="시간표.csv (course names) or a private term list (one per line); repeatable")
     parser.add_argument("--git", action="store_true", help="make a single commit in OUT_DIR")
     args = parser.parse_args(argv)
     out = args.out.resolve()

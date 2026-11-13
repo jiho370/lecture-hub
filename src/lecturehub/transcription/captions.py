@@ -45,7 +45,7 @@ MIN_S, MAX_S = 15.0, 25.0     # Chirp piece length (bench above)
 QUIET_RATIO = 0.25            # a 300 ms window under 25 % of the piece's median energy counts as a pause
 GEMINI_MODEL = "models/gemini-3.5-transcribe-live"
 GEMINI_URL = ("wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta."
-              "GenerativeService.BidiGenerateContent?key={key}")
+              "GenerativeService.BidiGenerateContent")  # the key goes in the x-goog-api-key header, never the URL
 GEMINI_SESSION_S = 540        # the Live session ends at 10 min; start a fresh one at 9
 CHIRP_REGION = "us"
 CHIRP_MODEL = "chirp_3"
@@ -248,7 +248,8 @@ class GeminiLive:
         failures = 0
         while True:
             try:
-                with connect(GEMINI_URL.format(key=self.key), max_size=None, open_timeout=15) as ws:
+                with connect(GEMINI_URL, additional_headers={"x-goog-api-key": self.key}, max_size=None,
+                             open_timeout=15) as ws:
                     ws.send(json.dumps(gemini_setup()))
                     if "setupComplete" not in json.loads(ws.recv(timeout=15)):
                         raise RuntimeError("Live 세션 설정 실패")

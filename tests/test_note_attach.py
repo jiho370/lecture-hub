@@ -1,4 +1,6 @@
 """A finished HTML note attached to a lecture by hand, and a lecture the user named (2026-10-02)."""
+import json
+import re
 from contextlib import closing
 from pathlib import Path
 
@@ -200,6 +202,16 @@ def test_the_note_button_opens_selected_codex_with_the_lecture(library, monkeypa
     made = Library(root).note_claude("a1", launcher=lambda command, repo: opened.append(command))
     assert made["ok"] and made["transcripts"] == 1 and not made["revise"]
     assert len(opened) == 1 and "$lecture-note a1" in opened[0] and "workspace-write" in opened[0]
+    # write access: the course's 정리본 folder and its cues folder only, never the semester folder (M2)
+    added = re.findall(r'"--add-dir" "([^"]+)"', opened[0])
+    resolved = root.resolve()
+    assert added and str(resolved) not in added and str(root) not in added
+    assert all(Path(a).is_dir() and Path(a).is_relative_to(resolved) for a in added)
+    assert any(Path(a).name == "정리본" for a in added)
+    assert any(Path(a).parent == resolved / "_lecturehub" / "quiz" for a in added)
+    assert '"-a" "on-request"' in opened[0]
+    packs = list((root / "_lecturehub" / "jobs").glob("note_console_a1_*/pack.json"))
+    assert len(packs) == 1 and json.loads(packs[0].read_text(encoding="utf-8"))["lecture_id"] == "a1"
 
     from lecturehub.ui.app import Api
 
@@ -231,3 +243,21 @@ def test_the_style_and_name_follow_the_course_notes_not_the_exam_pages(library):
                         ("수리학_0929_강의노트", "수리학_1002_강의노트"), ("26-09-04 회계원리 제1장", "26-10-02 회계원리 제1장")):
         assert note_pack._named_like(Path(style + ".html"), "x", "2026-10-02", "3강") == name
     assert note_pack._named_like(None, "수리학", "2026-10-02", "3강") == "수리학_1002_강의노트"
+
+
+def test_file_sort_never_moves_the_app_data_folder(library):
+    """Security review 2026-11-13 (L5): the sort button cannot move _lecturehub\\lecturehub.sqlite or job files."""
+    from lecturehub.ui.library import Library
+
+    root, _connection = library
+    lib = Library(root)
+    database = root / "_lecturehub" / "lecturehub.sqlite"
+    for path in (database, root / "_LectureHub" / "lecturehub.sqlite"):
+        result = lib.file_sort(str(path), "강의자료")
+        assert result["ok"] is False and "_lecturehub" in result["error"]
+    assert database.is_file() and not (root / "_lecturehub" / "강의자료").exists()
+    slide = root / "AI 외부 강의" / "합성.pdf"
+    slide.parent.mkdir()
+    slide.write_bytes(b"%PDF synthetic")
+    moved = lib.file_sort(str(slide), "강의자료")
+    assert moved["ok"] and not slide.exists()

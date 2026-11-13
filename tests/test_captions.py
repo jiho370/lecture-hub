@@ -292,3 +292,27 @@ def test_CAP_011_chirp_gets_the_course_words_as_phrase_hints():
     phrases = hinted.adaptation.phrase_sets[0].inline_phrase_set.phrases
     assert [p.value for p in phrases] == ["유효저수량", "사수위"] and phrases[0].boost == captions.HINT_BOOST
     assert hinted.language_codes == ["ko-KR"]
+
+
+def test_CAP_gemini_live_sends_the_key_in_a_header_not_the_url(monkeypatch):
+    """Security review 2026-11-13 (L6): a key in the URL ends up in proxy logs and error text."""
+    client = pytest.importorskip("websockets.sync.client")
+    seen, errors = {}, []
+
+    class FakeSocket:
+        def __enter__(self): return self
+        def __exit__(self, *exc): return False
+        def send(self, text): seen.setdefault("sent", []).append(text)
+        def recv(self, timeout=None): return json.dumps({"setupComplete": {}})
+        def __iter__(self): return iter(())
+
+    def connect(url, **kw):
+        seen.update(url=url, **kw)
+        return FakeSocket()
+
+    monkeypatch.setattr(client, "connect", connect)
+    live = captions.GeminiLive("synthetic-not-a-key", lambda *a: None, errors.append)
+    live.feed(None)
+    live._run()
+    assert "synthetic-not-a-key" not in seen["url"] and "key=" not in seen["url"]
+    assert seen["additional_headers"] == {"x-goog-api-key": "synthetic-not-a-key"} and errors == []

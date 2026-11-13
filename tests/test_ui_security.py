@@ -22,7 +22,8 @@ def test_SEC_001_note_frame_is_sandboxed_without_scripts_and_gets_a_csp():
     assert 'sandbox="allow-same-origin"' in frame and "allow-scripts" not in frame
     js = (WEB / "app.js").read_text(encoding="utf-8")
     csp = re.search(r"const NOTE_CSP = `(.*?)`;", js).group(1)
-    for rule in ("script-src 'none'", "connect-src 'none'", "object-src 'none'", "base-uri 'none'"):
+    for rule in ("script-src 'none'", "connect-src 'none'", "object-src 'none'", "base-uri 'none'",
+                 "img-src 'self' data:", "font-src 'self' data:", "media-src 'self' data:", "frame-src 'none'"):
         assert rule in csp
     assert "ui.htmlDoc = NOTE_CSP +" in js
 
@@ -126,6 +127,43 @@ def test_SEC_004_open_path_refuses_programs_and_shortcuts(tmp_path, monkeypatch)
         assert result["ok"] is False and "열지 않습니다" in result["error"]
     (tmp_path / "slides.pdf").write_bytes(b"%PDF")
     assert api.open_path(str(tmp_path / "slides.pdf"))["ok"] and len(opened) == 1
+
+
+RISKY = ("tool.py", "tool.pyw", "help.chm", "add.xll", "macro.docm", "sheet.xlsm", "deck.pptm", "x.xlam", "noext",
+         "trail.pdf.", "double.pdf.exe", "s.js", "a.cmd", "r.reg")
+
+
+def test_SEC_008_one_allow_list_guards_every_open(tmp_path, monkeypatch):
+    """open_path, open_material, open_folder and assignment_open share core.safe_open (security review 2026-11-13)."""
+    from lecturehub.core import safe_open
+    from lecturehub.materials import opener
+    from lecturehub.ui.backend import Backend
+
+    opened = []
+    monkeypatch.setattr(os, "startfile", lambda p: opened.append(p), raising=False)
+    for name in RISKY:
+        path = tmp_path / name
+        try:
+            path.write_bytes(b"x")
+        except OSError:
+            continue  # Windows strips a trailing dot; nothing to open then
+        assert safe_open.refusal(path), name
+        with pytest.raises(PermissionError):
+            safe_open.startfile(path)
+        assert opener.open_material(path, 1, tmp_path)["ok"] is False, name
+        assert Api(object(), _Library(tmp_path)).open_path(str(path))["ok"] is False, name
+    for name in ("a.pdf", "b.PPTX", "c.hwp", "d.xlsx", "e.png", "f.m4a", "g.mp4", "h.txt", "i.zip", "j.html"):
+        (tmp_path / name).write_bytes(b"x")
+        assert safe_open.refusal(tmp_path / name) is None, name
+    assert safe_open.refusal(tmp_path) is None
+    assert opened == []
+    jobs = tmp_path / "_lecturehub" / "jobs"
+    jobs.mkdir(parents=True)
+    (jobs / "evil.pyw").write_bytes(b"x")
+    backend = Backend.__new__(Backend)
+    backend.root = tmp_path
+    assert backend.open_folder(str(jobs / "evil.pyw"))["ok"] is False and opened == []
+    assert backend.open_folder(str(jobs))["ok"] and opened == [str(jobs)]
 
 
 def test_SEC_005_assignment_consent_is_stored_only_with_the_native_dialog_token(tmp_path, monkeypatch):

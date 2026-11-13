@@ -12,6 +12,13 @@ from lecturehub.core import tools
 
 from . import process
 
+# Model-side tools a one-shot JSON answer never needs. Each name is a Codex CLI 0.162 feature flag; `codex features list
+# --disable <name>` shows it turning off (an unknown name is an error, so a renamed flag fails loudly, not silently).
+# `shell_tool` is the shell/exec tool: without it a prompt-injection line in a transcript cannot make Codex run commands
+# or read other files. The read-only sandbox, the empty temp cwd and --ignore-user-config/--ignore-rules stay as layers.
+DISABLED_FEATURES = ("shell_tool", "unified_exec", "view_image", "browser_use", "in_app_browser", "computer_use",
+                     "image_generation", "multi_agent", "apps", "plugins", "code_mode_host")
+
 
 def strict_schema(schema: dict) -> dict:
     """Close objects and require every key. Optional values become nullable; original schema stays intact."""
@@ -59,9 +66,11 @@ class CodexEngine:
             workspace.mkdir()
             spec, output = folder / "schema.json", folder / "output.json"
             spec.write_text(json.dumps(strict_schema(schema), ensure_ascii=False), encoding="utf-8")
-            args = [exe, "exec", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "--sandbox", "read-only",
-                    "-C", str(workspace), "--output-schema", str(spec), "-o", str(output),
-                    "-c", 'model_reasoning_effort="low"', "--json", "-"]
+            args = [exe, "exec", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "--ignore-rules",
+                    "--sandbox", "read-only", "-C", str(workspace)]
+            for feature in DISABLED_FEATURES:
+                args += ["--disable", feature]
+            args += ["--output-schema", str(spec), "-o", str(output), "-c", 'model_reasoning_effort="low"', "--json", "-"]
             events = process.execute(args, prompt, timeout=timeout, cwd=workspace, stop=stop)
             try:
                 value = json.loads(output.read_text(encoding="utf-8-sig"))
@@ -83,8 +92,9 @@ class CodexEngine:
         return self.run_json(prompt, {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
                              timeout=timeout, stop=stop)["text"]
 
-    def open_console(self, workspace: Path, root: Path, lecture_id: str, *, launcher=None) -> None:
-        process.open_console(self.name, self.executable(), workspace, root, lecture_id, launcher=launcher)
+    def open_console(self, workspace: Path, root: Path, lecture_id: str, *, launcher=None, writable=(), pack=None) -> None:
+        process.open_console(self.name, self.executable(), workspace, root, lecture_id, launcher=launcher,
+                             writable=writable, pack=pack)
 
     def session(self):
         return None  # exec provides a final answer, not a warm streaming conversation

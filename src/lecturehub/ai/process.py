@@ -54,16 +54,27 @@ def execute(args: list[str], prompt: str, *, timeout: float, cwd: Path | None = 
                 pass
 
 
-def open_console(engine: str, exe: str | None, workspace: Path, root: Path, lecture_id: str, *, launcher=None) -> None:
-    """Only a user-invoked console can write. Reject cmd metacharacters before crossing its shell."""
+def open_console(engine: str, exe: str | None, workspace: Path, root: Path, lecture_id: str, *, launcher=None,
+                 writable=(), pack: Path | None = None) -> None:
+    """Only a user-invoked console can write. Reject cmd metacharacters before crossing its shell.
+
+    Codex may write only its own workspace and ``writable`` (the course's 정리본 folder and the cues folder under
+    ``_lecturehub\\quiz``), never the whole semester folder. Anything else (the database through ``attach-note``)
+    is asked for in the console (``-a on-request``), so the user sees and approves it."""
     from lecturehub.core import agent_workspace
 
     if not re.fullmatch(r"[A-Za-z0-9_-]+", lecture_id):
         raise ValueError("회차 ID를 확인하세요.")
     if not exe:
         raise FileNotFoundError(f"{engine} 명령을 찾지 못했습니다. 설정에서 설치 안내를 확인하세요.")
-    args = ([exe, "--sandbox", "workspace-write", "-C", str(workspace), "--add-dir", str(root), f"$lecture-note {lecture_id}"]
-            if engine == "codex" else [exe, f"/lecture-note {lecture_id}"])
+    folders = agent_workspace.note_write_dirs(root, writable)
+    if engine == "codex":
+        args = [exe, "--sandbox", "workspace-write", "-a", "on-request", "-C", str(workspace)]
+        for folder in folders:
+            args += ["--add-dir", str(folder)]
+        args.append(f"$lecture-note {lecture_id}")
+    else:
+        args = [exe, f"/lecture-note {lecture_id}"]
     if any(any(c in str(a) for c in '\r\n"&|<>^%!') for a in args):
         raise ValueError("도우미 경로에 명령 기호가 있습니다. 해당 기호가 없는 폴더를 사용하세요.")
     # Quote every argument, including parentheses without spaces. cmd /s strips the outer pair only.
@@ -72,7 +83,7 @@ def open_console(engine: str, exe: str | None, workspace: Path, root: Path, lect
     if launcher:
         launcher(command, workspace)
     else:
-        env = agent_workspace.launch_env(root)
+        env = agent_workspace.launch_env(root, pack)
         env.pop("OPENAI_API_KEY", None)
         env.pop("CODEX_API_KEY", None)
         subprocess.Popen(command, cwd=workspace, env=env, creationflags=subprocess.CREATE_NEW_CONSOLE)
