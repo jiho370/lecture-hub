@@ -153,3 +153,29 @@ def test_MAI_ASIDE_005_script_is_valid_javascript(tmp_path):
     path = tmp_path / "check.js"
     path.write_text("(async () => { " + script + " });\n", encoding="utf-8")
     assert subprocess.run([node, "--check", str(path)], capture_output=True).returncode == 0
+
+
+def test_MAI_ASIDE_006_script_waits_for_the_page_instead_of_a_fixed_pause():
+    """L-027: 3.5 s was not always enough — 'input[value=verbatim]' was not there yet and the run failed."""
+    body = mai_aside.build("chunk_01.mp3", "http://127.0.0.1:1/t/chunk_01.mp3").split("\n", 1)[0]
+    assert "const maReady" in body and "await sleep(3500)" not in body
+    assert body.count("await maReady()") == 2  # after opening the tab and after logging in again
+    assert "if (!maS.verbatim && maS.vb)" in body and "'not_ready'" in body
+
+
+def test_MAI_ASIDE_007_lapsed_session_runs_once_more_then_asks_for_login(semester):  # noqa: F811
+    """L-017: 'Please sign in to transcribe' after sending while the account still looked signed in."""
+    root, source = semester
+    body = mai_aside.build("chunk_01.mp3", "http://127.0.0.1:1/t/chunk_01.mp3")
+    assert "/Please sign in/i" in body and "err: 'signin'" in body
+    lapsed = {"ok": False, "err": "signin", "error": "MAI 로그인이 풀렸습니다(Please sign in)"}
+    job = make_job(root, source, runs=1)
+    seen = []
+    assert mai_aside.run(job, deps(), execute=browser([lapsed, ok(), ok(), ok()], seen), sleep=no_sleep)["ok"]
+    assert [x["name"] for x in seen] == ["chunk_01.mp3", "chunk_01.mp3", "chunk_02.mp3", "chunk_03.mp3"]
+    other = root / "녹음본" / "그지계" / "26.10.5 그지계.m4a"
+    other.write_bytes(b"other synthetic audio")
+    job2 = make_job(root, other, runs=1)
+    seen2 = []
+    result = mai_aside.run(job2, deps(), execute=browser([lapsed, lapsed], seen2), sleep=no_sleep)
+    assert not result["ok"] and result["login_required"] and len(seen2) == 2
