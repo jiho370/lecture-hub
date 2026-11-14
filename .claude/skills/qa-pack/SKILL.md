@@ -12,7 +12,7 @@ argument-hint: "<묶음 id 또는 발표 이름>"
 
 앱은 묶음을 읽기만 한다(`transcription/qa_packs.py`). 만들기·폴더 바꾸기·고치기는 모두 이 세션이 한다(2026-11-07 사용자: 앱의 준비·폴더·파일·새 발표 버튼은
 "code로 할거니까" 없앰, P-049). 새 묶음은 `python -I -c "from lecturehub.transcription import qa_packs; print(qa_packs.create(root, 제목, 자료폴더))"`
-(과목은 자료 폴더 위치로 정해진다), 그다음 이 절차로 채운다.
+(과목은 자료 폴더 위치로 정해진다. 과목과 상관없는 발표는 학기 폴더 밖 폴더를 주거나 자료폴더 자리에 `None`을 넣는다 — 과목이 `발표(과목 없음)`이 되고, 동의와 단어 힌트를 그런 묶음끼리 함께 쓴다), 그다음 이 절차로 채운다.
 
 ## 지킬 것
 1. **쓰는 곳은 묶음 폴더 하나**: `<학기>\_lecturehub\qa\packs\<id>\` 안의 `digest.md`, `questions.json`, `질문목록.html`(그리고 고칠 때 이전 판 사본 `old\`).

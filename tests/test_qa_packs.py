@@ -51,13 +51,14 @@ def test_PACK_001_a_pack_takes_its_course_from_the_materials_folder(root, tmp_pa
     assert qa_packs.create(root, "저수지 2조 발표", root / "저수지")["id"] == "저수지_2조_발표_2"  # same title, new id
     outside = tmp_path / "밖"
     outside.mkdir()
-    for bad in (outside, root / "_lecturehub", root, root / "없는 폴더"):
-        assert not qa_packs.create(root, "x", bad)["ok"], bad
+    assert not qa_packs.create(root, "x", root / "없는 폴더")["ok"]
+    for loose in (outside, root / "_lecturehub"):  # outside the course folders: a course-less pack
+        assert qa_packs.create(root, "x", loose)["course"] == qa_packs.NO_COURSE, loose
     # the next presentation: a newer folder of the same course, never another course
     assert qa_packs.set_folder(root, made["id"], root / "저수지" / "과제" / "다음발표")["folder"] == "저수지/과제/다음발표"
     assert "저수지 과목" in qa_packs.set_folder(root, made["id"], root / "수리학")["error"]
     assert not qa_packs.set_folder(root, "../밖", root / "수리학")["ok"]
-    assert {p["id"] for p in qa_packs.list_packs(root)} == {"저수지_2조_발표", "저수지_2조_발표_2"}
+    assert {p["id"] for p in qa_packs.list_packs(root)} == {"저수지_2조_발표", "저수지_2조_발표_2", "x", "x_2"}
 
 
 def test_PACK_002_questions_are_cleaned_and_files_stay_inside_the_pack(root):
@@ -309,3 +310,39 @@ def test_PACK_009_pack_terms_become_chirp_hints_for_the_course(root):
     assert set(qa_packs.terms_for(root, "저수지")) == {"유효저수량", "사수위", "7", "필지용수량"}
     assert len(qa_packs.terms_for(root, "저수지")) == 4  # no repeats across packs
     assert qa_packs.terms_for(root, "다른 과목") == [] and qa_packs.terms_for(root, "") == []
+
+
+def test_PACK_010_a_presentation_without_a_course(root, tmp_path):
+    """2026-11-10 user: "질의응답 과목 없이도 되게" — no folder, or one outside the course folders."""
+    bare = qa_packs.create(root, "동아리 발표", None)
+    assert bare["ok"] and bare["course"] == qa_packs.NO_COURSE and bare["folder"] == "" and not bare["folder_ok"]
+    assert not qa_packs.create(root, "", None)["ok"]  # no folder and no title: nothing to name it by
+    (Path(bare["path"]) / "questions.json").write_text(json.dumps(QUESTIONS, ensure_ascii=False), encoding="utf-8")
+    loaded = qa_packs.load(root, bare["id"])
+    assert loaded["course"] == qa_packs.NO_COURSE and loaded["folder_path"] is None and loaded["questions"] == 3
+    # a folder anywhere on the computer is kept as an absolute path and read
+    deck = tmp_path / "면접 자료"
+    deck.mkdir()
+    away = qa_packs.create(root, "", deck)
+    assert away["title"] == "면접 자료" and away["course"] == qa_packs.NO_COURSE and away["folder_ok"]
+    assert qa_packs.load(root, away["id"])["folder_path"] == deck.resolve()
+    # it stays course-less: a course folder is refused, another loose folder is fine
+    assert "과목이 없는 발표" in qa_packs.set_folder(root, away["id"], root / "수리학")["error"]
+    other = tmp_path / "면접 자료 2"
+    other.mkdir()
+    assert qa_packs.set_folder(root, away["id"], other)["folder_ok"]
+    # an old pack.json with no course reads as course-less instead of refusing to start
+    old = Path(bare["path"]) / "pack.json"
+    meta = json.loads(old.read_text(encoding="utf-8"))
+    meta["course"] = ""
+    old.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    assert qa_packs.load(root, bare["id"])["course"] == qa_packs.NO_COURSE
+    # the helper starts with it; the shared course-less name is a real consent unit
+    session = FakeSession(root)
+    stop = threading.Event()
+    stop.set()
+    assert qa_assist.run(root, "", None, pack_id=bare["id"], session_factory=lambda: session, live_reader=lambda: {},
+                         stop=stop)["ok"]
+    assert "Q01" in session.sent[0]
+    from lecturehub.transcription.consent import named
+    assert named(qa_packs.NO_COURSE)

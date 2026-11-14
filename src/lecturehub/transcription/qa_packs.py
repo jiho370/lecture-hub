@@ -3,7 +3,9 @@
 A pack is a folder ``_lecturehub\\qa\\packs\\<id>\\`` with
 - ``pack.json``: ``{"version": 1, "title", "course", "folder", "digest", "questions", "made"}``. ``course`` comes from
   the materials folder (its first part under the semester root), so consent is asked once per course and the user
-  never picks a course; ``folder`` is the raw materials folder, relative to the root.
+  never picks a course; ``folder`` is the raw materials folder, relative to the root (or absolute when it is outside).
+  A presentation that belongs to no course (2026-11-10 user: "과목 없이도") has no folder or one outside the course
+  folders; its course is ``NO_COURSE``, so all such packs share one consent and one set of phrase hints.
 - ``digest.md``: the raw materials condensed (numbers with sources, assumptions, weak spots), written beforehand by a
   Claude Code session (skill ``qa-pack``) from the folder and the files the user hands over.
 - ``questions.json``: expected questions with prepared answers
@@ -36,6 +38,7 @@ MAX_EXTRA_FILES = 5    # more text files in the pack folder (e.g. 덱색인.md: 
 MATCH_MIN = 0.35       # weighted share of a prepared phrasing heard in the last words (L-023)
 MATCH_WINDOW = 320     # letters of the transcript (newest) compared
 MATCH_DECAY = 120      # a word this many letters before the end counts e^-1 (≈ 37 %): the question is the newest part
+NO_COURSE = "발표(과목 없음)"
 _ID = re.compile(r"[0-9A-Za-z가-힣][0-9A-Za-z가-힣_.-]{0,59}")
 
 
@@ -85,6 +88,22 @@ def course_of(root: Path, folder) -> str | None:
     if not rel.parts or rel.parts[0].startswith(("_", ".")):
         return None
     return rel.parts[0]
+
+
+def _folder_path(root: Path, folder_rel: str) -> Path | None:
+    if not folder_rel:
+        return None
+    folder = Path(folder_rel)
+    return folder if folder.is_absolute() else Path(root) / folder
+
+
+def _folder_rel(root: Path, target: Path) -> str:
+    """Relative to the root when inside it, else absolute (a course-less presentation's folder can be anywhere)."""
+    resolved = target.resolve()
+    try:
+        return resolved.relative_to(Path(root).resolve()).as_posix()
+    except ValueError:
+        return resolved.as_posix()
 
 
 # ---------------------------------------------------------------- questions
@@ -215,12 +234,12 @@ def _summary(root: Path, base: Path, meta: dict) -> dict:
     """``"read_folder": false`` in pack.json: the helper reads only the pack's own files, not the materials folder
     (2026-11-07 user: the digest already holds the notes, so leave out the deck and the overlapping notes)."""
     folder_rel = str(meta.get("folder") or "")
-    folder = (Path(root) / folder_rel) if folder_rel else None
+    folder = _folder_path(root, folder_rel)
     digest = _inside(base, meta.get("digest") or "digest.md")
     questions_file = _inside(base, meta.get("questions") or "questions.json")
     questions, dropped = clean_questions(_read_json(questions_file)) if questions_file and questions_file.is_file() else ([], 0)
-    return {"id": base.name, "title": str(meta.get("title") or base.name)[:MAX_TITLE], "course": str(meta.get("course") or ""),
-            "folder": folder_rel, "folder_ok": bool(folder and folder.is_dir() and course_of(root, folder)),
+    return {"id": base.name, "title": str(meta.get("title") or base.name)[:MAX_TITLE], "course": str(meta.get("course") or "") or NO_COURSE,
+            "folder": folder_rel, "folder_ok": bool(folder and folder.is_dir()),
             "read_folder": meta.get("read_folder") is not False, "deck": _deck(root, meta, folder),
             "digest_chars": len(_text(digest)), "extra_chars": sum(len(x["text"]) for x in _extras(base, meta)),
             "terms": clean_terms(meta.get("terms")),
@@ -245,12 +264,10 @@ def load(root: Path, pack_id: str) -> dict:
     if not isinstance(meta, dict):
         raise ValueError("발표 묶음을 찾지 못했습니다")
     info = _summary(root, base, meta)
-    if not info["course"]:
-        raise ValueError("발표 묶음에 과목이 없습니다")
     digest = _text(_inside(base, meta.get("digest") or "digest.md"))
     questions_path = _inside(base, meta.get("questions") or "questions.json")
     questions = clean_questions(_read_json(questions_path))[0] if questions_path and questions_path.is_file() else []
-    folder = Path(root) / info["folder"] if info["folder_ok"] else None
+    folder = _folder_path(root, info["folder"]) if info["folder_ok"] else None
     return {**info, "digest": digest, "extras": _extras(base, meta), "question_list": questions, "folder_path": folder}
 
 
@@ -262,17 +279,20 @@ def _new_id(root: Path, title: str) -> str:
     return pack_id
 
 
-def create(root: Path, title: str, folder) -> dict:
-    """A new pack for a materials folder inside the semester root; the course is taken from the folder."""
+def create(root: Path, title: str, folder=None) -> dict:
+    """A new pack. The course is taken from the materials folder; a folder outside the course folders, or none at
+    all (only the digest and questions the skill writes), makes a course-less pack (``NO_COURSE``)."""
     name = " ".join(str(title or "").split())[:MAX_TITLE]
-    target = Path(str(folder or "")).expanduser()
-    course = course_of(root, target) if target.is_dir() else None
-    if not course:
-        return {"ok": False, "error": "학기 폴더 안의 과목 폴더(예: 저수지\\과제\\…)를 골라 주세요"}
+    target = Path(str(folder)).expanduser() if str(folder or "").strip() else None
+    if target is not None and not target.is_dir():
+        return {"ok": False, "error": "자료 폴더를 찾지 못했습니다"}
+    if target is None and not name:
+        return {"ok": False, "error": "자료 폴더가 없으면 발표 제목을 적어 주세요"}
+    course = (course_of(root, target) if target is not None else None) or NO_COURSE
     name = name or target.name
     pack_id = _new_id(root, name)
     meta = {"version": 1, "title": name, "course": course,
-            "folder": target.resolve().relative_to(Path(root).resolve()).as_posix(),
+            "folder": _folder_rel(root, target) if target is not None else "",
             "digest": "digest.md", "questions": "questions.json", "made": date.today().isoformat()}
     _write_json(packs_dir(root) / pack_id / "pack.json", meta)
     return {"ok": True, **_summary(root, packs_dir(root) / pack_id, meta)}
@@ -284,13 +304,14 @@ def set_folder(root: Path, pack_id: str, folder) -> dict:
     meta = _read_json(base / "pack.json") if base else None
     if not isinstance(meta, dict):
         return {"ok": False, "error": "발표 묶음을 찾지 못했습니다"}
-    target = Path(str(folder or ""))
-    course = course_of(root, target) if target.is_dir() else None
-    if not course:
-        return {"ok": False, "error": "학기 폴더 안의 과목 폴더를 골라 주세요"}
-    if course != meta.get("course"):
-        return {"ok": False, "error": f"이 발표는 {meta.get('course')} 과목입니다 — 같은 과목의 폴더를 골라 주세요"}
-    meta["folder"] = target.resolve().relative_to(Path(root).resolve()).as_posix()
+    target = Path(str(folder or "")).expanduser()
+    if not str(folder or "").strip() or not target.is_dir():
+        return {"ok": False, "error": "자료 폴더를 찾지 못했습니다"}
+    course, had = course_of(root, target) or NO_COURSE, str(meta.get("course") or "") or NO_COURSE
+    if course != had:
+        what = "과목이 없는 발표" if had == NO_COURSE else f"{had} 과목 발표"
+        return {"ok": False, "error": f"이 발표는 {what}입니다 — 같은 쪽의 폴더를 골라 주세요"}
+    meta["folder"] = _folder_rel(root, target)
     _write_json(base / "pack.json", meta)
     return {"ok": True, **_summary(root, base, meta)}
 
