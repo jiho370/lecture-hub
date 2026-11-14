@@ -70,7 +70,7 @@ def register(app: typer.Typer) -> None:
 
     @gsr.command("due")
     def due_command(root: Root = DEFAULT_ROOT,
-                    lead: Annotated[int, typer.Option("--lead", help="끝나기 몇 분 전에 반납할지")] = 5) -> None:
+                    lead: Annotated[int, typer.Option("--lead", help="끝나기 몇 분 전에 반납할지")] = 29) -> None:
         """반납 작업이 필요한 예약(아직 반납 시도 없음, 끝나기 lead+1분 전보다 뒤)을 JSON 목록으로."""
         _echo(_service(root).due_returns(lead))
 
