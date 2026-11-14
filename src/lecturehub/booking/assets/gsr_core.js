@@ -99,6 +99,7 @@
   function rankRooms(rooms, start, dur) {
     const key = (r) => [
       r.sec.floor === 4 ? 0 : 1,
+      roomNo(r.name) % 2 === 0 ? 0 : 1,   // 짝수 방 최우선 — 양끝·뒤 여유·모니터 방보다 앞(사용자 지정 2026-11-09, 2026-11-14 다시)
       r.sec.floor === 4 && CFG.endRooms.includes(r.name) ? 1 : 0,
       dur != null && hasSlack(r, start, dur) ? 0 : 1,
       CFG.monitorRooms.includes(r.name) ? 0 : 1,

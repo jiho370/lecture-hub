@@ -511,7 +511,7 @@ const names = (rooms) => rooms.map((r) => r.name);
 FLOOR4 = "const all = ['G404','G405','G410','G413','G416','G420','G430'];"
 
 
-def test_GSR_014_order_is_floor_then_slack_then_monitor_then_the_middle_with_the_end_rooms_last(tmp_path):
+def test_GSR_014_order_is_floor_then_even_then_slack_then_monitor_then_the_middle_with_the_end_rooms_last(tmp_path):
     out = run_core(tmp_path, FLOOR4 + """
 const open = (n, to) => room(n, free(10, to));            // free from 10:00 to `to`; a 3-hour booking at 10:00 ends 13:00
 const rooms = (slackOf) => all.map((n) => open(n, slackOf.includes(n) ? 15 : 13));
@@ -524,14 +524,13 @@ console.log(JSON.stringify({
   everyoneHasSlack: order(all),
 }));
 """)
-    # nobody has slack: the monitor room outside the ends first, the rest by distance to the middle, then the end rooms
-    # (G405 is a monitor room but also an end room: the end rule comes first, so it follows every other room)
-    base = ["G413", "G416", "G420", "G410", "G430", "G405", "G404"]
+    # even rooms first (user 2026-11-09, again 2026-11-14), then within each: end rooms last, slack, monitor, the middle
+    base = ["G416", "G420", "G410", "G430", "G404", "G413", "G405"]
     assert out["noSlackAnywhere"] == base and out["everyoneHasSlack"] == base
-    assert out["slackOnMiddle"] == ["G416", "G413", "G420", "G410", "G430", "G405", "G404"]   # a room that stays free afterwards wins
-    assert out["slackOnFarRoom"] == ["G430", "G413", "G416", "G420", "G410", "G405", "G404"]
-    # the exception: an end room is the last choice even when it is the only one with slack (slack still orders the two ends)
-    assert out["slackOnAnEndRoomOnly"] == ["G413", "G416", "G420", "G410", "G430", "G404", "G405"]
+    assert out["slackOnMiddle"] == base   # G416 already leads the even rooms
+    assert out["slackOnFarRoom"] == ["G430", "G416", "G420", "G410", "G404", "G413", "G405"]   # slack wins among even rooms
+    # an end room stays behind the other even rooms even when it is the only one with slack, but ahead of every odd room
+    assert out["slackOnAnEndRoomOnly"] == base
 
 
 def test_GSR_014_the_end_rooms_are_fixed_names_not_the_lowest_and_highest_of_the_day(tmp_path):
@@ -539,7 +538,7 @@ def test_GSR_014_the_end_rooms_are_fixed_names_not_the_lowest_and_highest_of_the
 const rooms = ['G402', 'G404', 'G405', 'G416', 'G432'].map((n) => room(n, free(10, 13)));   // G402 and G432 exist: they are not ends
 console.log(JSON.stringify({ order: names(GSR.orderRooms(rooms, '1000', 180)) }));
 """)
-    assert out["order"] == ["G416", "G402", "G432", "G405", "G404"]   # G405 (monitor) is ahead of G404 only because both are ends
+    assert out["order"] == ["G416", "G402", "G432", "G404", "G405"]   # even first; G404 is an end room, so after G402·G432
 
 
 def test_GSR_014_fourth_floor_beats_second_floor_and_second_floor_keeps_its_name_order(tmp_path):
@@ -550,7 +549,7 @@ const mixed = [...second, ...ends, ...all.filter((n) => !['G404', 'G405'].includ
 console.log(JSON.stringify({ order: names(GSR.orderRooms(mixed, '1000', 180)) }));
 """)
     # the 4th floor wins even with only its end rooms left; the 2nd floor follows (slack for all, no monitor info, name order)
-    assert out["order"] == ["G405", "G404", "G204", "G205", "G211"]
+    assert out["order"] == ["G404", "G405", "G204", "G205", "G211"]
 
 
 def test_GSR_014_no_slack_at_closing_time_and_the_middle_decides_among_equals(tmp_path):
@@ -568,7 +567,7 @@ def test_GSR_014_when_a_booking_is_shortened_the_same_order_breaks_ties_without_
 const rooms = all.map((n) => room(n, free(10, n === 'G404' ? 13 : 12)));
 console.log(JSON.stringify({ ranked: names(GSR.rankRooms(rooms, '1000', null)) }));
 """)
-    assert out["ranked"] == ["G413", "G416", "G420", "G410", "G430", "G405", "G404"]
+    assert out["ranked"] == ["G416", "G420", "G410", "G430", "G404", "G413", "G405"]
 
 
 # ---------------------------------------------------------------- any length, any start the site allows (2026-10-17)
