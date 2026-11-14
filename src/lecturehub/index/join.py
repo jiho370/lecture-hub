@@ -26,8 +26,18 @@ BELOW_NORMAL = 0x4000
 
 
 def joined_parts(connection: sqlite3.Connection) -> set[str]:
+    """Pieces hidden behind a joined recording. Throwing the joined one away (D-058) brings its pieces back."""
+    from .discard import discarded_ids
+
+    gone = discarded_ids(connection)
     return {r[0] for r in connection.execute(
-        "SELECT subject_id FROM Evidence WHERE subject_type = 'MediaAsset' AND kind = 'joined_into' AND source = 'user'")}
+        "SELECT subject_id, detail FROM Evidence WHERE subject_type = 'MediaAsset' AND kind = 'joined_into' "
+        "AND source = 'user'") if json.loads(r[1] or "{}").get("joined_id") not in gone}
+
+
+def _kind(origin: str) -> str:
+    """PC sound stays apart; every room recording (app mic, phone, other device) can be joined with another."""
+    return "pc" if origin == "app_loopback" else "room"
 
 
 def _sha256(path: Path) -> str:
@@ -70,7 +80,7 @@ def plan(connection: sqlite3.Connection, media_ids: list[str]) -> dict:
     first = pieces[0]
     if any(p["course_id"] != first["course_id"] or p["date"] != first["date"] for p in pieces):
         raise ValueError("같은 날 같은 과목의 녹음만 이어 붙일 수 있습니다")
-    if len({p["origin"] for p in pieces}) > 1:
+    if len({_kind(p["origin"]) for p in pieces}) > 1:
         raise ValueError("마이크 녹음과 PC 소리 녹음은 서로 이어 붙이지 않습니다(각각 따로 이어 붙이세요)")
     offset = 0
     for index, piece in enumerate(pieces):
@@ -93,17 +103,17 @@ def plan(connection: sqlite3.Connection, media_ids: list[str]) -> dict:
 def _ffmpeg_concat(sources: list[Path], target: Path) -> None:
     from lecturehub.transcription.audio import _tool
 
-    listing = target.with_suffix(".txt")
-    listing.write_text("".join("file '{}'\n".format(str(s).replace("'", "'\\''")) for s in sources), encoding="utf-8")
+    # the concat filter, not the concat demuxer: the demuxer silently drops a piece with another codec
+    # (2026-11-09: a phone M4A after laptop MP3s came out 83 of 108 minutes)
+    inputs = [arg for source in sources for arg in ("-i", str(source))]
+    graph = "".join(f"[{i}:a]aresample=48000,aformat=channel_layouts=mono[a{i}];" for i in range(len(sources)))
+    graph += "".join(f"[a{i}]" for i in range(len(sources))) + f"concat=n={len(sources)}:v=0:a=1[out]"
     try:
-        subprocess.run([_tool("ffmpeg"), "-hide_banner", "-nostdin", "-v", "error", "-y", "-threads", "1",
-                        "-f", "concat", "-safe", "0", "-i", str(listing), "-map", "0:a", "-ac", "1",
-                        "-c:a", "libmp3lame", "-b:a", "96k", str(target)],
+        subprocess.run([_tool("ffmpeg"), "-hide_banner", "-nostdin", "-v", "error", "-y", "-threads", "1", *inputs,
+                        "-filter_complex", graph, "-map", "[out]", "-c:a", "libmp3lame", "-b:a", "96k", str(target)],
                        check=True, capture_output=True, creationflags=BELOW_NORMAL if hasattr(subprocess, "STARTUPINFO") else 0)
     except subprocess.CalledProcessError as exc:
         raise ValueError("녹음을 이어 붙이지 못했습니다: " + exc.stderr.decode("utf-8", "replace")[-300:]) from exc
-    finally:
-        listing.unlink(missing_ok=True)
 
 
 def join(connection: sqlite3.Connection, root: Path, media_ids: list[str], *, concat=None, probe=None) -> dict:
@@ -119,6 +129,10 @@ def join(connection: sqlite3.Connection, root: Path, media_ids: list[str], *, co
     target = folder / f"{stem}.mp3"
     (concat or _ffmpeg_concat)([Path(x["path"]) for x in pieces], target)
     meta = (probe or probe_media)(target)
+    if meta.duration_ms < p["duration_ms"] - 5000:
+        target.unlink(missing_ok=True)
+        raise ValueError(f"이어 붙인 녹음이 조각들보다 짧습니다({meta.duration_ms // 60000}분 / "
+                         f"{p['duration_ms'] // 60000}분) — 만들지 않았습니다")
     digest = _sha256(target)
     if connection.execute("SELECT 1 FROM MediaAsset WHERE sha256 = ?", (digest,)).fetchone():
         raise ValueError("이미 이어 붙인 녹음입니다")
@@ -185,7 +199,7 @@ def candidates(connection: sqlite3.Connection, media_id: str) -> list[dict]:
     hidden = hidden_ids(connection)
     return [{"id": r[0], "path": r[1], "duration_ms": r[2], "recorded_start": r[3], "lecture_id": r[4]}
             for r in connection.execute(
-                "SELECT m.id, m.path, m.duration_ms, m.recorded_start, m.lecture_id FROM MediaAsset m "
+                "SELECT m.id, m.path, m.duration_ms, m.recorded_start, m.lecture_id, m.origin FROM MediaAsset m "
                 "JOIN Lecture l ON l.id = m.lecture_id WHERE m.is_master = 1 AND l.course_id = ? AND l.date = ? "
-                "AND m.origin = ? AND m.id != ? ORDER BY m.recorded_start", (row[0], row[1], row[2], media_id))
-            if r[0] not in hidden]
+                "AND m.id != ? ORDER BY m.recorded_start", (row[0], row[1], media_id))
+            if r[0] not in hidden and _kind(r[5]) == _kind(row[2])]
