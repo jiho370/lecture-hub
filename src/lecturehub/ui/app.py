@@ -972,18 +972,23 @@ class Api:
     def room_refresh(self):
         return self._room.refresh() if self._room else self.room()
 
-    def room_book(self, day, start, use="과제", room=None, hours=3, companions=""):
-        """``companions``: the '이름 학번' lines typed for this booking only (never saved, never logged)."""
-        from lecturehub.core import settings
+    def room_book(self, day, start, use="과제", room=None, hours=3, companions="", applicant=""):
+        """``companions``: the '이름 학번' lines typed for this booking only (never logged). ``applicant``: the
+        user's own '이름 학번' (required, user 2026-11-14); the site script checks it against the signed-in account.
+        The full edition remembers the applicant in settings for the next booking; the public one keeps nothing."""
+        from lecturehub.core import edition, settings
 
         if not self._room:
             return self.room()
         try:
-            mates = settings.parse_companions(str(companions or ""))
+            me = settings.parse_applicant(applicant) if str(applicant or "").strip() else []  # [] → the service asks
+            mates = [m for m in settings.parse_companions(str(companions or "")) if not me or m[1] != me[1]]
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
+        if me and edition.has("gsr_prefs") and settings.gsr_applicant() != me:
+            settings.set_gsr_applicant(me)
         args = (str(day), str(start), str(use), room)
-        result = self._room.book(*args, hours=hours, companions=mates)
+        result = self._room.book(*args, hours=hours, companions=mates, applicant=me)
         if not result.get("needs_confirmation"):
             return result
         b = result["booking"]
@@ -993,7 +998,7 @@ class Api:
         message = f"방: {b['room']}\n날짜: {b['day']}\n시각: {b['start']}~{b['end']}\n용도: {b['use']}\n\n실제로 이용할 예약인가요?"
         if not window.create_confirmation_dialog("그스룸 예약 확인", message):
             return {"ok": False, "cancelled": True, "error": "예약하지 않았습니다"}
-        return self._room.book(*args, hours=hours, confirmed=True, companions=mates)
+        return self._room.book(*args, hours=hours, confirmed=True, companions=mates, applicant=me)
 
     def room_return(self, booking_id):
         return self._room.return_now(str(booking_id)) if self._room else self.room()

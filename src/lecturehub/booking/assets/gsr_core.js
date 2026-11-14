@@ -164,6 +164,7 @@
     const selfName = (/tmpUserNames\s*=\s*["']([^"']*)/.exec(html) || [])[1];
     const selfNo = (/tmpSchoolNos\s*=\s*["']([^"']*)/.exec(html) || [])[1];
     if (!selfName || !selfNo) throw new Error('신청인 정보를 찾지 못했습니다');
+    if (CFG.applicant && CFG.applicant[1] !== selfNo) throw new Error('적은 신청인 학번이 로그인한 계정과 다릅니다 — 신청인 칸에는 내 이름과 학번을 적어 주세요');
 
     // 2) 동반이용자 확인 (사이트의 '동반이용자 추가' 버튼과 같은 요청)
     const members = [[selfName, selfNo]];
@@ -308,6 +309,7 @@
     if (!req || !Array.isArray(req.companions)) return;
     CFG.companions = req.companions.filter((c) => Array.isArray(c) && c.length === 2 && c[0] && /^\d{6,12}$/.test(String(c[1])))
       .map((c) => [String(c[0]), String(c[1])]);
+    CFG.applicant = Array.isArray(req.applicant) && req.applicant.length === 2 ? [String(req.applicant[0]), String(req.applicant[1])] : null;
   }
 
   // 방 취향: {floor_first: 4 | null, avoid: ['G404'], prefer_monitor: bool, center: 416.5 | null}. 없는 칸은 그대로 둔다.

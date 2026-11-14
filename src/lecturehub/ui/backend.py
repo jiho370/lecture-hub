@@ -454,7 +454,8 @@ class Backend:
         if (off := self._gsr_prefs_off()) is not None:
             return off
         rows = settings.gsr_companions()
-        return {"ok": True, "rows": rows, "text": "\n".join(f"{n} {no}" for n, no in rows), "count": len(rows)}
+        return {"ok": True, "rows": rows, "text": "\n".join(f"{n} {no}" for n, no in rows), "count": len(rows),
+                "applicant": settings.gsr_applicant()}
 
     def gsr_companions_set(self, text) -> dict:
         from lecturehub.core import settings

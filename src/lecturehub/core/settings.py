@@ -148,9 +148,25 @@ def parse_companions(text: str) -> list[list[str]]:
         if len(parts) < 2 or not parts[-1].isdigit() or not 6 <= len(parts[-1]) <= 12:
             raise ValueError(f"{number}번째 줄: '이름 학번' 모양으로 적어 주세요")
         rows.append([" ".join(parts[:-1]), parts[-1]])
+    if any(not row[0] or row[0] == "?" for row in rows):
+        raise ValueError("이름이 빈 줄이 있습니다 — 이름과 학번을 함께 적어 주세요")
     if len(rows) > 8:
         raise ValueError("동반 이용자는 8명까지 넣을 수 있습니다")
     return rows
+
+
+def parse_applicant(text: str) -> list[str]:
+    """The applicant (나) typed on the 그스룸 screen: one '이름 학번' line → [이름, 학번] (user 2026-11-14: required)."""
+    text = str(text or "").strip()
+    if not text:
+        raise ValueError("신청인(나)의 이름과 학번을 적어 주세요")
+    try:
+        rows = parse_companions(text)
+    except ValueError:
+        raise ValueError("신청인(나)은 '이름 학번' 모양으로 적어 주세요") from None
+    if len(rows) != 1:
+        raise ValueError("신청인(나)은 한 사람만 적습니다")
+    return rows[0]
 
 
 # ---------- course folder layout (2026-11-13): chosen at first run, changeable in settings
@@ -225,6 +241,22 @@ def gsr_companions() -> list[list[str]]:
         if isinstance(row, (list, tuple)) and len(row) == 2 and str(row[0]).strip() and str(row[1]).strip().isdigit():
             out.append([str(row[0]).strip(), str(row[1]).strip()])
     return out
+
+
+def gsr_applicant() -> list[str] | None:
+    """The owner's own [name, student_no] remembered from the last booking (full edition only)."""
+    gsr = load().get("gsr")
+    row = gsr.get("applicant") if isinstance(gsr, dict) else None
+    if isinstance(row, (list, tuple)) and len(row) == 2 and str(row[0]).strip() and str(row[1]).strip().isdigit():
+        return [str(row[0]).strip(), str(row[1]).strip()]
+    return None
+
+
+def set_gsr_applicant(row: list[str]) -> None:
+    gsr = load().get("gsr")
+    gsr = dict(gsr) if isinstance(gsr, dict) else {}
+    gsr["applicant"] = [str(row[0]), str(row[1])]
+    save({"gsr": gsr})
 
 
 def set_gsr_companions(rows) -> list[list[str]]:

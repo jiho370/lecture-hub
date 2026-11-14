@@ -10,6 +10,7 @@ from lecturehub.booking.service import RoomService
 from lecturehub.ui.app import Api
 
 CREW_TEXT = "가나 20200001\n다라 20200002\n마바 20200003"  # typed on the screen for one booking (synthetic)
+ME = "사아 20200004"  # the applicant row (synthetic)
 
 
 @pytest.fixture(autouse=True)
@@ -41,7 +42,8 @@ def test_GSR_018_a_preview_cannot_book_without_native_confirmation(service):
     preview = svc.book("2026-11-13", "10:00", room="G405", hours=1.5)
     assert preview["needs_confirmation"] and preview["booking"]["end"] == "11:30" and calls == []
     api = Api(object(), room=svc)
-    assert api.room_book("2026-11-13", "10:00", room="G405", companions=CREW_TEXT)["needs_confirmation"]
+    assert api.room_book("2026-11-13", "10:00", room="G405", companions=CREW_TEXT, applicant=ME)["needs_confirmation"]
+    assert "신청인" in api.room_book("2026-11-13", "10:00", room="G405", companions=CREW_TEXT)["error"]
     assert "3명 이상" in api.room_book("2026-11-13", "10:00", room="G405")["error"]  # nothing typed: asked before any dialog
     assert calls == []
 
@@ -58,11 +60,12 @@ def test_GSR_018_native_confirmation_names_the_room_and_exact_times(service, yes
 
     api = Api(object(), room=svc)
     api._main = Window()
-    result = api.room_book("2026-11-13", "10:00", room="G405", hours=1.5, companions=CREW_TEXT)
+    result = api.room_book("2026-11-13", "10:00", room="G405", hours=1.5, companions=CREW_TEXT, applicant=ME)
     assert all(value in prompts[0] for value in ("G405", "2026-11-13", "10:00~11:30"))
     assert bool(result["ok"]) == yes and len(calls) == int(yes)
     if yes:
         assert calls[0]["maxHours"] == 3 and calls[0]["user_confirmed"] is True
+        assert calls[0]["applicant"] == ["사아", "20200004"] and len(calls[0]["companions"]) == 3
 
 
 def test_GSR_018_adjacent_cached_bookings_cannot_be_used_to_extend_a_chain(service):
@@ -120,3 +123,17 @@ rooms4 = listing(['G416'], 9, 11);
 })();
 """, raw_fetch=True)
     assert not result["short"]["ok"] and "3시간" in result["long"]["error"] and result["count"] == 0
+
+
+def test_room_screen_needs_the_applicant_and_three_companions():
+    from pathlib import Path
+    from lecturehub.core import settings
+
+    js = (Path(__file__).resolve().parents[1] / "src/lecturehub/ui/web/app.js").read_text(encoding="utf-8")
+    assert "신청인 (나)" in js and "4명부터 예약됩니다" in js and "matesText(st.me)" in js
+    assert settings.parse_applicant(ME) == ["사아", "20200004"]
+    for bad in ("", "20200004", "가나 20200001\n다라 20200002"):
+        with pytest.raises(ValueError):
+            settings.parse_applicant(bad)
+    with pytest.raises(ValueError):
+        settings.parse_companions("? 20200001")

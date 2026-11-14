@@ -114,7 +114,8 @@ class RoomService:
         return self._begin("예약 목록 확인", {"action": "list"}, by)
 
     def book(self, day: str, start: str, use: str = "과제", room: str | None = None, by: str = "app",
-             hours=3, *, confirmed: bool = False, companions: list | None = None) -> dict:
+             hours=3, *, confirmed: bool = False, companions: list | None = None,
+             applicant: list | None = None) -> dict:
         """``companions``: ``[[이름, 학번], ...]`` typed for this booking. Without them a booking from the app or the
         chat only asks for confirmation (the screen then sends them); they go into the action, never into the log."""
         now = self.clock()
@@ -142,6 +143,8 @@ class RoomService:
         if companions is not None and len(companions) < settings.MIN_COMPANIONS:
             return {"ok": False, "error": f"함께 쓰는 사람을 나를 빼고 {settings.MIN_COMPANIONS}명 이상 '이름 학번'으로 적어 주세요"
                                           + (f" (지금 {len(companions)}명)" if companions else "")}
+        if applicant is not None and len(applicant) != 2:  # the screen sends [] when 신청인(나) is empty
+            return {"ok": False, "error": "신청인(나)의 이름과 학번을 적어 주세요"}
         if store.public_mode():
             if by == "task":
                 return {"ok": False, "error": "공개판에서는 자동 예약을 실행하지 않습니다"}
@@ -171,6 +174,8 @@ class RoomService:
         action = {"action": "book", "date": target.strftime("%Y%m%d"), "start": start.replace(":", ""), "useDesc": use}
         if companions:
             action["companions"] = [[str(n), str(no)] for n, no in companions]
+        if applicant:
+            action["applicant"] = [str(applicant[0]), str(applicant[1])]
         if store.public_mode():
             action.update(user_confirmed=True, maxHours=3)
         if room:
