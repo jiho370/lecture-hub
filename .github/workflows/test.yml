@@ -27,8 +27,11 @@ jobs:
           python-version: "3.12"
           cache: pip
 
-      - name: Install the app with its test tools
-        run: python -m pip install -e ".[dev,recorder,transcribe,ui,materials]"
+      - name: Install the locked packages a release is built from, the app, and the test tools
+        run: |
+          python -m pip install --require-hashes -r requirements/release.txt
+          python -m pip install --no-deps -e .
+          python -m pip install "pytest>=8" "ruff>=0.5" "pymupdf>=1.24"
 
       - name: ffmpeg (the pinned build the app ships)
         shell: pwsh

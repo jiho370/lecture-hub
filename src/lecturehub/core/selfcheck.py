@@ -155,7 +155,9 @@ def _first_run(scratch: Path, holder: dict) -> str:
     config = load_config()
     if Path(config.out_dir) != root / "_lecturehub" / "recordings":
         raise RuntimeError("녹음 저장 위치가 새 학기 폴더를 가리키지 않습니다")
-    return "DB·시간표·녹음 설정 생성"
+    if result.get("extra") != ["시간 없는 과목"]:
+        raise RuntimeError("수업 시간이 없는 과목이 '수업 외'로 들어가지 않았습니다")
+    return "DB·시간표·녹음 설정 생성, 시간 없는 과목은 '수업 외'"
 
 
 def _sidebar(root: Path) -> str:

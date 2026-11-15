@@ -266,6 +266,12 @@ class Api:
         webbrowser.open(url)
         return {"ok": True}
 
+    def consent_list(self):
+        return self._backend.consent_list()
+
+    def consent_revoke(self, provider, course):
+        return self._backend.consent_revoke(str(provider), str(course))
+
     def report_plan(self):
         from lecturehub.core import diagnostics, settings
 

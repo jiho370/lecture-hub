@@ -135,3 +135,42 @@ def test_report_survives_a_missing_library_and_missing_logs(tmp_path, logs):
         info = json.loads(archive.read("info.json").decode("utf-8"))
     assert info["library"] == {"exists": False} and info["semester_folder"] == {"chosen": False}
     assert logging.getLogger("lecturehub") is applog.LOG
+
+
+def test_a_stored_consent_can_be_listed_and_taken_back(tmp_path):
+    from lecturehub.transcription.consent import NOTICES, ConsentStore
+
+    store = ConsentStore(tmp_path / "_lecturehub" / "consent.json")
+    store.grant("gemini_transcribe", "합성 과목", 1_700_000_000_000, NOTICES["gemini_transcribe"], by="user_app_dialog")
+    store.grant("whisper_groq", "합성 과목", 1_700_000_000_001, NOTICES["whisper_groq"], by="user_app_dialog")
+    assert [(r["provider"], r["course"]) for r in store.listing()] == [("gemini_transcribe", "합성 과목"), ("whisper_groq", "합성 과목")]
+    assert store.revoke("gemini_transcribe", "합성 과목", 1_700_000_100_000) is True
+    assert not store.granted("gemini_transcribe", "합성 과목") and store.granted("whisper_groq", "합성 과목")
+    assert store.revoke("gemini_transcribe", "합성 과목", 1) is False
+    kept = json.loads((tmp_path / "_lecturehub" / "consent_revoked.json").read_text(encoding="utf-8"))
+    assert kept == [{"provider": "gemini_transcribe", "course": "합성 과목", "revoked_at": 1_700_000_100_000}]
+
+
+def test_a_broken_consent_file_means_no_consent_and_is_kept(tmp_path, logs):
+    from lecturehub.transcription.consent import ConsentStore
+
+    path = tmp_path / "_lecturehub" / "consent.json"
+    path.parent.mkdir(parents=True)
+    path.write_text('{"gemini_transcribe": {"합성 과목": ', encoding="utf-8")
+    store = ConsentStore(path)
+    assert store.granted("gemini_transcribe", "합성 과목") is False and store.listing() == []
+    assert len(list(path.parent.glob("consent.json.corrupt-*"))) == 1
+
+
+def test_broken_settings_fall_back_to_the_last_good_copy_and_keep_the_broken_file(tmp_path, logs):
+    from lecturehub.core import settings
+
+    settings.save({"data_root": str(tmp_path / "학기"), "term": "26-2"})
+    settings.save({"labs": {"clova": True}})  # the second save keeps the first as settings.json.bak
+    path = settings.settings_path()
+    path.write_text("{broken", encoding="utf-8")
+    assert settings.load() == {"data_root": str(tmp_path / "학기"), "term": "26-2"}
+    assert settings.data_root() == tmp_path / "학기"
+    assert len(list(path.parent.glob("settings.json.corrupt-*"))) == 1
+    settings.save({"term": "27-1"})  # saving again repairs the file from the good copy
+    assert json.loads(path.read_text(encoding="utf-8"))["data_root"] == str(tmp_path / "학기")

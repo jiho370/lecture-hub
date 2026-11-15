@@ -11,7 +11,7 @@ import re
 from datetime import date
 from pathlib import Path
 
-from lecturehub.core import applog, settings, timetable, tools
+from lecturehub.core import applog, extra_courses, settings, timetable, tools
 from lecturehub.core.timetable import DAYS, TimetableError as SetupError  # noqa: F401 - DAYS kept for callers
 
 _TERM = re.compile(r"^[0-9A-Za-z가-힣 ._-]{1,24}$")
@@ -98,12 +98,25 @@ def apply(parent: str, term: str, courses: list[dict], term_start: str = "", ter
         (root / "_lecturehub" / "recordings").mkdir(parents=True, exist_ok=True)
         if (term_start or "").strip() or (term_end or "").strip():
             timetable.save_term(root, term_start, term_end)
+        # A course with no class time cannot be a timetable row (a row needs a weekday and a time). Before
+        # 2026-11-16 it got a folder and then silently was no course at all; now it becomes a '수업 외' topic,
+        # which the record button offers like any course (core/extra_courses.py).
+        timed = [course for course in rows if course["slots"]]
         if not existing:
-            for course in rows:
+            for course in timed:
                 (root / course["folder"]).mkdir(exist_ok=True)
         table = root / "시간표.csv"
-        if rows and not table.exists():
-            table.write_text(timetable_csv(rows), encoding="utf-8-sig", newline="")
+        if timed and not table.exists():
+            table.write_text(timetable_csv(timed), encoding="utf-8-sig", newline="")
+        extra, skipped = [], []
+        for course in rows:
+            if course["slots"]:
+                continue
+            try:
+                extra_courses.add(root, course["name"], [c["folder"] for c in timed])
+                extra.append(course["name"])
+            except ValueError as exc:
+                skipped.append({"name": course["name"], "why": str(exc)})
         # a config written for the trial semester points at the trial folder: leaving the trial replaces it
         write_recorder_config(root, table if table.exists() else None, replace=bool(settings.get("trial")))
     except OSError as exc:
@@ -117,7 +130,8 @@ def apply(parent: str, term: str, courses: list[dict], term_start: str = "", ter
         Library(root)._ensure()
     except Exception:  # noqa: BLE001 - setup itself succeeded; the window builds the library on first use instead
         applog.swallowed("첫 설정 뒤 수업 목록 만들기")
-    return {"ok": True, "root": str(root), "courses": [c["folder"] for c in rows], "restart": True}
+    return {"ok": True, "root": str(root), "courses": [c["folder"] for c in timed], "extra": extra,
+            "skipped": skipped, "restart": True}
 
 
 def write_recorder_config(root: Path, table: Path | None, *, replace: bool = False) -> Path:

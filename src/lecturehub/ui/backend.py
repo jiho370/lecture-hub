@@ -806,6 +806,29 @@ class Backend:
         data["paused"] = data.get("state") == "paused"
         return data
 
+    # ---------- stored consents for sending to outside services: list and take back (settings screen)
+    CONSENT_LABELS = {"gemini_transcribe": "Google · 녹음 전사", "whisper_groq": "Groq · 녹음 전사",
+                      "google_live": "Google · 실시간 자막", "mai_playground": "Microsoft · MAI 전사",
+                      "codex_note": "OpenAI Codex · 정리본", "claude_note": "Anthropic · 정리본",
+                      "claude_qa": "Anthropic · 질의응답 도우미", "claude_assignment": "Anthropic · 과제 도우미"}
+
+    def consent_list(self) -> dict:
+        from lecturehub.transcription.consent import ConsentStore
+
+        rows = ConsentStore(self.root / "_lecturehub" / "consent.json").listing()
+        for row in rows:
+            row["label"] = self.CONSENT_LABELS.get(row["provider"], row["provider"])
+        return {"ok": True, "rows": rows}
+
+    def consent_revoke(self, provider: str, course: str) -> dict:
+        from lecturehub.transcription.consent import ConsentStore
+
+        store = ConsentStore(self.root / "_lecturehub" / "consent.json")
+        if not store.revoke(str(provider), str(course), int(time.time() * 1000)):
+            return {"ok": False, "error": "저장된 동의가 없습니다."}
+        applog.LOG.info("외부 전송 동의 하나를 철회함")
+        return {"ok": True, **self.consent_list()}
+
     def captions_check(self, course: str) -> dict:
         from lecturehub.transcription import captions
         from lecturehub.transcription.consent import NOTICES, ConsentStore, named

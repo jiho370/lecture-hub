@@ -151,6 +151,17 @@ def test_library_builds_without_a_timetable_or_with_the_header_only(tmp_path):
         assert shown["ok"], shown
 
 
+# ---------- a course without a class time is offered as a '수업 외' topic instead of vanishing
+def test_course_without_class_time_becomes_an_outside_class_topic(tmp_path):
+    from lecturehub.core import extra_courses
+
+    result = setup.apply(str(tmp_path / "p"), "26-2", COURSES + [{"name": "온라인 합성 강의", "slots": []}])
+    root = tmp_path / "p" / "26-2"
+    assert result["courses"] == ["합성 과목"] and result["extra"] == ["온라인 합성 강의"] and result["skipped"] == []
+    assert extra_courses.names(root) == ["온라인 합성 강의"] and not (root / "온라인 합성 강의").exists()
+    assert "온라인 합성 강의" not in (root / "시간표.csv").read_text(encoding="utf-8-sig")
+
+
 # ---------- recorder.toml follows the semester folder
 def test_second_setup_points_the_recorder_at_the_new_folder_and_keeps_other_choices(tmp_path):
     setup.apply(str(tmp_path / "a"), "26-2", COURSES)

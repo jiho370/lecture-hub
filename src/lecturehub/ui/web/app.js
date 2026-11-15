@@ -3144,6 +3144,7 @@
       s.cleanup = await api.audio_cleanup_get();
       s.live = await api.live_engine_get();
       s.about = await api.about();
+      s.consents = await api.consent_list();
       s.update = await api.update_status(false);
       const gsrPrefs = s.labs.gsr && (ui.info.edition || {}).name !== "public";
       if (gsrPrefs && !gsr) {  // the owner's 그스룸 list and room order (full build only), loaded once and kept while typing
@@ -3184,6 +3185,8 @@
         <h5>기능 상태</h5><table class="tools">${features}</table>
         <h5>과목별 녹음 허락</h5><p>녹음 허락과 외부 AI 전송 동의는 따로 확인합니다. 허락 상태는 이 학기 폴더에 저장합니다.</p>
         ${(s.permissions?.courses || []).map((c) => `<label class="permission-row">${esc(c.course)} <select data-permission="${esc(c.course)}">${Object.entries(s.permissions.states).map(([key, label]) => `<option value="${key}"${c.state === key ? " selected" : ""}>${esc(label)}</option>`).join("")}</select></label>`).join("") || "<small>시간표에 과목을 먼저 추가하세요.</small>"}
+        <h5>외부 전송 동의</h5><p>녹음이나 전사·자료 글을 외부 서비스로 보내도 된다고 저장해 둔 동의입니다. 철회하면 다음에 보낼 때 다시 묻습니다. 이미 보낸 내용은 여기서 되돌릴 수 없습니다.</p>
+        ${((s.consents && s.consents.rows) || []).map((c) => `<div class="permission-row">${esc(c.label)} · ${c.all_courses ? "이름 있는 모든 과목" : esc(c.course)}${c.granted_at ? ` <small>(${new Date(c.granted_at).toLocaleDateString("ko-KR")} 동의)</small>` : ""} <button class="ghost" data-a="consent-revoke" data-provider="${esc(c.provider)}" data-course="${esc(c.course)}">철회</button></div>`).join("") || "<small>저장된 동의가 없습니다. 보낼 때마다 먼저 묻습니다.</small>"}
         <h5>계정 연결</h5>${keys}
         <h5>프로그램</h5><table class="tools">${tools}</table>
         <h5>실험실 (선택 기능)</h5><div class="labs">${Object.entries(s.lab_names).map(([k, name]) => `<label class="dlg-check"><input type="checkbox" data-lab="${esc(k)}"${s.labs[k] ? " checked" : ""}> ${esc(name)}</label>`).join("")}
@@ -3247,6 +3250,7 @@
       if (a === "done") { scrim.remove(); loadEngines(); return; }
       if (a === "tt") { if (await openTimetable()) await load(); return; }
       if (a === "refind") { await load(true); return; }
+      if (a === "consent-revoke") { const r = await api.consent_revoke(b.dataset.provider, b.dataset.course); toast(r.ok ? "동의를 철회했습니다 · 다음에 보낼 때 다시 묻습니다" : r.error); await load(); return; }
       if (a === "update-open") { const r = await api.update_open(); if (!r.ok) toast(r.error); return; }
       if (a === "about-open") { const r = await api.about_open(b.dataset.id); if (!r.ok) toast(r.error); return; }
       if (a === "report") {
@@ -3437,6 +3441,8 @@
         st.busy = false;
         if (!res.ok) { st.error = res.error || "저장하지 못했습니다."; draw(); return; }
         scrim.innerHTML = `<div class="dialog wide" role="dialog"><h4>설정을 저장했어요</h4><p>앱을 다시 켜면 바로 쓸 수 있습니다. 지금은 앱을 닫습니다.</p>
+          ${(res.extra || []).length ? `<p>수업 시간을 넣지 않은 과목(${esc(res.extra.join(", "))})은 '수업 외'로 넣었습니다. 녹음할 때 과목 목록에서 고를 수 있고, 시간은 나중에 설정의 시간표에서 넣을 수 있습니다.</p>` : ""}
+          ${(res.skipped || []).length ? `<p>넣지 못한 과목: ${esc(res.skipped.map((x) => `${x.name} (${x.why})`).join(", "))}</p>` : ""}
           <div class="acts"><button class="primary" data-act="close">앱 닫기</button></div></div>`;
       }
       scrim.addEventListener("change", (e) => {

@@ -122,6 +122,42 @@ class ConsentStore:
                                                  "authority": authority}
         write_json(self.path, data)
 
+    def listing(self) -> list[dict]:
+        """Every stored consent that counts (settings screen): provider, course, when, by whom."""
+        rows = []
+        for provider, courses in self.entries().items():
+            if not isinstance(courses, dict):
+                continue
+            for course, entry in courses.items():
+                if not isinstance(entry, dict):
+                    continue
+                standing = course == ALL_COURSES
+                if standing:  # D-062 standing consent: never counts in the public edition
+                    counts = entry.get("authority") == CONFIRMED and not _public()
+                else:
+                    counts = authority_of(course, entry) == CONFIRMED
+                if counts:
+                    rows.append({"provider": provider, "course": course, "all_courses": standing,
+                                 "granted_at": entry.get("granted_at"), "granted_by": entry.get("granted_by", "")})
+        return sorted(rows, key=lambda row: (row["provider"], not row["all_courses"], row["course"]))
+
+    def revoke(self, provider: str, course: str, at_ms: int) -> bool:
+        """Take back one stored consent: the app asks again before the next send. Returns False when there was
+        none. What was already sent cannot be taken back here; the notice of each service says how to ask them.
+        A line is kept in ``consent_revoked.json`` (provider, course, when) next to the store."""
+        data = self.entries()
+        if not isinstance(data.get(provider), dict) or course not in data[provider]:
+            return False
+        del data[provider][course]
+        if not data[provider]:
+            del data[provider]
+        write_json(self.path, data)
+        log_path = self.path.with_name("consent_revoked.json")
+        log = read_json(log_path, []) or []
+        log.append({"provider": provider, "course": course, "revoked_at": at_ms})
+        write_json(log_path, log if isinstance(log, list) else [log])
+        return True
+
     def audit(self, at_ms: int, *, apply: bool = False) -> list[dict]:
         """Annotate legacy entries that must not count as real course consent (append fields only)."""
         data = self.entries()

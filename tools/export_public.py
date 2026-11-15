@@ -34,7 +34,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 
 KEEP = ["src", "tests", "tools", "packaging", "pyproject.toml", "LICENSE", "THIRD_PARTY_NOTICES.md", ".gitignore",
-        ".github", "CHANGELOG.md"]  # .github: the public repository builds its own releases (workflows)
+        ".github", "CHANGELOG.md", "requirements"]  # .github: the public repository builds its own releases (workflows)
 TEXT = {".py", ".js", ".html", ".css", ".md", ".txt", ".toml", ".yaml", ".yml", ".json", ".csv", ".svg", ".sql", ".spec",
         ".ps1", ".bat", ".cmd", ".ini", ".cfg", ".xml", ".tsv"}
 
