@@ -38,8 +38,9 @@ def test_note_collection_lists_each_lecture_by_date_with_its_html_note(library):
 def test_note_collection_without_a_library_says_so(tmp_path):
     from lecturehub.ui.library import Library
 
-    result = Library(tmp_path).note_collection()
-    assert result["ok"] is False and "라이브러리" in result["error"]
+    result = Library(tmp_path / "없는 학기 폴더").note_collection()
+    assert result["ok"] is False and "학기 폴더" in result["error"]
+    assert Library(tmp_path).note_collection()["ok"] is True  # an empty folder: the library is built on first use
 
 
 def test_recording_screen_has_live_transcription_instead_of_the_slide_pane():

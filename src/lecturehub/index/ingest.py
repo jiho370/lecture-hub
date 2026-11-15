@@ -187,9 +187,13 @@ def _clock_ms(value: str) -> int:
 
 def _load_schedule(root: Path, connection, report) -> dict[str, str]:
     path = root / "시간표.csv"
+    if not path.is_file():  # a new user who entered no class times yet: an empty library, not a failure
+        return {}
     text = read_text_any(path)
     report.source_hashes[str(path.relative_to(root))] = sha256_file(path)
     rows = list(csv.DictReader(io.StringIO(text)))
+    if not rows and text.strip():  # the header alone (setup with no class times): nothing to load
+        return {}
     if not rows or not {"폴더", "과목", "요일", "시작", "종료"}.issubset(rows[0]):
         raise ValueError("시간표.csv: required columns are 폴더,과목,요일,시작,종료")
     term_match = re.search(r"\d{2,4}-[12]", root.name)
@@ -1094,15 +1098,15 @@ def index_root(root: str | Path, connection: sqlite3.Connection | None = None, *
     """
     root = Path(root).resolve()
     if not root.is_dir():
-        raise ValueError("semester root must be an existing directory")
+        raise ValueError("학기 폴더를 찾을 수 없습니다. 설정에서 폴더 위치를 확인하세요.")
     app_path = root / "_lecturehub"
     if app_path.is_symlink() or (app_path.exists() and app_path.resolve() != app_path):
-        raise ValueError("_lecturehub must not be a symlink or junction")
+        raise ValueError("_lecturehub 폴더가 다른 곳을 가리키는 링크입니다. 실제 폴더여야 합니다.")
     if not app_path.resolve().is_relative_to(root):
-        raise ValueError("_lecturehub must remain inside the semester root")
+        raise ValueError("_lecturehub 폴더가 학기 폴더 밖을 가리킵니다.")
     destination = database_path(root)
     if destination.is_symlink() or destination.resolve() != destination:
-        raise ValueError("database path must not be a symlink or junction")
+        raise ValueError("데이터베이스 파일이 다른 곳을 가리키는 링크입니다. 실제 파일이어야 합니다.")
     owned = connection is None
     if owned:
         init_db(destination)

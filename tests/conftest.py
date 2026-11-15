@@ -21,6 +21,7 @@ def _isolated_user_settings(tmp_path_factory, monkeypatch):
     path.write_text(json.dumps({"legacy_note_folders": ["수업정리html"]}, ensure_ascii=False), encoding="utf-8")
     monkeypatch.setenv("LECTUREHUB_SETTINGS", str(path))
     monkeypatch.setenv("LECTUREHUB_AGENT_WORKSPACE", str(path.parent / "agent-workspace"))
+    monkeypatch.setenv("LECTUREHUB_LOG_DIR", str(path.parent / "logs"))  # never the real %LOCALAPPDATA% log (core/applog.py)
     monkeypatch.delenv("LECTUREHUB_ROOT", raising=False)
     monkeypatch.delenv("LECTUREHUB_AI_ENGINE", raising=False)
 

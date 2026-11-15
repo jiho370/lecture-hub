@@ -13,9 +13,10 @@ from pathlib import Path
 # name -> (what it enables, how to get it, required for recording/linking)
 TOOLS: dict[str, dict] = {
     "ffmpeg": {"label": "ffmpeg", "needed_for": "녹음 마무리(MP3), 전사 조각 만들기", "required": True,
-               "hint": "winget install Gyan.FFmpeg (설치 후 앱을 다시 켭니다)"},
+               "hint": "앱에 들어 있습니다. 보이지 않으면 앱을 다시 설치하세요. "
+                       "(소스에서 실행할 때: winget install Gyan.FFmpeg 후 앱을 다시 켭니다)"},
     "ffprobe": {"label": "ffprobe", "needed_for": "녹음 길이 확인과 강의 연결", "required": True,
-                "hint": "ffmpeg와 함께 설치됩니다"},
+                "hint": "ffmpeg와 함께 들어 있습니다"},
     "codex": {"label": "Codex (ChatGPT 계정)", "needed_for": "선택한 ChatGPT 계정으로 정리본 만들기(Edu 여부는 계정에서 확인)", "required": False,
               "hint": "npm install -g @openai/codex 후 codex login (학교 ChatGPT Edu 계정)",
               "help_url": "https://developers.openai.com/codex/cli"},

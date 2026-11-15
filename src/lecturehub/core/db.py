@@ -433,6 +433,34 @@ def make_backup(database: str | Path, label: str) -> Path:
     return destination
 
 
+def auto_upgrade_allowed() -> bool:
+    """Installed builds and the public edition upgrade an older database by themselves (their users have no
+    command line). The owner's source checkout keeps the deliberate, hand-run upgrade."""
+    from . import edition, proc
+
+    return proc.frozen() or edition.name() == "public"
+
+
+def upgrade(path: str | Path) -> list[int]:
+    """Bring an existing database up to this app's schema after an app update; returns the applied versions.
+
+    Always takes an integrity-checked backup first (``migrate`` alone does so only before rebuilds). Nothing is
+    done when the database is current; a newer database still raises SchemaTooNewError before any write.
+    """
+    connection = connect(path)
+    try:
+        current = check_schema_version(connection)
+        if current >= known_schema_version():
+            return []
+        backup = _backup_before_rebuild(connection, current + 1) if current else None
+        applied = migrate(connection)
+    finally:
+        connection.close()
+    if backup is not None:
+        auto_prune_backups(backup.parent)
+    return applied
+
+
 def init_db(path: str | Path) -> None:
     """Create the database parent directory and apply pending migrations."""
     if str(path) != ":memory:":

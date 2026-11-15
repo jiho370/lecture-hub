@@ -11,7 +11,7 @@ import re
 from datetime import date
 from pathlib import Path
 
-from lecturehub.core import settings, timetable, tools
+from lecturehub.core import applog, settings, timetable, tools
 from lecturehub.core.timetable import DAYS, TimetableError as SetupError  # noqa: F401 - DAYS kept for callers
 
 _TERM = re.compile(r"^[0-9A-Za-z가-힣 ._-]{1,24}$")
@@ -37,10 +37,18 @@ def clean_courses(courses: list[dict]) -> list[dict]:
     return timetable.clean([{"name": row.get("name", ""), "slots": row.get("slots")} for row in courses or []])
 
 
+def _toml_str(value) -> str:
+    """A TOML string for a Windows path: literal ('…', backslashes as they are) unless the path holds a quote."""
+    text = str(value)
+    if "'" not in text:
+        return f"'{text}'"
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
 def recorder_toml(out_dir: Path, timetable: Path | None) -> str:
-    lines = ["[recorder]", f"out_dir = '{out_dir}'", 'mode = "mic"']
+    lines = ["[recorder]", f"out_dir = {_toml_str(out_dir)}", 'mode = "mic"']
     if timetable:
-        lines.append(f"timetable = '{timetable}'")
+        lines.append(f"timetable = {_toml_str(timetable)}")
     return "\n".join(lines) + "\n"
 
 
@@ -103,16 +111,71 @@ def apply(parent: str, term: str, courses: list[dict], term_start: str = "", ter
     settings.save({"data_root": str(root), "term": term, "trial": None})  # leaving the trial semester
     if layout:
         settings.set_folder_layout(layout)
+    try:  # build the library now, so the first recording after the restart links to its class
+        from .library import Library
+
+        Library(root)._ensure()
+    except Exception:  # noqa: BLE001 - setup itself succeeded; the window builds the library on first use instead
+        applog.swallowed("첫 설정 뒤 수업 목록 만들기")
     return {"ok": True, "root": str(root), "courses": [c["folder"] for c in rows], "restart": True}
 
 
 def write_recorder_config(root: Path, table: Path | None, *, replace: bool = False) -> Path:
-    """recorder.toml for this semester folder (recordings under its _lecturehub). Kept if present unless ``replace``."""
+    """recorder.toml for this semester folder (recordings under its _lecturehub).
+
+    A file that is already there keeps the user's own choices (device, mode, …); only where recordings go and which
+    timetable is read follow the folder (``_repoint``). ``replace`` writes a fresh file (leaving the trial)."""
     config = _recorder_config_path()
+    out_dir = Path(root) / "_lecturehub" / "recordings"
     if replace or not config.exists():
         config.parent.mkdir(parents=True, exist_ok=True)
-        config.write_text(recorder_toml(Path(root) / "_lecturehub" / "recordings", table), encoding="utf-8")
+        config.write_text(recorder_toml(out_dir, table), encoding="utf-8")
+    else:
+        _repoint(config, out_dir, table)
     return config
+
+
+def _repoint(config: Path, out_dir: Path, table: Path | None) -> bool:
+    """Make an existing recorder.toml record into ``out_dir``. Before 2026-11-16 a second setup (a new semester
+    folder) left it alone, so recordings kept going to the old folder. A file that cannot be read is left as it is
+    (the recorder reports it); the previous text is kept beside it as ``recorder.toml.bak``."""
+    import tomllib
+
+    try:
+        text = config.read_text(encoding="utf-8-sig")
+        section = tomllib.loads(text).get("recorder")
+    except (OSError, ValueError):
+        return False
+    if not isinstance(section, dict) or not isinstance(section.get("out_dir"), str):
+        return False
+    same_table = (section.get("timetable") or None) == (str(table) if table else None)
+    if Path(section["out_dir"]) == out_dir and same_table:
+        return False
+    lines, done = [], set()
+    for line in text.splitlines():
+        key = line.split("=", 1)[0].strip() if "=" in line else ""
+        if key == "out_dir" and key not in done:
+            lines.append(f"out_dir = {_toml_str(out_dir)}")
+        elif key == "timetable" and key not in done:
+            if table:
+                lines.append(f"timetable = {_toml_str(table)}")
+        else:
+            lines.append(line)
+            continue
+        done.add(key)
+    if table and "timetable" not in done:
+        at = next(i for i, line in enumerate(lines) if line.split("=", 1)[0].strip() == "out_dir") + 1
+        lines.insert(at, f"timetable = {_toml_str(table)}")
+    new_text = "\n".join(lines) + "\n"
+    try:
+        check = tomllib.loads(new_text).get("recorder", {})
+    except ValueError:
+        return False
+    if check.get("out_dir") != str(out_dir):  # e.g. out_dir written on several lines: do not guess
+        return False
+    config.with_name(config.name + ".bak").write_text(text, encoding="utf-8")
+    config.write_text(new_text, encoding="utf-8")
+    return True
 
 
 def _recorder_config_path() -> Path:

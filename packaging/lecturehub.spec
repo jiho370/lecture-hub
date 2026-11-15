@@ -35,14 +35,39 @@ datas = list(_public_data()) + collect_data_files("webview")
 
 def analysis(script):
     return Analysis([str(HERE / script)], pathex=[SRC], datas=datas, hiddenimports=hidden,
-                    excludes=["tkinter", "matplotlib", "IPython", "pytest"], noarchive=False)
+                    # pymupdf/fitz: AGPL, dev-only (test PDFs). Never in the MIT app, even when the build venv has it.
+                    excludes=["tkinter", "matplotlib", "IPython", "pytest", "pymupdf", "fitz"], noarchive=False)
+
+
+VERSION = os.environ.get("LECTUREHUB_BUILD_VERSION", "0.0.0")
+
+
+def version_file(name, description):
+    """The version shown in the exe's Properties > Details (and read by Windows and installers)."""
+    from PyInstaller.utils.win32.versioninfo import (FixedFileInfo, StringFileInfo, StringStruct, StringTable,
+                                                     VarFileInfo, VarStruct, VSVersionInfo)
+
+    numbers = tuple(int(part) for part in VERSION.split(".")[:3]) + (0,)
+    info = VSVersionInfo(
+        ffi=FixedFileInfo(filevers=numbers, prodvers=numbers),
+        kids=[StringFileInfo([StringTable("040904B0", [
+            StringStruct("CompanyName", "Lecture Hub contributors"), StringStruct("FileDescription", description),
+            StringStruct("FileVersion", VERSION), StringStruct("InternalName", name),
+            StringStruct("OriginalFilename", name + ".exe"), StringStruct("ProductName", "Lecture Hub"),
+            StringStruct("ProductVersion", VERSION), StringStruct("LegalCopyright", "MIT License")])]),
+            VarFileInfo([VarStruct("Translation", [1033, 1200])])])
+    path = Path(workpath) / f"version_{name}.txt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(str(info), encoding="utf-8")
+    return str(path)
 
 
 app = analysis("launcher_app.py")
 worker = analysis("launcher_worker.py")
 
-app_exe = EXE(PYZ(app.pure), app.scripts, [], exclude_binaries=True, name="LectureHub", console=False, icon=ICON)
+app_exe = EXE(PYZ(app.pure), app.scripts, [], exclude_binaries=True, name="LectureHub", console=False, icon=ICON,
+              version=version_file("LectureHub", "Lecture Hub"))
 worker_exe = EXE(PYZ(worker.pure), worker.scripts, [], exclude_binaries=True, name="LectureHubWorker",
-                 console=True, icon=ICON)
+                 console=True, icon=ICON, version=version_file("LectureHubWorker", "Lecture Hub background helper"))
 
 COLLECT(app_exe, app.binaries, app.datas, worker_exe, worker.binaries, worker.datas, name="LectureHub")

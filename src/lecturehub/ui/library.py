@@ -16,6 +16,7 @@ from lecturehub.core.paths import database_path
 
 _CLOVA_LOCK = threading.Lock()  # the [확인] button and the weekly check never run together
 _NOTICE_LOCK = threading.Lock()  # one AI reading of class notices at a time (start-up and the loop)
+_SETUP_LOCK = threading.Lock()  # the library is built or upgraded once, whichever window call comes first
 
 
 def _safe(method):
@@ -38,11 +39,31 @@ class Library:
     def __init__(self, root: Path):
         self.root = Path(root)
         self.path = database_path(self.root)
+        self._ready = False
 
     def _open(self):
-        if not self.path.is_file():
-            raise FileNotFoundError("색인된 라이브러리가 없습니다. lecturehub index로 먼저 색인하세요.")
+        self._ensure()
         return closing(db.connect(self.path))
+
+    def _ensure(self) -> None:
+        """Once per run, before the first use: build the library of a semester folder that has none yet (the
+        window's setup only makes folders; before 2026-11-16 only the trial semester and the command line built
+        it, so a new install had an empty library that could not link a recording), and after an app update
+        bring an older library up to date with a backup first (installed builds and the public edition)."""
+        if self._ready:
+            return
+        with _SETUP_LOCK:
+            if self._ready:
+                return
+            if not self.path.is_file():
+                if not self.root.is_dir():
+                    raise FileNotFoundError("학기 폴더를 찾을 수 없습니다. 설정에서 폴더 위치를 확인하세요.")
+                from lecturehub.index import index_root
+
+                index_root(self.root)
+            elif db.auto_upgrade_allowed():
+                db.upgrade(self.path)
+            self._ready = True
 
     @_safe
     def sidebar(self, today: date) -> dict:

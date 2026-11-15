@@ -57,13 +57,39 @@ def version() -> None:
     typer.echo(__version__)
 
 
+@app.command()
+def selfcheck(
+    window: bool = typer.Option(False, "--window", help="숨긴 창 하나로 화면이 뜨는지도 확인"),
+    out: str = typer.Option("", "--out", help="결과 JSON을 쓸 파일"),
+) -> None:
+    """새 PC의 첫 실행에 필요한 것을 임시 폴더에서 점검한다(실제 설정·학기 폴더·네트워크는 건드리지 않음)."""
+    import json
+    from pathlib import Path
+
+    from lecturehub.core import selfcheck as check
+
+    result = check.run(window=window)
+    if out:
+        Path(out).write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
+    for row in result["steps"]:
+        typer.echo(f"{'통과' if row['ok'] else '실패'}  {row['step']} — {row['detail']} ({row['seconds']}초)")
+    raise typer.Exit(0 if result["ok"] else 1)
+
+
 def main() -> None:
     # Windows 콘솔(cp949)에서 한글 출력 오류 방지
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
-    _register_all()
-    app()
+    from lecturehub.core import applog
+
+    applog.setup("worker")  # helpers started by the window have no console anyone reads
+    try:
+        _register_all()
+        app()
+    except Exception:
+        applog.LOG.critical("명령이 오류로 끝남: %s", " ".join(sys.argv[1:3]), exc_info=True)
+        raise
 
 
 if __name__ == "__main__":

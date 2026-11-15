@@ -34,12 +34,12 @@ def bars(xs, w, center, heights, r=0):
 
 
 # 256-unit art (tile inset 8, like the old icon)
-big = (f'<rect x="8" y="8" width="240" height="240" rx="56" fill="url(#g)"/>'
+big = ('<rect x="8" y="8" width="240" height="240" rx="56" fill="url(#g)"/>'
        + page(60, 30, 196, 226, 36, r=14)
        + bars([82, 102, 122, 142, 162], 12, 90, [22, 46, 66, 36, 16], r=6)
        + rect(77, 133, 102, 24, AMBER, 7) + rect(84, 140, 88, 10, INK, 5)
        + rect(84, 172, 88, 10, INK, 5) + rect(84, 196, 56, 10, INK, 5))
-big_svg = svg(256, big).replace(f'<rect x="0" y="0" width="256" height="256" rx="56.0" fill="url(#g)"/>', "")
+big_svg = svg(256, big).replace('<rect x="0" y="0" width="256" height="256" rx="56.0" fill="url(#g)"/>', "")
 
 files = {
     "note_256.svg": big_svg,

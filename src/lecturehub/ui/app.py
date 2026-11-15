@@ -14,12 +14,15 @@ import sys
 from datetime import UTC
 from pathlib import Path
 
+from lecturehub.core import applog
+
 WEB = Path(__file__).resolve().parent / "web"
 ICON = Path(__file__).resolve().parent / "assets" / "app.ico"
 # Windows groups taskbar buttons by this id; without it the button shows pythonw's icon.
 # The "수업 녹음 (새 앱)" shortcuts carry the same id (tools/shortcut_app_id.py) so pinning works.
 APP_ID = "LectureHub.App"
 APP_ID_PUBLIC = "LectureHub.Public"  # the public app gets its own taskbar button and pin (user 2026-11-14)
+MAIN_TITLE = "Lecture Hub"  # also how a second start finds the open window (core/single_instance.py)
 CONSENT_UNCONFIRMED = "동의 확인 창을 거치지 않아 동의를 저장하지 않았습니다. 다시 눌러 주세요."
 CONSENT_TOKEN_TTL_S = 300
 ASSIGNMENT_PROVIDER = "claude_assignment"  # = index.assignment_pack.PROVIDER (D-050: no index import here)
@@ -63,6 +66,7 @@ def open_library(root):
 
         return Library(root)
     except Exception as exc:  # noqa: BLE001 - any import/setup failure must leave the recorder usable
+        applog.swallowed("수업 목록(라이브러리) 열기")
         return _NoLibrary(root, str(exc))
 
 
@@ -201,7 +205,83 @@ class Api:
                 fh.write(f"{_now().isoformat(timespec='seconds')} {str(text)[:2000]}\n")
         except OSError:
             pass
+        applog.LOG.warning("화면 스크립트 오류: %s", str(text)[:2000])
         return {"ok": True}
+
+    # about this app + problem report file (release review 2026-11-16; core/diagnostics.py)
+    def about(self):
+        from lecturehub import __version__
+        from lecturehub.core import diagnostics, edition, settings
+
+        folders = diagnostics.data_folders(settings.data_root())
+        app_dir = Path(sys.executable).parent if getattr(sys, "frozen", False) else None
+        notices = [name for name in ("LICENSE.txt", "THIRD_PARTY_NOTICES.md") if app_dir and (app_dir / name).is_file()]
+        return {"ok": True, "version": __version__, "edition": edition.name(), "installed": app_dir is not None,
+                "folders": folders, "notices": notices}
+
+    def about_open(self, which):
+        """Open one of the app's own folders in Explorer (a fixed list; never a path from the page)."""
+        from lecturehub.core import diagnostics, settings
+
+        folders = diagnostics.data_folders(settings.data_root())
+        if which == "notices" and getattr(sys, "frozen", False):
+            target = Path(sys.executable).parent
+        elif which == "logs":
+            target = diagnostics.log_folder()
+        elif which in ("settings", "semester") and folders.get(which):
+            target = Path(folders[which])
+        else:
+            return {"ok": False, "error": "열 수 있는 폴더가 아닙니다."}
+        if not target.is_dir():
+            return {"ok": False, "error": "폴더가 아직 없습니다."}
+        subprocess.Popen(["explorer", str(target)])
+        return {"ok": True}
+
+    # new-version notice (core/update.py): one daily request for the latest version number, nothing is installed
+    def update_status(self, check=False):
+        from lecturehub.core import update
+
+        try:
+            return update.check(force=False) if check else update.status()
+        except Exception:  # noqa: BLE001 - never a problem for the window
+            applog.swallowed("새 버전 확인")
+            return {"ok": False, "available": False}
+
+    def update_set(self, on):
+        from lecturehub.core import update
+
+        return update.set_enabled(bool(on))
+
+    def update_open(self):
+        """Open the download page of the newer version in the browser (only the address the check stored, and only
+        when it is a release page of this app's own repository)."""
+        import webbrowser
+
+        from lecturehub.core import update
+
+        state = update.status()
+        url, name = state.get("url") or "", update.repo()
+        if not (state.get("available") and name and url.startswith(f"https://github.com/{name}/releases/")):
+            return {"ok": False, "error": "열 수 있는 내려받기 주소가 없습니다."}
+        webbrowser.open(url)
+        return {"ok": True}
+
+    def report_plan(self):
+        from lecturehub.core import diagnostics, settings
+
+        return {"ok": True, **diagnostics.plan(settings.data_root())}
+
+    def report_make(self):
+        """Write the problem report zip and show it in Explorer. Nothing is sent anywhere."""
+        from lecturehub.core import diagnostics, settings
+
+        try:
+            target = diagnostics.make(settings.data_root())
+        except OSError as exc:
+            applog.swallowed("문제 보고 파일 만들기")
+            return {"ok": False, "error": f"문제 보고 파일을 만들지 못했습니다: {exc}"}
+        subprocess.Popen(["explorer", "/select,", str(target)])
+        return {"ok": True, "path": str(target), "name": target.name}
 
     def conn_save_unchecked(self, provider, key):
         return self._backend.conn_save_unchecked(str(provider), str(key))
@@ -784,8 +864,8 @@ class Api:
                 self._library.audio_cleanup()  # recordings whose Google transcript is N days old → Recycle Bin
             if not self._busy() and hasattr(self._library, "prewarm"):
                 self._library.prewarm(_now(), self._busy)
-        except Exception:  # noqa: BLE001, S110 - a failed warm-up only means the preview is made later
-            pass
+        except Exception:  # noqa: BLE001 - a failed warm-up only means the preview is made later
+            applog.swallowed("슬라이드 미리 만들기")
 
     # calendar
     def calendar(self, year, month):
@@ -820,13 +900,13 @@ class Api:
 
             toast(f"수업 중 공지 {len(added)}건 — 확인해 주세요", "\n".join(line(i) for i in added[:3]),
                   icon=str(ICON) if ICON.exists() else None)
-        except Exception:  # noqa: BLE001, S110 - the banner below still shows it
-            pass
+        except Exception:  # noqa: BLE001 - the banner below still shows it
+            applog.swallowed("수업 공지 Windows 알림")
         try:
             if self._main is not None:
                 self._main.evaluate_js("window.__lecturehubNotices && window.__lecturehubNotices()")
-        except Exception:  # noqa: BLE001, S110 - the page polls the inbox as well
-            pass
+        except Exception:  # noqa: BLE001 - the page polls the inbox as well
+            applog.swallowed("수업 공지 화면 갱신")
 
     def _notice_loop(self, every_seconds=600):
         """Every 10 minutes: read lectures whose transcripts changed (network only, so it runs while recording)."""
@@ -836,8 +916,8 @@ class Api:
         while not self._quitting:
             try:
                 self._announce(self._library.notices_scan(_now().date()))
-            except Exception:  # noqa: BLE001, S110 - tried again next round
-                pass
+            except Exception:  # noqa: BLE001 - tried again next round
+                applog.swallowed("수업 공지 읽기")
             time.sleep(every_seconds)
 
     def _clova_loop(self, every_seconds=3600):
@@ -852,8 +932,8 @@ class Api:
         while not self._quitting:
             try:
                 self._clova_tell((self._library.clova_sync(auto=True) or {}).get("result"))
-            except Exception:  # noqa: BLE001, S110 - tried again next round
-                pass
+            except Exception:  # noqa: BLE001 - tried again next round
+                applog.swallowed("클로바노트 주간 확인")
             time.sleep(every_seconds)
 
     def _clova_tell(self, result):
@@ -865,8 +945,8 @@ class Api:
             from .notify import toast
 
             toast(title, result.get("message") or "", icon=str(ICON) if ICON.exists() else None)
-        except Exception:  # noqa: BLE001, S110 - the import dialog's Clova line shows it too
-            pass
+        except Exception:  # noqa: BLE001 - the import dialog's Clova line shows it too
+            applog.swallowed("클로바노트 Windows 알림")
 
     # exam prep: board per course (index/exam_prep.py) + per-course exam page links (exam_pages.py, P-045).
     # The in-app practice screen was removed (P-045); quiz_items/quiz_answer stay for the CLI and old records.
@@ -1217,10 +1297,28 @@ def _side_view(api, on: bool) -> dict:
     return {"ok": True, "on": False}
 
 
+def _already_open() -> bool:
+    """True when another window of this app (same settings file) is open; that window is brought forward.
+    Verification runs (fake engine, a debugging port) and ``LECTUREHUB_UI_MULTI=1`` are never held back."""
+    from lecturehub.core import settings, single_instance
+
+    single_instance.acquire(single_instance.RUNNING)  # the installer asks to close the app while this is held
+    if any(os.environ.get(name) for name in ("LECTUREHUB_UI_MULTI", "LECTUREHUB_UI_FAKE_ENGINE",
+                                             "LECTUREHUB_UI_CDP_PORT")):
+        return False
+    if single_instance.acquire(single_instance.lock_name(settings.settings_path())):
+        return False
+    single_instance.show_existing(MAIN_TITLE)
+    return True
+
+
 def main() -> int:
     import webview
 
+    applog.setup("app")  # first: whatever fails from here on is in the log
     _set_app_id()  # before any window exists
+    if _already_open():
+        return 0
 
     from .backend import Backend
     from .media_server import MediaServer
@@ -1245,7 +1343,7 @@ def main() -> int:
     size = os.environ.get("LECTUREHUB_UI_SIZE")  # "WxH" for verification; default is maximized
     width, height = (int(v) for v in size.split("x")) if size else (1280, 760)
     main_window = webview.create_window(
-        "Lecture Hub", url=str(WEB / "index.html"), js_api=api, width=width, height=height,
+        MAIN_TITLE, url=str(WEB / "index.html"), js_api=api, width=width, height=height,
         min_size=MAIN_MIN, maximized=not size, background_color="#f5f0e8", text_select=True)
     mini = webview.create_window(
         "수업 녹음 · 미니", url=str(WEB / "mini.html"), js_api=api, width=340, height=150,

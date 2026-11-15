@@ -15,5 +15,22 @@ Lecture Hub is MIT-licensed. It uses these components at run time (all permissiv
 
 Development only (never shipped): PyMuPDF (AGPL-3.0) builds synthetic PDFs for tests.
 
-Outside programs the app finds on your PC but does not bundle: ffmpeg / ffprobe (LGPL/GPL builds),
-Codex CLI, Claude Code, Aside, Google Cloud CLI. Each has its own terms.
+| pythonnet, clr-loader, bottle, proxy-tools (with pywebview) | MIT | the window's bridge to WebView2 |
+| Microsoft WebView2 loader (with pywebview) | BSD-3-Clause | starts the WebView2 Runtime already on the PC |
+| grpcio, protobuf, google-auth and friends (with google-cloud-speech) | Apache-2.0 / BSD-3-Clause | speech services |
+| certifi | MPL-2.0 | the list of trusted web certificates, unchanged |
+
+The installed app (the setup file / zip) also carries:
+
+- **FFmpeg** (`bin\ffmpeg.exe`, `bin\ffprobe.exe` and their DLLs): an unchanged **LGPL-2.1-or-later shared build**
+  (no GPL parts). Lecture Hub runs them as separate programs. The exact build, its SHA-256, the licence text and
+  where its source code is are in `bin\FFMPEG_NOTICE.txt` and the files next to it. You may replace these files
+  with another FFmpeg build.
+- **The exact list of every Python package inside that build**, with version and licence, and each package's own
+  licence files: the `licenses` folder (`licenses\THIRD_PARTY_PACKAGES.txt`), written by the build itself from what
+  really went in.
+- The Python runtime (PSF licence) and the PyInstaller bootloader (GPL-2.0 with an exception that allows
+  distributing applications built with it under any licence).
+
+Outside programs the app can use when they are on your PC but never bundles: Codex CLI, Claude Code, Aside,
+Google Cloud CLI. Running from source also uses the ffmpeg / ffprobe you installed yourself. Each has its own terms.

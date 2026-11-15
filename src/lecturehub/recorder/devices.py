@@ -20,13 +20,20 @@ class Device:
     is_default: bool
 
 
+_KIND = {"mic": "마이크", "loopback": "PC 소리(스피커)"}
+_NO_DEFAULT = {
+    "mic": "마이크가 연결되어 있고 Windows 설정 > 개인 정보 및 보안 > 마이크에서 앱 접근이 켜져 있는지 확인하세요.",
+    "loopback": "스피커나 이어폰이 연결되어 있는지 확인하세요.",
+}
+
+
 def _load_pyaudio() -> Any:
     try:
         import pyaudiowpatch
     except ImportError as exc:
         raise DeviceError(
-            "WASAPI capture requires Windows and PyAudioWPatch. "
-            'Install with .venv\\Scripts\\python.exe -m pip install -e ".[dev,recorder]".'
+            "녹음 장치를 여는 부품(PyAudioWPatch)을 불러오지 못했습니다. 앱을 다시 설치해 보세요. "
+            '(소스에서 실행할 때: pip install -e ".[dev,recorder]")'
         ) from exc
     return pyaudiowpatch
 
@@ -42,7 +49,8 @@ def _enumerate_devices(audio: Any, backend: Any, mode: str | None = None) -> lis
     try:
         host = audio.get_host_api_info_by_type(backend.paWASAPI)
     except OSError as exc:
-        raise DeviceError("The WASAPI audio host is unavailable.") from exc
+        raise DeviceError("Windows 소리 장치(WASAPI)를 쓸 수 없습니다. Windows 소리 설정에서 장치가 켜져 있는지 "
+                          "확인하세요.") from exc
     default_input = int(host.get("defaultInputDevice", -1))
     default_loopback = -1
     if int(host.get("defaultOutputDevice", -1)) >= 0:
@@ -100,11 +108,11 @@ def _choose_device(devices: list[Device], mode: str, device_id: int | None,
         for device in devices:
             if device.index == device_id and device.is_loopback == (mode == "loopback"):
                 return device
-        raise DeviceError(f"Device {device_id} is not an available WASAPI {mode} input.")
+        raise DeviceError(f"{device_id}번 장치는 지금 쓸 수 있는 {_KIND[mode]} 입력이 아닙니다.")
     for device in devices:
         if device.is_default and device.is_loopback == (mode == "loopback"):
             return device
-    raise DeviceError(f"No default WASAPI {mode} input. List devices and select one with --device ID.")
+    raise DeviceError(f"기본 {_KIND[mode]} 장치가 없습니다. {_NO_DEFAULT[mode]}")
 
 
 def _match_name(devices: list[Device], mode: str, name: str) -> Device:

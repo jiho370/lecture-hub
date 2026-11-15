@@ -176,12 +176,12 @@ def test_devices_only_wasapi_capture_and_defaults(audio_backend):
 
 
 def test_wrong_device_kind_rejected_and_missing_default_not_guessed(audio_backend):
-    with pytest.raises(devices.DeviceError, match="not an available"):
+    with pytest.raises(devices.DeviceError, match="쓸 수 있는 마이크 입력이 아닙니다"):
         devices.select_device("mic", 3)
     audio_backend.default_input = -1
     audio_backend.default_loopback = None
     for mode in ("mic", "loopback"):
-        with pytest.raises(devices.DeviceError, match="No default"):
+        with pytest.raises(devices.DeviceError, match="기본 .+ 장치가 없습니다"):
             devices.select_device(mode)
     assert devices.select_device("loopback", 5).index == 5
 

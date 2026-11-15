@@ -19,10 +19,9 @@ import subprocess
 import time
 from pathlib import Path
 
+from lecturehub.core import proc
 from lecturehub.core.events import append
 from lecturehub.core.ids import new_ulid
-
-BELOW_NORMAL = 0x4000
 
 
 def joined_parts(connection: sqlite3.Connection) -> set[str]:
@@ -99,7 +98,7 @@ def _ffmpeg_concat(sources: list[Path], target: Path) -> None:
         subprocess.run([_tool("ffmpeg"), "-hide_banner", "-nostdin", "-v", "error", "-y", "-threads", "1",
                         "-f", "concat", "-safe", "0", "-i", str(listing), "-map", "0:a", "-ac", "1",
                         "-c:a", "libmp3lame", "-b:a", "96k", str(target)],
-                       check=True, capture_output=True, creationflags=BELOW_NORMAL if hasattr(subprocess, "STARTUPINFO") else 0)
+                       check=True, capture_output=True, creationflags=proc.BELOW_NORMAL | proc.NO_WINDOW)
     except subprocess.CalledProcessError as exc:
         raise ValueError("녹음을 이어 붙이지 못했습니다: " + exc.stderr.decode("utf-8", "replace")[-300:]) from exc
     finally:

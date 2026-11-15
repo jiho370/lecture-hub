@@ -34,6 +34,13 @@ def _library(root: Path):
     path = (owned / "lecturehub.sqlite").resolve()
     if not path.is_relative_to(owned):
         raise ValueError("DB 경로가 _lecturehub 밖을 가리킵니다.")
+    if db.auto_upgrade_allowed():  # installed build / public edition: its users have no command line to do this
+        if not path.is_file():
+            from .ingest import index_root
+
+            index_root(root)
+        else:
+            db.upgrade(path)
     if not path.is_file():
         raise ValueError("색인된 DB가 없습니다. 먼저 lecturehub index <학기 루트>를 실행하세요.")
     with closing(db.connect(path)) as connection:  # refuses a newer DB (D-051)

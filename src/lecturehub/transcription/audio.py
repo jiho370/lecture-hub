@@ -32,13 +32,16 @@ class AudioToolError(RuntimeError):
 def _tool(name: str) -> str:
     found = shutil.which(name)
     if not found:
-        raise AudioToolError(f"{name}가 PATH에 없습니다. ffmpeg를 설치하세요(winget install Gyan.FFmpeg).")
+        raise AudioToolError(f"{name}를 찾을 수 없습니다. 앱을 다시 설치해 보세요. "
+                             "(소스에서 실행할 때: winget install Gyan.FFmpeg)")
     return found
 
 
 def _run(arguments: list[str]) -> subprocess.CompletedProcess:
+    from lecturehub.core import proc
+
     result = subprocess.run(arguments, capture_output=True, text=True, encoding="utf-8",
-                            errors="replace", check=False)
+                            errors="replace", check=False, creationflags=proc.NO_WINDOW)
     if result.returncode:
         raise AudioToolError(f"{Path(arguments[0]).stem} 실패: {result.stderr[-1500:].strip()}")
     return result

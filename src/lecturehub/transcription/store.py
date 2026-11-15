@@ -39,7 +39,28 @@ def write_json(path: Path, payload) -> None:
 
 
 def read_json(path: Path, default=None):
+    """The file's JSON, or ``default`` when it is missing or broken.
+
+    A broken file (these are written atomically, so: a damaged disk or a hand edit) used to raise here, and the
+    callers on background threads then failed without a word. It now reads as "not there" — for consent.json that
+    means "no consent given", so the app asks again rather than sending anything — and the broken file is kept as
+    ``<name>.corrupt-<time>`` with a line in the app log."""
+    path = Path(path)
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8-sig"))
+        return json.loads(path.read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
         return default
+    except ValueError:
+        _keep_broken(path)
+        return default
+
+
+def _keep_broken(path: Path) -> None:
+    from lecturehub.core import applog
+
+    try:
+        if not list(path.parent.glob(f"{path.name}.corrupt-*")):
+            path.with_name(f"{path.name}.corrupt-{time.strftime('%Y%m%d-%H%M%S')}").write_bytes(path.read_bytes())
+        applog.LOG.error("읽을 수 없는 파일을 건너뜀: %s", path.name)
+    except OSError:
+        pass

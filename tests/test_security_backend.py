@@ -56,8 +56,6 @@ def test_SEC_recycle_waits_for_a_bin_record_that_shows_up_late(tmp_path):
     folder = tmp_path / "20261019_093513_mic"
     folder.mkdir()
     (folder / "segment_000001.flac").write_bytes(b"fLaC")
-    seen = {"paths": []}
-
     def shell(pointer):
         import shutil
         shutil.rmtree(folder)

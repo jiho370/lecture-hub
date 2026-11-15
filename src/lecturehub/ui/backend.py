@@ -12,13 +12,13 @@ import json
 import math
 import os
 import subprocess
-import sys
 import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from lecturehub.core import applog
 from lecturehub.core.fileio import atomic_write_json, atomic_write_text
 from lecturehub.core.textio import read_text_any
 from lecturehub.recorder.service import BOOKMARK_FILE, DISCARD_FILE, LIVE, PAUSE_FILE, STOP_FILE
@@ -37,12 +37,10 @@ BELOW_NORMAL_PRIORITY = 0x00004000  # live transcription never competes with the
 
 
 def console_python() -> str:
-    """python.exe next to the running interpreter (the app itself runs under pythonw)."""
-    exe = Path(sys.executable)
-    if getattr(sys, "frozen", False):  # installed build: the console helper takes the same "-m module" arguments
-        return str(exe.with_name("LectureHubWorker.exe"))
-    candidate = exe.with_name("python.exe")
-    return str(candidate if candidate.exists() else exe)
+    """The program that takes ``-m lecturehub …`` (core/proc.py: the worker exe in the installed build)."""
+    from lecturehub.core import proc
+
+    return proc.console_python()
 
 
 def spawn(args: list[str], *, stdout=subprocess.PIPE, cwd: str | None = None,
@@ -821,6 +819,10 @@ class Backend:
                        chirp: bool = False, quick: bool = True) -> dict:
         """Start ``lecturehub captions start`` in the background. Consent is stored only when the native dialog said
         yes (``store_consent``, checked by the Api); a blank course gets a yes for this run only (never stored)."""
+        from lecturehub.core import edition
+
+        if not edition.has("captions"):  # the button is hidden there; the call itself must refuse too
+            return {"ok": False, "reason": "이 판에는 실시간 자막 기능이 없습니다"}
         from lecturehub.transcription import captions
         from lecturehub.transcription.consent import NOTICES, ConsentStore, named
 
@@ -1957,7 +1959,7 @@ class Backend:
                 self._cli("lecture", "archive-copy")  # D-055: retry copies to 녹음본 that failed earlier
                 self._cli("lecture", "wav-cleanup")  # WAV → Recycle Bin only when the transcript is finished
             except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
-                pass  # retried at the next start; the recording is unaffected
+                applog.swallowed("시작할 때 녹음 보관 복사·WAV 정리")  # retried at the next start; recording unaffected
         resumed = []
         jobs = self.root / "_lecturehub" / "jobs"
         now_ms = int(time.time() * 1000)

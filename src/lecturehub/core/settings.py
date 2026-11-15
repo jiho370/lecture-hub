@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 
 ENV_ROOT = "LECTUREHUB_ROOT"
@@ -31,12 +32,34 @@ def settings_path() -> Path:
 
 
 def load() -> dict:
-    """The settings dict; a missing or unreadable file is an empty dict (never raises)."""
+    """The settings dict; a missing or unreadable file is an empty dict (never raises).
+
+    A file that is there but broken (a crash or a full disk while it was written, a hand edit) is not thrown
+    away: it is kept as ``settings.json.corrupt-<time>`` and the last good copy (``settings.json.bak``, written
+    by ``save``) is used instead. Before 2026-11-16 a broken file read as "nothing configured", the first-run
+    setup came back and the next save replaced everything."""
+    path = settings_path()
     try:
-        data = json.loads(settings_path().read_text(encoding="utf-8-sig"))
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except OSError:
+        return {}
+    except ValueError:
+        return _recover(path)
+    return data if isinstance(data, dict) else {}
+
+
+def _recover(path: Path) -> dict:
+    from . import applog
+
+    try:
+        kept = path.with_name(f"{path.name}.corrupt-{time.strftime('%Y%m%d-%H%M%S')}")
+        if not list(path.parent.glob(f"{path.name}.corrupt-*")):  # once: later reads of the same broken file add nothing
+            kept.write_bytes(path.read_bytes())
+            applog.LOG.error("설정 파일을 읽을 수 없어 사본을 남겼습니다: %s", kept.name)
+        backup = json.loads(path.with_name(path.name + ".bak").read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return {}
-    return data if isinstance(data, dict) else {}
+    return backup if isinstance(backup, dict) else {}
 
 
 def save(patch: dict) -> dict:
@@ -54,6 +77,12 @@ def save(patch: dict) -> dict:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".json.part")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:  # keep the last file that could be read, for load() to fall back on
+        previous = path.read_bytes()
+        if isinstance(json.loads(previous.decode("utf-8-sig")), dict):
+            path.with_name(path.name + ".bak").write_bytes(previous)
+    except (OSError, ValueError):
+        pass
     os.replace(tmp, path)
     return data
 

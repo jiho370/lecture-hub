@@ -24,6 +24,7 @@ from datetime import date, datetime, timedelta
 from datetime import time as clock_time
 from pathlib import Path
 
+from lecturehub.core import proc
 from lecturehub.core.events import EventStore
 from lecturehub.core.ids import new_ulid
 
@@ -34,7 +35,6 @@ FOLDER = "imports"
 EVIDENCE = "imported_from"
 DEVICES = ("phone", "laptop", "external_mic")
 KAKAO_FOLDER = "카카오톡 받은 파일"
-BELOW_NORMAL = 0x00004000
 _BASIS = {"filename": "파일 이름의 날짜·시각", "filename_date": "파일 이름의 날짜",
           "creation_time": "파일 안의 녹음 시각 기록", "mtime": "파일 수정 시각(받은 시각일 수 있음)"}
 
@@ -259,8 +259,7 @@ def _to_mp3(source: Path, target: Path) -> None:
     try:
         subprocess.run([_tool("ffmpeg"), "-hide_banner", "-nostdin", "-v", "error", "-n", "-threads", "1",
                         "-i", str(source), "-map", "0:a:0", "-ac", "1", "-c:a", "libmp3lame", "-b:a", "96k", str(target)],
-                       check=True, capture_output=True,
-                       creationflags=BELOW_NORMAL if hasattr(subprocess, "STARTUPINFO") else 0)
+                       check=True, capture_output=True, creationflags=proc.BELOW_NORMAL | proc.NO_WINDOW)
     except subprocess.CalledProcessError as exc:
         raise ValueError("MP3로 바꾸지 못했습니다: " + exc.stderr.decode("utf-8", "replace")[-300:]) from exc
 

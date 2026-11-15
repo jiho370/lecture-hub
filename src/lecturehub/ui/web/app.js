@@ -3105,6 +3105,22 @@
       `<div class="layout-row"><div class="layout-opts" role="radiogroup" aria-label="폴더 구성">${opts}</div><pre class="layout-tree" aria-label="폴더 미리 보기">${esc(tree)}</pre></div>` +
       (mode === "set" ? `<label class="dlg-check"><input type="checkbox" data-archive${L.archive_copies ? " checked" : ""}> 녹음 보관용 복사본도 과목별로 두기 (녹음본\\과목\\)</label>` : "");
   }
+  // settings: which app this is, where it keeps things, and the problem report file (nothing is sent by the app)
+  function aboutSection(a, report, u) {
+    if (!a || !a.ok) return "";
+    const update = !u || !u.possible ? "" : `<label class="dlg-check"><input type="checkbox" data-update-check${u.on ? " checked" : ""}> 새 버전이 나오면 알려 주기 <small>(하루 한 번 버전 번호만 확인합니다. 보내는 정보는 없고, 설치는 직접 합니다.)</small></label>
+      ${u.available ? `<div class="ca"><b>새 버전 ${esc(u.latest)}이 있습니다.</b> <button data-a="update-open">내려받기 페이지 열기 ↗</button></div>` : ""}`;
+    const size = (n) => n == null ? "" : ` · ${n < 1024 ? n + " B" : Math.round(n / 1024) + " KB"}`;
+    const plan = report.plan ? `<div class="report-plan"><b>들어가는 것</b><ul>${report.plan.files.map((f) => `<li><code>${esc(f.name)}</code>${size(f.bytes)}<br><small>${esc(f.about)}</small></li>`).join("")}</ul>
+      <b>들어가지 않는 것</b><ul>${report.plan.excluded.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : "";
+    return `<h5>앱 정보 · 문제 보고</h5>
+      <p>Lecture Hub ${esc(a.version)}${a.edition === "public" ? " (공개판)" : ""}${a.installed ? "" : " · 소스에서 실행 중"}. 앱을 지워도 학기 폴더, 설정, 기록은 이 PC에 남습니다.</p>
+      ${update}
+      <div class="ca"><button data-a="about-open" data-id="semester"${a.folders.semester ? "" : " disabled"}>학기 폴더 열기</button><button data-a="about-open" data-id="settings">설정 폴더 열기</button><button data-a="about-open" data-id="logs">기록 폴더 열기</button>${a.notices.length ? `<button data-a="about-open" data-id="notices">라이선스·고지 보기</button>` : ""}</div>
+      <p>앱이 이상하게 동작하면 문제 보고 파일을 만들어 개발자에게 직접 보내 주세요. 앱이 자동으로 보내는 것은 없습니다. 녹음, 전사, 노트, 키는 들어가지 않고, 경로 속의 사용자 이름과 과목·파일 이름은 가려집니다.</p>
+      ${plan}<div class="ca"><button data-a="report">${report.plan ? "이대로 만들기" : "문제 보고 파일 만들기"}</button><span class="cmsg">${esc(report.msg)}</span></div>`;
+  }
+
   function cleanupRow(c) {
     if (!c || !c.ok) return `<p class="err">${esc((c && c.error) || "녹음 정리 설정을 읽지 못했습니다")}</p>`;
     return `<div class="cleanup-row"><label class="dlg-check"><input type="checkbox" data-cleanup${c.enabled ? " checked" : ""}> Google 전사가 끝나고</label>` +
@@ -3127,6 +3143,8 @@
       s.layout = await api.folder_layout_get();
       s.cleanup = await api.audio_cleanup_get();
       s.live = await api.live_engine_get();
+      s.about = await api.about();
+      s.update = await api.update_status(false);
       const gsrPrefs = s.labs.gsr && (ui.info.edition || {}).name !== "public";
       if (gsrPrefs && !gsr) {  // the owner's 그스룸 list and room order (full build only), loaded once and kept while typing
         const [c, r] = [await api.gsr_companions_get(), await api.gsr_rooms_get()];
@@ -3139,6 +3157,7 @@
       draw(s);
     }
     let gsr = null;  // 그스룸 saved companions + room order being edited (full build)
+    const report = { plan: null, msg: "" };  // problem report: the list of what goes in is shown before it is made
     let last = null;  // the whole screen state: a "checking…" redraw reuses it (conn_status alone lacks the AI/layout parts)
     function draw(s) {
       const old = scrim.querySelector(".dialog"), keep = old ? [old.scrollTop, scrim.scrollTop] : null;  // a redraw keeps the place
@@ -3177,11 +3196,13 @@
             <label>가까운 방 번호 <input class="ask short" data-g="center" value="${esc(s.gsr.rooms.center)}" placeholder="416" inputmode="decimal"></label>
             <label class="dlg-check"><input type="checkbox" data-g="prefer_monitor"${s.gsr.rooms.prefer_monitor ? " checked" : ""}> 모니터 있는 방 먼저</label></div>
           <div class="ca"><button data-a="gsrrooms">순서 저장</button><span class="cmsg">${esc(s.gsr.rmsg)}</span></div></div>` : ""}
+        ${aboutSection(s.about, report, s.update)}
         <div class="acts"><button data-a="refind">프로그램 다시 찾기</button><button class="primary" data-a="done">닫기</button></div></div>`;
       const dlg = scrim.querySelector(".dialog");
       if (dlg && keep) { dlg.scrollTop = keep[0]; scrim.scrollTop = keep[1]; }
     }
     scrim.addEventListener("change", async (e) => {
+      if (e.target.matches("[data-update-check]")) { await api.update_set(e.target.checked); return; }
       if (e.target.matches("[data-live-engine]")) { const r = await api.live_engine_set(e.target.value); toast(r.ok ? "실시간 전사 엔진을 바꿨습니다 · 다음에 켤 때부터" : r.error); return; }
       const engine = e.target.closest("[data-ai-feature]");
       if (engine) { const r = await api.ai_select(engine.value, engine.dataset.aiFeature); if (!r.ok) toast(r.error); await load(); return; }
@@ -3226,6 +3247,14 @@
       if (a === "done") { scrim.remove(); loadEngines(); return; }
       if (a === "tt") { if (await openTimetable()) await load(); return; }
       if (a === "refind") { await load(true); return; }
+      if (a === "update-open") { const r = await api.update_open(); if (!r.ok) toast(r.error); return; }
+      if (a === "about-open") { const r = await api.about_open(b.dataset.id); if (!r.ok) toast(r.error); return; }
+      if (a === "report") {
+        if (!report.plan) { const r = await api.report_plan(); if (r.ok) report.plan = r; else report.msg = r.error; return draw(last); }
+        report.msg = "만드는 중…"; draw(last);
+        const r = await api.report_make();
+        report.msg = r.ok ? `만들었습니다: ${r.name} (탐색기에 표시)` : r.error; report.plan = null; return draw(last);
+      }
       if (a === "gsrsave" && gsr) { const r = await api.gsr_companions_set(matesText(gsr.rows)); gsr.msg = r.ok ? `저장했습니다(${r.count}명)` : r.error; return draw(last); }
       if (a === "gsrrooms" && gsr) {
         const q = gsr.rooms, r = await api.gsr_rooms_set({ floor_first: q.floor_first, avoid: q.avoid, center: String(q.center).trim(), prefer_monitor: !!q.prefer_monitor });
@@ -3485,6 +3514,9 @@
       document.body.prepend(bar);
       bar.querySelector("#trialLeave").onclick = () => runSetup();
     }
+    api.update_status(true).then((u) => {  // at most one request a day; says nothing when offline or up to date
+      if (u && u.available) toast(`새 버전 ${u.latest}이 나왔습니다 · 설정 맨 아래 '앱 정보'에서 내려받기 페이지를 열 수 있어요`);
+    }).catch(() => {});
     ui.course = ui.info.course || "";
     ui.courseSource = ui.course ? "timetable_auto" : "unknown";  // D-052: a timetable pre-fill is not a user pick
     { const s = ui.course && sourceFor(ui.course); if (s) { ui.mic = s.src !== "pc"; ui.pc = s.src !== "mic"; } }

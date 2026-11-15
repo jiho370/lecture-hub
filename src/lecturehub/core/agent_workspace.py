@@ -10,7 +10,6 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 SKILLS_SRC = Path(__file__).resolve().parents[1] / "agent_skills"
@@ -80,7 +79,10 @@ def note_write_dirs(root: Path, folders) -> list[Path]:
 def launch_env(root: Path, pack: Path | None = None) -> dict[str, str]:
     """Environment for the helper's console: the app's own python, the chosen data folder and, when the app
     already made it, the note pack JSON (the sandboxed helper then need not open the database to read it)."""
-    env = {**os.environ, "LECTUREHUB_PY": sys.executable, "LECTUREHUB_ROOT": str(root), "PYTHONUTF8": "1"}
+    from . import proc
+
+    # not sys.executable: in the installed build that is the window exe, which ignores "-m lecturehub …"
+    env = {**os.environ, "LECTUREHUB_PY": proc.console_python(), "LECTUREHUB_ROOT": str(root), "PYTHONUTF8": "1"}
     env.pop("LECTUREHUB_NOTE_PACK", None)
     if pack:
         env["LECTUREHUB_NOTE_PACK"] = str(pack)

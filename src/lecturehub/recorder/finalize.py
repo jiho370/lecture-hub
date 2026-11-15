@@ -20,6 +20,7 @@ from .segments import HEADER_SIZE, inspect_segment, segment_paths
 def _run(arguments: list[str]) -> subprocess.CompletedProcess:
     result = subprocess.run(
         arguments, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
+        creationflags=0x08000000 if os.name == "nt" else 0,  # no console window (the app is a windowed exe)
     )
     if result.returncode:
         raise RuntimeError(f"FFmpeg 검증/인코딩 실패: {result.stderr[-2000:].strip()}")
@@ -62,6 +63,7 @@ def _encoded_duration_ms(ffmpeg: str, path: Path, sample_rate: int, codec_name: 
         [ffmpeg, "-nostdin", "-v", "error", "-xerror", "-i", str(path),
          "-map", "0:a:0", "-f", "s16le", "-acodec", "pcm_s16le", "-"],
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        creationflags=0x08000000 if os.name == "nt" else 0,
     )
     count = 0
     try:

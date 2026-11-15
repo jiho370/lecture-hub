@@ -46,19 +46,9 @@ def default_dest() -> Path:
 
 
 def _slides_pdf(path: Path) -> None:
-    import pymupdf as fitz  # PyMuPDF (already used to read slides)
+    from lecturehub.materials import pdfdoc  # pypdfium2; PyMuPDF (AGPL) must never be needed at run time
 
-    font = Path(r"C:\Windows\Fonts\malgun.ttf")
-    doc = fitz.open()
-    for title, lines in SLIDES:
-        page = doc.new_page(width=960, height=540)
-        kwargs = {"fontname": "malgun", "fontfile": str(font)} if font.is_file() else {}
-        page.insert_text((60, 90), title, fontsize=34, **kwargs)
-        for n, line in enumerate(lines):
-            page.insert_text((80, 180 + n * 60), "• " + line, fontsize=24, **kwargs)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    doc.save(str(path))
-    doc.close()
+    pdfdoc.write_slides(path, SLIDES)
 
 
 def _recording(root: Path, started: datetime) -> Path:
