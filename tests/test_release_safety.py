@@ -93,3 +93,40 @@ def test_a_missing_truststore_keeps_the_app_working_with_the_bundled_list(monkey
 
 def test_self_check_requires_what_a_release_needs():
     assert "truststore" in selfcheck.REQUIRED_MODULES and "pymupdf" in selfcheck.FORBIDDEN_MODULES
+
+
+def test_the_hidden_window_walk_names_things_the_page_really_has():
+    """The self-check walks the real page by element id. A renamed element must fail here, on every machine, and
+    not only in the build's hidden-window step."""
+    import re
+    from pathlib import Path
+
+    web = Path(selfcheck.__file__).resolve().parents[1] / "ui" / "web"
+    page, script = (web / "index.html").read_text(encoding="utf-8"), (web / "app.js").read_text(encoding="utf-8")
+    walked = " ".join(step["do"] + " " + step["wait"] for step in selfcheck._WALK)
+    ids = set(re.findall(r"getElementById\('([A-Za-z0-9_]+)'\)", walked)) | {"courseList"}
+    assert ids >= {"lvList", "audio", "htmlTab", "htmlFrame", "settingsBtn"}
+    for name in ids:
+        assert f'id="{name}"' in page, name
+    assert "window.__lecturehubReady = true" in script  # what the walk waits for first
+    assert "data-lecture=" in script and "securitypolicyviolation" in script  # what it clicks, what reports a block
+    assert 'report(`csp: ' in script  # the prefix the walk treats as a failure
+    assert "앱 정보" in script  # the settings screen's last section, which the walk waits for
+
+
+def test_the_page_policy_blocks_inline_script_and_talks_to_no_network():
+    """The page's own security policy, as written. Whether WebView2 enforces it without breaking the window is
+    checked by the hidden-window walk of the self-check (build step); this guards the text."""
+    import re
+    from pathlib import Path
+
+    page = (Path(selfcheck.__file__).resolve().parents[1] / "ui" / "web" / "index.html").read_text(encoding="utf-8")
+    found = re.search(r'<meta http-equiv="Content-Security-Policy" content="([^"]+)">', page)
+    assert found
+    policy = {part.split()[0]: part.split()[1:] for part in found.group(1).split(";") if part.strip()}
+    assert policy["default-src"] == ["'none'"] and policy["connect-src"] == ["'none'"]
+    assert "'unsafe-inline'" not in policy["script-src"] and "'unsafe-eval'" not in policy["script-src"]
+    assert not any(source.startswith("http") for source in policy["script-src"])
+    assert policy["object-src"] == ["'none'"] and policy["base-uri"] == ["'none'"]
+    assert not re.search(r"<script(?![^>]*\bsrc=)[^>]*>", page)  # no inline script in the page itself
+    assert not re.search(r"\son[a-z]+\s*=\s*[\"']", page)  # no inline event handler either

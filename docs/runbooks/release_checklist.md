@@ -18,7 +18,7 @@
    - "NOT FOR RELEASE"가 찍히면 고정 ffmpeg가 아니다. 그 빌드는 내지 않는다.
 8. 자체 점검 두 가지가 모두 통과해야 한다.
    - `dist\LectureHub\LectureHubWorker.exe selfcheck`
-   - `dist\LectureHub\LectureHub.exe --smoke --out <파일>` (숨긴 창 하나, 종료 코드 0)
+   - `dist\LectureHub\LectureHub.exe --smoke --out <파일>` (숨긴 창 하나로 실제 화면을 걷는다: 회차·녹음 재생기·정리본·설정. 종료 코드 0)
 9. GitHub Actions `build`가 초록인지 본다. 여기서 깨끗한 Windows에 조용히 설치 → 자체 점검 → 제거까지 한다.
 10. 이 PC에서 손으로 한 번: 설치 프로그램으로 설치(임시 설정 경로) → 첫 설정 → 5분 녹음 → 수업 연결 → Google 전사 → 정리본 → 문제 보고 파일 → 제거. 제거 뒤 학기 폴더와 설정이 남아 있는지 본다.
 11. 이전 버전 위에 새 버전을 설치해 본다. 설정과 수업 목록이 그대로이고, DB 형식이 바뀌었으면 `_lecturehub\backup`에 백업이 생겼는지 본다.

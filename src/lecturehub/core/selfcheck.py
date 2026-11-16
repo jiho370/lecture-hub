@@ -60,11 +60,12 @@ def run(*, window: bool = False, keep: bool = False) -> dict:
         root_holder: dict = {}
         if _step(results, "첫 설정 → 수업 목록 만들기", lambda: _first_run(scratch, root_holder)):
             _step(results, "수업 목록 읽기", lambda: _sidebar(root_holder["root"]))
-        _step(results, "체험 학기 만들기(녹음·전사·정리본 흐름)", lambda: _trial(scratch))
+        trial: dict = {}
+        _step(results, "체험 학기 만들기(녹음·전사·정리본 흐름)", lambda: _trial(scratch, trial))
         _step(results, "도우미 작업 폴더", _agent_workspace)
         _step(results, "문제 보고 파일", lambda: _report(scratch, root_holder.get("root")))
-        if window:
-            _step(results, "창 화면 불러오기(숨김)", _window)
+        if window:  # last: it points the temporary settings at the trial semester
+            _step(results, "실제 화면 걷기(숨김 창: 회차·녹음·정리본·설정)", lambda: _window(trial.get("root")))
     finally:
         for name, value in saved.items():
             if value is None:
@@ -169,12 +170,13 @@ def _sidebar(root: Path) -> str:
     return f"과목 {len(shown['courses'])}개"
 
 
-def _trial(scratch: Path) -> str:
+def _trial(scratch: Path, holder: dict) -> str:
     from lecturehub.index import demo
 
     made = demo.make(scratch / "체험 학기")
     if made.get("state") not in ("made", "ready"):
         raise RuntimeError(f"체험 학기 상태: {made.get('state')}")
+    holder["root"] = Path(made["root"])
     return str(made.get("state"))
 
 
@@ -200,29 +202,120 @@ def _report(scratch: Path, root: Path | None) -> str:
     return f"파일 {len(names)}개"
 
 
-def _window() -> str:
-    """One hidden window: does WebView2 load the app's page and run its script?"""
+READY_WAIT_S = 120.0  # a cold WebView2 on a busy build machine is slow; a healthy app is ready in a few seconds
+
+# what the hidden window is asked, in order. Each is one expression: ``do`` is repeated until it answers 'ok' (the
+# thing to press is drawn a moment after the page is ready), then ``wait`` is polled until it is true.
+_WALK = (
+    {"name": "과목 펼치기", "do": "(function(){var e=document.querySelector('#courseList [data-toggle]');"
+                               "if(!e)return 'none';if(!e.classList.contains('open'))e.click();return 'ok'})()",
+     "wait": "!!document.querySelector('#courseList [data-lecture]')"},
+    {"name": "회차 열기", "do": "(function(){var e=document.querySelector('#courseList [data-lecture]');"
+                              "if(!e)return 'none';e.click();return 'ok'})()",
+     "wait": "document.getElementById('lvList') && document.getElementById('lvList').style.display !== 'none'"},
+    # A window that was never shown does not load sound at all (WebView2 keeps <audio> at "loading" while the page is
+    # hidden, with or without a policy; measured 2026-11-16). So this step checks what a hidden window can show: the
+    # player got its address on the local media server and nothing was refused. That the policy lets the sound itself
+    # load is tested in a page that counts as visible (tests/test_release_csp.py, windowless Edge).
+    {"name": "녹음 듣기 준비", "do": "(function(){var a=document.getElementById('audio');return a&&a.src?'ok':'none'})()",
+     "wait": "(function(){var a=document.getElementById('audio');return a.src.indexOf('http://127.0.0.1:') === 0 "
+             "&& a.src.indexOf('/m/') > 0 && !a.error && "
+             "document.getElementById('player').className === 'player'})()",
+     "why": "(function(){var a=document.getElementById('audio');return 'src=' + String(a.src).slice(0, 60) + "
+            "' error=' + (a.error ? a.error.code + ' ' + a.error.message : '-')})()"},
+    {"name": "정리본 열기", "do": "(function(){var t=document.getElementById('htmlTab');if(!t||t.hidden)return 'none';"
+                               "t.click();return 'ok'})()",
+     "wait": "(function(){var f=document.getElementById('htmlFrame');return !!(f && f.contentDocument && "
+             "f.contentDocument.body && f.contentDocument.body.innerText.length > 200)})()"},
+    {"name": "설정 열기", "do": "(function(){document.getElementById('settingsBtn').click();return 'ok'})()",
+     "wait": "!!document.querySelector('.scrim') && document.body.innerText.indexOf('앱 정보') >= 0"},
+)
+_BROKEN_IMAGES = ("Array.prototype.filter.call(document.images,function(i){return i.getAttribute('src') && i.complete && "
+                  "i.naturalWidth === 0}).map(function(i){return String(i.src).slice(0, 80)}).join(' | ')")
+
+
+def _window(trial_root: Path | None = None) -> str:
+    """One hidden window with the REAL page and the REAL API on the trial semester (fake sound engine): the page
+    must finish starting, open a lecture with its sound and its note, and open the settings, without one thing
+    being blocked by the page's own security policy and without a script error. This is what would catch a policy
+    (or a packaging slip) that breaks the window while every unit test still passes."""
     import threading
 
     import webview
 
-    from lecturehub.ui.app import WEB
+    from lecturehub.ui.app import WEB, Api, open_library
+    from lecturehub.ui.backend import Backend
+    from lecturehub.ui.media_server import MediaServer
 
-    seen: dict = {}
-    window = webview.create_window("Lecture Hub self-check", url=str(WEB / "index.html"), hidden=True)
+    from . import settings
 
-    def probe():
+    if trial_root is not None:  # show the trial semester: it has a lecture with sound, slides and a note
+        from lecturehub.ui.setup import write_recorder_config
+
+        table = trial_root / "시간표.csv"
+        write_recorder_config(trial_root, table if table.is_file() else None, replace=True)
+        settings.save({"data_root": str(trial_root), "trial": True})
+
+    reported: list[str] = []
+
+    class Watched(Api):
+        def client_error(self, text):  # the page reports blocked things ("csp: ...") and script errors here
+            reported.append(str(text)[:300])
+            return super().client_error(text)
+
+    backend = Backend(fake_engine=True)
+    api = Watched(backend, open_library(backend.root), MediaServer(), None)
+    seen: dict = {"steps": []}
+    window = webview.create_window("Lecture Hub self-check", url=str(WEB / "index.html"), js_api=api, hidden=True,
+                                   width=1400, height=900)
+    api._main = window
+
+    def until(expression: str, seconds: float) -> bool:
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if window.evaluate_js(expression):
+                return True
+            time.sleep(0.4)
+        return False
+
+    def walk():
         try:
-            if window.events.loaded.wait(60):
-                seen["title"] = window.evaluate_js("document.title")
-                seen["script"] = window.evaluate_js("typeof document.querySelector === 'function'")
+            started = time.monotonic()
+            if not window.events.loaded.wait(READY_WAIT_S) or not until("window.__lecturehubReady === true", READY_WAIT_S):
+                seen["error"] = f"화면이 {int(READY_WAIT_S)}초 안에 준비되지 않았습니다"
+                return
+            seen["ready_s"] = round(time.monotonic() - started, 1)
+            if trial_root is None:
+                return
+            for step in _WALK:
+                if not until(f"({step['do']}) === 'ok'", 40):
+                    seen["error"] = f"{step['name']}: 누를 것이 화면에 없습니다"
+                    return
+                if not until(step["wait"], 40):
+                    why = window.evaluate_js(step["why"]) if step.get("why") else ""
+                    seen["error"] = f"{step['name']}: 눌렀는데 화면이 따라오지 않았습니다 {why}".rstrip()
+                    return
+                seen["steps"].append(step["name"])
+            time.sleep(1.5)  # late violations (images, fonts) arrive after the screen is drawn
+            seen["broken_images"] = window.evaluate_js(_BROKEN_IMAGES)
         except Exception as exc:  # noqa: BLE001
             seen["error"] = f"{type(exc).__name__}: {exc}"
         finally:
-            window.destroy()
+            try:
+                backend.stop_live_helpers()
+            finally:
+                window.destroy()
 
-    threading.Thread(target=probe, daemon=True).start()
+    threading.Thread(target=walk, daemon=True).start()
     webview.start(private_mode=True)
-    if seen.get("error") or not seen.get("script"):
-        raise RuntimeError(seen.get("error") or "화면이 60초 안에 뜨지 않았습니다")
-    return f"제목: {seen.get('title')}"
+    blocked = [line for line in reported if line.startswith("csp:")]
+    errors = [line for line in reported if line.startswith("error:")]
+    if seen.get("error"):
+        raise RuntimeError(f"{seen['error']} · 화면이 알린 것: {reported[:5]}")
+    if blocked:
+        raise RuntimeError(f"화면 보안 정책이 앱 자신의 것을 막았습니다: {blocked[:5]}")
+    if errors:
+        raise RuntimeError(f"화면 스크립트 오류: {errors[:3]}")
+    if seen.get("broken_images"):
+        raise RuntimeError(f"그림이 뜨지 않았습니다: {seen['broken_images']}")
+    return f"준비 {seen.get('ready_s')}초, {' → '.join(seen['steps']) or '첫 화면'}, 막힌 것 없음"
