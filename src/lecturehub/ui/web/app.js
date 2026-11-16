@@ -3070,7 +3070,7 @@
 
   function applyLabs() {
     // the public edition has no 질의응답 and no 자막 buttons (user 2026-11-14); the owner's app keeps both
-    [["qaBtn", "qa"], ["capBtn", "captions"]].forEach(([id, k]) => { const el = $(id); if (el && !ed(k)) { el.hidden = true; el.style.display = "none"; } });
+    [["qaBtn", "qa"], ["capBtn", "captions"], ["maiHint", "mai"]].forEach(([id, k]) => { const el = $(id); if (el && !ed(k)) { el.hidden = true; el.style.display = "none"; } });
     const labs = (ui.info && ui.info.labs) || {}, feats = (ui.info && ui.info.features) || {};
     const rules = [["roomBtn", "gsr", "gsr"], ["memBtn", "memorizer", null]];
     rules.forEach(([id, lab, feat]) => {
@@ -3109,16 +3109,16 @@
   function aboutSection(a, report, u) {
     if (!a || !a.ok) return "";
     const update = !u || !u.possible ? "" : `<label class="dlg-check"><input type="checkbox" data-update-check${u.on ? " checked" : ""}> 새 버전이 나오면 알려 주기 <small>(하루 한 번 버전 번호만 확인합니다. 보내는 정보는 없고, 설치는 직접 합니다.)</small></label>
-      ${u.available ? `<div class="ca"><b>새 버전 ${esc(u.latest)}이 있습니다.</b> <button data-a="update-open">내려받기 페이지 열기 ↗</button></div>` : ""}`;
+      ${u.available ? `<div class="ca gap"><b>새 버전 ${esc(u.latest)}이 있습니다.</b> <button data-a="update-open">내려받기 페이지 열기 ↗</button></div>` : ""}`;
     const size = (n) => n == null ? "" : ` · ${n < 1024 ? n + " B" : Math.round(n / 1024) + " KB"}`;
     const plan = report.plan ? `<div class="report-plan"><b>들어가는 것</b><ul>${report.plan.files.map((f) => `<li><code>${esc(f.name)}</code>${size(f.bytes)}<br><small>${esc(f.about)}</small></li>`).join("")}</ul>
       <b>들어가지 않는 것</b><ul>${report.plan.excluded.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : "";
     return `<h5>앱 정보 · 문제 보고</h5>
       <p>Lecture Hub ${esc(a.version)}${a.edition === "public" ? " (공개판)" : ""}${a.installed ? "" : " · 소스에서 실행 중"}. 앱을 지워도 학기 폴더, 설정, 기록은 이 PC에 남습니다.</p>
       ${update}
-      <div class="ca"><button data-a="about-open" data-id="semester"${a.folders.semester ? "" : " disabled"}>학기 폴더 열기</button><button data-a="about-open" data-id="settings">설정 폴더 열기</button><button data-a="about-open" data-id="logs">기록 폴더 열기</button>${a.notices.length ? `<button data-a="about-open" data-id="notices">라이선스·고지 보기</button>` : ""}</div>
+      <div class="ca gap"><button data-a="about-open" data-id="semester"${a.folders.semester ? "" : " disabled"}>학기 폴더 열기</button><button data-a="about-open" data-id="settings">설정 폴더 열기</button><button data-a="about-open" data-id="logs">기록 폴더 열기</button>${a.notices.length ? `<button data-a="about-open" data-id="notices">라이선스·고지 보기</button>` : ""}</div>
       <p>앱이 이상하게 동작하면 문제 보고 파일을 만들어 개발자에게 직접 보내 주세요. 앱이 자동으로 보내는 것은 없습니다. 녹음, 전사, 노트, 키는 들어가지 않고, 경로 속의 사용자 이름과 과목·파일 이름은 가려집니다.</p>
-      ${plan}<div class="ca"><button data-a="report">${report.plan ? "이대로 만들기" : "문제 보고 파일 만들기"}</button><span class="cmsg">${esc(report.msg)}</span></div>`;
+      ${plan}<div class="ca gap"><button data-a="report">${report.plan ? "이대로 만들기" : "문제 보고 파일 만들기"}</button><span class="cmsg">${esc(report.msg)}</span></div>`;
   }
 
   function cleanupRow(c) {
@@ -3512,6 +3512,7 @@
     applyAppearance(appearance);
     ui.ai = ai;
     if (matchMedia("(max-width: 1180px)").matches) { ui.sideHidden = true; ui.sideInHome = false; }
+    applyLabs();  // before the first-run wizard too: the page behind it must not show features this edition lacks
     if (ui.info.needs_setup) { await runSetup(); return; }  // first run: the wizard saves the folder and closes the app
     if (ui.info.trial) {  // synthetic trial semester: one line on top until the user picks a real folder
       const bar = document.createElement("div");

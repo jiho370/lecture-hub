@@ -842,10 +842,9 @@ class Backend:
                        chirp: bool = False, quick: bool = True) -> dict:
         """Start ``lecturehub captions start`` in the background. Consent is stored only when the native dialog said
         yes (``store_consent``, checked by the Api); a blank course gets a yes for this run only (never stored)."""
-        from lecturehub.core import edition
-
-        if not edition.has("captions"):  # the button is hidden there; the call itself must refuse too
-            return {"ok": False, "reason": "이 판에는 실시간 자막 기능이 없습니다"}
+        # No edition check here: in the public edition "captions" only hides the separate 자막 button; the live
+        # transcription pane of the recording screen starts through this same call (found 2026-11-16 by running
+        # the installed app: a guard added here would have switched live transcription off for every public user).
         from lecturehub.transcription import captions
         from lecturehub.transcription.consent import NOTICES, ConsentStore, named
 
@@ -1845,8 +1844,11 @@ class Backend:
             creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0,
             env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"})
         if result.returncode:
-            message = (result.stderr or result.stdout).strip()
-            raise RuntimeError(message.splitlines()[-1] if message else f"lecturehub {args[0]} failed")
+            # the command line draws a box around its errors: keep the words, drop the frame
+            frame = "│┃|╭╮╰╯┌┐└┘─━"
+            lines = [line.strip().strip(frame).strip() for line in (result.stderr or result.stdout).splitlines()]
+            lines = [line for line in lines if line and line.strip("─━ ") not in ("", "Error")]
+            raise RuntimeError(lines[-1] if lines else f"lecturehub {args[0]} failed")
         lines = [line for line in result.stdout.splitlines() if line.strip()]
         return json.loads(lines[-1]) if lines else None
 
@@ -1975,6 +1977,8 @@ class Backend:
 
     def resume_jobs(self) -> list[str]:
         """At app start: register finished jobs, resume jobs whose quota wait is over or that stopped midway."""
+        if self.needs_setup:  # first run: no semester folder yet, so there is nothing to resume or tidy
+            return []
         self._register_finished_jobs()
         recording = self.recording_anywhere(max_age=0)  # the engine may have kept recording while the app was closed
         if not recording:  # AGENTS §2.7: no big copies/hashes or deletions next to a running recorder

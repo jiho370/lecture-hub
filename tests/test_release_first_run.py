@@ -109,12 +109,14 @@ def test_installed_public_build_stays_public(tmp_path, monkeypatch):
     assert edition.name() == "public" and not edition.has("assignment")
 
 
-def test_captions_refuse_in_the_public_edition(tmp_path, monkeypatch):
+def test_live_transcription_is_not_switched_off_in_the_public_edition(tmp_path, monkeypatch):
+    """"captions" in the public edition hides only the separate 자막 button. The recording screen's live
+    transcription starts through Backend.captions_start, so that call must not look at the edition."""
+    import inspect
+
     from lecturehub.ui.backend import Backend
 
-    monkeypatch.setenv("LECTUREHUB_EDITION", "public")
-    result = Backend.captions_start(object(), "합성 과목")  # refuses before touching the backend at all
-    assert result["ok"] is False and "자막" in result["reason"]
+    assert "edition.has" not in inspect.getsource(Backend.captions_start)
 
 
 # ---------- nothing AGPL is needed at run time (PyMuPDF is for tests and tools only)
@@ -190,3 +192,38 @@ def test_second_window_on_the_same_settings_is_refused(tmp_path):
     other = single_instance.lock_name(tmp_path / "other" / "settings.json")
     assert other != single_instance.lock_name(tmp_path / "settings.json")
     assert single_instance.lock_name(settings.settings_path()).startswith("LectureHub.App.")
+
+
+# ---------- found by running the installed app by hand (2026-11-16)
+def test_first_run_does_not_run_semester_jobs_before_a_folder_is_chosen(tmp_path, monkeypatch):
+    from lecturehub.ui.backend import Backend
+
+    calls = []
+    fake = type("B", (), {"needs_setup": True, "_cli": lambda self, *a, **k: calls.append(a)})()
+    assert Backend.resume_jobs(fake) == [] and calls == []
+
+
+def test_command_line_error_box_is_reduced_to_its_words(tmp_path, monkeypatch):
+    import subprocess
+    from types import SimpleNamespace
+
+    from lecturehub.ui import backend as module
+
+    box = ("┌─ Error ─────────────────────┐\n│ Invalid value for '--root': 폴더가 없습니다.   │\n"
+           "└─────────────────────────────┘\n")
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=2, stdout="", stderr=box))
+    fake = SimpleNamespace(python="python", root=tmp_path)
+    with pytest.raises(RuntimeError, match="폴더가 없습니다") as caught:
+        module.Backend._cli(fake, "lecture", "archive-copy")
+    assert "─" not in str(caught.value) and "│" not in str(caught.value)
+
+
+def test_page_hides_what_the_edition_lacks_before_the_first_run_wizard():
+    from pathlib import Path
+
+    import lecturehub
+
+    web = Path(lecturehub.__file__).parent / "ui" / "web"
+    script = (web / "app.js").read_text(encoding="utf-8")
+    assert script.index("applyLabs();  // before the first-run wizard") < script.index("if (ui.info.needs_setup) { await runSetup(); return; }")
+    assert 'id="maiHint"' in (web / "index.html").read_text(encoding="utf-8") and '["maiHint", "mai"]' in script
