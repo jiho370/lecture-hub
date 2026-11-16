@@ -21,6 +21,7 @@ recorder = [
 transcribe = [
     "httpx>=0.27",
     "tzdata>=2024.1; sys_platform == 'win32'",  # D-054: Pacific-time quota day on Windows
+    "truststore>=0.10",  # HTTPS verified against the Windows certificate store (school/company networks)
     "google-cloud-speech>=2.26",  # live captions: Chirp 3 confirmed lines (gcloud login)
     "websockets>=13",  # live captions: Gemini Live quick line
 ]

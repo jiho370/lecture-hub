@@ -128,6 +128,71 @@ def probe(args, emit: Emitter) -> int:
     return 0
 
 
+STALL_SECONDS = 5.0        # a microphone delivers sound every few ms; this long without any is a dead stream
+RETRY_EVERY_S = 3.0
+RECOVER_LIMIT_S = 600.0    # keep trying this long (a laptop that slept, a headset plugged back), then save and stop
+DISK_CHECK_EVERY_S = 20.0
+
+
+class Recovery:
+    """Open the device again when the sound stopped arriving (release review 2026-11-16).
+
+    Before this, a PC that slept and woke, or a headset pulled out and put back, left the recording either ended
+    or running without sound, and the only sign was a quiet-room warning half a minute later. Now the engine
+    says ``stalled``, opens the device again every few seconds and carries on in the same session
+    (``recovered``, with the gap written to gaps.json). After RECOVER_LIMIT_S without success it gives up and the
+    recording is saved as far as it got.
+
+    Only for real devices (``source.recoverable``): a synthetic source that ends has simply ended. A stream that
+    merely delivers nothing counts as stalled for the microphone only; a PC-sound (loopback) stream is silent by
+    design while nothing plays. Nothing here runs while sound is arriving, so it cannot disturb a healthy recording.
+    """
+
+    def __init__(self, session, args, emit: Emitter, make=None, clock=time.monotonic):
+        self.session, self.args, self.emit, self.clock = session, args, emit, clock
+        self.make = make or _make_source
+        self.since: float | None = None
+        self.since_ms = 0
+        self.next_try = 0.0
+        self.count = 0
+        self.last_error = ""
+
+    @property
+    def stalled(self) -> bool:
+        return self.since is not None
+
+    def reason(self) -> str | None:
+        """Why the source needs reopening now, or ``None`` when sound is arriving."""
+        source = self.session.source
+        if source.error or not source.active:
+            return "source_lost"
+        if self.args.mode == "mic" and self.session.idle_seconds() >= STALL_SECONDS:
+            return "no_data"
+        return None
+
+    def step(self, reason: str) -> str:
+        """One attempt (at most every RETRY_EVERY_S): ``"recovered"``, ``"waiting"`` or ``"give_up"``."""
+        now = self.clock()
+        if self.since is None:
+            self.since, self.since_ms, self.next_try = now, now_ms(), now
+            self.emit("stalled", reason=reason)
+        if now - self.since > RECOVER_LIMIT_S:
+            return "give_up"
+        if now < self.next_try:
+            return "waiting"
+        self.next_try = now + RETRY_EVERY_S
+        try:
+            self.session.swap_source(self.make(self.args))
+        except Exception as exc:  # noqa: BLE001 - the device may not be back yet: try again
+            self.last_error = str(exc)
+            return "waiting"
+        gap = self.session.note_gap(now_ms() - self.since_ms, reason)
+        self.count += 1
+        self.since = None
+        self.emit("recovered", device=self.session.source.device_name, recoveries=self.count, **gap)
+        return "recovered"
+
+
 def _append_bookmark(session, emit: Emitter, count: int) -> dict:
     at_ms = session.writer.total_samples * 1000 // session.source.sample_rate
     record = {"n": count, "at_ms": at_ms, "label": "★", "created_at": now_ms()}
@@ -177,6 +242,9 @@ def record(args, emit: Emitter) -> int:
                  course=args.course, sample_rate=source.sample_rate, pid=_pid(), keep_awake=awake.active)
             begin = time.monotonic()
             next_status = next_live = begin
+            next_disk = begin
+            disk: dict = {}
+            recovery = Recovery(session, args, emit)
             cause, certainty, trigger = "unknown", "unknown", None
             while True:
                 now = time.monotonic()
@@ -188,8 +256,22 @@ def record(args, emit: Emitter) -> int:
                     trigger = requested[0]
                     cause, certainty = _CAUSES[trigger]
                     break
-                if session.error or source.error or not source.active:
+                if session.error:
                     break
+                broken = recovery.reason()
+                if broken:
+                    if not getattr(session.source, "recoverable", False):
+                        break  # a synthetic source that ended; as before
+                    if recovery.step(broken) == "give_up":
+                        cause, certainty, trigger = "source_lost", "confirmed", broken
+                        break
+                elif recovery.stalled:  # sound came back by itself before the next attempt
+                    gap = session.note_gap(now_ms() - recovery.since_ms, "no_data")
+                    recovery.since = None
+                    emit("recovered", device=session.source.device_name, recoveries=recovery.count, **gap)
+                if now >= next_disk:
+                    disk = _disk_state(folder)
+                    next_disk = now + DISK_CHECK_EVERY_S
                 if args.duration is not None and now - begin >= args.duration:
                     cause, certainty, trigger = "scheduled_stop", "confirmed", "duration"
                     break
@@ -201,7 +283,8 @@ def record(args, emit: Emitter) -> int:
                     bookmarks += 1
                     _append_bookmark(session, emit, bookmarks)
                 if now >= next_status:
-                    status = _status(session, bookmarks, args)
+                    status = {**_status(session, bookmarks, args), **disk, "stalled": recovery.stalled,
+                              "recoveries": recovery.count}
                     emit("status", **status)
                     if now >= next_live:
                         write_json(folder / LIVE, {"at": now_ms(), "pid": _pid(), "state": "recording", **status})
@@ -237,6 +320,16 @@ def record(args, emit: Emitter) -> int:
 
             emit("compacted", session_dir=str(folder), result=after_finalize(folder))
     return 0
+
+
+def _disk_state(folder: Path) -> dict:
+    """``{"disk_low": bool, "disk_minutes": n}`` for the status line; empty when the drive cannot be asked."""
+    from .preflight import BYTES_PER_HOUR, LOW_BELOW_BYTES, disk_space
+
+    free = disk_space(folder)["free_bytes"]
+    if free is None:
+        return {}
+    return {"disk_low": free < LOW_BELOW_BYTES, "disk_minutes": int(free / BYTES_PER_HOUR * 60)}
 
 
 def _bookmark_requests(folder: Path) -> int:

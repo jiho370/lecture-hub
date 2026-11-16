@@ -204,6 +204,10 @@ def serve(port: int, scratch: Path, first_run: bool = False, demo: bool = False)
             if not target.is_relative_to(WEB.resolve()) or not target.is_file():
                 return self._send(404, b"not found", "text/plain")
             body = target.read_bytes()
+            if rel == "index.html":  # the page's CSP forbids inline scripts and fetch: this dev bridge needs both
+                import re
+
+                body = re.sub(rb'<meta http-equiv="Content-Security-Policy"[^>]*>', b"", body, count=1)
             if rel == "index.html" or rel == "mini.html":
                 body = body.replace(b'<script src="app.js"></script>', SHIM.encode() + b'<script src="app.js"></script>', 1)
                 if SHIM.encode() not in body:  # mini.html has its own inline script

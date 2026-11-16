@@ -188,3 +188,18 @@ def test_NOTICE_LOCK_001_network_wait_does_not_hold_the_write_lock(library, tmp_
     with closing(db.connect(tmp_path / "lecturehub.sqlite")) as other:
         assert other.execute("SELECT COUNT(*) FROM CalendarEvent WHERE source='transcript'").fetchone()[0] >= 1
         assert other.execute("SELECT COUNT(*) FROM Lecture WHERE id LIKE 'x%'").fetchone()[0] == 2
+
+
+def test_background_reading_can_be_switched_off_and_its_use_is_counted(library, tmp_path):
+    """Release review 2026-11-16: the reading uses the user's Gemini key, so it has a switch and a visible count."""
+    today = date(2026, 10, 20)
+    cn.set_enabled(False)
+    ai = cn.FakeText(closure_answer())
+    off = cn.scan(library, tmp_path, today, client=ai, consent=Consent())
+    assert off["disabled"] is True and off["read"] == 0 and cn.usage(tmp_path, today)["readings"] == 0
+    asked = cn.scan(library, tmp_path, today, client=ai, consent=Consent(), force=True)  # the user asked for it
+    assert asked["read"] == 1
+    cn.set_enabled(True)
+    use = cn.usage(tmp_path, today)
+    assert use == {"month": "2026-10", "readings": 1, "characters": use["characters"]} and use["characters"] > 100
+    assert cn.usage(tmp_path, date(2026, 11, 1))["readings"] == 0  # a new month starts at zero

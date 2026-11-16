@@ -55,6 +55,22 @@ def _in_recycle_bin(paths: list[Path], entries=None, *, tries: int = BIN_CHECK_T
     return missing
 
 
+def has_recycle_bin(path: Path, drive_type=None) -> bool:
+    """False for removable (USB) and network drives, which Windows gives no Recycle Bin; True when it cannot be
+    told, so a normal disk is never refused. ``drive_type(anchor)`` is a test seam for GetDriveTypeW."""
+    if os.name != "nt" and drive_type is None:
+        return True
+    if drive_type is None:
+        import ctypes
+
+        drive_type = ctypes.windll.kernel32.GetDriveTypeW
+    try:
+        kind = drive_type(Path(path).anchor or str(path))
+    except (OSError, ValueError):
+        return True
+    return kind not in (2, 4)  # DRIVE_REMOVABLE, DRIVE_REMOTE
+
+
 def to_recycle_bin(paths: list[Path], shell=None, entries=None, sleep=None) -> None:
     """Windows Recycle Bin (undo possible) via SHFileOperationW with FOF_ALLOWUNDO.
 
@@ -74,6 +90,13 @@ def to_recycle_bin(paths: list[Path], shell=None, entries=None, sleep=None) -> N
                     ("hNameMappings", ctypes.c_void_p), ("lpszProgressTitle", wintypes.LPCWSTR)]
 
     resolved = [Path(p).resolve() for p in paths]
+    # Release review 2026-11-16: a USB stick or a network drive has no Recycle Bin. There Windows would ask
+    # "delete permanently?" in a window — from a background helper nobody is looking at. Say no before asking:
+    # nothing is deleted, the caller keeps the files and reports it.
+    if shell is None:
+        binless = sorted({p.anchor for p in resolved if not has_recycle_bin(p)})
+        if binless:
+            raise OSError(f"{', '.join(binless)} 드라이브에는 휴지통이 없어 옮기지 않았습니다(파일은 그대로 있습니다).")
     listing = "\0".join(str(p) for p in resolved) + "\0\0"
     operation = SHFILEOPSTRUCTW(None, FO_DELETE, listing, None, RECYCLE_FLAGS, False, None, None)
     result = (shell or ctypes.windll.shell32.SHFileOperationW)(ctypes.byref(operation))

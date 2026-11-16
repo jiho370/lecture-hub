@@ -47,6 +47,9 @@ class RecordingSession:
         # Each pause is logged with wall-clock times and the audio position where it happened.
         self._paused = False
         self.pauses: list[dict] = []
+        # Stall recovery (release review 2026-11-16): each time the device had to be opened again, where in the
+        # audio it happened and how long nothing was heard. The audio simply continues after the gap, as with a pause.
+        self.gaps: list[dict] = []
 
     @property
     def paused(self) -> bool:
@@ -61,9 +64,43 @@ class RecordingSession:
             self.pauses.append({"paused_at": now_ms(), "resumed_at": None, "audio_ms": audio_ms})
         else:
             self.pauses[-1]["resumed_at"] = now_ms()
+            self._last_pcm_at = time.monotonic()  # the silence of the pause is not a stalled device
         self._paused = paused
         write_json(self.session_dir / "pauses.json", {"pauses": self.pauses})
         return True
+
+    def idle_seconds(self) -> float:
+        """How long no sound has arrived from the device (0 while paused: nothing is expected then)."""
+        return 0.0 if self._paused else max(0.0, time.monotonic() - self._last_pcm_at)
+
+    def swap_source(self, new: AudioSource) -> None:
+        """Carry on with a newly opened device after the old one died or stalled (sleep/resume, unplugged and
+        plugged back). The sample rate must be the same: the segments of one session share it. Raises when the new
+        device cannot start; the session then still holds the old (stopped) source and may try again."""
+        if new.sample_rate != self.source.sample_rate:
+            raise ValueError("다시 연 장치의 샘플레이트가 달라 같은 녹음에 이어 쓸 수 없습니다.")
+        old = self.source
+        stopper = threading.Thread(target=_stop_quietly, args=(old,), name="recorder-old-source", daemon=True)
+        stopper.start()
+        stopper.join(3)  # a dead driver may hang in stop(); the recording does not wait for it
+        self.source = new
+        try:
+            new.start(self._callback)
+        except BaseException:
+            self.source = old
+            raise
+        self._last_pcm_at = time.monotonic()
+
+    def note_gap(self, lost_ms: int, reason: str) -> dict:
+        """Remember a recovered interruption (gaps.json, also in stop.json)."""
+        audio_ms = self.writer.total_samples * 1000 // self.source.sample_rate if self.writer else 0
+        gap = {"at": now_ms(), "audio_ms": audio_ms, "lost_ms": max(0, int(lost_ms)), "reason": reason}
+        self.gaps.append(gap)
+        try:
+            write_json(self.session_dir / "gaps.json", {"gaps": self.gaps})
+        except OSError:
+            pass  # the stop report carries the same list
+        return gap
 
     def level_snapshot(self) -> tuple[float, float, bool]:
         """Do not leave a healthy-looking meter on screen when PCM stops arriving."""
@@ -187,6 +224,8 @@ class RecordingSession:
             except Exception as exc:  # noqa: BLE001 - preserve failed-start cleanup error
                 self.error = self.error or exc
         error = self.error or stop_error or self.source.error
+        if error and cause == "source_lost" and not self.error:
+            error = None  # the device went away and did not come back: a known ending, the audio so far is whole
         if error:
             cause, certainty = "unknown", "unknown"
             if isinstance(self.error, OSError):
@@ -201,8 +240,10 @@ class RecordingSession:
             "capture_status_count": self.status_count, "queue_high_water": self.queue_high_water,
             "stereo_mix_loss_db": self.mix.loss_db,
             "pauses": self.pauses,
+            "gaps": self.gaps,
             "paused_ms": sum((p["resumed_at"] or p["paused_at"]) - p["paused_at"] for p in self.pauses),
-            "partial": bool(error or no_pcm or cause == "unknown" or self.dropped_samples or self.status_count),
+            "partial": bool(error or no_pcm or cause == "unknown" or self.dropped_samples or self.status_count
+                            or self.gaps),
             "error": str(error) if error else ("캡처된 PCM 샘플이 없습니다." if no_pcm else None),
         }
         try:
@@ -213,3 +254,10 @@ class RecordingSession:
             self._stopped = True
             self.stop_report = report
         return report
+
+
+def _stop_quietly(source) -> None:
+    try:
+        source.stop()
+    except Exception:  # noqa: BLE001, S110 - the device is already gone; nothing to save here
+        pass

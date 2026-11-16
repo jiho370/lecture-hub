@@ -1036,6 +1036,15 @@ class Library:
             lock.release()
 
     @_safe
+    def notices_setting(self, today: date, set_to: bool | None = None) -> dict:
+        """Settings screen: is the background reading on, and how much it sent this month (no database)."""
+        from lecturehub.index import class_notices
+
+        if set_to is not None:
+            class_notices.set_enabled(set_to)
+        return {"on": class_notices.enabled(), **class_notices.usage(self.root, today)}
+
+    @_safe
     def notices(self, today: date) -> dict:
         """Inbox for the banner: unseen notices first; each says whether its calendar candidate is still open."""
         from lecturehub.index import class_notices

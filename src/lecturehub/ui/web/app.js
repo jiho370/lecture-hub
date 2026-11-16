@@ -961,6 +961,9 @@
     const s = st.status || {}, sum = st.summary;
     if (st.phase === "starting") return `<span><i class="dot wait"></i>녹음 엔진 시작 중…</span>`;
     if (st.phase === "recording") {
+      // the device stopped giving sound: the engine opens it again every few seconds (recorder/service.py Recovery)
+      if (s.stalled) return `<span class="err"><i class="dot rec"></i>소리가 들어오지 않습니다 — 장치를 다시 여는 중 (이어폰·마이크 연결을 확인하세요)</span><span class="num faint">${esc(shortDevice(s.device))}</span>`;
+      if (s.disk_low) return `<span class="err"><i class="dot rec"></i>디스크 공간이 거의 없습니다 — 약 ${s.disk_minutes || 0}분 뒤 녹음이 멈출 수 있어요. 파일을 지워 공간을 만드세요</span><span class="num faint">${db(s.rms)}</span>`;
       if (s.paused) return `<span class="warn"><i class="dot wait"></i>일시정지 중 — 지금 소리는 저장하지 않습니다 · <span class="link" data-act="resume">다시 녹음</span></span><span class="num faint">${esc(shortDevice(s.device))}</span>`;
       // PC sound is recorded only while something plays: no samples arrive in silence, so the timer stands still too
       if (s.mode === "loopback" && (s.rms === null || s.rms === undefined)) return `<span class="warn"><i class="dot wait"></i>PC에서 소리가 나지 않는 중 — PC 소리는 날 때만 저장되고, 녹음 시간도 그때만 갑니다</span><span class="num faint">${esc(shortDevice(s.device))}</span>`;
@@ -979,7 +982,7 @@
     if (st.phase === "done" && sum) {
       const warn = sum.partial || sum.finalize_error;
       let html = sum.auto_stop ? `<span class="warn"><i class="dot warn"></i>${esc(sum.auto_stop.reason)} · 소리 없는 뒷부분은 회차 화면의 [자르기]로 뺄 수 있습니다</span>` : "";
-      html += `<span class="${warn ? "warn" : ""}"><i class="dot ${warn ? "warn" : "ok"}"></i>저장됨 · <span class="num">${fmt(sum.total_ms)}</span> · 누락 ${sum.dropped_samples || 0}${sum.paused_ms ? " · 일시정지 " + fmt(sum.paused_ms) + " 제외" : ""}${sum.bookmarks ? " · ★ " + sum.bookmarks : ""}${st.pc ? (st.pc.state === "error" ? " · PC 소리 저장 실패" : st.pc.state === "done" ? " · PC 소리 따로 저장" : " · PC 소리 저장 중…") : ""}</span>`;
+      html += `<span class="${warn ? "warn" : ""}"><i class="dot ${warn ? "warn" : "ok"}"></i>저장됨 · <span class="num">${fmt(sum.total_ms)}</span> · 누락 ${sum.dropped_samples || 0}${sum.paused_ms ? " · 일시정지 " + fmt(sum.paused_ms) + " 제외" : ""}${sum.gaps ? ` · 중간에 끊김 ${sum.gaps}번(${Math.max(1, Math.round((sum.lost_ms || 0) / 1000))}초 빠짐)` : ""}${sum.cause === "source_lost" ? " · 장치가 돌아오지 않아 여기까지 저장" : ""}${sum.bookmarks ? " · ★ " + sum.bookmarks : ""}${st.pc ? (st.pc.state === "error" ? " · PC 소리 저장 실패" : st.pc.state === "done" ? " · PC 소리 따로 저장" : " · PC 소리 저장 중…") : ""}</span>`;
       html += `<span class="link" data-act="folder" title="${esc(sum.session_dir)}">저장 위치</span>`;
       const link = st.link || {};
       if (link.state === "short") html += `<span class="warn">1분 미만 녹음 — 실수로 누른 거면 버리세요</span><span class="link danger-t" data-act="short-discard">버리기</span><span class="link" data-act="short-keep">회차에 남기기</span>`;
@@ -1001,6 +1004,7 @@
     if (p.running) return `<span><i class="dot wait"></i>소리 점검 중… ${Math.ceil((p.remaining_ms || 0) / 1000)}초</span><span class="num faint">${p.peak === undefined || p.peak === null ? "" : db(p.peak)}</span>`;
     const where = ui.pc && !ui.mic ? "PC 소리" : "마이크";  // the probe checks the chosen source
     const text = { ok: `${where} 점검 정상`, quiet: "소리가 작아요 — 말해서 확인해 보세요", silent: "입력이 거의 없음 — 조용한 곳이면 정상", no_data: "소리가 들어오지 않음 — 장치 확인", error: `${where}를 열 수 없음` }[p.verdict] || "점검 완료";
+    if (p.mic_blocked) return `<span class="err"><i class="dot rec"></i>${esc(p.mic_blocked)}</span><span class="link" data-act="mic-settings">Windows 설정 열기</span><span class="link" data-act="probe">다시 점검</span>`;
     const tone = p.verdict === "ok" ? "ok" : p.verdict === "error" || p.verdict === "no_data" ? "rec" : "wait";
     return `<span class="${tone === "rec" ? "err" : ""}"><i class="dot ${tone}"></i>${text}</span><span class="num faint">${p.verdict === "error" ? esc(p.message || "") : db(p.peak)}</span><span class="link" data-act="probe">다시 점검</span>`;
   }
@@ -2667,6 +2671,10 @@
     cap.error = ""; cap.pendingAuto = true;  // live transcription starts once the recorder runs (followRecording)
     const r = await api.start(ui.course, m2.mode, ui.device, ui.courseSource, m2.withPc);
     if (!r.ok) { cap.pendingAuto = false; toast(r.reason || "시작하지 못했습니다"); return; }
+    for (const n of r.notices || []) {  // said, never a stop: the recording is already running
+      if (n.kind === "mic_blocked") dialog({ title: "마이크 소리가 담기지 않을 수 있어요", body: n.text, ok: "Windows 설정 열기", cancel: "닫기" }).then((yes) => { if (yes) api.open_mic_settings(); });
+      else toast(n.text);
+    }
     if (ui.course) {  // the backend remembers it too (ui_prefs.json); keep this window's copy in step
       const P = ui.info.prefs || (ui.info.prefs = {});
       (P.source_by_course || (P.source_by_course = {}))[ui.course] = m2.withPc ? "both" : m2.mode === "loopback" ? "pc" : "mic";
@@ -2893,6 +2901,7 @@
     $("health").addEventListener("click", (e) => {
       const a = e.target.closest("[data-act]"); if (!a) return;
       if (a.dataset.act === "probe") probe();
+      if (a.dataset.act === "mic-settings") api.open_mic_settings().then((r) => { if (!r.ok) toast(r.error); });
       if (a.dataset.act === "folder") api.open_folder(ui.state.summary.session_dir);
       if (a.dataset.act === "transcribe") onTranscribe();
       if (a.dataset.act === "open-linked") openLecture(ui.state.link.lecture_id);
@@ -3145,6 +3154,7 @@
       s.live = await api.live_engine_get();
       s.about = await api.about();
       s.consents = await api.consent_list();
+      s.notices = await api.notices_setting_get();
       s.update = await api.update_status(false);
       const gsrPrefs = s.labs.gsr && (ui.info.edition || {}).name !== "public";
       if (gsrPrefs && !gsr) {  // the owner's 그스룸 list and room order (full build only), loaded once and kept while typing
@@ -3178,6 +3188,8 @@
         <div class="ca"><button data-a="tt">시간표·학기 편집</button><label class="dlg-check"><input type="checkbox" data-reminder${ui.info.class_reminder ? " checked" : ""}> 수업 시간이 되면 녹음할지 묻기</label></div>
         ${layoutSection(s.layout, "set")}
         <h5>녹음 자동 정리</h5>${cleanupRow(s.cleanup)}
+        ${s.notices && s.notices.ok ? `<h5>수업 중 공지 찾기</h5><label class="dlg-check"><input type="checkbox" data-notices${s.notices.on ? " checked" : ""}> 전사 글에서 휴강·시험·과제 공지를 찾아 알려 주기</label>
+          <p><small>Google 전송에 동의한 과목만, 회차마다 전사가 바뀔 때 한 번 전사 글을 Gemini로 보냅니다. Gemini 키의 사용량에 들어갑니다. 이번 달: ${s.notices.readings}회, 약 ${Math.round((s.notices.characters || 0) / 1000)}천 자.</small></p>` : ""}
         <h5>AI 엔진</h5><p>전사·자료 글의 정리와 그스룸 지시 해석에 쓸 엔진입니다. 녹음 전사는 별도 Google/Groq 연결을 씁니다.</p>
         ${[["default", "기본"], ["notes", "정리본·HTML 도우미"], ["gsr_chat", "그스룸 지시 해석"]].map(([key,label]) => `<label class="permission-row">${label}<select data-ai-feature="${key}">${(key === "default" ? [] : [["inherit", "기본값 따름"]]).concat(Object.entries(s.ai.choices)).map(([k,v]) => `<option value="${k}"${(s.ai.settings[key] || (key === "default" ? "codex" : "inherit")) === k ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`).join("")}
         ${s.ai.env_override ? `<small>환경 변수로 엔진이 고정되어 있습니다.</small>` : ""}
@@ -3205,6 +3217,7 @@
       if (dlg && keep) { dlg.scrollTop = keep[0]; scrim.scrollTop = keep[1]; }
     }
     scrim.addEventListener("change", async (e) => {
+      if (e.target.matches("[data-notices]")) { const r = await api.notices_setting_set(e.target.checked); toast(r.ok ? (r.on ? "수업 중 공지 찾기를 켰습니다" : "수업 중 공지 찾기를 껐습니다 · 전사 글을 더 보내지 않습니다") : r.error); return; }
       if (e.target.matches("[data-update-check]")) { await api.update_set(e.target.checked); return; }
       if (e.target.matches("[data-live-engine]")) { const r = await api.live_engine_set(e.target.value); toast(r.ok ? "실시간 전사 엔진을 바꿨습니다 · 다음에 켤 때부터" : r.error); return; }
       const engine = e.target.closest("[data-ai-feature]");
@@ -3376,7 +3389,7 @@
       const scrim = document.createElement("div");
       scrim.className = "scrim setup";
       document.body.appendChild(scrim); keepFocus(scrim);  // no Esc: the first-run notices must be confirmed
-      api.setup_info().then((info) => { st.parent = info.parent; st.term = info.term; st.tools = info.tools || {}; st.trialOffer = info.needs_setup || info.trial; draw(); });
+      api.setup_info().then((info) => { st.parent = info.parent; st.parentNotes = info.parent_notes || []; st.term = info.term; st.tools = info.tools || {}; st.trialOffer = info.needs_setup || info.trial; draw(); });
       const days = ["월", "화", "수", "목", "금", "토", "일"];
       const steps = ["안내", "폴더", "시간표", "폴더 구성", "도구"];
       function body() {
@@ -3386,6 +3399,7 @@
           <div class="row"><input id="su-parent" class="ask" value="${esc(st.parent)}" readonly><button data-act="pick">폴더 고르기</button></div>
           <div class="row"><label>학기 이름 <input id="su-term" class="ask short" value="${esc(st.term)}" maxlength="24"></label></div>
           <p class="hint">학기 폴더는 <b>${esc(st.parent)}\\${esc(st.term)}</b> 로 만들어집니다.</p>
+          ${(st.parentNotes || []).map((n) => `<p class="hint warn">⚠ ${esc(n)}</p>`).join("")}
           ${st.trialOffer ? `<div class="trial-offer"><p><b>먼저 둘러보고 싶다면</b> — 합성 강의 1개(짧은 녹음·전사·슬라이드)와 그 정리본이 든 <b>체험 학기</b>를 앱 폴더에 만들어 엽니다. 실제 수업 자료는 쓰지 않고, 나중에 설정에서 내 학기 폴더를 정하면 빠져나옵니다.</p>
             <button data-act="trial"${st.busy ? " disabled" : ""}>${st.busy ? "체험 학기 만드는 중…" : "체험 학기로 둘러보기"}</button></div>` : ""}`;
         if (st.step === 2) return `<p>수강 과목과 시간을 적으면 수업 시간에 맞춰 과목이 골라지고 녹음할지 물어봐요. 나중에 설정의 '시간표·학기 편집'에서 고칠 수 있고, 지금은 비워 둬도 됩니다.</p>
@@ -3457,7 +3471,7 @@
         const act = b.dataset.act, i = +b.dataset.i;
         if (act === "close") { await api.setup_close(); resolve(true); return; }
         readStep();
-        if (act === "pick") { const r = await api.setup_pick_folder(); if (r.path) st.parent = r.path; draw(); return; }
+        if (act === "pick") { const r = await api.setup_pick_folder(); if (r.path) { st.parent = r.path; st.parentNotes = r.notes || []; } draw(); return; }
         if (act === "trial") {
           st.busy = true; st.error = ""; draw();
           const r = await api.trial_start();
@@ -3498,6 +3512,15 @@
   }
   // a background load that failed (bridge busy, file locked): say so once in a while instead of failing silently
   const report = (what) => { try { if (api && api.client_error) api.client_error(String(what).slice(0, 2000)).catch(() => {}); } catch (_) { /* never loop */ } };
+  // the page's own Content-Security-Policy (index.html) blocked something: it must show up in the app log, because
+  // a policy that is too strict would otherwise break a screen without a trace
+  const cspSeen = new Set();
+  document.addEventListener("securitypolicyviolation", (e) => {
+    const key = `${e.violatedDirective} ${e.blockedURI}`;
+    if (cspSeen.has(key) || cspSeen.size > 20) return;
+    cspSeen.add(key);
+    report(`csp: ${e.violatedDirective} blocked ${String(e.blockedURI).slice(0, 120)} @ ${e.sourceFile || ""}:${e.lineNumber || 0}`);
+  });
   window.addEventListener("error", (e) => report(`error: ${e.message} @ ${e.filename}:${e.lineno}:${e.colno} ${(e.error && e.error.stack) || ""}`));
   window.addEventListener("unhandledrejection", (e) => {
     console.error(e.reason);

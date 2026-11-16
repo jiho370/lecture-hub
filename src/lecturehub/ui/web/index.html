@@ -3,6 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Release review 2026-11-16: defence in depth. Text from lectures, eTL and file names is escaped before it is shown and
+     notes run in a sandboxed frame with their own stricter policy; this stops an injected inline script even if an
+     escape were missed. Scripts and styles come from the app's own files only, sound and page images from the local
+     media server, and the page talks to no network. Violations are reported to the app log (app.js). -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data: blob: http://127.0.0.1:*; media-src 'self' file: blob: http://127.0.0.1:*; font-src 'self' file: data:; frame-src 'self' about: data: blob: http://127.0.0.1:*; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Lecture Hub</title>
 <link rel="stylesheet" href="app.css">
 </head>

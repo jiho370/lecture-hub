@@ -96,6 +96,9 @@ def setup(process: str) -> Path | None:
     if _state["process"]:
         return log_dir() / f"{_state['process']}.log"
     logging.raiseExceptions = False
+    from . import net
+
+    net.use_system_certificates()  # the start of a process that may talk to a service: trust what Windows trusts
     try:
         folder = log_dir()
         folder.mkdir(parents=True, exist_ok=True)

@@ -53,6 +53,8 @@ class WasapiSource:
     AUDCLNT_SHAREMODE_SHARED. Native channel count is preserved for the worker.
     """
 
+    recoverable = True  # a real device can come back (sleep/resume, replug): recorder/service.py Recovery
+
     def __init__(self, mode: str, device_id: int | None = None, *, device_name: str | None = None,
                  frames_per_buffer: int = 1024):
         if not isinstance(frames_per_buffer, int) or frames_per_buffer <= 0:

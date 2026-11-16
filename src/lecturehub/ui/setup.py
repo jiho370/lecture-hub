@@ -7,6 +7,7 @@ folder (course folders, 시간표.csv, _lecturehub). An existing 시간표.csv o
 """
 from __future__ import annotations
 
+import os
 import re
 from datetime import date
 from pathlib import Path
@@ -24,8 +25,68 @@ def suggested_term(today: date | None = None) -> str:
     return f"{year % 100:02d}-{half}"
 
 
+CLOUD_FOLDERS = ("onedrive", "dropbox", "google drive", "googledrive", "icloud", "mybox", "naver mybox")
+CLOUD_ENV = ("OneDrive", "OneDriveConsumer", "OneDriveCommercial")
+
+
+def _cloud_synced(path: Path) -> bool:
+    """Is the folder inside a cloud-sync folder (by the usual folder names and the OneDrive environment)?"""
+    if any(part.casefold().startswith(CLOUD_FOLDERS) for part in path.parts):
+        return True
+    for name in CLOUD_ENV:
+        base = os.environ.get(name)
+        try:
+            if base and path.resolve().is_relative_to(Path(base).resolve()):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _drive_kind(path: Path, kind=None) -> str:
+    """"removable", "network" or "" (``kind(anchor)`` is a test seam for GetDriveTypeW)."""
+    if os.name != "nt" and kind is None:
+        return ""
+    if kind is None:
+        import ctypes
+
+        kind = ctypes.windll.kernel32.GetDriveTypeW
+    try:
+        value = kind(path.anchor or str(path))
+    except (OSError, ValueError):
+        return ""
+    return {2: "removable", 4: "network"}.get(value, "")
+
+
+def folder_notes(parent: str, *, drive_kind=None) -> list[str]:
+    """Things worth knowing about a folder before the semester goes there (release review 2026-11-16). Advice only:
+    the user may have good reasons, and nothing here blocks the choice."""
+    if not parent or not str(parent).strip():
+        return []
+    path = Path(parent).expanduser()
+    notes = []
+    if _cloud_synced(path):
+        notes.append("이 폴더는 클라우드 동기화 폴더(OneDrive 등) 안에 있습니다. 녹음하는 동안 큰 파일이 계속 올라가고, "
+                     "동기화 프로그램이 수업 목록 파일을 잠가 오류가 날 수 있습니다. 동기화되지 않는 폴더를 권합니다.")
+    kind = _drive_kind(path, drive_kind)
+    if kind == "removable":
+        notes.append("USB 같은 이동식 드라이브입니다. 뽑히면 녹음이 끊기고, 이 드라이브에는 휴지통이 없어 '되돌릴 수 있는 삭제'가 되지 않습니다.")
+    elif kind == "network":
+        notes.append("네트워크 드라이브입니다. 연결이 끊기면 녹음이 멈출 수 있고, 휴지통이 없어 '되돌릴 수 있는 삭제'가 되지 않습니다.")
+    if len(str(path)) > 150:
+        notes.append("폴더 경로가 깁니다. Windows에서 긴 경로는 일부 프로그램이 열지 못할 수 있으니 더 짧은 위치를 권합니다.")
+    return notes
+
+
 def suggested_parent() -> Path:
-    return Path.home() / "Documents" / "LectureHub"
+    """``Documents/LectureHub``, unless Documents itself is synced by OneDrive (the default on many PCs): then a plain
+    folder in the user's profile, so recordings are not uploaded while they are being written."""
+    documents = Path.home() / "Documents"
+    onedrive = [Path(os.environ[name]) for name in CLOUD_ENV if os.environ.get(name)]
+    redirected = any((base / name).is_dir() for base in onedrive for name in ("Documents", "문서")) and not documents.is_dir()
+    if redirected or _cloud_synced(documents):
+        return Path.home() / "LectureHub"
+    return documents / "LectureHub"
 
 
 folder_name = timetable.folder_name
@@ -56,7 +117,8 @@ def info() -> dict:
     root = settings.data_root()
     return {"needs_setup": root is None, "trial": bool(settings.get("trial")), "root": str(root) if root else "",
             "term": suggested_term(),
-            "parent": str(suggested_parent()), "tools": tools.status(check_login=False)}
+            "parent": str(suggested_parent()), "parent_notes": folder_notes(str(suggested_parent())),
+            "tools": tools.status(check_login=False)}
 
 
 def layout_preview(term: str, courses: list[str], style: str) -> dict:

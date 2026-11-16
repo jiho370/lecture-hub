@@ -166,6 +166,13 @@ class Api:
     def audio_cleanup_set(self, enabled, days=None):
         return self._backend.audio_cleanup_set(bool(enabled), days)
 
+    # reading class notices out of transcripts (index/class_notices.py): a switch and what it has used
+    def notices_setting_get(self):
+        return self._library.notices_setting(_now().date())
+
+    def notices_setting_set(self, on):
+        return self._library.notices_setting(_now().date(), set_to=bool(on))
+
     def class_reminder_set(self, on):
         return self._backend.class_reminder_set(bool(on))
 
@@ -266,6 +273,10 @@ class Api:
         webbrowser.open(url)
         return {"ok": True}
 
+    def open_mic_settings(self):
+        """Open Windows Settings at the microphone privacy page (the sound check found the switch off)."""
+        return self._backend.open_mic_settings()
+
     def consent_list(self):
         return self._backend.consent_list()
 
@@ -318,7 +329,10 @@ class Api:
         import webview
 
         picked = self._main.create_file_dialog(webview.FileDialog.FOLDER)
-        return {"ok": True, "path": str(picked[0]) if picked else ""}
+        path = str(picked[0]) if picked else ""
+        from lecturehub.ui import setup
+
+        return {"ok": True, "path": path, "notes": setup.folder_notes(path)}
 
     def setup_apply(self, parent, term, courses, term_start="", term_end="", layout=""):
         return self._backend.setup_apply(parent, term, courses, str(term_start or ""), str(term_end or ""),
@@ -1208,6 +1222,14 @@ class Api:
         import ctypes
         from ctypes import wintypes
 
+        if kind == "stalled":  # the user is probably looking at the slides, not at this window
+            try:
+                from .notify import toast
+
+                toast("녹음 소리가 끊겼습니다", "장치를 다시 여는 중입니다. 이어폰·마이크 연결을 확인하세요.",
+                      icon=str(ICON) if ICON.exists() else None)
+            except Exception:  # noqa: BLE001 - the window shows it too
+                applog.swallowed("녹음 끊김 Windows 알림")
         try:
             import winsound
 
@@ -1343,7 +1365,8 @@ def main() -> int:
     if room is not None:
         threading.Thread(target=room.auto_loop, daemon=True).start()  # P-019: auto-return while the app is open
     port = os.environ.get("LECTUREHUB_UI_CDP_PORT")
-    if port:
+    if port:  # verification only: any program on this PC can then drive the window, so it is said in the log
+        applog.LOG.warning("검증용 디버깅 포트가 열려 있습니다(LECTUREHUB_UI_CDP_PORT). 평소에는 이 환경 변수를 두지 마세요.")
         webview.settings["REMOTE_DEBUGGING_PORT"] = int(port)
     webview.settings["ALLOW_DOWNLOADS"] = False
     size = os.environ.get("LECTUREHUB_UI_SIZE")  # "WxH" for verification; default is maximized

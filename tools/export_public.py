@@ -137,6 +137,12 @@ def add_public_files(out: Path) -> None:
     for ext in ("ico", "png"):
         if (assets / f"app_public.{ext}").is_file():
             (assets / f"app_public.{ext}").replace(assets / f"app.{ext}")
+    page = out / "src" / "lecturehub" / "ui" / "web" / "index.html"  # the page must not ask for a script that was removed
+    if page.is_file() and not (page.parent / "german.js").exists():
+        text = page.read_bytes()
+        for ending in (b"\r\n", b"\n", b""):
+            text = text.replace(b'<script src="german.js"></script>' + ending, b"")
+        page.write_bytes(text)
     (out / "src" / "lecturehub" / "core" / "edition.json").write_text(
         json.dumps({"edition": "public"}, ensure_ascii=False) + "\n", encoding="utf-8")
 

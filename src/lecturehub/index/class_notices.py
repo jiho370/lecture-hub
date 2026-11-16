@@ -154,6 +154,46 @@ def default_client():
 
 
 # ------------------------------------------------------------------ files under _lecturehub/notices
+def enabled() -> bool:
+    """The background reading can be switched off in settings (``class_notices: false``). It reads a lecture once
+    per change of its transcripts, for courses whose Google consent is on record; this switch is for people who
+    do not want that extra use of their key at all."""
+    from lecturehub.core import settings
+
+    return settings.get("class_notices", True) is not False
+
+
+def set_enabled(on: bool) -> bool:
+    from lecturehub.core import settings
+
+    settings.save({"class_notices": bool(on)})
+    return enabled()
+
+
+def _count_use(root: Path, today: date, characters: int) -> None:
+    """How much this feature has sent, per day (``notices/usage.json``): readings and characters. The app shows the
+    month's total next to the switch, so the use of the key is not invisible (release review 2026-11-16)."""
+    try:
+        path = _dir(root) / "usage.json"
+        data = _read(path, {})
+        day = data.setdefault(today.isoformat(), {"readings": 0, "characters": 0})
+        day["readings"] += 1
+        day["characters"] += int(characters)
+        _write(path, data)
+    except (OSError, TypeError, ValueError, AttributeError):
+        pass  # a count that cannot be written never stops the reading
+
+
+def usage(root: Path, today: date) -> dict:
+    """This month's readings and characters sent, for the settings screen."""
+    data = _read(_dir(root) / "usage.json", {})
+    month = today.isoformat()[:7]
+    days = [value for key, value in (data.items() if isinstance(data, dict) else []) if str(key).startswith(month)
+            and isinstance(value, dict)]
+    return {"month": month, "readings": sum(int(d.get("readings") or 0) for d in days),
+            "characters": sum(int(d.get("characters") or 0) for d in days)}
+
+
 def _dir(root: Path) -> Path:
     return Path(root) / "_lecturehub" / "notices"
 
@@ -417,6 +457,8 @@ def scan(connection: sqlite3.Connection, root: Path, today: date, *, client=None
     from . import lectures as lecture_index
 
     root = Path(root)
+    if not force and not lecture_ids and not enabled():  # switched off in settings: only a reading the user asks for
+        return {"read": 0, "added": [], "skipped": [], "errors": [], "disabled": True}
     state_path = _dir(root) / "state.json"
     state = _read(state_path, {})
     if consent is None:
@@ -447,6 +489,7 @@ def scan(connection: sqlite3.Connection, root: Path, today: date, *, client=None
             errors.append({"lecture_id": lecture["id"], "error": str(exc)})
             break  # quota or network: the rest waits for the next round
         read += 1
+        _count_use(root, today, len(prompt))
         kept = dropped = 0
         fresh = []
         for notice in (answer or {}).get("notices") or []:

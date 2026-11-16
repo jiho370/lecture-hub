@@ -101,3 +101,27 @@ def test_join_002_refuses_mixed_or_single_pieces(library):
     with pytest.raises(ValueError, match="두 개 이상"):
         join.plan(c, [first["media_id"]])
     assert [x["id"] for x in join.candidates(c, first["media_id"])] == [_second["media_id"]]
+
+
+def test_join_does_not_hold_the_library_while_ffmpeg_encodes(library):
+    """Release review 2026-11-16: a join can take minutes of encoding. A helper process (linking a new recording,
+    registering a transcript) must be able to write meanwhile: nothing may be written before the encoding ends."""
+    root, c = library
+    first, second = _two(library)
+    c.commit()
+    wrote = []
+
+    def concat(sources, target):
+        assert not c.in_transaction  # no write is pending on the joining connection while ffmpeg would run
+        with closing(db.connect(root / "_lecturehub" / "lecturehub.sqlite")) as other:
+            other.execute("PRAGMA busy_timeout = 200")
+            other.execute("UPDATE Lecture SET title = '다른 프로세스가 쓴 제목(합성)' WHERE id = ?", (first["lecture_id"],))
+            other.commit()
+            wrote.append(True)
+        target.write_bytes(b"".join(s.read_bytes() for s in sources))
+
+    join.join(c, root, [first["media_id"], second["media_id"]], concat=concat,
+              probe=lambda path: MediaMetadata(35 * 60_000, "mp3", 48000, 1))
+    c.commit()
+    assert wrote == [True]
+    assert c.execute("SELECT title FROM Lecture WHERE id = ?", (first["lecture_id"],)).fetchone()[0].startswith("다른 프로세스")

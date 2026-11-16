@@ -1295,6 +1295,11 @@ class Backend:
                     self._state["phase"] = "recording"
                 self._state["status"] = event
                 self._check_class_over(event)
+            elif kind == "stalled":  # no sound from the device: the engine is opening it again (recorder/service.py)
+                applog.LOG.warning("녹음 장치에서 소리가 끊김(%s): 다시 여는 중", event.get("reason"))
+                self._attention("stalled")
+            elif kind == "recovered":
+                applog.LOG.warning("녹음 장치를 다시 열어 이어 녹음함(끊긴 시간 %s ms)", event.get("lost_ms"))
             elif kind == "bookmark":
                 self._state["bookmarks"].append({"n": event["n"], "at_ms": event["at_ms"]})
             elif kind == "stopped":
@@ -1308,7 +1313,9 @@ class Backend:
                     "partial": report.get("partial"), "cause": report.get("cause"),
                     "certainty": report.get("certainty"), "session_dir": event.get("session_dir"),
                     "master": None, "bookmarks": event.get("bookmarks", len(self._state["bookmarks"])),
-                    "error": report.get("error"), "paused_ms": report.get("paused_ms") or 0})
+                    "error": report.get("error"), "paused_ms": report.get("paused_ms") or 0,
+                    "gaps": len(report.get("gaps") or []),
+                    "lost_ms": sum(int(g.get("lost_ms") or 0) for g in report.get("gaps") or [])})
             elif kind == "finalized":
                 summary = self._state.get("summary") or {}
                 summary.update(master=event.get("master"))
@@ -1442,7 +1449,9 @@ class Backend:
                              remaining_ms=event.get("remaining_ms"))
             elif kind == "probe_done":
                 probe.update(running=False, verdict=event.get("verdict"), peak=event.get("peak"),
-                             rms=event.get("rms"), device=event.get("device"))
+                             rms=event.get("rms"), device=event.get("device"), mic_blocked=None)
+                if getattr(self, "_probe_mode", "mic") == "mic" and event.get("verdict") in ("silent", "no_data"):
+                    probe["mic_blocked"] = self._mic_blocked()  # silence may be the Windows privacy switch
             elif kind == "error":
                 probe.update(running=False, verdict="error", message=event.get("message"))
             elif kind == "exited" and probe.get("running"):
@@ -1462,8 +1471,48 @@ class Backend:
         if self._state["phase"] in ("starting", "recording", "stopping"):
             return {"ok": False, "reason": "녹음 중에는 점검하지 않습니다."}
         self.probe_engine = EngineLink(self._on_probe)
+        self._probe_mode = mode
         self._set(probe={"running": True, "peak": None, "remaining_ms": int(seconds * 1000)})
         self.probe_engine.spawn(self._engine_args(mode, device_name) + ["--probe", str(seconds)])
+        return {"ok": True}
+
+    def _mic_blocked(self) -> str | None:
+        """The sentence to show when Windows keeps apps from the microphone, else ``None`` (never raises)."""
+        if self.fake_engine:
+            return None
+        try:
+            from lecturehub.recorder import preflight
+
+            access = preflight.microphone_access()
+            return preflight.BLOCKED_TEXT.get(access["blocked_by"]) if access["allowed"] is False else None
+        except Exception:  # noqa: BLE001 - a check that cannot run is not a reason to bother the user
+            applog.swallowed("마이크 접근 설정 확인")
+            return None
+
+    def _start_notices(self, mode: str) -> list[dict]:
+        """Things worth saying before a recording starts; none of them stops it (D-050)."""
+        notices = []
+        try:
+            from lecturehub.recorder import preflight
+
+            if mode == "mic":
+                blocked = self._mic_blocked()
+                if blocked:
+                    notices.append({"kind": "mic_blocked", "text": blocked + " 이대로 녹음하면 소리가 담기지 않습니다."})
+            warning = None if self.fake_engine else preflight.disk_warning(self.out_dir)
+            if warning:
+                notices.append({"kind": "disk_low", "text": warning})
+        except Exception:  # noqa: BLE001
+            applog.swallowed("녹음 시작 전 확인")
+        return notices
+
+    def open_mic_settings(self) -> dict:
+        from lecturehub.recorder import preflight
+
+        try:
+            os.startfile(preflight.SETTINGS_URI)  # noqa: S606 - a fixed Windows Settings address
+        except (OSError, AttributeError) as exc:
+            return {"ok": False, "error": f"Windows 설정을 열지 못했습니다: {exc}"}
         return {"ok": True}
 
     def _synthetic_out_refused(self) -> str | None:
@@ -1534,7 +1583,7 @@ class Backend:
             time.sleep(0.3)  # distinct session folder names (one per second)
             self.pc_engine = EngineLink(self._on_pc_event)
             self.pc_engine.spawn(self._engine_args("loopback", None) + common)
-        return {"ok": True, "warning": permission.get("warning", "")}
+        return {"ok": True, "warning": permission.get("warning", ""), "notices": self._start_notices(mode)}
 
     FINALIZE_LIMIT_S = 600  # the most a merge may hold back the next recording (recorder/finalize.py)
 
