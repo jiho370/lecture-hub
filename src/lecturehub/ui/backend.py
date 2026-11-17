@@ -657,6 +657,7 @@ class Backend:
         if qa_assist.PROVIDER in check["needs"]:
             return {"ok": False, "needs_consent": True, **check}
         if self.captions_status()["running"]:
+            self.__dict__.pop("_qa_started_captions", None)  # the user's own captions: [끝내기] leaves them on
             self.__dict__["_qa_quick_was_off"] = not (self.captions_status().get("engines") or {}).get("quick")
             if self.captions_status().get("paused"):
                 captions.request_pause(self.root, False)  # the Q&A needs to hear the questions
@@ -666,6 +667,7 @@ class Backend:
             if not started.get("ok"):
                 return started
             self.__dict__["_qa_quick_was_off"] = False
+            self.__dict__["_qa_started_captions"] = True  # [끝내기] stops these captions too (user 2026-11-17)
         where = ["--pack", pack] if pack else ["--course", course, "--folder", str(folder)]
         args = [self.python, "-m", "lecturehub", "qa", "start", *where,
                 "--model", model if model in ("sonnet", "opus", "haiku") else "sonnet", "--root", str(self.root),
@@ -685,6 +687,12 @@ class Backend:
         from lecturehub.transcription import captions, qa_assist
 
         qa_assist.request_stop(self.root)
+        if self.__dict__.pop("_qa_started_captions", False):
+            # the helper switched the microphone on itself: ending the helper ends listening too (user 2026-11-17:
+            # "끝내도 계속 녹음이 되고") — captions the user had started before stay on, back to how they were
+            self.__dict__.pop("_qa_quick_was_off", None)
+            captions.request_stop(self.root)
+            return {"ok": True, "captions_stopped": True}
         if self.__dict__.pop("_qa_quick_was_off", False):
             captions.request_quick(self.root, False)  # back to Chirp alone, as before the Q&A
         return {"ok": True}

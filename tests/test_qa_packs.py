@@ -257,6 +257,48 @@ def test_PACK_007_the_prepared_answer_claude_picked_goes_on_screen_before_the_an
     assert done["ok"]
 
 
+def test_PACK_011_a_follow_up_question_leans_on_the_question_before(root):
+    """User 2026-11-17: "왜 그렇게 설계했는데?" after "감세공이 뭐야?" got '질문을 못 찾음' — Claude gets the question it
+    answered last, and the instant match reads the short follow-up together with it."""
+    assert qa_assist.question_of("질문: 감세공이 무엇인가요? (오기: 강세공)\n답: …") == "감세공이 무엇인가요?"
+    assert qa_assist.question_of("질문: 설계 빈도 근거 (Q02)") == "설계 빈도 근거"
+    assert qa_assist.question_of("질문: (질문을 못 찾음)") == "" and qa_assist.question_of("") == ""
+    assert "[직전 질문" not in qa_assist.question_message("물넘이 폭", "", None)
+    assert "[직전 질문" in qa_assist.question_message("왜 그렇게 했어요", "", None, previous="설계빈도 근거")
+    assert "대상이 빠진 이어지는 질문" in qa_assist.SYSTEM
+
+    class FollowUp(FakeSession):
+        def ask(self, text, on_text=None, timeout=0):
+            self.sent.append(text)
+            if text.startswith("[발표 자료]"):
+                return {"ok": True, "text": "준비됨"}
+            self.cards_at_ask.append(qa_assist.status(self.root)["cards"][-1])
+            answer = "질문: 설계빈도를 200년으로 잡은 근거 (Q02)\n답: 합성 답입니다."
+            return {"ok": True, "text": answer, "first_s": 0.1, "total_s": 0.2}
+
+    made = make_pack(root)
+    session = FollowUp(root)
+    stop, done = threading.Event(), {}
+    th = threading.Thread(target=lambda: done.update(qa_assist.run(root, "", None, pack_id=made["id"],
+                                                                   session_factory=lambda: session,
+                                                                   live_reader=lambda: {}, stop=stop, poll_s=0.02)),
+                          daemon=True)
+    th.start()
+    deadline = time.monotonic() + 30  # upper bound only; slow under a BelowNormal full run
+    while qa_assist.status(root).get("state") != "ready" and time.monotonic() < deadline:
+        time.sleep(0.02)
+    for n, text in enumerate(("설계빈도를 200년으로 잡은 근거가 뭐예요", "그건 기준이 뭐예요")):
+        qa_assist.request_answer(root, text)
+        while len([c for c in qa_assist.status(root).get("cards") or [] if c.get("done")]) <= n and time.monotonic() < deadline:
+            time.sleep(0.02)
+    assert "[직전 질문" not in session.sent[1]
+    assert "[직전 질문 — " in session.sent[2] and "설계빈도를 200년으로 잡은 근거" in session.sent[2]
+    assert session.cards_at_ask[1]["prepared"][0]["id"] == "Q02"  # "그건 기준이 뭐예요" alone shares little with Q02
+    qa_assist.request_stop(root)
+    th.join(timeout=5)
+    assert done["ok"]
+
+
 def test_PACK_005_ui_picks_a_presentation_and_skill_describes_the_format():
     repo = Path(__file__).resolve().parents[1]
     app = (repo / "src" / "lecturehub" / "ui" / "web" / "app.js").read_text(encoding="utf-8")

@@ -397,7 +397,11 @@
       p.querySelector("#qaNext").onclick = () => qaSlide(qa.page + 1);
       p.querySelector("#qaGo").onkeydown = (e) => { if (e.key === "Enter") { qaSlide(parseInt(e.target.value, 10) || qa.page); e.target.value = ""; e.target.blur(); } };
       p.querySelector("#qaCards").onclick = (e) => { const t = e.target.closest("[data-slide]"); if (t) qaSlide(+t.dataset.slide); };
-      p.querySelector("#qaEnd").onclick = async () => { await api.qa_stop(); toast("질의응답 도우미를 끕니다"); };
+      p.querySelector("#qaEnd").onclick = async () => {  // ends the helper (and captions it started) and closes the panel
+        const r = await api.qa_stop();
+        p.remove(); qa.shown = false;
+        toast(r && r.captions_stopped ? "질의응답 도우미와 자막을 끕니다" : "질의응답 도우미를 끕니다");
+      };
       p.querySelector("#qaClose").onclick = () => { p.remove(); qa.shown = false; };
     }
     qa.shown = true;
