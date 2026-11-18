@@ -239,11 +239,12 @@ class Recovery:
         return "recovered"
 
     def _attempt_took(self, began: float) -> None:
-        """An attempt is time spent trying, however long the driver took: count it and move ``_seen`` past it,
-        so a device whose opening hangs for a long while is not mistaken for a PC that slept (which would never
-        use up the limit)."""
+        """An attempt is time spent trying: count it and move ``_seen`` past it, so a device whose opening hangs
+        is not mistaken for a PC that slept (which would never use up the limit). But at most SLEPT_JUMP_S per
+        attempt: the PC can fall asleep while an attempt is in flight, and that sleep must not use up the limit
+        either (the next step then tries again, because the retry time has passed)."""
         after = self.clock()
-        self.tried_s += max(0.0, after - began)
+        self.tried_s += min(max(0.0, after - began), SLEPT_JUMP_S)
         self._seen = after
 
     def finish(self) -> dict:

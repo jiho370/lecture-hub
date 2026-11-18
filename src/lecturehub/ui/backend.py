@@ -1716,6 +1716,12 @@ class Backend:
             self._told_state = None  # a new recording: a stall or low disk is announced afresh
             self._pair = {"mic": None, "pc": None, "pc_failed": False} if with_pc else None
             self._companion_mode = "loopback" if with_pc else None
+            # From here on the engine of the recording before this one is no longer "the" engine: it may still be
+            # tidying up after its merge, and its last words (its process ending) must not reach this recording
+            # (``_dispatch_event``). The new process is started below, outside the lock.
+            link = EngineLink(lambda event: self._dispatch_event(link, event))
+            self.engine = link
+            self.pc_engine = None
         if self.probe_engine and self.probe_engine.process and self.probe_engine.process.poll() is None:
             self.probe_engine.process.wait(timeout=10)  # let the level check release the device first
         self.out_dir.mkdir(parents=True, exist_ok=True)
@@ -1724,13 +1730,10 @@ class Backend:
                   course_source if course_source in ("user_pick", "timetable_auto") else "unknown",
                   "--out", str(self.out_dir), "--quiet-dbfs", str(quiet)]
         self._common = common
-        link = EngineLink(lambda event: self._dispatch_event(link, event))
-        self.engine = link
-        self.engine.spawn(self._engine_args(mode, device_name) + common)
-        self.pc_engine = None
+        link.spawn(self._engine_args(mode, device_name) + common)
         if with_pc:  # a second engine for the PC sound; a failure there never touches the mic recording
             time.sleep(0.3)  # distinct session folder names (one per second)
-            self.pc_engine = EngineLink(self._on_pc_event)
+            self.pc_engine = self._second_link()
             self.pc_engine.spawn(self._engine_args("loopback", None) + common)
         return {"ok": True, "warning": permission.get("warning", ""), "notices": self._start_notices(mode)}
 
@@ -1748,13 +1751,27 @@ class Backend:
         self._finalizing_since = None
 
     def _dispatch_event(self, link, event: dict) -> None:
-        """Events of the engine whose merge was let go must not touch the new recording's screen."""
-        if link is not None and link is getattr(self, "_stale_engine", None) and link is not self.engine:
-            if event.get("type") == "finalized" and event.get("session_dir"):
+        """Only the engine of the current recording drives the screen.
+
+        An engine says ``finalized`` (a new recording may start), then tidies up and only then ends. When the next
+        recording has started by then, the old engine's ``exited`` used to be applied to the new one: the screen
+        went to "error" and the running recording could no longer be stopped from the app (found in the review of
+        2026-11-19; older than that review). Events of an engine that is no longer ``self.engine`` are dropped,
+        with one exception: the engine whose merge was let go after its time limit still gets its recording
+        linked when it finishes later."""
+        if link is not None and link is not self.engine:
+            if (link is getattr(self, "_stale_engine", None) and event.get("type") == "finalized"
+                    and event.get("session_dir")):
                 threading.Thread(target=self._after_recording, args=(Path(event["session_dir"]), "main", None),
                                  daemon=True).start()
             return
         self._on_event(event)
+
+    def _second_link(self) -> EngineLink:
+        """A link for the second engine whose events count only while it is the current second engine (the same
+        rule as ``_dispatch_event``: an earlier one that ends late must not mark the new one as failed)."""
+        link = EngineLink(lambda event: self._on_pc_event(event) if link is self.pc_engine else None)
+        return link
 
     def _companion_active(self) -> bool:
         return (self._state.get("pc") or {}).get("state") in ("starting", "recording", "stopping", "finalizing")
@@ -1787,7 +1804,7 @@ class Backend:
                                       str(self.config.quiet_dbfs if self.config else -50.0)]
         if self.probe_engine and self.probe_engine.process and self.probe_engine.process.poll() is None:
             self.probe_engine.process.wait(timeout=10)
-        self.pc_engine = EngineLink(self._on_pc_event)
+        self.pc_engine = self._second_link()
         self.pc_engine.spawn(self._engine_args(mode, self.selection.get("device_name") if mode == "mic" else None)
                              + common)
         return {"ok": True, "mode": mode}
@@ -1833,7 +1850,7 @@ class Backend:
             self._pair = {"mic": other if other_mode == "mic" else me, "pc": other if other_mode == "loopback" else me,
                           "pc_failed": False, **({"independent": True} if pair.get("independent") else {})}
             self._companion_mode = other_mode
-            self.pc_engine = EngineLink(self._on_pc_event)
+            self.pc_engine = self._second_link()
             self._state["pc"] = {"state": "recording", "session_dir": other, "status": None, "mode": other_mode}
             self.pc_engine.attach(Path(other))
 

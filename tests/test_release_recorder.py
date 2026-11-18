@@ -628,8 +628,48 @@ def test_a_driver_that_hangs_on_every_open_is_not_mistaken_for_a_sleeping_pc(tmp
 
     run = _engine(tmp_path, monkeypatch, clock, scenario, devices)
     assert run.report["cause"] == "source_lost" and run.kinds("stalled", "recovered") == ["stalled"]
-    assert len(run.attempts) == 4  # the first device, then three hung attempts: 120 s of trying is over the limit
+    # the first device, then four hung attempts: each counts 30 s at most (a longer one may hide a sleep), and
+    # with the seconds between them that is over the limit of 100 s
+    assert len(run.attempts) == 5
     assert run.recovery is not None and run.report["gaps"][0]["open"] is True
+
+
+@pytest.mark.parametrize("comes_back", [False, True])
+def test_a_pc_that_falls_asleep_inside_an_attempt_still_gets_its_tries_after_waking(tmp_path, monkeypatch, clock,
+                                                                                     comes_back):
+    """The stall is noticed and the first reopen is in flight when the PC goes to sleep for 15 minutes (longer
+    than the limit). On waking that attempt fails, or opens a device that has not delivered yet. Either way the
+    sleep is not time spent trying: the engine tries again and records when the device is there."""
+    def scenario(run):
+        for _ in range(3):
+            run.second()
+            yield
+        run.clock.advance(1)
+        run.source.active = False
+        yield                      # t=4: noticed; the attempt started here sleeps for 900 s inside make()
+        for _ in range(8):         # awake: a few seconds pass, the engine keeps trying
+            run.clock.advance(1)
+            yield
+        run.second()               # the device that is open now delivers
+        yield
+        run.second()
+        yield
+
+    def devices(n):
+        if n == 1:
+            clock.advance(900)     # asleep inside the attempt
+            if not comes_back:
+                raise RuntimeError("합성: 깨어난 직후에는 장치가 아직 없음")
+        return Hand()
+
+    run = _engine(tmp_path, monkeypatch, clock, scenario, devices)
+    assert service.RECOVER_LIMIT_S == 600.0
+    assert run.kinds("stalled", "recovered") == ["stalled", "recovered"]
+    assert run.report["cause"] == "user_stop"
+    assert len(run.attempts) >= (2 if comes_back else 3)  # after waking there was a device to ask
+    (gap,) = run.report["gaps"]
+    assert gap["open"] is False and gap["lost_ms"] >= 900_000 and gap["reason"] == "source_lost"
+    assert run.recovery.tried_s < 60.0  # the 900 s asleep count as one capped attempt, not as 15 minutes
 
 
 # ---------- ending inside a stall

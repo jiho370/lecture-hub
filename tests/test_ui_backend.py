@@ -1204,3 +1204,42 @@ def test_audit2_start_while_finalizing_says_so_and_a_stuck_merge_is_let_go(semes
     finally:
         app.stop()
         wait_phase(app, "done", timeout=60)
+
+
+def test_an_earlier_engine_that_ends_late_does_not_break_the_next_recording(semester, monkeypatch, tmp_path):
+    """An engine says ``finalized`` (the next recording may start), then tidies up and only then ends. Its process
+    ending used to be applied to the recording that had started meanwhile: the screen went to "error" and the
+    running recording could not be stopped from the app (review 2026-11-19)."""
+    monkeypatch.setattr(backend_module.EngineLink, "spawn", lambda self, args, cwd=None: None)
+    app = Backend(clock=tuesday, fake_engine=True)
+    monkeypatch.setattr(app, "_after_recording", lambda *a, **k: None)
+    first, second = tmp_path / "20260929_090000_mic", tmp_path / "20260929_103000_mic"
+    first.mkdir()
+    second.mkdir()
+
+    assert app.start("구조역학", "mic", "Fake", "user_pick")["ok"]
+    old = app.engine
+    old.session_dir = first
+    old.on_event({"type": "started", "device": "Fake", "course": "구조역학", "mode": "mic", "session_dir": str(first)})
+    old.on_event({"type": "stopped", "session_dir": str(first), "bookmarks": 0,
+                  "report": {"cause": "user_stop", "total_ms": 1000, "total_samples": 16000, "partial": False}})
+    old.on_event({"type": "finalized", "session_dir": str(first), "master": str(first / "master.mp3"),
+                  "total_ms": 1000, "duration_difference_ms": 0})
+    assert app.state()["phase"] == "done"
+
+    assert app.start("구조역학", "mic", "Fake", "user_pick")["ok"]  # the next class, while the first engine tidies up
+    new = app.engine
+    assert new is not old
+    old.on_event({"type": "exited", "code": 0})  # ...and ends while the new one is still starting
+    assert app.state()["phase"] == "starting" and not app.state()["error"]
+    new.session_dir = second
+    new.on_event({"type": "started", "device": "Fake", "course": "구조역학", "mode": "mic", "session_dir": str(second)})
+    assert app.state()["phase"] == "recording"
+
+    old.on_event({"type": "compacted", "session_dir": str(first), "result": {"state": "compacted"}})
+    old.on_event({"type": "exited", "code": 0})  # or ends once the new one records
+    state = app.state()
+    assert state["phase"] == "recording" and not state["error"]
+    assert app.stop()["ok"] and (second / "control.stop").exists()  # the running recording can still be stopped
+    new.on_event({"type": "exited", "code": 1})  # the CURRENT engine dying is still noticed
+    assert app.state()["phase"] == "error"
