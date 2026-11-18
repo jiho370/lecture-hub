@@ -1,11 +1,14 @@
 """Schedule notices heard in class, read by AI from the whole transcript (user request 2026-10-30).
 
-All text is synthetic; the AI is a fake that returns a prepared answer and sends nothing anywhere.
+All text is synthetic; the AI is a fake that returns a prepared answer and sends nothing anywhere. Where the
+real client (``GeminiText``) is used it talks to ``httpx.MockTransport``: no network. Waits are checked with an
+injected clock, never by sleeping.
 """
 import json
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 
+import httpx
 import pytest
 
 from lecturehub.core import db
@@ -31,6 +34,76 @@ def closure_answer(line="E1#0", text="그 주 금요일도 제가 학기가 있�
         "date_reasoning": "시험 주(10/26~) 금요일 = 10/30", "summary": "학회로 10/30(금) 휴강, 11월에 다시 수업",
         "speaker": "professor", "certainty": "medium", "stt_note": "E1 '학기'는 맥락상 '학회'로 추정",
         "already_known": False, "quotes": [{"line": line, "text": text}]}]}
+
+
+class Clock:
+    """The clock ``scan`` is given for its waits (epoch milliseconds); it moves only when a test moves it."""
+
+    def __init__(self, at=1_792_000_000_000):
+        self.at = at
+
+    def __call__(self):
+        return self.at
+
+    def minutes(self, minutes):
+        self.at += minutes * 60_000
+
+    def hours(self, hours):
+        self.minutes(hours * 60)
+
+
+def answer_body(answer):
+    return {"candidates": [{"content": {"parts": [{"text": json.dumps(answer, ensure_ascii=False)}]}}]}
+
+
+GOOD = (200, answer_body({"notices": []}))
+BLOCKED = (200, {"promptFeedback": {"blockReason": "PROHIBITED_CONTENT"}})
+CUT_OFF = (200, {"candidates": [{"finishReason": "MAX_TOKENS", "content": {"parts": [{"text": '{"notices": [{"ki'}]}}]})
+ERROR_PAGE = (200, "<html>login to the network (synthetic)</html>")
+BUSY = (503, {"error": {"message": "high demand (synthetic)"}})
+QUOTA = (429, {"error": {"message": "quota exceeded, limit per day (synthetic)"}})
+
+
+def gemini(replies):
+    """The real client over MockTransport. ``replies``: (status, body) pairs or exceptions, the last one repeats;
+    or a function of the prompt. Returns (make_client, posts): each call of make_client is a fresh client, as
+    after an app restart, and ``posts`` lists every request the transport got, with its model and prompt."""
+    posts = []
+
+    def handler(request):
+        prompt = json.loads(request.content)["contents"][0]["parts"][0]["text"]
+        posts.append({"model": request.url.path.rsplit("/", 1)[-1].split(":")[0], "prompt": prompt})
+        reply = replies(prompt) if callable(replies) else replies[min(len(posts), len(replies)) - 1]
+        if isinstance(reply, Exception):
+            raise reply
+        status, body = reply
+        return httpx.Response(status, content=body.encode("utf-8")) if isinstance(body, str) \
+            else httpx.Response(status, json=body)
+
+    return (lambda: cn.GeminiText("synthetic-key", http=httpx.Client(transport=httpx.MockTransport(handler)))), posts
+
+
+def add_lecture(connection, lecture_id, day, transcript_id, text=SAID):
+    connection.execute("INSERT INTO Lecture VALUES (?,'sr',?,1,NULL,NULL)", (lecture_id, day))
+    add_transcript(connection, lecture_id, transcript_id, text)
+
+
+def add_transcript(connection, lecture_id, transcript_id, text=SAID):
+    connection.execute("INSERT INTO Transcript (id,lecture_id,media_id,engine,role,role_decided_by,status,"
+                       "source_file,sha256) VALUES (?, ?, NULL, 'mai', 'timeline', 'policy', 'done', ?, ?)",
+                       (transcript_id, lecture_id, transcript_id, transcript_id))
+    connection.execute("INSERT INTO TranscriptSegment (transcript_id,seq,start_ms,text,chunk_index) "
+                       "VALUES (?,0,0,?,0)", (transcript_id, text))
+    connection.commit()
+
+
+def notice_file(root, name):
+    return root / "_lecturehub" / "notices" / name
+
+
+def put(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
 
 
 @pytest.fixture
@@ -126,18 +199,23 @@ def test_undated_notice_goes_to_inbox_only(library, tmp_path):
     assert cal.candidates(library) == []
 
 
-def test_failed_reading_is_tried_again_later(library, tmp_path):
-    class Down:
+def test_failed_reading_is_tried_again_later_but_not_in_the_next_round(library, tmp_path):
+    class Down:  # keeps no count of its requests: taken as one request per call
         model = "x"
 
-        def generate_json(self, prompt, schema):
+        def generate_json(self, prompt, schema, **_):
             raise cn.NoticeError("일일 한도(429)")
 
-    result = cn.scan(library, tmp_path, date(2026, 10, 20), client=Down(), consent=Consent())
+    clock, today = Clock(), date(2026, 10, 20)
+    result = cn.scan(library, tmp_path, today, client=Down(), consent=Consent(), now_ms=clock)
     assert result["errors"] and result["read"] == 0
-    assert not (tmp_path / "_lecturehub" / "notices" / "state.json").exists()
-    later = cn.scan(library, tmp_path, date(2026, 10, 20), client=cn.FakeText(closure_answer()), consent=Consent())
-    assert len(later["added"]) == 1
+    assert cn.usage(tmp_path, today)["readings"] == 1  # the transcript went out, so it is in the figure
+    ai = cn.FakeText(closure_answer())
+    soon = cn.scan(library, tmp_path, today, client=ai, consent=Consent(), now_ms=clock)  # the 10-minute round
+    assert ai.prompts == [] and soon["read"] == 0 and soon["waiting"][0]["lecture_id"] == "l16"
+    clock.hours(1)
+    later = cn.scan(library, tmp_path, today, client=ai, consent=Consent(), now_ms=clock)
+    assert len(later["added"]) == 1 and len(ai.prompts) == 1
 
 
 def test_mark_seen(library, tmp_path):
@@ -197,9 +275,284 @@ def test_background_reading_can_be_switched_off_and_its_use_is_counted(library, 
     ai = cn.FakeText(closure_answer())
     off = cn.scan(library, tmp_path, today, client=ai, consent=Consent())
     assert off["disabled"] is True and off["read"] == 0 and cn.usage(tmp_path, today)["readings"] == 0
-    asked = cn.scan(library, tmp_path, today, client=ai, consent=Consent(), force=True)  # the user asked for it
+    # force reads regardless of the switch. Nothing in the app passes it (no screen, no command): tests and tools only
+    asked = cn.scan(library, tmp_path, today, client=ai, consent=Consent(), force=True)
     assert asked["read"] == 1
     cn.set_enabled(True)
     use = cn.usage(tmp_path, today)
     assert use == {"month": "2026-10", "readings": 1, "characters": use["characters"]} and use["characters"] > 100
     assert cn.usage(tmp_path, date(2026, 11, 1))["readings"] == 0  # a new month starts at zero
+
+
+# ---------------------------------------------------------------- release review 2026-11-16: switch, count, waits
+TODAY = date(2026, 10, 20)
+
+
+def test_NOTICE_SWITCH_001_switching_off_stops_the_round_that_is_running(library, tmp_path):
+    """The switch is asked again right before each lecture: after "off" nothing more goes out in that round."""
+    add_lecture(library, "l13", "2026-10-13", "t13")
+    sent = []
+
+    def answer(prompt):
+        sent.append(prompt)
+        cn.set_enabled(False)  # the user unticks the box while the first lecture is at Gemini
+        return closure_answer()
+
+    result = cn.scan(library, tmp_path, TODAY, client=cn.FakeText(answer), consent=Consent())
+    assert len(sent) == 1 and "2026-10-13" in sent[0]  # the second lecture (10/16) stayed on this PC
+    assert result["disabled"] is True and result["read"] == 1 and len(result["added"]) == 1  # the answer under way is used
+    assert cn.scan(library, tmp_path, TODAY, client=cn.FakeText(answer), consent=Consent())["disabled"] is True
+    assert len(sent) == 1
+    cn.set_enabled(True)  # on again: the lecture that was held back is read now
+    ai = cn.FakeText({"notices": []})
+    again = cn.scan(library, tmp_path, TODAY, client=ai, consent=Consent())
+    assert again["read"] == 1 and len(ai.prompts) == 1 and "2026-10-16" in ai.prompts[0] and "disabled" not in again
+
+
+@pytest.mark.parametrize("reply", [BLOCKED, CUT_OFF, ERROR_PAGE, QUOTA, httpx.ReadTimeout("synthetic read timeout")],
+                         ids=["blocked", "cut-off", "error-page", "quota-429", "read-timeout"])
+def test_NOTICE_USE_001_a_request_that_went_out_is_counted_whatever_came_back(library, tmp_path, reply):
+    make, posts = gemini([reply])
+    result = cn.scan(library, tmp_path, TODAY, client=make(), consent=Consent(), now_ms=Clock())
+    assert len(posts) == 1 and result["read"] == 0 and len(result["errors"]) == 1
+    assert cn.usage(tmp_path, TODAY) == {"month": "2026-10", "readings": 1, "characters": len(posts[0]["prompt"])}
+
+
+def test_NOTICE_USE_002_each_model_of_a_fall_through_is_counted(library, tmp_path):
+    make, posts = gemini([BUSY, GOOD])
+    result = cn.scan(library, tmp_path, TODAY, client=make(), consent=Consent(), now_ms=Clock())
+    assert [p["model"] for p in posts] == list(cn.MODELS) and result["read"] == 1
+    assert cn.usage(tmp_path, TODAY) == {"month": "2026-10", "readings": 2, "characters": 2 * len(posts[0]["prompt"])}
+    assert json.loads(notice_file(tmp_path, "state.json").read_text(encoding="utf-8"))["l16"]["sends"] == 2
+
+
+def test_NOTICE_USE_003_no_connection_sends_nothing_counts_nothing_and_is_tried_next_round(library, tmp_path):
+    clock = Clock()
+    make, asked = gemini([httpx.ConnectError("synthetic: no route"), GOOD])
+    client = make()
+    first = cn.scan(library, tmp_path, TODAY, client=client, consent=Consent(), now_ms=clock)
+    assert len(asked) == 1 and client.posts == 0  # the transport was asked once and no connection came about
+    assert first["errors"] and first["read"] == 0
+    assert cn.usage(tmp_path, TODAY)["readings"] == 0 and cn.usage(tmp_path, TODAY)["characters"] == 0
+    assert "l16" not in json.loads(notice_file(tmp_path, "state.json").read_text(encoding="utf-8"))
+    second = cn.scan(library, tmp_path, TODAY, client=make(), consent=Consent(), now_ms=clock)  # no wait: nothing was sent
+    assert second["read"] == 1 and cn.usage(tmp_path, TODAY)["readings"] == 1
+
+
+def test_NOTICE_RETRY_001_a_failed_send_waits_1h_then_4h_then_for_new_transcripts(library, tmp_path):
+    """One set of transcripts: at most 3 requests over all rounds and restarts, not one every 10 minutes."""
+    clock = Clock()
+    make, posts = gemini([BLOCKED])
+
+    def round_():  # a fresh client and nothing kept in memory: what is known comes from the state file
+        return cn.scan(library, tmp_path, TODAY, client=make(), consent=Consent(), now_ms=clock)
+
+    assert round_()["errors"] and len(posts) == 1
+    again = round_()                            # the next 10-minute round
+    assert len(posts) == 1
+    assert again["waiting"] == [{"lecture_id": "l16", "sends": 1, "until_ms": clock.at + 3_600_000}]
+    clock.minutes(54)
+    round_()
+    assert len(posts) == 1                      # still inside the first hour
+    clock.minutes(6)
+    round_()
+    assert len(posts) == 2                      # 1 h after the first failure
+    clock.minutes(234)
+    round_()
+    assert len(posts) == 2                      # 4 h after the second have not passed
+    clock.minutes(6)
+    round_()
+    assert len(posts) == 3
+    clock.hours(24 * 30)
+    waiting = round_()["waiting"]
+    assert len(posts) == 3 and waiting == [{"lecture_id": "l16", "sends": 3, "until_ms": None}]
+    assert cn.usage(tmp_path, TODAY)["readings"] == 3
+    add_transcript(library, "l16", "t9", "새로 받아 적은 전사(합성)")  # the transcripts changed: read again
+    round_()
+    assert len(posts) == 4
+
+
+def test_NOTICE_RETRY_002_a_lecture_with_an_unusable_answer_does_not_hold_up_the_next_one(library, tmp_path):
+    add_lecture(library, "l13", "2026-10-13", "t13")  # read first (older)
+    make, posts = gemini(lambda prompt: BLOCKED if "이 수업 날짜: 2026-10-13" in prompt else GOOD)
+    result = cn.scan(library, tmp_path, TODAY, client=make(), consent=Consent(), now_ms=Clock())
+    assert len(posts) == 2 and result["read"] == 1 and [e["lecture_id"] for e in result["errors"]] == ["l13"]
+    state = json.loads(notice_file(tmp_path, "state.json").read_text(encoding="utf-8"))
+    assert state["l16"]["fingerprint"] and state["l13"]["failed"]["sends"] == 1 and "fingerprint" not in state["l13"]
+
+
+def test_NOTICE_RETRY_003_after_a_timeout_the_round_ends_and_the_next_round_reads_the_others(library, tmp_path):
+    add_lecture(library, "l13", "2026-10-13", "t13")
+    clock = Clock()
+    make, posts = gemini(lambda prompt: httpx.ReadTimeout("synthetic") if "이 수업 날짜: 2026-10-13" in prompt else GOOD)
+    first = cn.scan(library, tmp_path, TODAY, client=make(), consent=Consent(), now_ms=clock)
+    assert len(posts) == 1 and first["read"] == 0  # a service that does not answer: the rest waits for the next round
+    second = cn.scan(library, tmp_path, TODAY, client=make(), consent=Consent(), now_ms=clock)
+    assert second["read"] == 1 and [w["lecture_id"] for w in second["waiting"]] == ["l13"]
+    assert len(posts) == 2 and "이 수업 날짜: 2026-10-16" in posts[1]["prompt"]  # 10/13 was not sent again
+
+
+def test_NOTICE_RETRY_004_two_models_failing_are_two_of_the_three_sends(library, tmp_path):
+    clock = Clock()
+    make, posts = gemini([BUSY])
+
+    def round_():
+        return cn.scan(library, tmp_path, TODAY, client=make(), consent=Consent(), now_ms=clock)
+
+    round_()
+    assert [p["model"] for p in posts] == list(cn.MODELS)
+    clock.hours(1)
+    round_()
+    assert len(posts) == 2                      # two failed requests: the wait is the 4-hour one
+    clock.hours(3)
+    round_()
+    assert [p["model"] for p in posts] == [*cn.MODELS, cn.MODELS[-1]]  # one request was left: one model is asked
+    clock.hours(24 * 30)
+    round_()
+    assert len(posts) == 3 and cn.usage(tmp_path, TODAY)["readings"] == 3
+
+
+def test_NOTICE_RETRY_005_a_clock_set_back_does_not_make_the_wait_longer(library, tmp_path):
+    clock = Clock()
+    make, posts = gemini([BLOCKED, GOOD])
+    cn.scan(library, tmp_path, TODAY, client=make(), consent=Consent(), now_ms=clock)
+    clock.hours(-24 * 365)  # the PC clock is now a year before the recorded failure
+    held = cn.scan(library, tmp_path, TODAY, client=make(), consent=Consent(), now_ms=clock)
+    assert len(posts) == 1  # the failure is on record: not sent again at once
+    assert held["waiting"][0]["until_ms"] == clock.at + 3_600_000  # one hour from now, not a year and an hour
+    clock.hours(1)
+    assert cn.scan(library, tmp_path, TODAY, client=make(), consent=Consent(), now_ms=clock)["read"] == 1
+
+
+def test_NOTICE_STATE_001_no_send_when_the_state_file_cannot_be_written(library, tmp_path, monkeypatch):
+    """Without a record of the request the same transcript would go out again every round."""
+    real = cn._write
+
+    def write(path, data):
+        if path.name == "state.json":
+            raise PermissionError("synthetic: folder is read-only")
+        real(path, data)
+
+    monkeypatch.setattr(cn, "_write", write)
+    ai = cn.FakeText(closure_answer())
+    result = cn.scan(library, tmp_path, TODAY, client=ai, consent=Consent())
+    assert ai.prompts == [] and result["read"] == 0 and "보내지 않았습니다" in result["errors"][0]["error"]
+    assert cn.usage(tmp_path, TODAY)["readings"] == 0
+
+
+def test_NOTICE_STATE_002_a_request_the_app_did_not_see_the_end_of_is_on_record(library, tmp_path):
+    class Cut:  # the request is under way and the round ends with something that is not a NoticeError
+        model = "x"
+
+        def generate_json(self, prompt, schema, **_):
+            raise RuntimeError("synthetic: cut short")
+
+    clock = Clock()
+    with pytest.raises(RuntimeError):
+        cn.scan(library, tmp_path, TODAY, client=Cut(), consent=Consent(), now_ms=clock)
+    assert cn.usage(tmp_path, TODAY)["readings"] == 1
+    ai = cn.FakeText(closure_answer())
+    assert cn.scan(library, tmp_path, TODAY, client=ai, consent=Consent(), now_ms=clock)["waiting"] and ai.prompts == []
+    clock.hours(1)
+    assert cn.scan(library, tmp_path, TODAY, client=ai, consent=Consent(), now_ms=clock)["read"] == 1
+
+
+def test_NOTICE_STATE_005_a_state_file_that_fails_after_the_answer_keeps_candidate_and_inbox_together(tmp_path,
+                                                                                                    monkeypatch):
+    """The record after the answer cannot be written: the reading is not thrown away (the inbox names its candidate),
+    and the request stays on record as sent, so the next one waits."""
+    from lecturehub.core.paths import database_path
+    from lecturehub.ui.library import Library
+
+    database_path(tmp_path).parent.mkdir(parents=True)
+    with closing(db.connect(database_path(tmp_path))) as connection:
+        db.migrate(connection)
+        connection.execute("INSERT INTO Course VALUES ('sr','SR','구조역학','sr','26-2')")
+        connection.execute("INSERT INTO Schedule (course_id, weekday, start, end) VALUES ('sr', 4, 37800000, 42300000)")
+        connection.commit()
+        add_lecture(connection, "l16", "2026-10-16", "t1")
+    real, state_writes = cn._write, []
+
+    def write(path, data):
+        if path.name == "state.json":
+            state_writes.append(1)
+            if len(state_writes) > 1:  # the record before sending is written; the one after the answer is not
+                raise PermissionError("synthetic: file locked")
+        real(path, data)
+
+    monkeypatch.setattr(cn, "_write", write)
+    monkeypatch.setattr(cn, "default_client", lambda: cn.FakeText(closure_answer()))
+    monkeypatch.setattr("lecturehub.transcription.consent.ConsentStore", lambda path: Consent())
+    result = Library(tmp_path).notices_scan(TODAY)
+    assert result["ok"] is True and result["read"] == 1 and len(result["added"]) == 1
+    event_id = cn.inbox(tmp_path)[0]["event_id"]
+    with closing(db.connect(database_path(tmp_path))) as connection:
+        assert connection.execute("SELECT 1 FROM CalendarEvent WHERE id=?", (event_id,)).fetchone()
+    state = json.loads(notice_file(tmp_path, "state.json").read_text(encoding="utf-8"))
+    assert state["l16"]["failed"]["sends"] == 1 and "fingerprint" not in state["l16"]
+
+
+@pytest.mark.parametrize("damaged", ["[]", "not json {", '{"l16": 5}', '{"l16": {"failed": "x"}}',
+                                     '{"l16": {"failed": {"fingerprint": 3, "sends": "many", "at": []}}, "zz": null}'])
+def test_NOTICE_STATE_003_a_damaged_state_file_does_not_stop_the_reading(library, tmp_path, damaged):
+    put(notice_file(tmp_path, "state.json"), damaged)
+    result = cn.scan(library, tmp_path, TODAY, client=cn.FakeText(closure_answer()), consent=Consent())
+    assert result["read"] == 1 and len(result["added"]) == 1
+    assert json.loads(notice_file(tmp_path, "state.json").read_text(encoding="utf-8"))["l16"]["fingerprint"]
+
+
+def test_NOTICE_STATE_004_a_damaged_inbox_does_not_break_a_reading_or_the_banner_list(library, tmp_path):
+    put(notice_file(tmp_path, "inbox.json"), '{"not": "a list"}')
+    assert cn.inbox(tmp_path) == [] and cn.mark_seen(tmp_path, ["x"]) == 0
+    put(notice_file(tmp_path, "inbox.json"), '["text", 7, {"no_key": 1}, {"key": "kept", "seen": true}]')
+    result = cn.scan(library, tmp_path, TODAY, client=cn.FakeText(closure_answer()), consent=Consent())
+    assert len(result["added"]) == 1
+    assert [i["key"] for i in cn.inbox(tmp_path)] == ["kept", result["added"][0]["key"]]
+
+
+def test_NOTICE_USE_004_a_damaged_usage_file_keeps_the_switch_and_goes_on_counting(library, tmp_path):
+    from lecturehub.ui.library import Library
+
+    usage_file = notice_file(tmp_path, "usage.json")
+    put(usage_file, '{"2026-10-01": {"readings": "x", "characters": [1]}, "2026-10-02": {"readings": 2, "characters": 50},'
+                    ' "2026-10-03": "text", "2026-10-20": 7}')
+    assert cn.usage(tmp_path, TODAY) == {"month": "2026-10", "readings": 2, "characters": 50}
+    setting = Library(tmp_path).notices_setting(TODAY)
+    assert setting["ok"] is True and setting["on"] is True and setting["readings"] == 2  # the switch is still drawn
+    cn.scan(library, tmp_path, TODAY, client=cn.FakeText(closure_answer()), consent=Consent())
+    assert cn.usage(tmp_path, TODAY)["readings"] == 3  # the damaged day (10/20) counts from zero, the good day is kept
+    assert json.loads(usage_file.read_text(encoding="utf-8"))["2026-10-02"] == {"readings": 2, "characters": 50}
+    for wrong in ("[]", "not json {", "null", '"text"'):
+        put(usage_file, wrong)
+        assert cn.usage(tmp_path, TODAY)["readings"] == 0 and Library(tmp_path).notices_setting(TODAY)["ok"] is True
+        assert cn._count_use(tmp_path, TODAY, 1, 10) is True and cn.usage(tmp_path, TODAY)["readings"] == 1
+
+
+def test_NOTICE_USE_005_the_switch_is_drawn_even_when_the_count_cannot_be_read(tmp_path, monkeypatch):
+    from lecturehub.ui.library import Library
+
+    monkeypatch.setattr(cn, "usage", lambda root, today: (_ for _ in ()).throw(ValueError("synthetic")))
+    setting = Library(tmp_path).notices_setting(TODAY, set_to=False)
+    assert setting == {"ok": True, "on": False, "month": "2026-10", "readings": 0, "characters": 0}
+
+
+def test_NOTICE_SWITCH_002_with_the_switch_off_the_word_rules_on_this_pc_still_run(tmp_path, monkeypatch):
+    """calendar_refresh: no AI reading (off, or no key) -> the local rule scan looks at the transcripts instead."""
+    from lecturehub.core.paths import database_path
+    from lecturehub.index import etl_sync
+    from lecturehub.ui.library import Library
+
+    database_path(tmp_path).parent.mkdir(parents=True)
+    with closing(db.connect(database_path(tmp_path))) as connection:
+        db.migrate(connection)
+        connection.execute("INSERT INTO Course VALUES ('sr','SR','구조역학','sr','26-2')")
+        connection.commit()
+    monkeypatch.setattr(etl_sync, "sync", lambda root, **_: {"state": "not_connected"})  # no network in tests
+    monkeypatch.setenv("LECTUREHUB_FAKE_GEMINI", "1")
+    calls, real = [], cal.scan_transcripts
+    monkeypatch.setattr(cal, "scan_transcripts", lambda connection, *a, **k: calls.append(1) or real(connection, *a, **k))
+    on = Library(tmp_path).calendar_refresh()
+    assert on["ok"] and on["notices"]["ok"] and "disabled" not in on["notices"] and calls == []  # the AI reads: rules rest
+    cn.set_enabled(False)
+    off = Library(tmp_path).calendar_refresh()
+    assert off["ok"] and off["notices"]["disabled"] is True and calls == [1]

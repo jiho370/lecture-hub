@@ -6,15 +6,24 @@ Why: a professor said in class that a session two weeks later would not meet, in
 whole context instead of fixed expressions, and for a notice right away.
 
 What it does, per lecture whose transcripts changed since the last reading:
-- sends every engine's transcript of that lecture (text only) to Gemini with the course timetable, the lecture
-  date and what the calendar already holds, and asks for schedule notices (휴강·보강·시간/장소 변경·시험·퀴즈·
-  과제 마감·온라인 대체) with the real date worked out from context;
+- sends every engine's transcript of that lecture (text only) to Gemini and asks for schedule notices (휴강·보강·
+  시간/장소 변경·시험·퀴즈·과제 마감·온라인 대체) with the real date worked out from context;
 - keeps a notice only when its quote is found in the transcript as written (AGENTS 8: no quote, no output); the
   stored quote is the original text, never the model's copy;
 - adds a calendar candidate (never confirmed, D-052) with the quote and the AI's reasoning as Evidence, and an
   entry in ``_lecturehub/notices/inbox.json`` that the app shows as a banner and a Windows notification.
-Text goes to Google only for a course whose Gemini consent is on record (the same provider and terms as the
-audio that produced the transcript).
+
+What one request carries besides the transcript (``build_prompt``, ``_context``): the course's folder name, the
+lecture's date, today's date, the course's timetable (weekday and times), and from 7 days before the lecture
+onward the calendar entries (kind, date, title, confirmed or candidate) and timetable exceptions (date, kind,
+note) of that course **and those that have no course at all**. A lecture is sent only when its course has the
+Gemini consent on record (the same provider and terms as the audio that produced the transcript); the entries
+without a course are not covered by any course's consent and go along all the same.
+
+How often (release review 2026-11-16): a lecture is sent when its transcripts changed. A send that failed is not
+repeated every round: one set of transcripts (fingerprint) is sent at most ``MAX_SENDS`` times, the next send
+waits ``RETRY_AFTER_MS`` after a failed one, and after the last one the lecture waits until its transcripts
+change. Every request whose body went out is counted in ``notices/usage.json``, answered or not.
 """
 from __future__ import annotations
 
@@ -50,10 +59,20 @@ KINDS = {  # notice kind -> (calendar kind, label)
     "other": ("other", "일정"),
 }
 CERTAINTY = {"high": "높음", "medium": "중간", "low": "낮음"}
+MAX_SENDS = 3                                   # requests for one lecture with the same transcripts, over all rounds
+RETRY_AFTER_MS = (3_600_000, 4 * 3_600_000)     # wait after the 1st and the 2nd failed request (1 h, 4 h)
+PENDING = "pending"                             # state.json: written before a request, replaced by its outcome
 
 
 class NoticeError(RuntimeError):
-    """The reading could not be made now (no key, quota, network); the lecture is tried again later."""
+    """The reading could not be made now (no key, quota, network, server). ``scan`` keeps the lecture for a later
+    round: the next one when nothing was sent, after the waits of ``RETRY_AFTER_MS`` when something was (and
+    not again once ``MAX_SENDS`` requests were made, until the transcripts change)."""
+
+
+class UnusableAnswer(NoticeError):
+    """The request was answered, but not with the JSON asked for (blocked, cut off, an error page). It says
+    something about this lecture's answer, not about the service, so the round goes on with the next lecture."""
 
 
 # ------------------------------------------------------------------ Gemini text client
@@ -84,7 +103,12 @@ SCHEMA = {
 
 
 class GeminiText:
-    """generateContent with a JSON schema. The API key is never logged or written."""
+    """generateContent with a JSON schema. The API key is never logged or written.
+
+    ``posts`` counts the requests whose body went out over this object's life, answered or not: each model of a
+    fall-through, a 4xx/5xx/429 answer, an answer that cannot be used, a timeout or a broken connection after
+    sending began. A connection that could not be made is not counted (nothing left this PC). ``scan`` reads the
+    number before and after a call for the usage figure and for the limit of ``MAX_SENDS``."""
 
     def __init__(self, api_key: str, *, models: tuple[str, ...] = MODELS, http=None):
         import httpx
@@ -92,53 +116,72 @@ class GeminiText:
         self._key = api_key
         self.models = models
         self.model = models[0]
+        self.posts = 0
         self.http = http or httpx.Client(timeout=httpx.Timeout(900.0, connect=30.0))
 
-    def generate_json(self, prompt: str, schema: dict) -> dict:
+    def generate_json(self, prompt: str, schema: dict, *, max_posts: int | None = None) -> dict:
+        """``max_posts``: at most this many requests in this call (what is left of the lecture's ``MAX_SENDS``).
+        With fewer left than there are models, the later models are asked: at temperature 0 the model that gave
+        an unusable answer before would most likely give it again."""
         import httpx
 
         from lecturehub.transcription.gemini import API, GeminiError, PermanentError, TransientError, classify
 
+        not_sent = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError,
+                    httpx.UnsupportedProtocol)  # no connection to the server: the body did not go out
         body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}],
                 "generationConfig": {"responseMimeType": "application/json", "responseSchema": schema,
                                      "temperature": 0}}
+        models = self.models
+        if max_posts is not None and max_posts < len(models):
+            models = models[len(models) - max(0, int(max_posts)):]
         last: Exception | None = None
-        for model in self.models:
+        for model in models:
             try:
                 response = self.http.post(f"{API}/v1beta/models/{model}:generateContent",
                                           headers={"x-goog-api-key": self._key,
                                                    "Content-Type": "application/json; charset=utf-8"},
                                           content=json.dumps(body, ensure_ascii=False).encode("utf-8"))
-                classify(response)
-            except httpx.TransportError as exc:
+            except not_sent as exc:
                 raise NoticeError(f"네트워크 오류: {type(exc).__name__}") from exc
+            except httpx.HTTPError as exc:  # connected, then a timeout or a lost connection: the body may have gone
+                self.posts += 1             # out (all or part of it), so it is counted as sent
+                raise NoticeError(f"네트워크 오류: {type(exc).__name__}") from exc
+            self.posts += 1
+            try:
+                classify(response)
             except (PermanentError, TransientError) as exc:  # model gone or busy (503 "high demand"): next model
                 last = exc
                 continue
-            except GeminiError as exc:  # quota: the next round tries again
+            except GeminiError as exc:  # quota (429)
                 raise NoticeError(str(exc)) from exc
             self.model = model
-            data = json.loads(response.content.decode("utf-8"))
-            parts = ((data.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
-            text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
             try:
-                return json.loads(text)
-            except ValueError as exc:
-                raise NoticeError("AI 응답이 JSON이 아닙니다") from exc
+                data = json.loads(response.content.decode("utf-8"))
+                parts = ((data.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
+                answer = json.loads("".join(p.get("text", "") for p in parts if not p.get("thought")))
+            except (ValueError, AttributeError, TypeError, IndexError, KeyError) as exc:
+                raise UnusableAnswer("AI 응답이 JSON이 아닙니다") from exc
+            if not isinstance(answer, dict):
+                raise UnusableAnswer("AI 응답이 JSON이 아닙니다")
+            return answer
         raise NoticeError(str(last) if last else "쓸 수 있는 모델이 없습니다")
 
 
 class FakeText:
-    """LECTUREHUB_FAKE_GEMINI and tests: sends nothing anywhere."""
+    """LECTUREHUB_FAKE_GEMINI and tests: sends nothing anywhere. ``posts`` goes up by one per call, standing in
+    for one request, so the usage figure and the limit of sends behave as with the real client."""
 
     model = "fake"
 
     def __init__(self, answer: dict | None = None):
         self.answer = answer if answer is not None else {"notices": []}
         self.prompts: list[str] = []
+        self.posts = 0
 
-    def generate_json(self, prompt: str, schema: dict) -> dict:
+    def generate_json(self, prompt: str, schema: dict, *, max_posts: int | None = None) -> dict:
         self.prompts.append(prompt)
+        self.posts += 1
         return self.answer(prompt) if callable(self.answer) else self.answer
 
 
@@ -155,9 +198,10 @@ def default_client():
 
 # ------------------------------------------------------------------ files under _lecturehub/notices
 def enabled() -> bool:
-    """The background reading can be switched off in settings (``class_notices: false``). It reads a lecture once
-    per change of its transcripts, for courses whose Google consent is on record; this switch is for people who
-    do not want that extra use of their key at all."""
+    """The background reading can be switched off in settings (``class_notices: false``). A lecture is sent when
+    its transcripts changed, for courses whose Google consent is on record, and at most ``MAX_SENDS`` times per
+    change when sending fails; this switch is for people who do not want that extra use of their key at all.
+    ``scan`` asks again before each lecture, so a round that is running stops sending when it is turned off."""
     from lecturehub.core import settings
 
     return settings.get("class_notices", True) is not False
@@ -170,28 +214,47 @@ def set_enabled(on: bool) -> bool:
     return enabled()
 
 
-def _count_use(root: Path, today: date, characters: int) -> None:
-    """How much this feature has sent, per day (``notices/usage.json``): readings and characters. The app shows the
-    month's total next to the switch, so the use of the key is not invisible (release review 2026-11-16)."""
+def _number(value) -> int:
+    """A stored count as a whole number that is not negative; anything else (text, a list, nothing) is 0."""
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _count_use(root: Path, today: date, sends: int, characters: int) -> bool:
+    """How much this feature has sent, per day (``notices/usage.json``). ``readings`` is the number of requests
+    whose body went out (the key name is older than that meaning) and ``characters`` the prompt characters of
+    each of them added up. The app shows the month's total next to the switch, so the use of the key is not
+    invisible (release review 2026-11-16). ``sends`` may be negative to take back a request that was put on
+    record before sending and then never left this PC.
+
+    Never raises and never stops the reading: a file of the wrong shape counts as empty, a damaged day as zero,
+    the other days are written back as they were. False when the count could not be written."""
     try:
         path = _dir(root) / "usage.json"
         data = _read(path, {})
-        day = data.setdefault(today.isoformat(), {"readings": 0, "characters": 0})
-        day["readings"] += 1
-        day["characters"] += int(characters)
+        if not isinstance(data, dict):
+            data = {}
+        day = data.get(today.isoformat())
+        day = day if isinstance(day, dict) else {}
+        data[today.isoformat()] = {**day, "readings": max(0, _number(day.get("readings")) + int(sends)),
+                                   "characters": max(0, _number(day.get("characters")) + int(characters))}
         _write(path, data)
-    except (OSError, TypeError, ValueError, AttributeError):
-        pass  # a count that cannot be written never stops the reading
+        return True
+    except Exception:  # noqa: BLE001 - whatever is wrong with the count, the reading and its own records go on
+        return False
 
 
 def usage(root: Path, today: date) -> dict:
-    """This month's readings and characters sent, for the settings screen."""
+    """This month's requests (``readings``) and the characters they carried, for the settings screen. Never
+    raises: the switch is drawn from the same answer, and a damaged count must not take the switch away."""
     data = _read(_dir(root) / "usage.json", {})
     month = today.isoformat()[:7]
     days = [value for key, value in (data.items() if isinstance(data, dict) else []) if str(key).startswith(month)
             and isinstance(value, dict)]
-    return {"month": month, "readings": sum(int(d.get("readings") or 0) for d in days),
-            "characters": sum(int(d.get("characters") or 0) for d in days)}
+    return {"month": month, "readings": sum(_number(d.get("readings")) for d in days),
+            "characters": sum(_number(d.get("characters")) for d in days)}
 
 
 def _dir(root: Path) -> Path:
@@ -201,7 +264,7 @@ def _dir(root: Path) -> Path:
 def _read(path: Path, default):
     try:
         return json.loads(path.read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return default
 
 
@@ -212,13 +275,16 @@ def _write(path: Path, data) -> None:
 
 
 def inbox(root: Path, *, unseen_only: bool = False) -> list[dict]:
+    """The stored notices. A file of the wrong shape counts as empty and entries that are not notices are left
+    out, so a damaged inbox cannot make a reading fail after its transcript was already sent."""
     items = _read(_dir(root) / "inbox.json", [])
+    items = [i for i in items if isinstance(i, dict) and i.get("key")] if isinstance(items, list) else []
     return [i for i in items if not (unseen_only and i.get("seen"))]
 
 
 def mark_seen(root: Path, keys: list[str]) -> int:
     path = _dir(root) / "inbox.json"
-    items, changed = _read(path, []), 0
+    items, changed = inbox(root), 0
     for item in items:
         if item["key"] in keys and not item.get("seen"):
             item["seen"], changed = True, changed + 1
@@ -333,7 +399,9 @@ def original_span(segment: str, quote: str) -> str | None:
 
 def _verify(lines: Lines, quotes: list[dict]) -> list[dict]:
     found = []
-    for quote in quotes or []:
+    for quote in quotes if isinstance(quotes, list) else []:
+        if not isinstance(quote, dict):
+            continue
         key, text = str(quote.get("line", "")).strip().strip("[]").split(" ")[0], str(quote.get("text", ""))
         tries = [key] if key in lines.segments else []
         tag = key.split("#")[0]
@@ -446,36 +514,111 @@ def lectures_to_read(connection: sqlite3.Connection, today: date, days_back: int
     return [{"id": r[0], "date": r[1], "course_id": r[2], "course": r[3]} for r in rows]
 
 
+def _entry(state: dict, lecture_id: str) -> dict:
+    """A lecture's record in state.json; one of the wrong shape counts as none."""
+    value = state.get(lecture_id)
+    return value if isinstance(value, dict) else {}
+
+
+def _failed(entry: dict, mark: str) -> tuple[int, int]:
+    """(requests made for these transcripts that brought no usable answer, time of the last one in ms)."""
+    failed = entry.get("failed")
+    if not isinstance(failed, dict) or failed.get("fingerprint") != mark:
+        return 0, 0
+    return _number(failed.get("sends")), _number(failed.get("at"))
+
+
+def _wait_ms(sends: int) -> int | None:
+    """How long the next request waits after ``sends`` (1 or more) failed ones. None: no further request until
+    the transcripts change."""
+    if sends >= MAX_SENDS:
+        return None
+    return RETRY_AFTER_MS[min(sends, len(RETRY_AFTER_MS)) - 1]
+
+
+def _posts(client) -> int | None:
+    value = getattr(client, "posts", None)
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _save(path: Path, state: dict) -> bool:
+    try:
+        _write(path, state)
+        return True
+    except OSError:
+        return False
+
+
 def scan(connection: sqlite3.Connection, root: Path, today: date, *, client=None, consent=None,
-         lecture_ids: list[str] | None = None, force: bool = False, days_back: int = DAYS_BACK) -> dict:
+         lecture_ids: list[str] | None = None, force: bool = False, days_back: int = DAYS_BACK,
+         now_ms=None) -> dict:
     """Read lectures whose transcripts changed. Returns what was added for the banner.
 
     Each lecture's findings are committed (and inbox/state saved) before the next network call, so the
     SQLite write lock is never held while waiting for Gemini (review #1 — a recording's ``ingest-app``
     used to fail with 'database is locked'). Re-reading is safe: ``_store`` skips known ``source_ref``s.
+
+    The switch in settings is asked before the round and again right before each lecture would be sent, so a
+    round that is running sends nothing more once it is off (``"disabled": True`` in the result; the answer to
+    a request already on its way is still used). ``force`` or ``lecture_ids`` read regardless of the switch,
+    and ``force`` also regardless of earlier readings and failures; no screen or command of the app passes
+    either (2026-11-16), only the tests do.
+
+    Sends (release review 2026-11-16). A request is put on record in state.json and usage.json *before* it goes
+    out and corrected afterwards, so a request the app did not live to see the end of is still counted, and
+    while state.json cannot be written nothing is sent (the same lecture would go out again every round). A
+    lecture whose request brought no usable answer waits: one set of transcripts gets at most ``MAX_SENDS`` requests
+    over all rounds (each model of a fall-through is one), the next not before ``RETRY_AFTER_MS`` after the
+    1st and 2nd, none after the last until the transcripts change. While it waits, later lectures are read.
+    After a failure the round ends (no connection, quota, timeout, server error: the others would fail the
+    same way), except after an answer that cannot be used, which is about that lecture only.
+
+    ``now_ms``: the clock for those waits (epoch milliseconds, kept in the file so they hold over restarts).
+    A client without a ``posts`` count is taken to have sent one request per call, whatever came of it.
     """
     from . import lectures as lecture_index
 
     root = Path(root)
-    if not force and not lecture_ids and not enabled():  # switched off in settings: only a reading the user asks for
-        return {"read": 0, "added": [], "skipped": [], "errors": [], "disabled": True}
+    clock = now_ms or _now_ms
+    background = not force and not lecture_ids  # the rounds the switch in settings governs
+    if background and not enabled():
+        return {"read": 0, "added": [], "skipped": [], "errors": [], "waiting": [], "disabled": True}
     state_path = _dir(root) / "state.json"
     state = _read(state_path, {})
+    if not isinstance(state, dict):  # damaged: as if nothing had been read yet
+        state = {}
     if consent is None:
         from lecturehub.transcription.consent import ConsentStore
 
         consent = ConsentStore(root / "_lecturehub" / "consent.json")
-    added, read, skipped, errors = [], 0, [], []
+    added, read, skipped, errors, waiting = [], 0, [], [], []
+    stopped = dirty = False
     for lecture in lectures_to_read(connection, today, days_back, lecture_ids):
         transcripts = [t for t in lecture_index._transcripts(connection, lecture["id"]) if t["segments"]]
         if not transcripts:
             continue
         mark = _fingerprint(transcripts)
-        if not force and state.get(lecture["id"], {}).get("fingerprint") == mark:
+        entry = _entry(state, lecture["id"])
+        if not force and entry.get("fingerprint") == mark:
             continue
         if not consent.granted(PROVIDER, lecture["course"]):
             skipped.append({"lecture_id": lecture["id"], "reason": f"{lecture['course']}: Google 전송 동의 없음"})
             continue
+        sends, failed_at = _failed(entry, mark)
+        if sends and not force:
+            wait, now = _wait_ms(sends), clock()
+            if wait is not None and failed_at > now:
+                # the PC clock was set back: the wait runs from now, not from a time that has not come yet
+                failed_at = now
+                entry = {**entry, "failed": {**entry["failed"], "at": now}}
+                state[lecture["id"]], dirty = entry, True
+            if wait is None or now - failed_at < wait:
+                waiting.append({"lecture_id": lecture["id"], "sends": sends,
+                                "until_ms": None if wait is None else failed_at + wait})
+                continue
+        if background and not enabled():  # switched off while this round was running: nothing more goes out
+            stopped = True
+            break
         if client is None:
             client = default_client()
         lines, text = _lines(connection, transcripts)
@@ -483,17 +626,48 @@ def scan(connection: sqlite3.Connection, root: Path, today: date, *, client=None
                               _context(connection, lecture["course_id"], date.fromisoformat(lecture["date"])), text)
         if connection.in_transaction:
             connection.commit()  # never wait on the network holding the write lock
+        pending = {**entry, "failed": {"fingerprint": mark, "sends": sends + 1, "at": clock(), "error": PENDING}}
+        state[lecture["id"]] = pending
+        if not _save(state_path, state):
+            errors.append({"lecture_id": lecture["id"],
+                           "error": "읽은 기록을 저장할 수 없어 전사 글을 보내지 않았습니다"})
+            break
+        counted = _count_use(root, today, 1, len(prompt))
+        before, answer, failure = _posts(client), None, None
         try:
-            answer = client.generate_json(prompt, SCHEMA)
+            answer = client.generate_json(prompt, SCHEMA, max_posts=None if force else MAX_SENDS - sends)
+            if not isinstance(answer, dict):
+                raise UnusableAnswer("AI 응답을 읽을 수 없습니다")
         except NoticeError as exc:
-            errors.append({"lecture_id": lecture["id"], "error": str(exc)})
-            break  # quota or network: the rest waits for the next round
+            failure = exc
+        after = _posts(client)
+        posted = max(0, after - before) if before is not None and after is not None else 1
+        extra = posted - (1 if counted else 0)
+        if extra:
+            _count_use(root, today, extra, extra * len(prompt))
+        now = clock()
+        if failure is not None:
+            errors.append({"lecture_id": lecture["id"], "error": str(failure)})
+            if posted:
+                state[lecture["id"]] = {**entry, "failed": {"fingerprint": mark, "sends": sends + posted, "at": now,
+                                                            "error": str(failure)[:200]}}
+            elif entry:  # nothing left this PC: as it was, the next round tries again
+                state[lecture["id"]] = entry
+            else:
+                state.pop(lecture["id"], None)
+            _save(state_path, state)
+            if posted and isinstance(failure, UnusableAnswer):
+                continue
+            break
         read += 1
-        _count_use(root, today, len(prompt))
+        if posted != 1:  # the true number is on record before the answer is worked through
+            state[lecture["id"]] = {**pending, "failed": {**pending["failed"], "sends": sends + posted}}
+            _save(state_path, state)
         kept = dropped = 0
         fresh = []
-        for notice in (answer or {}).get("notices") or []:
-            quotes = _verify(lines, notice.get("quotes") or [])
+        notices = answer.get("notices")
+        for notice in notices if isinstance(notices, list) else []:
+            quotes = _verify(lines, notice.get("quotes")) if isinstance(notice, dict) else []
             if not quotes:
                 dropped += 1  # AGENTS 8: a notice whose quote is not in the transcript is thrown away
                 continue
@@ -501,12 +675,20 @@ def scan(connection: sqlite3.Connection, root: Path, today: date, *, client=None
             if item:
                 fresh.append(item)
             kept += 1
-        state[lecture["id"]] = {"fingerprint": mark, "read_at": _now_ms(), "model": getattr(client, "model", "?"),
-                                "notices": kept, "dropped_without_quote": dropped}
+        state[lecture["id"]] = {"fingerprint": mark, "read_at": now, "model": getattr(client, "model", "?"),
+                                "notices": kept, "dropped_without_quote": dropped, "sends": sends + posted}
         if fresh:
             _write(_dir(root) / "inbox.json", inbox(root) + fresh)
             added.extend(fresh)
-        _write(state_path, state)
+        # Not raised when it fails: the candidates above are committed below and the inbox already names them.
+        # On disk the request stays recorded as pending (a failed send, so the next one waits), and the next
+        # lecture's record before sending, if the file still cannot be written, ends the round.
+        _save(state_path, state)
         if connection.in_transaction:
             connection.commit()  # short write transaction per lecture
-    return {"read": read, "added": added, "skipped": skipped, "errors": errors}
+    if dirty:
+        _save(state_path, state)
+    result = {"read": read, "added": added, "skipped": skipped, "errors": errors, "waiting": waiting}
+    if stopped:
+        result["disabled"] = True
+    return result

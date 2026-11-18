@@ -1008,7 +1008,10 @@ class Library:
 
             notices = self.notices_scan(datetime.now().astimezone().date())
             spoken = {}
-            if not notices.get("ok"):  # no key: the old word rules still find the plain cases
+            # The AI reading did not run (no key, an error) or is switched off in settings: the old word rules
+            # still find the plain cases. They work on this PC and send nothing. (Before 2026-11-16 the switch
+            # being off counted as "read", so nothing looked at the transcripts at all.)
+            if not notices.get("ok") or notices.get("disabled"):
                 with self._open() as connection, connection:
                     spoken = calendar_events.scan_transcripts(connection)
             return {"ok": True, "etl": etl, "notices": notices, **spoken}
@@ -1017,7 +1020,11 @@ class Library:
 
     # ---------- schedule notices heard in class, read by AI from the whole transcript (user request 2026-10-30)
     def notices_scan(self, today: date, force: bool = False, lecture_ids: list | None = None) -> dict:
-        """Read lectures whose transcripts changed (network only, Gemini text). One reading at a time."""
+        """Read lectures whose transcripts changed (network only, Gemini text). One reading at a time.
+
+        ``force`` and ``lecture_ids`` go on to ``class_notices.scan`` (a reading regardless of the switch in
+        settings). Nothing in the app passes them: the two callers, the 10-minute loop and ``calendar_refresh``,
+        give the date only, and no window method or command reaches them (checked 2026-11-16)."""
         from lecturehub.index import class_notices
 
         lock = _NOTICE_LOCK
@@ -1037,12 +1044,20 @@ class Library:
 
     @_safe
     def notices_setting(self, today: date, set_to: bool | None = None) -> dict:
-        """Settings screen: is the background reading on, and how much it sent this month (no database)."""
+        """Settings screen: is the background reading on, and how much it sent this month (no database).
+
+        ``readings`` is the number of requests whose body went out this month, answered or not, and
+        ``characters`` what they carried. A count that cannot be read shows as zero and never hides the switch."""
         from lecturehub.index import class_notices
 
         if set_to is not None:
             class_notices.set_enabled(set_to)
-        return {"on": class_notices.enabled(), **class_notices.usage(self.root, today)}
+        on = class_notices.enabled()
+        try:
+            use = class_notices.usage(self.root, today)
+        except Exception:  # noqa: BLE001 - the switch must stay on screen whatever the count file holds
+            use = {"month": today.isoformat()[:7], "readings": 0, "characters": 0}
+        return {"on": on, **use}
 
     @_safe
     def notices(self, today: date) -> dict:
