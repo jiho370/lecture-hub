@@ -2,7 +2,7 @@
 
 ```
 src/lecturehub/
-  recorder/       녹음(마이크·PC 소리), 이어 쓰기 복구, 마무리(MP3), 원본 소리 압축(FLAC, 설정에서 켤 때만)
+  recorder/       녹음(마이크·PC 소리), 이어 쓰기 복구, 마무리(MP3), 원본 소리 무손실 사본(FLAC, 기본은 꺼짐: `keep_lossless`를 켤 때만)
   transcription/  전사 엔진(Gemini, Groq Whisper, 실시간 자막), 조각 나누기, 동의, 한도 관리
   index/          학기 폴더 색인(SQLite), 회차 연결, 강의자료 연결, eTL, 시험 준비, 폴더 정리
   materials/      PDF·슬라이드 글 뽑기와 쪽 이미지(pypdfium2)
@@ -30,7 +30,7 @@ src/lecturehub/
 - **수업 목록 형식 올리기**: 설치판은 처음 열 때 백업한 뒤 스스로 올립니다(`core/db.upgrade`). 앱보다 새 형식은 아무것도 쓰지 않고 거절합니다.
 - **새 버전 알림**: `core/update.py`. 하루 한 번 버전 번호만 읽고, 설치는 하지 않습니다.
 - **빌드**: `tools/build_app.py`가 공개판 내보내기 → PyInstaller → 고정된 LGPL ffmpeg(`tools/fetch_tools.py`, 주소와 SHA-256) → 들어간 패키지의 라이선스 목록 → zip과 설치 프로그램(`packaging/installer.iss`) → `SHA256SUMS.txt` 순서로 만듭니다. 패키지 버전은 `requirements/release.txt`에 해시와 함께 고정되어 있습니다.
-- **자체 점검**: `LectureHubWorker.exe selfcheck`와 `LectureHub.exe --smoke`가 임시 폴더에서 첫 설정 → 수업 목록 → 체험 학기 → 문제 보고 파일 → (숨긴 창) 화면 불러오기를 확인합니다. GitHub Actions(`.github/workflows`)가 깨끗한 Windows에서 테스트 전체, 빌드, 자체 점검, 조용한 설치·제거까지 돌립니다.
+- **자체 점검**: `LectureHubWorker.exe selfcheck`와 `LectureHub.exe --smoke`가 임시 폴더에서 첫 설정 → 수업 목록 → 체험 학기 → 문제 보고 파일 → (숨긴 창) 화면 불러오기를 확인합니다. `--smoke`는 숨긴 창으로 수업·재생기·노트·설정·미니 창과 화면 밖으로 나가려는 시도까지 실제 화면을 돌아봅니다. GitHub Actions(`.github/workflows`)가 깨끗한 Windows에서 테스트 전체, 빌드, 자체 점검, 조용한 설치·제거까지 돌립니다.
 
 `python tools/ui_headless.py serve --demo --scratch <빈 폴더>`는 가상 과목으로 화면을 보여 줍니다.
 `--first-run`은 빈 프로필 마법사입니다. 설정·키·AI 작업 폴더도 임시 프로필에 격리하고 외부 AI·계정 작업을 차단합니다.
