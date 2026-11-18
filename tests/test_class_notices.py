@@ -556,3 +556,43 @@ def test_NOTICE_SWITCH_002_with_the_switch_off_the_word_rules_on_this_pc_still_r
     cn.set_enabled(False)
     off = Library(tmp_path).calendar_refresh()
     assert off["ok"] and off["notices"]["disabled"] is True and calls == [1]
+
+
+def test_NOTICE_SWITCH_003_switched_off_while_a_request_is_out_the_text_does_not_go_to_the_next_model(library, tmp_path):
+    """The server answers the first model with an error; normally the same text goes to the next model at once.
+    Not when the reading was switched off while that first request was out (pre-merge review 2026-11-19)."""
+    def replies(prompt):
+        cn.set_enabled(False)  # the user unticks the box while the request is at the server
+        return BUSY
+
+    make, posts = gemini(replies)
+    result = cn.scan(library, tmp_path, TODAY, client=make(), consent=Consent(), now_ms=Clock())
+    assert [p["model"] for p in posts] == [cn.MODELS[0]]  # before: both models got the transcript
+    assert result["read"] == 0 and result["errors"]
+    assert cn.usage(tmp_path, TODAY)["readings"] == 1  # the one that went out is counted
+
+
+def test_NOTICE_RULES_001_lectures_the_ai_could_not_read_are_given_to_the_word_rules(tmp_path, monkeypatch):
+    """calendar_refresh: a lecture whose send failed, or that waits (also for good, after three sends), is looked
+    at by the local word rules, so an outage does not lose a plain notice. Lectures the AI read are left alone."""
+    from lecturehub.core.paths import database_path
+    from lecturehub.index import etl_sync
+    from lecturehub.ui.library import Library
+
+    database_path(tmp_path).parent.mkdir(parents=True)
+    with closing(db.connect(database_path(tmp_path))) as connection:
+        db.migrate(connection)
+        connection.execute("INSERT INTO Course VALUES ('sr','SR','구조역학','sr','26-2')")
+        connection.commit()
+    monkeypatch.setattr(etl_sync, "sync", lambda root, **_: {"state": "not_connected"})  # no network in tests
+    asked, real = [], cal.scan_transcripts
+    monkeypatch.setattr(cal, "scan_transcripts",
+                        lambda connection, *a, **k: asked.append(a[0] if a else None) or real(connection, *a, **k))
+    outcome = {"ok": True, "read": 1, "added": [], "skipped": [], "errors": [], "waiting": []}
+    monkeypatch.setattr(Library, "notices_scan", lambda self, today, *a, **k: dict(outcome))
+    assert Library(tmp_path).calendar_refresh()["ok"] and asked == []  # everything was read: the rules rest
+    outcome.update(errors=[{"lecture_id": "l19", "error": "합성: 실패"}],
+                   waiting=[{"lecture_id": "l16", "sends": 3, "until_ms": None}, {"lecture_id": "l19", "sends": 1,
+                                                                                  "until_ms": 5}])
+    assert Library(tmp_path).calendar_refresh()["ok"]
+    assert asked == [["l16", "l19"]]  # exactly the unread ones, once each

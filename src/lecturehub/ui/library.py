@@ -1014,6 +1014,16 @@ class Library:
             if not notices.get("ok") or notices.get("disabled"):
                 with self._open() as connection, connection:
                     spoken = calendar_events.scan_transcripts(connection)
+            else:
+                # Lectures the AI reading could not read this round (a send failed, or it is waiting before the
+                # next try, or its three sends are used up and it waits for the transcript to change): the word
+                # rules look at exactly those, so a plain "다음 주 휴강" is not lost to an outage. Nothing is
+                # sent; a candidate that is already there is not added twice.
+                unread = sorted({str(item["lecture_id"]) for key in ("errors", "waiting")
+                                 for item in notices.get(key) or [] if isinstance(item, dict) and item.get("lecture_id")})
+                if unread:
+                    with self._open() as connection, connection:
+                        spoken = calendar_events.scan_transcripts(connection, unread)
             return {"ok": True, "etl": etl, "notices": notices, **spoken}
         except Exception as exc:  # noqa: BLE001 - e.g. the calendar table does not exist yet
             return {"ok": False, "error": str(exc)}

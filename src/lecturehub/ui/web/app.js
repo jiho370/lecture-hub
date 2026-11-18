@@ -984,7 +984,7 @@
   /* what the clean-up of the WAV files after a recording did that the user should know (backend.py _cleanup_note) */
   function cleanupText(left) {
     const out = [];
-    if (left.deleted) out.push(`<span class="warn">휴지통이 없는 드라이브라 WAV 사본 ${Number(left.deleted)}개를 바로 지웠습니다</span>`);
+    if (left.deleted) out.push(`<span class="warn">휴지통이 없는 드라이브라 WAV 사본 ${Number(left.deleted)}개를 바로 지웠습니다${left.later ? " · 1분 조각 WAV는 전사가 끝나면 마저 지웁니다" : ""}</span>`);
     if (left.reason !== undefined) out.push(`<span class="warn">WAV 정리를 다 하지 못했습니다${left.reason ? ": " + esc(left.reason) : ""}</span>`);
     else if (left.error !== undefined) out.push(`<span class="warn" title="${esc(left.error)}">WAV 정리 중 오류가 나 WAV 파일이 남았습니다</span>`);
     return out.join("");
@@ -1035,7 +1035,7 @@
       const notes = [sum.cleanup, two && two.cleanup].filter(Boolean);
       if (notes.length) {
         const deleted = notes.reduce((a, n) => a + (Number(n.deleted) || 0), 0), why = notes.find((n) => n.reason !== undefined || n.error !== undefined) || {};
-        html += cleanupText({ deleted, reason: why.reason, error: why.reason === undefined ? why.error : undefined });
+        html += cleanupText({ deleted, later: notes.some((n) => n.later), reason: why.reason, error: why.reason === undefined ? why.error : undefined });
       }
       html += `<span class="link" data-act="folder" title="${esc(sum.session_dir)}">저장 위치</span>`;
       const link = st.link || {};
@@ -1661,6 +1661,11 @@
     window.addEventListener("drop", (e) => { if (!files(e)) return; e.preventDefault(); depth = 0; veil.hidden = true; }, true);
     // the full paths arrive from the app side (ui/app.py _on_drop); a web page alone only sees file names
     window.__lecturehubDropped = (paths, names) => {
+      // the drop handler can be bound twice (pywebview says "loaded" again after a refused navigation): the same
+      // drop reported twice within a second opens one dialog
+      const key = JSON.stringify([paths || [], names || []]), now = Date.now();
+      if (key === ui.lastDrop && now - (ui.lastDropAt || 0) < 1000) return;
+      ui.lastDrop = key; ui.lastDropAt = now;
       if (paths && paths.length) openImport(paths);
       else toast(names && names.length ? "파일 위치를 읽지 못했습니다 — [파일 고르기]를 써 주세요" : "파일이 아닙니다");
     };
@@ -3272,7 +3277,7 @@
         ${layoutSection(s.layout, "set")}
         <h5>녹음 자동 정리</h5>${cleanupRow(s.cleanup)}
         ${s.notices && s.notices.ok ? `<h5>수업 중 공지 찾기</h5><label class="dlg-check"><input type="checkbox" data-notices${s.notices.on ? " checked" : ""}> 전사 글에서 휴강·시험·과제 공지를 찾아 알려 주기</label>
-          <p><small>Google 전송에 동의한 과목의 전사 글을 그 과목 시간표, 수업 7일 전부터의 달력 일정 제목·시간표 변경(과목 없는 것 포함)과 함께 Gemini로 보냅니다. 전사가 바뀔 때 한 번 보내고, 실패하면 1시간·4시간 뒤 다시 보내 같은 전사는 3번까지만 보냅니다. 이번 달 보낸 횟수(실패 포함, Gemini 키 사용량에 들어감): ${Number(s.notices.readings) || 0}회, 약 ${Math.round((Number(s.notices.characters) || 0) / 1000)}천 자.</small></p>` : ""}
+          <p><small>Google 전송에 동의한 과목의 전사 글을 과목 이름·수업 날짜, 그 과목 시간표, 수업 7일 전부터의 달력 일정 제목·시간표 변경(과목 없는 것 포함)과 함께 Gemini로 보냅니다. 전사가 바뀔 때 한 번 보내고, 실패하면 다시 보냅니다(서버가 오류로 답하면 곧바로 다른 모델로, 그 밖에는 1시간·4시간 뒤). 같은 전사는 3번까지만 보냅니다. 이번 달 보낸 횟수(실패 포함, Gemini 키 사용량에 들어감): ${Number(s.notices.readings) || 0}회, 약 ${Math.round((Number(s.notices.characters) || 0) / 1000)}천 자.</small></p>` : ""}
         <h5>AI 엔진</h5><p>전사·자료 글의 정리와 그스룸 지시 해석에 쓸 엔진입니다. 녹음 전사는 별도 Google/Groq 연결을 씁니다.</p>
         ${[["default", "기본"], ["notes", "정리본·HTML 도우미"], ["gsr_chat", "그스룸 지시 해석"]].map(([key,label]) => `<label class="permission-row">${label}<select data-ai-feature="${key}">${(key === "default" ? [] : [["inherit", "기본값 따름"]]).concat(Object.entries(s.ai.choices)).map(([k,v]) => `<option value="${k}"${(s.ai.settings[key] || (key === "default" ? "codex" : "inherit")) === k ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`).join("")}
         ${s.ai.env_override ? `<small>환경 변수로 엔진이 고정되어 있습니다.</small>` : ""}
@@ -3601,7 +3606,18 @@
     retry.onclick = () => location.reload();
     retry.focus();
   }
+  /* pywebview announces its bridge again in the same page when a navigation was refused (the window is kept on the
+     app's own page, ui/app.py guard_navigation): it then builds a new bridge object and the answers to calls that
+     were out are lost. Starting the page a second time would bind every handler twice, so the second time only the
+     new bridge is taken and the state poll, which may be waiting for an answer that will not come, is restarted. */
+  let booted = false;
   async function start() {
+    if (booted) {
+      api = window.pywebview.api;
+      polling = false; pollFails = 0; schedulePoll();
+      return;
+    }
+    booted = true;
     try { await startApp(); } catch (err) { startFailed(err); }
   }
   // a background load that failed (bridge busy, file locked): say so once in a while instead of failing silently

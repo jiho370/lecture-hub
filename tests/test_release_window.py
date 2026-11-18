@@ -201,9 +201,11 @@ def test_wav_copies_deleted_for_good_are_counted_for_the_summary():
     assert note({"state": "partial", "permanent": True, "deleted_permanently": gone[:1], "not_deleted": gone[1:2],
                  "reason": reason}) == {"state": "partial", "deleted": 1, "reason": reason}
     # put off for a live job, but the master WAV already went for good
+    # ...and the summary must say that the 1-minute pieces follow later (they go when the live transcription lets
+    # go of them, in another process): without ``later`` the line read "1개를 바로 지웠습니다" and nothing more
     assert note({"state": "deferred", "master": {"state": "deleted", "permanent": True,
-                                                 "deleted_permanently": ["master_x.wav"]}}) == {"state": "deleted",
-                                                                                                "deleted": 1}
+                                                 "deleted_permanently": ["master_x.wav"]}}) == {
+        "state": "deleted", "deleted": 1, "later": True}
     assert note({"state": "compacted", "permanent": True, "deleted_permanently": []}) is None  # nothing went
 
 
@@ -650,13 +652,14 @@ def test_notice_switch_text_says_what_is_sent_and_how_often(tmp_path):
 
     seen = _node(tmp_path, "settings")
     text = seen["on"]["text"]
-    for words in ("Google 전송에 동의한 과목의 전사 글", "그 과목 시간표", "수업 7일 전부터의 달력 일정 제목·시간표 변경",
-                  "과목 없는 것 포함", "전사가 바뀔 때 한 번", "실패 포함", "3회, 약 4천 자"):
+    for words in ("Google 전송에 동의한 과목의 전사 글", "과목 이름·수업 날짜", "그 과목 시간표",
+                  "수업 7일 전부터의 달력 일정 제목·시간표 변경", "과목 없는 것 포함", "전사가 바뀔 때 한 번",
+                  "서버가 오류로 답하면 곧바로 다른 모델로", "실패 포함", "3회, 약 4천 자"):
         assert words in text, words
     # the numbers on screen are the engine's own
     waits = "·".join(f"{ms // 3_600_000}시간" for ms in class_notices.RETRY_AFTER_MS)
-    assert f"실패하면 {waits} 뒤 다시 보내 같은 전사는 {class_notices.MAX_SENDS}번까지만" in text
-    assert text.count(". ") + text.count(".<") <= 3  # two or three short sentences
+    assert f"그 밖에는 {waits} 뒤). 같은 전사는 {class_notices.MAX_SENDS}번까지만" in text
+    assert text.count(". ") + text.count(".<") <= 4  # a few short sentences
     # off: a request already on its way still finishes (class_notices.scan checks the switch before each send)
     assert seen["off"]["toasts"] == ["수업 중 공지 찾기를 껐습니다 · 이미 보내는 중인 것 말고는 더 보내지 않습니다"]
 

@@ -168,9 +168,13 @@ body{overflow:hidden}
     render();
   }
 
-  async function poll() {
+  // One poll chain at a time. start() can run again in the same page (pywebview announces its bridge again after
+  // a refused navigation, and a call that was out then never answers): each start begins a new chain and an older
+  // one stops at its next turn.
+  let chain = 0;
+  async function poll(mine) {
     try { state = await api.state(); render(); } catch (e) { /* keep polling */ }
-    setTimeout(poll, 250);
+    if (mine === chain) setTimeout(() => poll(mine), 250);
   }
 
   function start() {
@@ -195,7 +199,7 @@ body{overflow:hidden}
     $("pauseBtn").onclick = () => { if (state.phase === "recording") api.pause(!(state.status && state.status.paused)); };
     $("starBtn").onclick = async () => { const r = await api.bookmark(); if (r && r.ok) { const b = $("starBtn"); b.textContent = "★ 표시함"; setTimeout(() => { b.textContent = "★ 중요"; }, 1500); } };
     $("pinBtn").onclick = async () => { onTop = !onTop; $("pin").classList.toggle("on", onTop); await api.set_on_top(onTop); };
-    poll();
+    poll(++chain);
   }
   if (window.pywebview && window.pywebview.api) start(); else window.addEventListener("pywebviewready", start);
 })();

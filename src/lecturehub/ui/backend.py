@@ -267,8 +267,10 @@ def _cleanup_note(result) -> dict | None:
     """What the summary says about the engine's ``compacted`` event (the clean-up of the WAV files after a
     recording, recorder/compact.py), or ``None`` when there is nothing to say.
 
-    ``{"state", "deleted": n, "reason": text, "error": text}``, each of the last three only when it applies:
-    ``deleted`` = WAV files deleted for good because the drive has no Recycle Bin (``permanent``); ``reason`` =
+    ``{"state", "deleted": n, "later": True, "reason": text, "error": text}``, each after the first only when it
+    applies: ``deleted`` = WAV files deleted for good because the drive has no Recycle Bin (``permanent``);
+    ``later`` = more of them will be deleted after this summary (the pieces a live transcription still reads);
+    ``reason`` =
     why the clean-up was skipped or left files (states in ``CLEANUP_LEFT``); ``error`` = the error text of a
     clean-up that failed. A clean-up that was done normally, is switched off, or was put off because another
     recording or a live transcription job still uses the files (it runs again later) says nothing, except when
@@ -276,12 +278,15 @@ def _cleanup_note(result) -> dict | None:
     """
     if not isinstance(result, dict):
         return None
-    if result.get("state") == "deferred" and isinstance(result.get("master"), dict):
+    later = result.get("state") == "deferred" and isinstance(result.get("master"), dict)
+    if later:
         result = result["master"]
     state, note = result.get("state"), {}
     gone = result.get("deleted_permanently")
     if result.get("permanent") and isinstance(gone, list) and gone:
         note["deleted"] = len(gone)
+        if later:  # only the merged WAV went now; the 1-minute pieces follow when the live transcription lets
+            note["later"] = True  # go of them, in another process that reports nothing to this summary
     if state in CLEANUP_LEFT:
         if result.get("reason"):
             note["reason"] = str(result["reason"])[:300]

@@ -119,10 +119,14 @@ class GeminiText:
         self.posts = 0
         self.http = http or httpx.Client(timeout=httpx.Timeout(900.0, connect=30.0))
 
-    def generate_json(self, prompt: str, schema: dict, *, max_posts: int | None = None) -> dict:
+    def generate_json(self, prompt: str, schema: dict, *, max_posts: int | None = None, may_send=None) -> dict:
         """``max_posts``: at most this many requests in this call (what is left of the lecture's ``MAX_SENDS``).
         With fewer left than there are models, the later models are asked: at temperature 0 the model that gave
-        an unusable answer before would most likely give it again."""
+        an unusable answer before would most likely give it again.
+
+        When the server answers a request with an error (model gone or busy), the same text goes to the next
+        model at once, in this call. ``may_send`` is asked before each such further request: when it says no
+        (the reading was switched off meanwhile) nothing more goes out and the error of the last answer is raised."""
         import httpx
 
         from lecturehub.transcription.gemini import API, GeminiError, PermanentError, TransientError, classify
@@ -136,7 +140,9 @@ class GeminiText:
         if max_posts is not None and max_posts < len(models):
             models = models[len(models) - max(0, int(max_posts)):]
         last: Exception | None = None
-        for model in models:
+        for number, model in enumerate(models):
+            if number and may_send is not None and not may_send():
+                break  # switched off while the first request was at the server: no second one
             try:
                 response = self.http.post(f"{API}/v1beta/models/{model}:generateContent",
                                           headers={"x-goog-api-key": self._key,
@@ -179,7 +185,7 @@ class FakeText:
         self.prompts: list[str] = []
         self.posts = 0
 
-    def generate_json(self, prompt: str, schema: dict, *, max_posts: int | None = None) -> dict:
+    def generate_json(self, prompt: str, schema: dict, *, max_posts: int | None = None, may_send=None) -> dict:
         self.prompts.append(prompt)
         self.posts += 1
         return self.answer(prompt) if callable(self.answer) else self.answer
@@ -635,7 +641,8 @@ def scan(connection: sqlite3.Connection, root: Path, today: date, *, client=None
         counted = _count_use(root, today, 1, len(prompt))
         before, answer, failure = _posts(client), None, None
         try:
-            answer = client.generate_json(prompt, SCHEMA, max_posts=None if force else MAX_SENDS - sends)
+            answer = client.generate_json(prompt, SCHEMA, max_posts=None if force else MAX_SENDS - sends,
+                                          may_send=enabled if background else None)
             if not isinstance(answer, dict):
                 raise UnusableAnswer("AI 응답을 읽을 수 없습니다")
         except NoticeError as exc:
