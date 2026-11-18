@@ -128,6 +128,34 @@ def test_a_transcript_from_a_classmate_is_attached_to_a_lecture_without_a_record
     assert connection.execute("SELECT count(*) FROM Transcript").fetchone()[0] == 1
 
 
+def test_live_captions_moved_to_the_transcript_folder_join_the_day_s_lecture_made_if_missing(library):
+    root, connection = library
+    folder = root / "전사본" / "AI 외부 강의"
+    folder.mkdir(parents=True)
+    path = folder / "2026-10-05 1016 실시간 자막.txt"  # a talk with captions only, no recording (user 2026-11-18)
+    path.write_text("# 실시간 자막 · AI 외부 강의 · 2026-10-05 10:16 시작\n[00:07] 합성 발표를 시작합니다.\n"
+                    "# 10:18~10:20 자막 없음\n[04:37] 합성 질문을 받겠습니다.\n[01:02:03] 끝.\n", encoding="utf-8")
+    from lecturehub.parsers import parse_file
+    parsed = parse_file(path)
+    assert parsed.engine == "live_captions"
+    assert [(s.start_ms, s.text) for s in parsed.segments] == [(7000, "합성 발표를 시작합니다."), (277000, "합성 질문을 받겠습니다."),
+                                                              (3723000, "끝.")]
+    lecture_id = note_attach.lecture_on(connection, "AI 외부 강의", "2026-10-05")
+    assert note_attach.lecture_on(connection, "AI 외부 강의", "2026-10-05") == lecture_id  # made once
+    made = note_attach.attach_transcript(connection, root, lecture_id, path, engine="live_captions", origin="실시간 자막")
+    assert made["engine"] == "live_captions" and made["segments"] == 3
+    detail = lectures.lecture_detail(connection, lecture_id)
+    assert [t["label"] for t in detail["transcripts"]] == ["실시간 자막"] and detail["recordings"] == []
+    with pytest.raises(ValueError, match="여러 개"):
+        note_attach.lecture_on(connection, "AI 외부 강의", "2026-09-29")
+    with pytest.raises(ValueError, match="없는 과목"):
+        note_attach.lecture_on(connection, "없는 과목", "2026-10-05")
+    daglo = folder / "다글로.txt"
+    daglo.write_bytes("00:01 \n합성 문장입니다.\n".encode())
+    with pytest.raises(ValueError):  # only a captions file may be named live_captions
+        note_attach.attach_transcript(connection, root, "a2", daglo, engine="live_captions")
+
+
 def test_clova_text_with_the_time_before_the_speaker_is_read_as_clova():
     from lecturehub.parsers import clova
     from lecturehub.parsers.detect import detect_engine

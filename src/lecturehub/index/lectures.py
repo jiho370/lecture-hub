@@ -17,9 +17,10 @@ from lecturehub.core.events import EventStore
 from lecturehub.core.ids import new_ulid
 
 # D-049 default order (settable later): user choice > canonical > MAI > Google > Daglo/Clova > Whisper.
-ENGINE_RANK = {"canonical": 0, "mai": 1, "gemini_transcribe": 2, "daglo": 3, "clova": 3, "whisper": 4}
+ENGINE_RANK = {"canonical": 0, "mai": 1, "gemini_transcribe": 2, "daglo": 3, "clova": 3, "whisper": 4,
+               "live_captions": 5}
 ENGINE_LABEL = {"canonical": "통합본", "mai": "MAI", "gemini_transcribe": "Google", "daglo": "다글로",
-                "clova": "클로바", "whisper": "Whisper"}
+                "clova": "클로바", "whisper": "Whisper", "live_captions": "실시간 자막"}
 WEEKDAYS = "월화수목금토일"
 
 

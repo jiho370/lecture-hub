@@ -111,7 +111,9 @@ def attach_transcript(connection: sqlite3.Connection, root: Path, lecture_id: st
     if parsed.engine == "unknown" or not parsed.segments:
         raise ValueError("전사 형식을 읽지 못했습니다(시각과 문단이 있는 클로바·다글로 형식만).")
     named = engine or parsed.engine
-    if named not in NAMEABLE or parsed.engine not in NAMEABLE:
+    if parsed.engine == "live_captions" and named == "live_captions":
+        pass  # the app's own live captions, saved where the user keeps transcripts
+    elif named not in NAMEABLE or parsed.engine not in NAMEABLE:
         raise ValueError(f"여기서 연결할 수 있는 것은 {', '.join(NAMEABLE)} 형식의 받은 전사뿐입니다.")
     transcript_id = new_ulid()
     connection.execute(
@@ -130,6 +132,28 @@ def attach_transcript(connection: sqlite3.Connection, root: Path, lecture_id: st
     changed = refresh_policy(connection, lecture_id)
     return {"transcript_id": transcript_id, "state": "attached", "lecture_id": lecture_id, "engine": named,
             "segments": len(parsed.segments), "in_use_changed": bool(changed)}
+
+
+def lecture_on(connection: sqlite3.Connection, course: str, day: str) -> str:
+    """The lecture of this course on this day, made when there is none yet (a talk with live captions but no
+    recording). Several lectures that day: refused, the user picks one. Caller commits."""
+    from datetime import date
+
+    date.fromisoformat(day)
+    row = connection.execute("SELECT id FROM Course WHERE folder_name = ?", (course,)).fetchone()
+    if row is None:
+        raise ValueError(f"없는 과목입니다: {course}")
+    found = connection.execute("SELECT id FROM Lecture WHERE course_id = ? AND date = ? ORDER BY session_index, id",
+                               (row[0], day)).fetchall()
+    if len(found) > 1:
+        raise ValueError("그 날짜에 같은 과목 회차가 여러 개입니다. 회차 번호로 연결하세요.")
+    if found:
+        return found[0][0]
+    lecture_id = new_ulid()
+    connection.execute("INSERT INTO Lecture (id, course_id, date, session_index, title, lecture_type) "
+                       "VALUES (?, ?, ?, 1, NULL, NULL)", (lecture_id, row[0], day))
+    append(connection, "LECTURE_CREATED", "Lecture", lecture_id, {"course_id": row[0], "date": day, "by": "captions_attach"})
+    return lecture_id
 
 
 def set_title(connection: sqlite3.Connection, lecture_id: str, title: str) -> dict:

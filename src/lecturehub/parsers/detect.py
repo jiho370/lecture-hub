@@ -5,6 +5,7 @@ import re
 
 from lecturehub.core.textio import decode_text
 
+from .live_captions import is_captions
 from ._blocks import CLOVA_SPEAKER, CLOVA_TIME_FIRST, MAI_INLINE, split_mai_speaker, timestamp_line
 from .models import Engine
 
@@ -16,6 +17,8 @@ def detect_engine(data: bytes) -> Engine:
     BOM/CRLF distinction used by the existing Transcribe pipeline.
     """
     text = decode_text(data)
+    if is_captions(text):  # the app's own live captions: "# 실시간 자막 …" then "[MM:SS] words" lines
+        return "live_captions"
     lines = text.splitlines()
     bom = data.startswith((codecs.BOM_UTF8, codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE,
                            codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE))
