@@ -1214,22 +1214,33 @@ class Api:
         self._quitting = True
         return True
 
+    def _attention_text(self, kind):
+        """Title and body of the Windows notification for the kinds that get one (the user is probably looking at
+        the slides, not at this window), else ``None``."""
+        if kind == "stalled":
+            return "녹음 소리가 끊겼습니다", "장치를 다시 여는 중입니다. 이어폰·마이크 연결을 확인하세요."
+        if kind == "disk_low":  # the minutes: recording that can still be finished with its MP3 (recorder/service.py)
+            minutes = self._backend.disk_minutes_left()
+            return "녹음할 디스크 공간이 거의 없습니다", disk_low_text(minutes) + " 필요 없는 파일을 지워 주세요."
+        return None
+
     def _attention(self, kind):
-        """A notice appeared (class over, next class, long pause): beep and flash the taskbar button; when the
-        big window is minimized, bring up the mini window, which stays on top and has the same buttons."""
+        """A notice appeared (class over, next class, long pause, sound lost, disk nearly full): beep and flash the
+        taskbar button; when the big window is minimized, bring up the mini window, which stays on top and has the
+        same buttons. Lost sound and low disk also get a Windows notification."""
         if sys.platform != "win32":
             return
         import ctypes
         from ctypes import wintypes
 
-        if kind == "stalled":  # the user is probably looking at the slides, not at this window
-            try:
+        try:
+            text = self._attention_text(kind)
+            if text:
                 from .notify import toast
 
-                toast("녹음 소리가 끊겼습니다", "장치를 다시 여는 중입니다. 이어폰·마이크 연결을 확인하세요.",
-                      icon=str(ICON) if ICON.exists() else None)
-            except Exception:  # noqa: BLE001 - the window shows it too
-                applog.swallowed("녹음 끊김 Windows 알림")
+                toast(*text, icon=str(ICON) if ICON.exists() else None)
+        except Exception:  # noqa: BLE001 - the window shows it too
+            applog.swallowed("녹음 알림(Windows)")
         try:
             import winsound
 
@@ -1263,6 +1274,77 @@ class Api:
             return True
         self.show_main()  # closing the mini window returns to the main window
         return False
+
+
+def disk_low_text(minutes) -> str:
+    """The low-disk sentence of the Windows notification. ``minutes`` is the engine's ``disk_minutes`` (both
+    engines together, backend.py ``_note_disk``): how much more can be recorded and still be finished with its
+    MP3; 0 = even the part so far no longer fits; ``None`` = not known. Same words as the window (app.js
+    ``diskText``)."""
+    if isinstance(minutes, bool) or not isinstance(minutes, int):
+        return "녹음을 끝까지 저장할 공간이 얼마 남지 않았습니다."
+    if minutes <= 0:
+        return "지금까지 녹음한 것도 끝까지 저장할 공간이 모자랍니다."
+    return f"끝까지 저장할 수 있는 녹음은 약 {minutes}분 남았습니다."
+
+
+def stays_on_own_page(own: str | None, target: str | None) -> bool:
+    """True when ``target`` is on the address the window's own page is served from: same scheme, host and port
+    (and the same file for a ``file:`` page). ``about:blank`` is an empty page and is let through."""
+    from urllib.parse import urlsplit
+
+    if not own or not target:
+        return False
+    if target.strip().lower() == "about:blank":
+        return True
+    try:
+        mine, theirs = urlsplit(own), urlsplit(target.strip())
+        same = (mine.scheme.lower(), mine.hostname, mine.port) == (theirs.scheme.lower(), theirs.hostname, theirs.port)
+    except ValueError:  # e.g. a port that is not a number
+        return False
+    if not same or mine.scheme.lower() not in ("http", "https", "file"):
+        return False
+    return mine.scheme.lower() != "file" or mine.path == theirs.path
+
+
+def guard_navigation(window, on_refused=None) -> None:
+    """Keep a window on the app's own page (release review 2026-11-16).
+
+    The page's Content-Security-Policy does not govern where the window itself goes, and pywebview hands the whole
+    Python API to whatever page the window lands on (edgechromium.py: ``inject_pywebview`` at every
+    NavigationCompleted, no address check). So a top-level navigation to any other address is cancelled at
+    WebView2's ``NavigationStarting``, before a request is made. Nothing in the app navigates the window: outside
+    pages are opened by Python in the browser, and links that ask for a new window still go to the browser
+    (pywebview's NewWindowRequested). Frames (the note viewer) are not top-level and are not touched here; the
+    page policy's ``frame-src`` limits those.
+
+    The handler is attached at ``before_show``, which pywebview raises on the window's own thread right after
+    the WebView2 control exists and before its first page is asked for. If pywebview's internals are not as
+    expected the guard cannot be attached; that is written to the log and the window opens as before."""
+    def on_start(sender, args):
+        try:
+            target = str(args.Uri)
+            own = window.real_url
+            if not own:  # the window's own address is not known (yet): nothing to compare with. Letting the
+                return   # page load matters more than this extra guard; a blank app would be the worse failure
+            if stays_on_own_page(own, target):
+                return
+            args.Cancel = True
+        except Exception:  # noqa: BLE001 - never break the window's own loading
+            applog.swallowed("창 주소 확인")
+            return
+        applog.LOG.warning("창이 앱 화면이 아닌 주소로 가려는 것을 막았습니다: %s", target[:200])
+        if on_refused:
+            on_refused(target)
+
+    def attach():
+        try:
+            window.native.webview.NavigationStarting += on_start  # the WinForms WebView2 control
+        except Exception:  # noqa: BLE001
+            applog.swallowed("창 주소 고정(이 창은 주소 확인 없이 열립니다)")
+
+    window._lecturehub_navigation_guard = on_start  # the control only borrows the function: keep it alive
+    window.events.before_show += attach
 
 
 MAIN_MIN = (760, 640)  # the normal window's smallest size (logical px); 옆으로 보기 lowers it while on
@@ -1378,6 +1460,8 @@ def main() -> int:
         "수업 녹음 · 미니", url=str(WEB / "mini.html"), js_api=api, width=340, height=150,
         resizable=False, hidden=True, on_top=True, background_color="#f5f0e8")
     api._main, api._mini = main_window, mini
+    for each in (main_window, mini):  # both carry the whole API: neither may leave the app's own page
+        guard_navigation(each)
     main_window.events.loaded += api._bind_drop
     main_window.events.closing += api._on_main_closing
     main_window.events.closed += api._on_main_closed

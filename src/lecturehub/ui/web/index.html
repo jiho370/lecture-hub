@@ -6,8 +6,13 @@
 <!-- Release review 2026-11-16: defence in depth. Text from lectures, eTL and file names is escaped before it is shown and
      notes run in a sandboxed frame with their own stricter policy; this stops an injected inline script even if an
      escape were missed. Scripts and styles come from the app's own files only, sound and page images from the local
-     media server, and the page talks to no network. Violations are reported to the app log (app.js). -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data: blob: http://127.0.0.1:*; media-src 'self' file: blob: http://127.0.0.1:*; font-src 'self' file: data:; frame-src 'self' about: data: blob: http://127.0.0.1:*; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+     media server (or embedded as data:), and the page's scripts make no network requests (connect-src 'none').
+     The note frame (srcdoc) inherits this policy on top of its own (NOTE_CSP in app.js), so media-src keeps the
+     data: that the note policy allows. A policy cannot say where the window itself may go: leaving the app's page
+     is refused in ui/app.py (guard_navigation). What the policy blocks in this page is written to the app log by
+     app.js, including blocks from before app.js ran and from before the Python bridge was ready; blocks inside the
+     note frame happen in the note's own document and are not reported. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data: blob: http://127.0.0.1:*; media-src 'self' file: data: blob: http://127.0.0.1:*; font-src 'self' file: data:; frame-src 'self' about: data: blob: http://127.0.0.1:*; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Lecture Hub</title>
 <link rel="stylesheet" href="app.css">
 </head>

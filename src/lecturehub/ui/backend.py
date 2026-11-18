@@ -244,6 +244,54 @@ def _read_json(path: Path):
         return None
 
 
+def _gap_summary(report: dict) -> dict:
+    """What the summary line needs from a stop report's gaps (recorder: ``[{at, audio_ms, lost_ms, reason, open}]``):
+    how many there were, how long they were together, and ``tail_lost_ms`` when one is still open, i.e. the sound
+    never came back before the recording ended (``None`` when every gap closed). Odd values count as 0."""
+    def lost(gap: dict) -> int:
+        try:
+            return max(0, int(gap.get("lost_ms") or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    gaps = [gap for gap in (report.get("gaps") or []) if isinstance(gap, dict)]
+    tail = [gap for gap in gaps if gap.get("open")]
+    return {"gaps": len(gaps), "lost_ms": sum(lost(gap) for gap in gaps),
+            "tail_lost_ms": sum(lost(gap) for gap in tail) if tail else None}
+
+
+CLEANUP_LEFT = ("skipped", "flac_only", "partial", "error")  # recorder/compact.py: not every WAV file went
+
+
+def _cleanup_note(result) -> dict | None:
+    """What the summary says about the engine's ``compacted`` event (the clean-up of the WAV files after a
+    recording, recorder/compact.py), or ``None`` when there is nothing to say.
+
+    ``{"state", "deleted": n, "reason": text, "error": text}``, each of the last three only when it applies:
+    ``deleted`` = WAV files deleted for good because the drive has no Recycle Bin (``permanent``); ``reason`` =
+    why the clean-up was skipped or left files (states in ``CLEANUP_LEFT``); ``error`` = the error text of a
+    clean-up that failed. A clean-up that was done normally, is switched off, or was put off because another
+    recording or a live transcription job still uses the files (it runs again later) says nothing, except when
+    the master WAV was already deleted for good while putting it off (``deferred`` carries that under ``master``).
+    """
+    if not isinstance(result, dict):
+        return None
+    if result.get("state") == "deferred" and isinstance(result.get("master"), dict):
+        result = result["master"]
+    state, note = result.get("state"), {}
+    gone = result.get("deleted_permanently")
+    if result.get("permanent") and isinstance(gone, list) and gone:
+        note["deleted"] = len(gone)
+    if state in CLEANUP_LEFT:
+        if result.get("reason"):
+            note["reason"] = str(result["reason"])[:300]
+        elif state == "error":
+            note["error"] = str(result.get("error") or "")[-300:]
+        else:
+            note["reason"] = ""
+    return {"state": state, **note} if note else None
+
+
 def _lock_held(session_dir: Path) -> bool:
     from lecturehub.recorder.heartbeat import SessionLock
 
@@ -1153,9 +1201,85 @@ class Backend:
     attention_hook = None  # set by the app: flash the taskbar button, beep, show the mini window's card
 
     def _attention(self, kind: str) -> None:
-        hook = self.attention_hook
-        if hook:
+        """Beep, flash, Windows notification (ui/app.py Api._attention) on its own thread. Called from the threads
+        that read the engines' lines, so it never raises (D-050): a notice that cannot be given is only logged."""
+        hook = getattr(self, "attention_hook", None)
+        if not hook:
+            return
+        try:
             threading.Thread(target=hook, args=(kind,), daemon=True).start()
+        except Exception:  # noqa: BLE001 - e.g. no thread can be started; the window still shows the state
+            applog.swallowed(f"알림({kind})")
+
+    # ---------- stall and low disk of either engine: said once, never in the way of the recording (D-050)
+    def _told(self) -> dict:
+        """What the running recording has announced already: engines with an open stall, and low disk."""
+        told = getattr(self, "_told_state", None)
+        if told is None:
+            told = self._told_state = {"stall": set(), "disk": False}
+        return told
+
+    def _note_stall(self, who: str, stalled: bool, reason=None) -> None:
+        """Called with the lock held. One announcement per stall of one engine (``"main"`` or ``"second"``): at its
+        ``stalled`` event, or when its status line first says ``stalled`` - an engine followed through live.json
+        after an app restart sends status lines only."""
+        open_stalls = self._told()["stall"]
+        if not stalled:
+            open_stalls.discard(who)
+            return
+        if who in open_stalls:
+            return
+        open_stalls.add(who)
+        applog.LOG.warning("녹음 장치에서 소리가 끊김(%s, %s): 다시 여는 중", "둘째 소리" if who == "second" else "주 소리",
+                           reason or "상태 줄에서 확인")
+        self._attention("stalled")
+
+    def _note_disk(self) -> None:
+        """Called with the lock held. ``state["disk"]`` = ``{"low", "minutes"}`` for both windows, from the status
+        lines of the engines that are recording now, and one announcement per recording when room runs low.
+
+        Each engine reports the minutes its own file could go on for. Two engines fill the same disk, so together
+        it lasts 1/(1/a + 1/b): half when both write at the same rate. It stays an estimate: PC sound is written
+        only while something plays."""
+        rows = []
+        if self._state.get("phase") == "recording":
+            rows.append(self._state.get("status") or {})
+        pc = self._state.get("pc") or {}
+        if pc.get("state") == "recording":
+            rows.append(pc.get("status") or {})
+        rows = [row for row in rows if row.get("disk_low") is not None or row.get("disk_minutes") is not None]
+        if not rows:
+            self._state["disk"] = None
+            return
+        low = any(row.get("disk_low") for row in rows)
+        each = [float(row["disk_minutes"]) for row in rows if isinstance(row.get("disk_minutes"), int | float)]
+        if not each:
+            minutes = None
+        elif min(each) <= 0:
+            minutes = 0
+        else:
+            minutes = int(1 / sum(1 / value for value in each))
+        self._state["disk"] = {"low": bool(low), "minutes": minutes}
+        told = self._told()
+        if low and not told["disk"]:
+            told["disk"] = True
+            applog.LOG.warning("녹음 중 디스크 공간 부족: 약 %s분 분량 남음", minutes)
+            self._attention("disk_low")
+
+    def _watch(self, who: str, status: dict | None) -> None:
+        """Called with the lock held on every status line of an engine (``status=None``: that engine stopped).
+        It only informs. An error here must not end the thread that reads the engine's lines, so it is logged
+        and dropped."""
+        try:
+            self._note_stall(who, bool(status and status.get("stalled")))
+            self._note_disk()
+        except Exception:  # noqa: BLE001
+            applog.swallowed("녹음 상태 알림(끊김·디스크)")
+
+    def disk_minutes_left(self) -> int | None:
+        """About how many minutes of recording still fit, as last reported (``None`` when unknown)."""
+        with self._lock:
+            return (self._state.get("disk") or {}).get("minutes")
 
     def _auto_stop(self, reason: str, quiet_since_ms: int | None) -> None:
         """Save the recording the user forgot to stop; the silent tail is suggested for cutting afterwards."""
@@ -1295,11 +1419,12 @@ class Backend:
                     self._state["phase"] = "recording"
                 self._state["status"] = event
                 self._check_class_over(event)
+                self._watch("main", event)
             elif kind == "stalled":  # no sound from the device: the engine is opening it again (recorder/service.py)
-                applog.LOG.warning("녹음 장치에서 소리가 끊김(%s): 다시 여는 중", event.get("reason"))
-                self._attention("stalled")
+                self._note_stall("main", True, event.get("reason"))
             elif kind == "recovered":
-                applog.LOG.warning("녹음 장치를 다시 열어 이어 녹음함(끊긴 시간 %s ms)", event.get("lost_ms"))
+                self._note_stall("main", False)
+                applog.LOG.warning("녹음 장치에서 소리가 다시 들어와 이어 녹음함(끊긴 시간 %s ms)", event.get("lost_ms"))
             elif kind == "bookmark":
                 self._state["bookmarks"].append({"n": event["n"], "at_ms": event["at_ms"]})
             elif kind == "stopped":
@@ -1314,8 +1439,12 @@ class Backend:
                     "certainty": report.get("certainty"), "session_dir": event.get("session_dir"),
                     "master": None, "bookmarks": event.get("bookmarks", len(self._state["bookmarks"])),
                     "error": report.get("error"), "paused_ms": report.get("paused_ms") or 0,
-                    "gaps": len(report.get("gaps") or []),
-                    "lost_ms": sum(int(g.get("lost_ms") or 0) for g in report.get("gaps") or [])})
+                    **_gap_summary(report)})
+                self._watch("main", None)
+            elif kind == "compacted":  # after "finalized": the clean-up of the WAV files (recorder/compact.py)
+                note, summary = _cleanup_note(event.get("result")), self._state.get("summary")
+                if note and summary and summary.get("session_dir") == event.get("session_dir"):
+                    summary["cleanup"] = note  # said once, on the summary line of this very recording
             elif kind == "finalized":
                 summary = self._state.get("summary") or {}
                 summary.update(master=event.get("master"))
@@ -1348,7 +1477,9 @@ class Backend:
                         self._state["error"] = "녹음 엔진이 예기치 않게 끝났습니다. 세그먼트는 보존됩니다."
 
     def _on_pc_event(self, event: dict) -> None:
-        """The companion PC-sound engine: its own status and file; the main (mic) engine drives the screen."""
+        """The second engine (the PC-sound partner, or the other source started on its own: PC sound or the
+        microphone): its own status and file. The main engine drives the screen; a stall, low disk and the gaps of
+        this one are kept in ``state["pc"]`` and announced like the main engine's."""
         kind = event.get("type")
         with self._lock:
             pc = self._state.get("pc") or {}
@@ -1363,9 +1494,26 @@ class Backend:
                     self._start_live(event["session_dir"], (self._state.get("status") or {}).get("course") or "")
             elif kind == "status":
                 pc["status"] = {k: event.get(k) for k in ("elapsed_ms", "rms", "peak", "quiet", "paused",
-                                                          "dropped_samples")}
+                                                          "dropped_samples", "stalled", "recoveries", "disk_low",
+                                                          "disk_minutes")}
+                self._state["pc"] = pc  # before the bookkeeping below reads it
+                self._watch("second", pc["status"])
+            elif kind == "stalled":
+                self._note_stall("second", True, event.get("reason"))
+            elif kind == "recovered":
+                self._note_stall("second", False)
+                applog.LOG.warning("둘째 소리(%s)가 다시 들어와 이어 녹음함(끊긴 시간 %s ms)", pc.get("mode"),
+                                   event.get("lost_ms"))
             elif kind == "stopped":
-                pc.update(state="finalizing", total_ms=(event.get("report") or {}).get("total_ms"))
+                report = event.get("report") or {}
+                pc.update(state="finalizing", total_ms=report.get("total_ms"), cause=report.get("cause"),
+                          partial=report.get("partial"), **_gap_summary(report))
+                self._state["pc"] = pc
+                self._watch("second", None)
+            elif kind == "compacted":
+                note = _cleanup_note(event.get("result"))
+                if note and pc.get("session_dir") == event.get("session_dir"):
+                    pc["cleanup"] = note
             elif kind == "finalized":
                 pc.update(state="done", master=event.get("master"))
                 session_dir = pc.get("session_dir") or event.get("session_dir")
@@ -1564,7 +1712,8 @@ class Backend:
                 return {"ok": False, "reason": "이미 녹음 중입니다."}
             self._state.update(phase="starting", error=None, summary=None, bookmarks=[], transcription=None,
                                link=None, mai=None, pc=None, auto_stop=None, next_class=None, class_over=None,
-                               switched=None, short=None)
+                               switched=None, short=None, disk=None)
+            self._told_state = None  # a new recording: a stall or low disk is announced afresh
             self._pair = {"mic": None, "pc": None, "pc_failed": False} if with_pc else None
             self._companion_mode = "loopback" if with_pc else None
         if self.probe_engine and self.probe_engine.process and self.probe_engine.process.poll() is None:

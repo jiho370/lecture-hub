@@ -46,7 +46,8 @@
   /* ---------- dialog (replaces window.confirm, same visual language as the mockup) ---------- */
   // tone "danger": the safe button (cancel) has the focus and Enter never confirms (user 2026-09-29: a pair discard
   // taken by an extra Enter lost the lecture's transcript)
-  /* resolves true (ok), false (cancel, Esc, outside) or "extra" (a third button, only when `extra` is given) */
+  /* resolves true (ok), false (cancel, Esc, outside) or "extra" (a third button, only when `extra` is given);
+     cancel: "" leaves the cancel button out (a notice with nothing to choose) */
   function dialog({ title, body, ok = "확인", cancel = "취소", tone = "primary", extra = "", check = null, checks = null }) {
     return new Promise((resolve) => {
       const scrim = document.createElement("div");
@@ -55,7 +56,7 @@
       const boxes = checks || (check ? [check] : []);
       const box = boxes.map((c) => `<label class="dlg-check"><input type="checkbox"${c.value ? " checked" : ""}> ${esc(c.label)}</label>`).join("");
       scrim.innerHTML = `<div class="dialog" role="dialog"><h4>${esc(title)}</h4><p>${esc(body)}</p>${box}
-        <div class="acts">${extra ? `<button class="ghost" data-r="x">${esc(extra)}</button>` : ""}<button data-r="0">${esc(cancel)}</button><button class="${tone}" data-r="1">${esc(ok)}</button></div></div>`;
+        <div class="acts">${extra ? `<button class="ghost" data-r="x">${esc(extra)}</button>` : ""}${cancel ? `<button data-r="0">${esc(cancel)}</button>` : ""}<button class="${tone}" data-r="1">${esc(ok)}</button></div></div>`;
       const done = (r) => { scrim.querySelectorAll(".dlg-check input").forEach((el, i) => { boxes[i].value = el.checked; }); scrim.remove(); document.removeEventListener("keydown", key); resolve(r); };
       const key = (e) => {
         if (!isTop(scrim)) return;
@@ -957,21 +958,61 @@
     wave.querySelectorAll("i").forEach((b, i) => { const x = ui.levels[i] ?? 0; setp(b.style, "transform", `scaleY(${+((4 + x * 18) / 22).toFixed(3)})`); });  // 4–22 px of a 22 px bar
   }
 
+  /* how long nothing was recorded, for the summary: floor, at least one second ("1분 5초", "42초") */
+  function lostText(ms) {
+    const sec = Math.max(1, Math.floor((ms || 0) / 1000));
+    return sec < 60 ? `${sec}초` : `${Math.floor(sec / 60)}분${sec % 60 ? ` ${sec % 60}초` : ""}`;
+  }
+  /* the gaps of one finished recording (state.summary or state.pc; backend.py _gap_summary): gaps in the middle,
+     and the open one at the end, where the sound never came back before the recording ended */
+  function gapsText(rec) {
+    const tail = rec.tail_lost_ms !== null && rec.tail_lost_ms !== undefined;
+    const mid = (rec.gaps || 0) - (tail ? 1 : 0), midLost = (rec.lost_ms || 0) - (tail ? rec.tail_lost_ms : 0);
+    let text = mid > 0 ? ` · 중간에 끊김 ${mid}번(${lostText(midLost)} 빠짐)` : "";
+    if (tail) text += rec.cause === "source_lost" ? ` · 장치가 돌아오지 않아 여기까지 저장(마지막 ${lostText(rec.tail_lost_ms)} 빠짐)` : ` · 끝날 때까지 소리가 돌아오지 않음(마지막 ${lostText(rec.tail_lost_ms)} 빠짐)`;
+    else if (rec.cause === "source_lost") text += " · 장치가 돌아오지 않아 여기까지 저장";
+    return text;
+  }
+  /* low disk while recording (state.disk, backend.py _note_disk). `minutes` is how much more can be recorded and still
+     be finished with its MP3, both engines together; 0 = even the part so far no longer fits. Same words as the
+     Windows notification (ui/app.py disk_low_text) */
+  function diskText(minutes) {
+    if (typeof minutes !== "number" || !Number.isFinite(minutes)) return "디스크 공간 부족 — 파일을 지워 주세요";
+    if (minutes <= 0) return "디스크 공간 부족 — 지금까지 녹음한 것도 끝까지 저장할 공간이 모자랍니다. 파일을 지워 주세요";
+    return `디스크 공간 부족 — 끝까지 저장할 수 있는 녹음은 약 ${Math.floor(minutes)}분 남았습니다. 파일을 지워 주세요`;
+  }
+  /* what the clean-up of the WAV files after a recording did that the user should know (backend.py _cleanup_note) */
+  function cleanupText(left) {
+    const out = [];
+    if (left.deleted) out.push(`<span class="warn">휴지통이 없는 드라이브라 WAV 사본 ${Number(left.deleted)}개를 바로 지웠습니다</span>`);
+    if (left.reason !== undefined) out.push(`<span class="warn">WAV 정리를 다 하지 못했습니다${left.reason ? ": " + esc(left.reason) : ""}</span>`);
+    else if (left.error !== undefined) out.push(`<span class="warn" title="${esc(left.error)}">WAV 정리 중 오류가 나 WAV 파일이 남았습니다</span>`);
+    return out.join("");
+  }
+  const sourceName = (mode) => mode === "loopback" ? "PC 소리" : "마이크";
+  const noSound = (mode) => mode === "loopback" ? "PC 소리가" : "마이크 소리가";
+
   function healthHtml(st) {
     const s = st.status || {}, sum = st.summary;
     if (st.phase === "starting") return `<span><i class="dot wait"></i>녹음 엔진 시작 중…</span>`;
     if (st.phase === "recording") {
+      // the second engine while it records: the PC-sound partner, or the other source started on its own
+      const two = st.pc && st.pc.state === "recording" ? st.pc.status || {} : null, twoName = sourceName(st.pc && st.pc.mode || "loopback");
+      // said in front of whatever the sound line says, never instead of it: low disk (backend.py _note_disk, both
+      // engines together) and a stall of the second engine
+      const disk = st.disk && st.disk.low ? `<span class="err"><i class="dot rec"></i>${esc(diskText(st.disk.minutes))}</span>` : "";
+      const stall2 = two && two.stalled ? `<span class="err"><i class="dot rec"></i>${noSound(st.pc.mode || "loopback")} 들어오지 않습니다 — 장치를 다시 여는 중</span>` : "";
+      const pre = stall2 + disk;
       // the device stopped giving sound: the engine opens it again every few seconds (recorder/service.py Recovery)
-      if (s.stalled) return `<span class="err"><i class="dot rec"></i>소리가 들어오지 않습니다 — 장치를 다시 여는 중 (이어폰·마이크 연결을 확인하세요)</span><span class="num faint">${esc(shortDevice(s.device))}</span>`;
-      if (s.disk_low) return `<span class="err"><i class="dot rec"></i>디스크 공간이 거의 없습니다 — 약 ${s.disk_minutes || 0}분 뒤 녹음이 멈출 수 있어요. 파일을 지워 공간을 만드세요</span><span class="num faint">${db(s.rms)}</span>`;
-      if (s.paused) return `<span class="warn"><i class="dot wait"></i>일시정지 중 — 지금 소리는 저장하지 않습니다 · <span class="link" data-act="resume">다시 녹음</span></span><span class="num faint">${esc(shortDevice(s.device))}</span>`;
+      if (s.stalled) return `<span class="err"><i class="dot rec"></i>${two ? noSound(s.mode) : "소리가"} 들어오지 않습니다 — 장치를 다시 여는 중 (이어폰·마이크 연결을 확인하세요)</span>${pre}<span class="num faint">${esc(shortDevice(s.device))}</span>`;
+      if (s.paused) return `${pre}<span class="warn"><i class="dot wait"></i>일시정지 중 — 지금 소리는 저장하지 않습니다 · <span class="link" data-act="resume">다시 녹음</span></span><span class="num faint">${esc(shortDevice(s.device))}</span>`;
       // PC sound is recorded only while something plays: no samples arrive in silence, so the timer stands still too
-      if (s.mode === "loopback" && (s.rms === null || s.rms === undefined)) return `<span class="warn"><i class="dot wait"></i>PC에서 소리가 나지 않는 중 — PC 소리는 날 때만 저장되고, 녹음 시간도 그때만 갑니다</span><span class="num faint">${esc(shortDevice(s.device))}</span>`;
-      if (s.quiet) return `<span class="warn"><i class="dot warn"></i>소리 매우 작음 (30초 이상)</span><span class="num faint">${db(s.rms)} · ${esc(shortDevice(s.device))}</span>`;
-      if (s.dropped_samples || s.capture_status_count) return `<span class="warn"><i class="dot warn"></i>캡처 누락 ${s.dropped_samples || 0} · 경고 ${s.capture_status_count || 0}</span><span class="num faint">${db(s.rms)}</span>`;
-      const pc = st.pc && st.pc.status ? ` · PC 소리 ${db(st.pc.status.rms)}` : st.pc && st.pc.state === "error" ? " · PC 소리 녹음 안 됨" : "";
+      if (s.mode === "loopback" && (s.rms === null || s.rms === undefined)) return `${pre}<span class="warn"><i class="dot wait"></i>PC에서 소리가 나지 않는 중 — PC 소리는 날 때만 저장되고, 녹음 시간도 그때만 갑니다</span><span class="num faint">${esc(shortDevice(s.device))}</span>`;
+      if (s.quiet) return `${pre}<span class="warn"><i class="dot warn"></i>소리 매우 작음 (30초 이상)</span><span class="num faint">${db(s.rms)} · ${esc(shortDevice(s.device))}</span>`;
+      if (s.dropped_samples || s.capture_status_count) return `${pre}<span class="warn"><i class="dot warn"></i>캡처 누락 ${s.dropped_samples || 0} · 경고 ${s.capture_status_count || 0}</span><span class="num faint">${db(s.rms)}</span>`;
+      const pc = st.pc && st.pc.status ? ` · ${twoName} ${db(st.pc.status.rms)}` : st.pc && st.pc.state === "error" ? ` · ${twoName} 녹음 안 됨` : "";
       const lv = st.live && st.live.state === "running" ? " · 녹음 중 전사" : "";
-      return `<span><i class="dot ok"></i>소리 정상</span><span class="num faint">${db(s.rms)} · ${esc(shortDevice(s.device))}${pc}${lv}</span>`;
+      return `${pre}<span><i class="dot ok"></i>소리 정상</span><span class="num faint">${db(s.rms)} · ${esc(shortDevice(s.device))}${pc}${lv}</span>`;
     }
     if (st.phase === "stopping") return `<span><i class="dot wait"></i>녹음 끝내는 중…</span>`;
     if (st.phase === "finalizing") return `<span><i class="dot wait"></i>저장 중(병합)… ${fmt(sum && sum.total_ms)}</span>`;
@@ -980,9 +1021,22 @@
       return `<span><i class="dot ${sum.recycle_error ? "warn" : "wait"}"></i>${t}</span>`;
     }
     if (st.phase === "done" && sum) {
-      const warn = sum.partial || sum.finalize_error;
+      // the second engine's file: its own gaps and ending are said here too (backend.py _on_pc_event keeps them)
+      const two = st.pc, twoName = sourceName(two && two.mode || "loopback");
+      const twoLost = two ? gapsText(two) : "", twoGaps = twoLost ? `: ${twoLost.replace(/^ · /, "").split(" · ").join(", ")}` : "";
+      const twoText = !two ? "" : two.state === "error" ? ` · ${twoName} 저장 실패` : two.state === "done" ? ` · ${twoName} 따로 저장${twoGaps}` : ["starting", "recording"].includes(two.state) ? ` · ${twoName} 따로 녹음 중` : ` · ${twoName} 저장 중…${twoGaps}`;
+      // a recording that lost sound is never shown as a clean one: the engine marks it partial, and the cause and
+      // the gaps are looked at here as well
+      const warn = sum.partial || sum.finalize_error || sum.cause === "source_lost" || sum.gaps || !!twoGaps;
       let html = sum.auto_stop ? `<span class="warn"><i class="dot warn"></i>${esc(sum.auto_stop.reason)} · 소리 없는 뒷부분은 회차 화면의 [자르기]로 뺄 수 있습니다</span>` : "";
-      html += `<span class="${warn ? "warn" : ""}"><i class="dot ${warn ? "warn" : "ok"}"></i>저장됨 · <span class="num">${fmt(sum.total_ms)}</span> · 누락 ${sum.dropped_samples || 0}${sum.paused_ms ? " · 일시정지 " + fmt(sum.paused_ms) + " 제외" : ""}${sum.gaps ? ` · 중간에 끊김 ${sum.gaps}번(${Math.max(1, Math.round((sum.lost_ms || 0) / 1000))}초 빠짐)` : ""}${sum.cause === "source_lost" ? " · 장치가 돌아오지 않아 여기까지 저장" : ""}${sum.bookmarks ? " · ★ " + sum.bookmarks : ""}${st.pc ? (st.pc.state === "error" ? " · PC 소리 저장 실패" : st.pc.state === "done" ? " · PC 소리 따로 저장" : " · PC 소리 저장 중…") : ""}</span>`;
+      html += `<span class="${warn ? "warn" : ""}"><i class="dot ${warn ? "warn" : "ok"}"></i>저장됨 · <span class="num">${fmt(sum.total_ms)}</span> · 누락 ${sum.dropped_samples || 0}${sum.paused_ms ? " · 일시정지 " + fmt(sum.paused_ms) + " 제외" : ""}${gapsText(sum)}${sum.bookmarks ? " · ★ " + sum.bookmarks : ""}${twoText}</span>`;
+      // the clean-up of the WAV files after the recording (either file): deleted for good on a drive without a Recycle
+      // Bin, or not done and why. Said once: the counts of both files are added, the first reason is shown
+      const notes = [sum.cleanup, two && two.cleanup].filter(Boolean);
+      if (notes.length) {
+        const deleted = notes.reduce((a, n) => a + (Number(n.deleted) || 0), 0), why = notes.find((n) => n.reason !== undefined || n.error !== undefined) || {};
+        html += cleanupText({ deleted, reason: why.reason, error: why.reason === undefined ? why.error : undefined });
+      }
       html += `<span class="link" data-act="folder" title="${esc(sum.session_dir)}">저장 위치</span>`;
       const link = st.link || {};
       if (link.state === "short") html += `<span class="warn">1분 미만 녹음 — 실수로 누른 거면 버리세요</span><span class="link danger-t" data-act="short-discard">버리기</span><span class="link" data-act="short-keep">회차에 남기기</span>`;
@@ -1129,7 +1183,7 @@
         (L.transcripts.some((t) => t.segments) ? `<span class="switch" id="saveTr" title="전사본을 .txt로 다운로드 폴더에 저장합니다(내가 고친 곳 반영)">내려받기${L.transcripts.filter((t) => t.segments).length > 1 ? " ▾" : ""}</span>` : "")
       : `<span>전사본 없음</span>`;
     const R = L.range, D = R && R.decided;
-    if (D && D.cut) $("lvHead").innerHTML += `<span class="b" title="원본 전체는 _lecturehub에 그대로 있습니다">녹음 범위 ${wall(R.suggest.recorded_start, D.start_ms)}–${wall(R.suggest.recorded_start, D.end_ms)} · 원본 보관${L.hidden_segments ? ` · 수업 뒤 ${L.hidden_segments}구간 숨김` : ""}</span><span class="switch" data-range="revert">되돌리기</span>`;
+    if (D && D.cut) $("lvHead").innerHTML += `<span class="b" title="원본 전체는 _lecturehub에 그대로 있습니다">녹음 범위 ${wall(R.suggest.recorded_start, wallOffset(R.suggest.pauses, D.start_ms))}–${wall(R.suggest.recorded_start, wallOffset(R.suggest.pauses, D.end_ms))} · 원본 보관${L.hidden_segments ? ` · 수업 뒤 ${L.hidden_segments}구간 숨김` : ""}</span><span class="switch" data-range="revert">되돌리기</span>`;
     if ((L.bookmarks || []).length) $("lvHead").innerHTML += `<span class="bm-list" title="녹음 중 누른 ★ 중요 표시 — 누르면 그 시각부터 재생">★ ${L.bookmarks.map((b) => `<span class="bm" data-seek="${b.at_ms}">${clock(b.at_ms)}</span>`).join("")}</span>`;
     if ((L.orphaned_corrections || []).length) $("lvHead").innerHTML += `<span class="b cue" title="사용본이 바뀌어 자리를 못 찾은 교정입니다. 전사를 보고 다시 고쳐 주세요">교정 ${L.orphaned_corrections.length}건 다시 확인 필요</span>`;
     const media = L.media;
@@ -1166,10 +1220,11 @@
     }
     const S = L.range && L.range.suggest;
     if (S && S.ask) {
-      const t0 = S.recorded_start, spoke = S.speech_end_ms ?? S.class_end_ms;
-      rows.unshift(`<div class="range-card"><div><b>수업이 ${wall(t0, spoke)}쯤 끝난 것 같아요</b> · 녹음은 ${wall(t0, S.duration_ms)}까지(${Math.floor(S.duration_ms / 60000)}분)</div>` +
+      // speech_end_ms, end_ms and duration_ms are audio positions; class_end_ms is already a wall-clock offset
+      const t0 = S.recorded_start, spoke = S.speech_end_ms !== null && S.speech_end_ms !== undefined ? wallOffset(S.pauses, S.speech_end_ms) : S.class_end_ms;
+      rows.unshift(`<div class="range-card"><div><b>수업이 ${wall(t0, spoke)}쯤 끝난 것 같아요</b> · 녹음은 ${wall(t0, wallOffset(S.pauses, S.duration_ms))}까지(${Math.floor(S.duration_ms / 60000)}분)</div>` +
         `<div class="nsub">근거: ${esc(S.reason)}. 자르면 원본은 그대로 두고 수업 부분만 따로 저장해 재생·전사·노트·녹음본 폴더에 씁니다.</div>` +
-        `<div class="acts"><button class="ghost primary" data-range="cut" data-end="${S.end_ms}">${wall(t0, S.end_ms)}까지로 자르기</button>` +
+        `<div class="acts"><button class="ghost primary" data-range="cut" data-end="${S.end_ms}">${wall(t0, wallOffset(S.pauses, S.end_ms))}까지로 자르기</button>` +
         `<button class="ghost" data-range="adjust">끝 지점 조정</button><span class="link" data-range="listen" data-end="${S.end_ms}">끝 지점 들어 보기</span>` +
         ` · <span class="link" data-range="keep">끝까지 수업 맞음</span></div></div>`);
     }
@@ -1305,6 +1360,15 @@
   }
 
   /* ---------- '수업 외' / move a recording to another lecture ---------- */
+  /* the toast after a recording was moved (index/relink.py move): about the old 녹음본 copy, one of recycled_copy,
+     copy_left (+ copy_note: why it stayed), or copy_note alone (recycling failed and the file is no longer there) */
+  function relinkText(r) {
+    let text = r.transcripts ? `옮겼습니다 · 전사 ${r.transcripts}개 포함` : "옮겼습니다";
+    if (r.recycled_copy) text += " · 잘못된 녹음본 복사본은 휴지통으로";
+    else if (r.copy_left) text += " · 옛 녹음본 복사본은 그대로 두었습니다" + (r.copy_note ? `(${r.copy_note})` : "");
+    else if (r.copy_note) text += " · " + r.copy_note;
+    return text;
+  }
   function moveRecording(anchor) {
     const L = ui.lecture, id = anchor.dataset.move;
     const courses = ui.info.courses.map((c) => ({ value: "c:" + c.folder, text: c.folder, note: `${mdText(L.date)} 회차` }));
@@ -1323,7 +1387,7 @@
         r = await api.relink(id, course, L.date, true);
       }
       if (!r.ok) { toast(r.error); return; }
-      toast((r.transcripts ? `옮겼습니다 · 전사 ${r.transcripts}개 포함` : "옮겼습니다") + (r.recycled_copy ? " · 잘못된 녹음본 복사본은 휴지통으로" : ""));
+      toast(relinkText(r));
       loadSidebar(); openLecture(r.lecture_id);
     });
   }
@@ -1604,23 +1668,37 @@
 
   /* ---------- D-057: recording range fix (the original is kept; a derived clip is used) ---------- */
   const wall = (t0, ms) => { const d = new Date((t0 || 0) + (ms || 0)); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`; };
+  /* Audio position <-> wall-clock offset from the recording start. `holes` is media_range.pauses() (plan/suggest
+     "pauses"): the stretches of wall-clock time that are not in the audio, i.e. pauses and the gaps of a device
+     that stopped delivering, [{at_ms: audio position, paused_ms}] in audio order. */
+  const wallOffset = (holes, ms) => ms + (holes || []).reduce((a, x) => a + (x.at_ms <= ms ? x.paused_ms : 0), 0);
+  function audioPosition(wallMs, holes) {  // media_range.audio_position: a moment inside a hole maps to where it began
+    let shift = 0;
+    for (const h of holes || []) {
+      const begins = h.at_ms + shift;
+      if (wallMs <= begins) break;
+      if (wallMs < begins + h.paused_ms) return h.at_ms;
+      shift += h.paused_ms;
+    }
+    return wallMs - shift;
+  }
   async function rangeAction(el) {
     const L = ui.lecture, R = L.range, S = R.suggest, act = el.dataset.range;
     if (act === "listen") { jumpTo(Math.max(0, +el.dataset.end - 10000), true); return; }
     let end = +el.dataset.end;
     if (act === "adjust") {
-      const v = await askText({ title: "수업 끝 시각", body: "이 시각까지 남기고 뒤는 잘라 냅니다(원본은 그대로 보관). 예: 11:12", value: wall(S.recorded_start, S.end_ms) });
+      const v = await askText({ title: "수업 끝 시각", body: "이 시각까지 남기고 뒤는 잘라 냅니다(원본은 그대로 보관). 예: 11:12", value: wall(S.recorded_start, wallOffset(S.pauses, S.end_ms)) });
       if (v === null) return;
       const m = v.trim().match(/^(\d{1,2}):(\d{2})$/);
       if (!m) { toast("11:12처럼 적어 주세요"); return; }
       const d = new Date(S.recorded_start); d.setHours(+m[1], +m[2], 0, 0);
-      end = d.getTime() - S.recorded_start;
+      end = audioPosition(d.getTime() - S.recorded_start, S.pauses);  // a clock time: the pauses and gaps before it are not in the audio
       if (!(end > 60000 && end <= S.duration_ms)) { toast("녹음 시간 안의 시각을 적어 주세요"); return; }
     }
     if (act === "cut" || act === "adjust") {
       const r = await api.range_cut(R.media_id, 0, end);
       if (!r.ok) { toast(r.error); return; }
-      toast(`${wall(S.recorded_start, end)}까지로 잘랐습니다 · 원본은 그대로 보관`);
+      toast(`${wall(S.recorded_start, wallOffset(S.pauses, end))}까지로 잘랐습니다 · 원본은 그대로 보관`);
     } else if (act === "keep") {
       const r = await api.range_keep(R.media_id); if (!r.ok) { toast(r.error); return; }
       toast("끝까지 수업으로 두었습니다");
@@ -1643,8 +1721,8 @@
     if (!rec) return;
     const plan = await api.range_plan(mediaId);
     if (!plan.ok) { toast(plan.error); return; }
-    // audio time → wall clock: add the pauses before that point (the audio has no pauses in it)
-    const shift = (ms) => (plan.pauses || []).reduce((a, x) => a + (x.at_ms <= ms ? x.paused_ms : 0), 0);
+    // audio time → wall clock: add the pauses and gaps before that point (the audio has none of them in it)
+    const shift = (ms) => wallOffset(plan.pauses, ms) - ms;
     const t0 = plan.recorded_start, dur = plan.duration_ms, playing = $("audio").dataset.src && ui.lecture && L.media && L.media.id === mediaId;
     const scrim = document.createElement("div");
     scrim.className = "scrim";
@@ -1806,7 +1884,10 @@
   }
 
   /* A note is untrusted HTML (security review 2026-11-05): the frame is sandboxed without allow-scripts, and this
-     policy goes first so nothing in the note can run scripts, fetch, embed plugins or change the base address. */
+     policy goes first so nothing in the note can run scripts, fetch, embed plugins or change the base address.
+     A srcdoc frame also inherits the window's own policy (index.html) and a load must pass both, so whatever this
+     one allows on purpose (data: pictures, fonts and sound) has to be allowed there as well
+     (tests/test_release_csp.py tries the pair against the engine). */
   const NOTE_CSP = `<meta http-equiv="Content-Security-Policy" content="script-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; img-src 'self' data:; font-src 'self' data:; media-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-src 'none'">`;
   /* organized HTML note: full window by default, Esc shrinks (user 2026-09-29) */
   async function showHtml(note) {
@@ -2671,9 +2752,11 @@
     cap.error = ""; cap.pendingAuto = true;  // live transcription starts once the recorder runs (followRecording)
     const r = await api.start(ui.course, m2.mode, ui.device, ui.courseSource, m2.withPc);
     if (!r.ok) { cap.pendingAuto = false; toast(r.reason || "시작하지 못했습니다"); return; }
-    for (const n of r.notices || []) {  // said, never a stop: the recording is already running
+    // said, never a stop: the recording is already running and no dialog here is waited for. Each stays until it is
+    // closed (a toast is gone after 1.8 s, too short for these sentences)
+    for (const n of r.notices || []) {
       if (n.kind === "mic_blocked") dialog({ title: "마이크 소리가 담기지 않을 수 있어요", body: n.text, ok: "Windows 설정 열기", cancel: "닫기" }).then((yes) => { if (yes) api.open_mic_settings(); });
-      else toast(n.text);
+      else dialog({ title: n.kind === "disk_low" ? "디스크 공간이 얼마 남지 않았어요" : "알려 드립니다", body: n.text, ok: "확인", cancel: "" });
     }
     if (ui.course) {  // the backend remembers it too (ui_prefs.json); keep this window's copy in step
       const P = ui.info.prefs || (ui.info.prefs = {});
@@ -3189,7 +3272,7 @@
         ${layoutSection(s.layout, "set")}
         <h5>녹음 자동 정리</h5>${cleanupRow(s.cleanup)}
         ${s.notices && s.notices.ok ? `<h5>수업 중 공지 찾기</h5><label class="dlg-check"><input type="checkbox" data-notices${s.notices.on ? " checked" : ""}> 전사 글에서 휴강·시험·과제 공지를 찾아 알려 주기</label>
-          <p><small>Google 전송에 동의한 과목만, 회차마다 전사가 바뀔 때 한 번 전사 글을 Gemini로 보냅니다. Gemini 키의 사용량에 들어갑니다. 이번 달: ${s.notices.readings}회, 약 ${Math.round((s.notices.characters || 0) / 1000)}천 자.</small></p>` : ""}
+          <p><small>Google 전송에 동의한 과목의 전사 글을 그 과목 시간표, 수업 7일 전부터의 달력 일정 제목·시간표 변경(과목 없는 것 포함)과 함께 Gemini로 보냅니다. 전사가 바뀔 때 한 번 보내고, 실패하면 1시간·4시간 뒤 다시 보내 같은 전사는 3번까지만 보냅니다. 이번 달 보낸 횟수(실패 포함, Gemini 키 사용량에 들어감): ${Number(s.notices.readings) || 0}회, 약 ${Math.round((Number(s.notices.characters) || 0) / 1000)}천 자.</small></p>` : ""}
         <h5>AI 엔진</h5><p>전사·자료 글의 정리와 그스룸 지시 해석에 쓸 엔진입니다. 녹음 전사는 별도 Google/Groq 연결을 씁니다.</p>
         ${[["default", "기본"], ["notes", "정리본·HTML 도우미"], ["gsr_chat", "그스룸 지시 해석"]].map(([key,label]) => `<label class="permission-row">${label}<select data-ai-feature="${key}">${(key === "default" ? [] : [["inherit", "기본값 따름"]]).concat(Object.entries(s.ai.choices)).map(([k,v]) => `<option value="${k}"${(s.ai.settings[key] || (key === "default" ? "codex" : "inherit")) === k ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`).join("")}
         ${s.ai.env_override ? `<small>환경 변수로 엔진이 고정되어 있습니다.</small>` : ""}
@@ -3217,7 +3300,18 @@
       if (dlg && keep) { dlg.scrollTop = keep[0]; scrim.scrollTop = keep[1]; }
     }
     scrim.addEventListener("change", async (e) => {
-      if (e.target.matches("[data-notices]")) { const r = await api.notices_setting_set(e.target.checked); toast(r.ok ? (r.on ? "수업 중 공지 찾기를 켰습니다" : "수업 중 공지 찾기를 껐습니다 · 전사 글을 더 보내지 않습니다") : r.error); return; }
+      if (e.target.matches("[data-notices]")) {
+        // the box always shows what is saved: the cached screen state is updated (every redraw paints from it) and
+        // a save that failed puts the box back
+        let r;
+        try { r = await api.notices_setting_set(e.target.checked); } catch (err) { r = null; }
+        if (!r || !r.ok) r = { ok: false, error: (r && r.error) || "설정을 저장하지 못했습니다" };
+        else if (last) last.notices = { ...last.notices, ...r };
+        const box = scrim.querySelector("[data-notices]");  // the one on screen now (a redraw may have replaced it)
+        if (box) box.checked = !!(last && last.notices && last.notices.on);
+        toast(r.ok ? (r.on ? "수업 중 공지 찾기를 켰습니다" : "수업 중 공지 찾기를 껐습니다 · 이미 보내는 중인 것 말고는 더 보내지 않습니다") : r.error);
+        return;
+      }
       if (e.target.matches("[data-update-check]")) { await api.update_set(e.target.checked); return; }
       if (e.target.matches("[data-live-engine]")) { const r = await api.live_engine_set(e.target.value); toast(r.ok ? "실시간 전사 엔진을 바꿨습니다 · 다음에 켤 때부터" : r.error); return; }
       const engine = e.target.closest("[data-ai-feature]");
@@ -3511,16 +3605,38 @@
     try { await startApp(); } catch (err) { startFailed(err); }
   }
   // a background load that failed (bridge busy, file locked): say so once in a while instead of failing silently
-  const report = (what) => { try { if (api && api.client_error) api.client_error(String(what).slice(0, 2000)).catch(() => {}); } catch (_) { /* never loop */ } };
+  // Returns true when the line was sent or is kept for sending. Before the Python bridge exists (`api` is set in
+  // startApp) nothing can be sent, so up to REPORT_KEEP lines wait and go out as soon as it does (flushReports).
+  const REPORT_KEEP = 40, reportsWaiting = [];
+  const report = (what) => {
+    const text = String(what).slice(0, 2000);
+    try {
+      if (api && api.client_error) { api.client_error(text).catch(() => {}); return true; }
+      if (!api && reportsWaiting.length < REPORT_KEEP) { reportsWaiting.push(text); return true; }
+    } catch (_) { /* never loop */ }
+    return false;
+  };
+  const flushReports = () => { for (const text of reportsWaiting.splice(0)) report(text); };
   // the page's own Content-Security-Policy (index.html) blocked something: it must show up in the app log, because
-  // a policy that is too strict would otherwise break a screen without a trace
+  // a policy that is too strict would otherwise break a screen without a trace. Two sources, one list of what was
+  // already said: the event (from here on) and a ReportingObserver with `buffered`, which also hands over what was
+  // blocked BEFORE this script ran (the stylesheet, german.js, anything in the markup above) - so no earlier
+  // listener is needed (tried against the engine: tests/test_release_csp.py). A block is marked as said only when
+  // report() took it.
   const cspSeen = new Set();
-  document.addEventListener("securitypolicyviolation", (e) => {
-    const key = `${e.violatedDirective} ${e.blockedURI}`;
+  const cspBlocked = (directive, blocked, file, line) => {
+    const key = `${directive} ${blocked}`;
     if (cspSeen.has(key) || cspSeen.size > 20) return;
-    cspSeen.add(key);
-    report(`csp: ${e.violatedDirective} blocked ${String(e.blockedURI).slice(0, 120)} @ ${e.sourceFile || ""}:${e.lineNumber || 0}`);
-  });
+    if (report(`csp: ${directive} blocked ${String(blocked).slice(0, 120)} @ ${file || ""}:${line || 0}`)) cspSeen.add(key);
+  };
+  document.addEventListener("securitypolicyviolation", (e) => cspBlocked(e.violatedDirective, e.blockedURI, e.sourceFile, e.lineNumber));
+  let cspObserver = null;  // kept for the life of the page
+  try {
+    cspObserver = new ReportingObserver((list) => {
+      for (const r of list) { const b = r.body || {}; if (r.type === "csp-violation") cspBlocked(b.effectiveDirective, b.blockedURL, b.sourceFile, b.lineNumber); }
+    }, { types: ["csp-violation"], buffered: true });
+    cspObserver.observe();
+  } catch (_) { /* an engine without ReportingObserver: the event above still reports what happens from now on */ }
   window.addEventListener("error", (e) => report(`error: ${e.message} @ ${e.filename}:${e.lineno}:${e.colno} ${(e.error && e.error.stack) || ""}`));
   window.addEventListener("unhandledrejection", (e) => {
     console.error(e.reason);
@@ -3530,6 +3646,7 @@
   });
   async function startApp() {
     api = window.pywebview.api;
+    flushReports();  // what was blocked or failed while the page loaded, before the bridge existed
     const [info, appearance, ai] = await Promise.all([api.init(), api.appearance(), api.ai_status()]);
     ui.info = info;
     applyAppearance(appearance);
