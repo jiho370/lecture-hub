@@ -87,9 +87,88 @@ def test_move_a_wrongly_linked_recording_to_an_outside_topic(library):
     again = archive_copy.copy_media(c, root, linked["media_id"])
     c.commit()
     assert moved["moved"] and moved["recycled_copy"] == wrong and (bin_dir / "26.9.29 토질역학 (PC 소리).mp3").exists()
+    assert moved["copy_left"] is None and moved["copy_note"] is None
     assert "수업 외" in again["path"] and again["state"] == "copied"
     kinds = [r[0] for r in c.execute("SELECT kind FROM Evidence WHERE subject_id=? ORDER BY rowid", (linked["media_id"],))]
     assert "user_relink" in kinds
+
+
+def _wrongly_linked_with_copy(root, c):
+    linked = app_ingest.link_recording(c, session(root, "20260929_153447_loopback", "", source="unknown"))
+    wrong = archive_copy.copy_media(c, root, linked["media_id"])["path"]
+    c.commit()
+    extra_courses.add(root, "AI 외부 강의")
+    return linked, wrong
+
+
+def _relink_record(c, media_id):
+    detail = c.execute("SELECT detail FROM Evidence WHERE subject_type='MediaAsset' AND subject_id=? "
+                       "AND kind='user_relink'", (media_id,)).fetchone()
+    return json.loads(detail[0]) if detail else None
+
+
+def test_on_a_drive_without_a_recycle_bin_the_link_moves_and_the_old_copy_stays(library, monkeypatch):
+    """Release review 2026-11-16: on a USB or network drive the whole move used to fail and roll back."""
+    from pathlib import Path
+
+    from lecturehub.core import recycle_bin
+
+    root, c = library
+    linked, wrong = _wrongly_linked_with_copy(root, c)
+    monkeypatch.setattr(recycle_bin, "has_recycle_bin", lambda path, drive_type=None: False)
+    with c:  # what Library.relink does; the real to_recycle_bin refuses before it touches anything
+        moved = relink.move(c, root, linked["media_id"], "AI 외부 강의", "2026-09-29")
+    assert moved["moved"] and moved["lecture_id"] != linked["lecture_id"]
+    assert c.execute("SELECT lecture_id FROM MediaAsset WHERE id=?", (linked["media_id"],)).fetchone()[0] == moved["lecture_id"]
+    assert Path(wrong).is_file()  # nothing was deleted
+    assert moved["recycled_copy"] is None and moved["copy_left"] == wrong and "휴지통이 없어" in moved["copy_note"]
+    record = _relink_record(c, linked["media_id"])
+    assert record["recycled_copy"] is None and record["copy_left"] == wrong and "휴지통이 없어" in record["copy_note"]
+    # the copy that stayed is still this recording's registered copy: no second one is made behind the user's back
+    assert archive_copy.copy_media(c, root, linked["media_id"]) == {"state": "already", "path": wrong}
+
+
+def test_a_copy_that_cannot_be_recycled_for_another_reason_does_not_undo_the_move(library):
+    from pathlib import Path
+
+    root, c = library
+    linked, wrong = _wrongly_linked_with_copy(root, c)
+
+    def in_use(paths):
+        raise OSError("휴지통으로 옮기지 못했습니다(코드 32)")
+
+    moved = relink.move(c, root, linked["media_id"], "AI 외부 강의", "2026-09-29", trash=in_use)
+    assert moved["moved"] and Path(wrong).is_file()
+    assert (moved["recycled_copy"], moved["copy_left"], moved["copy_note"]) == (None, wrong, "휴지통으로 옮기지 못했습니다(코드 32)")
+
+
+def test_a_copy_the_user_changed_is_left_and_the_result_says_so(library):
+    from pathlib import Path
+
+    root, c = library
+    linked, wrong = _wrongly_linked_with_copy(root, c)
+    Path(wrong).write_bytes(b"edited by the user after the copy (synthetic)")
+    asked = []
+    moved = relink.move(c, root, linked["media_id"], "AI 외부 강의", "2026-09-29", trash=asked.append)
+    assert moved["moved"] and asked == [] and Path(wrong).read_bytes().startswith(b"edited")
+    assert moved["recycled_copy"] is None and moved["copy_left"] == wrong and "그대로 두었습니다" in moved["copy_note"]
+
+
+def test_a_copy_that_vanished_while_recycling_is_reported_as_not_left(library):
+    """Recycling failed and the file is no longer in its place: the result must not claim it is still there."""
+    from pathlib import Path
+
+    root, c = library
+    linked, wrong = _wrongly_linked_with_copy(root, c)
+
+    def gone(paths):
+        for path in paths:
+            path.rename(root.parent / "moved away (synthetic)")
+        raise OSError("휴지통에서 찾을 수 없습니다(영구 삭제되었을 수 있음): 합성")
+
+    moved = relink.move(c, root, linked["media_id"], "AI 외부 강의", "2026-09-29", trash=gone)
+    assert moved["moved"] and not Path(wrong).exists()
+    assert moved["recycled_copy"] is None and moved["copy_left"] is None and "찾을 수 없습니다" in moved["copy_note"]
 
 
 def transcribed(root, c):

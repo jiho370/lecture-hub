@@ -94,6 +94,83 @@ def test_logging_setup_never_raises_when_the_folder_cannot_be_used(tmp_path, mon
     applog.swallowed("기록 폴더가 없어도 조용히")  # must not raise
 
 
+def _without_truststore(monkeypatch):
+    import builtins
+
+    from lecturehub.core import net
+
+    real = builtins.__import__
+
+    def without(name, *args, **kwargs):
+        if name == "truststore":
+            raise ImportError("합성: 없음")
+        return real(name, *args, **kwargs)
+
+    monkeypatch.setattr(net, "_done", False)
+    monkeypatch.setattr(builtins, "__import__", without)
+
+
+def test_a_failed_switch_to_the_windows_certificate_store_is_written_to_the_log_file(logs, monkeypatch):
+    """Before 2026-11-16 the switch ran before the log file was attached: the line went to stderr, which the
+    windowed app does not have, and app.log said nothing."""
+    _without_truststore(monkeypatch)
+    assert applog.setup("app") == logs / "app.log"
+    text = _text(logs)
+    assert "넘어간 오류: Windows 인증서 저장소 사용" in text and "ImportError: 합성: 없음" in text
+    assert text.index("시작: Lecture Hub") < text.index("넘어간 오류: Windows 인증서 저장소 사용")
+
+
+def test_the_certificate_switch_runs_once_the_log_file_is_attached_and_also_without_a_log(tmp_path, monkeypatch, logs):
+    from lecturehub.core import net
+
+    seen = []  # per call: was the log file attached? (pytest hangs handlers of its own on the logger too)
+    monkeypatch.setattr(net, "use_system_certificates", lambda: seen.append(
+        any(type(h) is logging.FileHandler for h in applog.LOG.handlers)) or True)
+    applog.setup("app")
+    assert seen == [True]  # the handler was there when the switch was made
+    applog.setup("app")
+    assert seen == [True]  # a second setup does nothing
+    # an unusable log folder: no log, but HTTPS still follows the Windows store
+    applog._state.update(process=None)
+    for handler in [h for h in applog.LOG.handlers if type(h) is logging.FileHandler]:
+        handler.close()
+        applog.LOG.removeHandler(handler)
+    blocked = tmp_path / "파일"
+    blocked.write_text("폴더가 아님", encoding="utf-8")
+    monkeypatch.setenv("LECTUREHUB_LOG_DIR", str(blocked / "logs"))
+    assert applog.setup("app") is None
+    assert seen == [True, False]
+
+
+def test_a_certificate_step_that_breaks_in_an_unexpected_way_cannot_stop_the_start(logs, monkeypatch):
+    from lecturehub.core import net
+
+    def broken():
+        raise RuntimeError("합성: 예상 밖의 실패")
+
+    monkeypatch.setattr(net, "use_system_certificates", broken)
+    assert applog.setup("app") == logs / "app.log"  # D-050: starting the log never raises
+    assert "RuntimeError: 합성: 예상 밖의 실패" in _text(logs)
+
+
+def test_the_report_tells_a_cloud_synced_folder_by_the_wizards_own_test(tmp_path, logs, monkeypatch):
+    """core/diagnostics.py had its own, shorter list of sync-folder names (no Google Drive for desktop)."""
+    from lecturehub.recorder import devices
+    from lecturehub.ui import setup
+
+    monkeypatch.setattr(devices, "list_devices", list)  # no real audio device in a test: an empty list
+    for name in setup.CLOUD_ENV:
+        monkeypatch.delenv(name, raising=False)
+    plain, synced = tmp_path / "문서" / "26-2", tmp_path / "내 드라이브" / "26-2"
+    for folder in (plain, synced):
+        folder.mkdir(parents=True)
+    assert diagnostics.info(plain)["semester_folder"]["looks_cloud_synced"] is False
+    assert diagnostics.info(synced)["semester_folder"]["looks_cloud_synced"] is True
+    asked = []
+    monkeypatch.setattr(setup, "cloud_synced", lambda path: asked.append(path) or True)
+    assert diagnostics.info(plain)["semester_folder"]["looks_cloud_synced"] is True and asked == [plain]
+
+
 def test_report_masks_the_semester_folder_the_home_folder_and_keys(tmp_path, logs):
     root = tmp_path / "사용자이름" / "문서" / "26-2"
     (root / "합성 과목").mkdir(parents=True)

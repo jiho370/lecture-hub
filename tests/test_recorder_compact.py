@@ -165,6 +165,42 @@ def test_recycle_failure_keeps_wavs_and_next_run_finishes(tmp_path):
     assert second["state"] == "compacted" and not list(session.glob("*.wav"))
 
 
+def _no_bin(monkeypatch):
+    from lecturehub.core import recycle_bin
+
+    monkeypatch.setattr(recycle_bin, "has_recycle_bin", lambda path, drive_type=None: False)
+
+
+def _never_called(paths):
+    raise AssertionError("the Recycle Bin must not be asked on a drive without one")
+
+
+def test_keep_lossless_on_a_drive_without_a_bin_deletes_the_wavs_only_after_the_flac_is_verified(tmp_path,
+                                                                                                 monkeypatch):
+    """Owner's decision 2026-11-19. Before, the WAVs stayed for good next to a verified FLAC (state flac_only)."""
+    session = _session(tmp_path)
+    before = _hashes(session)
+    wavs = sorted(p.name for p in session.glob("*.wav"))
+    _no_bin(monkeypatch)
+    result = compact.compact_session(session, trash=_never_called)
+    assert result["state"] == "compacted" and result["permanent"] is True and result["recycled"] == []
+    assert sorted(result["deleted_permanently"]) == wavs and not list(session.glob("*.wav"))
+    assert (session / "segments.flac").is_file() and next(session.glob("master_*.mp3")).is_file()
+    record = json.loads((session / "compact.json").read_text(encoding="utf-8"))
+    assert sorted(record["deleted_permanently"]) == wavs and record["recycled"] == []
+    assert compact.restore_segments(session)["segments"] == 3 and _hashes(session) == before
+
+
+def test_keep_lossless_on_a_drive_without_a_bin_a_bad_flac_deletes_nothing(tmp_path, monkeypatch):
+    session = _session(tmp_path)
+    before = _hashes(session)
+    monkeypatch.setattr(compact, "_decode", lambda *a, **k: ("0" * 64, 0))
+    _no_bin(monkeypatch)
+    with pytest.raises(RuntimeError, match="FLAC"):
+        compact.compact_session(session, trash=_never_called)
+    assert _hashes(session) == before and list(session.glob("master_*.wav"))
+
+
 def test_after_finalize_never_raises(tmp_path, monkeypatch):
     monkeypatch.delenv("LECTUREHUB_NO_AUTO_COMPACT")
     folder = tmp_path / "_lecturehub" / "recordings" / "broken"

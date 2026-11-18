@@ -8,6 +8,13 @@ pointers are refreshed. Things built on the transcript inside the old lecture (n
 corrections, canonical transcript, calendar candidates) block the move instead of being left behind.
 A wrong 녹음본 copy (D-055) goes to the Recycle Bin when its bytes still match what was copied,
 and the next archive run copies it into the right folder.
+
+The link is a database change and does not wait for the Recycle Bin (release review 2026-11-16): when the
+old copy cannot be recycled (a USB or network drive has no bin, the file is open elsewhere) or is not known
+to be the bytes that were copied, it stays where it is, the link moves anyway, and the result names the file
+that was left (``copy_left``) and why (``copy_note``). Nothing is deleted here. While that copy is still
+registered and in place, ``archive_copy`` counts it as the recording's copy and makes no second one in the
+new folder.
 """
 from __future__ import annotations
 
@@ -43,7 +50,12 @@ def move(connection: sqlite3.Connection, root: Path, media_id: str, course: str,
     """Relink a master recording (and its derived cuts). Caller commits.
 
     A recording with transcripts is left untouched and ``{"moved": False, "confirm": {...}}`` comes back
-    unless ``with_transcripts`` (the user's yes to moving them too)."""
+    unless ``with_transcripts`` (the user's yes to moving them too).
+
+    About the old 녹음본 copy a moved result says one of: ``recycled_copy`` (its path: it is in the Recycle Bin),
+    ``copy_left`` (its path: it is still in the old folder) with ``copy_note`` (a short Korean reason to show),
+    or neither (there was no copy). ``copy_note`` without ``copy_left`` means recycling failed and the file is
+    no longer in its place."""
     from .archive_copy import copied_path
     from .discard import _sha256, _transcribing
     from .lectures import refresh_policy
@@ -95,7 +107,7 @@ def move(connection: sqlite3.Connection, root: Path, media_id: str, course: str,
     if transcripts:
         refresh_policy(connection, row[0])  # the old lecture falls back to what it has left
         refresh_policy(connection, target)
-    trashed = None
+    trashed, left, note = None, None, None
     old_copy = copied_path(connection, media_id)
     if old_copy and Path(old_copy).is_file():
         recorded = None
@@ -104,13 +116,23 @@ def move(connection: sqlite3.Connection, root: Path, media_id: str, course: str,
             data = json.loads(detail)
             if data.get("path") == old_copy:
                 recorded = data.get("sha256")
-        if recorded and _sha256(Path(old_copy)) == recorded:
-            (trash or to_recycle_bin)([Path(old_copy)])
-            trashed = old_copy
+        try:  # the link has moved; the old copy is housekeeping and must not undo it
+            if recorded and _sha256(Path(old_copy)) == recorded:
+                (trash or to_recycle_bin)([Path(old_copy)])
+                trashed = old_copy
+            else:
+                note = "복사해 둔 파일과 내용이 같은지 확인되지 않아 그대로 두었습니다."
+        except OSError as exc:  # no Recycle Bin on this drive (NoRecycleBin), file in use, unreadable, ...
+            note = str(exc)
+        if trashed is None and Path(old_copy).exists():
+            left = old_copy
     connection.execute(
         "INSERT INTO Evidence (id, subject_type, subject_id, field, kind, detail, weight, source, created_at) "
         "VALUES (?, 'MediaAsset', ?, 'lecture_id', 'user_relink', ?, NULL, 'user', ?)",
         (new_ulid(), media_id, json.dumps({"from": row[0], "to": target, "course": course, "date": day,
-                                           "recycled_copy": trashed}, ensure_ascii=False), time.time_ns() // 1_000_000))
-    append(connection, "MEDIA_RELINKED", "MediaAsset", media_id, {"from": row[0], "to": target, "recycled_copy": trashed})
-    return {"lecture_id": target, "moved": True, "recycled_copy": trashed, "transcripts": len(transcripts)}
+                                           "recycled_copy": trashed, "copy_left": left, "copy_note": note},
+                                          ensure_ascii=False), time.time_ns() // 1_000_000))
+    append(connection, "MEDIA_RELINKED", "MediaAsset", media_id,
+           {"from": row[0], "to": target, "recycled_copy": trashed, "copy_left": left})
+    return {"lecture_id": target, "moved": True, "recycled_copy": trashed, "copy_left": left, "copy_note": note,
+            "transcripts": len(transcripts)}

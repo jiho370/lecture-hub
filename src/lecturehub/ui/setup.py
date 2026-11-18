@@ -25,12 +25,41 @@ def suggested_term(today: date | None = None) -> str:
     return f"{year % 100:02d}-{half}"
 
 
-CLOUD_FOLDERS = ("onedrive", "dropbox", "google drive", "googledrive", "icloud", "mybox", "naver mybox")
+# A folder is taken for cloud-synced when one part of its path starts with one of these (compared case-folded).
+# Google Drive for desktop has no folder called "Google Drive": in stream mode it is a drive letter with
+# "My Drive" / "내 드라이브" and "Shared drives" / "공유 드라이브" under it, in mirror mode a folder "My Drive" /
+# "내 드라이브" in the user's profile ("My Drive (account)" with several accounts); the client before it used
+# "Google Drive" / "Google 드라이브". These names, the "Google Drive" volume label and the stream drive showing up
+# as a fixed disk are written from knowledge of the client; they were not checked on a PC that has it installed
+# (the development PC has none). core/diagnostics.py uses the same test (``cloud_synced``).
+CLOUD_FOLDERS = ("onedrive", "dropbox", "google drive", "googledrive", "google 드라이브", "my drive", "내 드라이브",
+                 "shared drives", "공유 드라이브", "icloud", "mybox", "naver mybox")
 CLOUD_ENV = ("OneDrive", "OneDriveConsumer", "OneDriveCommercial")
+CLOUD_VOLUMES = ("google drive",)  # volume label of the Google Drive stream drive, whatever its folders are called
+DRIVE_FIXED = 3
 
 
-def _cloud_synced(path: Path) -> bool:
-    """Is the folder inside a cloud-sync folder (by the usual folder names and the OneDrive environment)?"""
+def _volume_label(anchor: str) -> str:
+    """The volume label of a drive root, "" when it cannot be read (GetVolumeInformationW)."""
+    if os.name != "nt":
+        return ""
+    import ctypes
+
+    label = ctypes.create_unicode_buffer(261)
+    try:
+        done = ctypes.windll.kernel32.GetVolumeInformationW(anchor, label, len(label), None, None, None, None, 0)
+    except (OSError, ValueError):
+        return ""
+    return label.value if done else ""
+
+
+def cloud_synced(path: Path, *, drive_kind=None, volume_label=None) -> bool:
+    """Does the folder look like it is inside a cloud-sync folder? Told from names only: a path part that starts
+    with a usual sync-folder name (``CLOUD_FOLDERS``), the OneDrive environment folders, or a local drive whose
+    volume label is Google Drive's. A sync folder the user renamed is not recognised, and a plain folder that
+    happens to be called "My Drive" is. ``drive_kind(anchor)`` / ``volume_label(anchor)`` are test seams for
+    GetDriveTypeW / GetVolumeInformationW; the label is read for fixed drives only (a network drive can hang)."""
+    path = Path(path)
     if any(part.casefold().startswith(CLOUD_FOLDERS) for part in path.parts):
         return True
     for name in CLOUD_ENV:
@@ -40,39 +69,53 @@ def _cloud_synced(path: Path) -> bool:
                 return True
         except OSError:
             continue
+    if path.anchor and _drive_type(path, drive_kind) == DRIVE_FIXED:
+        try:
+            label = (volume_label or _volume_label)(path.anchor)
+        except (OSError, ValueError):
+            label = ""
+        if str(label or "").casefold().startswith(CLOUD_VOLUMES):
+            return True
     return False
 
 
-def _drive_kind(path: Path, kind=None) -> str:
-    """"removable", "network" or "" (``kind(anchor)`` is a test seam for GetDriveTypeW)."""
+def _drive_type(path: Path, kind=None) -> int | None:
+    """GetDriveTypeW for the path's drive, ``None`` when it cannot be told (``kind(anchor)`` is a test seam)."""
     if os.name != "nt" and kind is None:
-        return ""
+        return None
     if kind is None:
         import ctypes
 
         kind = ctypes.windll.kernel32.GetDriveTypeW
     try:
-        value = kind(path.anchor or str(path))
+        return kind(path.anchor or str(path))
     except (OSError, ValueError):
-        return ""
-    return {2: "removable", 4: "network"}.get(value, "")
+        return None
 
 
-def folder_notes(parent: str, *, drive_kind=None) -> list[str]:
+def _drive_kind(path: Path, kind=None) -> str:
+    """"removable", "network" or "" (``kind(anchor)`` is a test seam for GetDriveTypeW)."""
+    return {2: "removable", 4: "network"}.get(_drive_type(path, kind), "")
+
+
+def folder_notes(parent: str, *, drive_kind=None, volume_label=None) -> list[str]:
     """Things worth knowing about a folder before the semester goes there (release review 2026-11-16). Advice only:
     the user may have good reasons, and nothing here blocks the choice."""
     if not parent or not str(parent).strip():
         return []
     path = Path(parent).expanduser()
     notes = []
-    if _cloud_synced(path):
-        notes.append("이 폴더는 클라우드 동기화 폴더(OneDrive 등) 안에 있습니다. 녹음하는 동안 큰 파일이 계속 올라가고, "
-                     "동기화 프로그램이 수업 목록 파일을 잠가 오류가 날 수 있습니다. 동기화되지 않는 폴더를 권합니다.")
+    if cloud_synced(path, drive_kind=drive_kind, volume_label=volume_label):
+        notes.append("이 폴더는 클라우드 동기화 폴더(OneDrive·Google Drive 등) 안에 있는 것으로 보입니다. 녹음하는 동안 큰 파일이 "
+                     "계속 올라가고, 동기화 프로그램이 수업 목록 파일을 잠가 오류가 날 수 있습니다. 동기화되지 않는 폴더를 권합니다.")
     kind = _drive_kind(path, drive_kind)
+    no_bin = " 녹음 뒤 남는 WAV 사본은 MP3를 확인한 다음 휴지통 없이 바로 지웁니다."  # recorder/compact.py, 2026-11-19
     if kind == "removable":
-        notes.append("USB 같은 이동식 드라이브입니다. 뽑히면 녹음이 끊기고, 이 드라이브에는 휴지통이 없어 '되돌릴 수 있는 삭제'가 되지 않습니다.")
+        notes.append("USB 같은 이동식 드라이브입니다. 뽑히면 녹음이 끊기고, 이 드라이브에는 휴지통이 없어 '되돌릴 수 있는 삭제'가 되지 않습니다."
+                     + no_bin)
     elif kind == "network":
-        notes.append("네트워크 드라이브입니다. 연결이 끊기면 녹음이 멈출 수 있고, 휴지통이 없어 '되돌릴 수 있는 삭제'가 되지 않습니다.")
+        notes.append("네트워크 드라이브입니다. 연결이 끊기면 녹음이 멈출 수 있고, 휴지통이 없어 '되돌릴 수 있는 삭제'가 되지 않습니다."
+                     + no_bin)
     if len(str(path)) > 150:
         notes.append("폴더 경로가 깁니다. Windows에서 긴 경로는 일부 프로그램이 열지 못할 수 있으니 더 짧은 위치를 권합니다.")
     return notes
@@ -84,7 +127,7 @@ def suggested_parent() -> Path:
     documents = Path.home() / "Documents"
     onedrive = [Path(os.environ[name]) for name in CLOUD_ENV if os.environ.get(name)]
     redirected = any((base / name).is_dir() for base in onedrive for name in ("Documents", "문서")) and not documents.is_dir()
-    if redirected or _cloud_synced(documents):
+    if redirected or cloud_synced(documents):
         return Path.home() / "LectureHub"
     return documents / "LectureHub"
 

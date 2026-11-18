@@ -92,13 +92,14 @@ def _roll(path: Path) -> None:
 
 def setup(process: str) -> Path | None:
     """Start logging for this process (``"app"`` or ``"worker"``); returns the log file, or ``None`` when the
-    folder cannot be used. Safe to call twice."""
+    folder cannot be used. Safe to call twice.
+
+    Also the start of a process that may talk to a service, so this is where Python is told to trust what
+    Windows trusts (core/net.py). That happens once the log file is attached, so a failure of it is written to
+    the log; with an unusable log folder it still happens, there is only nowhere to write a failure."""
     if _state["process"]:
         return log_dir() / f"{_state['process']}.log"
     logging.raiseExceptions = False
-    from . import net
-
-    net.use_system_certificates()  # the start of a process that may talk to a service: trust what Windows trusts
     try:
         folder = log_dir()
         folder.mkdir(parents=True, exist_ok=True)
@@ -112,12 +113,25 @@ def setup(process: str) -> Path | None:
         LOG.setLevel(logging.INFO)
         LOG.propagate = False
     except OSError:
+        _system_certificates()
         return None
     _state["process"] = process
     _hook_uncaught()
     _hook_hard_crash(folder / f"{process}_crash.log")
     LOG.info("시작: %s", describe())
+    _system_certificates()  # after the handler: a failure is a line in this log, right under the start line
     return path
+
+
+def _system_certificates() -> None:
+    """Switch HTTPS checking to the Windows certificate store. ``net`` reports its own failure through
+    ``swallowed``; the guard here is for anything else, because starting the log must never raise."""
+    try:
+        from . import net
+
+        net.use_system_certificates()
+    except Exception:  # noqa: BLE001
+        swallowed("Windows 인증서 저장소 사용")
 
 
 def describe() -> str:

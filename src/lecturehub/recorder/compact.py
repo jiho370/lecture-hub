@@ -11,6 +11,13 @@ After finalize a session holds the same PCM three times: the 1-minute segments, 
 
 The segments are left alone while a live transcription job still follows the session (``live.closed``
 false): it cuts its upload parts from the segment WAVs. Failures never touch the WAVs.
+
+A drive without a Recycle Bin (USB stick, network drive; owner's decision 2026-11-19): the WAVs that would go
+to the bin are deleted for good instead, one by one, under the same conditions (the MP3 master verified, and
+with ``keep_lossless`` the FLAC verified too). compact.json and the result name them (``deleted_permanently``)
+and the result says ``permanent: True``; a file that cannot be deleted stays and is named (``not_deleted``).
+The app's other Recycle Bin users (discard, relink, cleanups) do not do this: on such a drive they keep the files
+and report ``NoRecycleBin``. When the drive has a bin and recycling fails, nothing is deleted here either.
 """
 from __future__ import annotations
 
@@ -49,6 +56,38 @@ def _trash(paths: list[Path]) -> None:
     from lecturehub.core.recycle_bin import to_recycle_bin
 
     to_recycle_bin(paths)
+
+
+def _without_bin(paths: list[Path]) -> bool:
+    """True when every one of these files is on a drive that has no Recycle Bin (core/recycle_bin.py)."""
+    from lecturehub.core import recycle_bin
+
+    return bool(paths) and not any(recycle_bin.has_recycle_bin(p) for p in paths)
+
+
+def _delete_for_good(paths: list[Path]) -> tuple[list[Path], dict[str, str]]:
+    """Plain unlink, file by file: (deleted, {name: why it stayed}). Only for this module's own redundant WAVs
+    on a drive without a Recycle Bin, after the checks the Recycle Bin path makes."""
+    deleted, kept = [], {}
+    for path in paths:
+        try:
+            path.unlink()
+        except OSError as exc:
+            kept[path.name] = str(exc)
+        else:
+            deleted.append(path)
+    return deleted, kept
+
+
+def _not_deleted_reason(kept: dict[str, str]) -> str:
+    first = next(iter(kept))
+    more = f" 외 {len(kept) - 1}개" if len(kept) > 1 else ""
+    return f"휴지통이 없는 드라이브에서 WAV 파일을 지우지 못해 남겨 두었습니다: {first}{more}"
+
+
+def _flac_verified(session_dir: Path) -> bool:
+    """segments.flac is in place and compact.json holds the checksum it was verified against."""
+    return (Path(session_dir) / FLAC).is_file() and bool(read_json(Path(session_dir) / COMPACT).get("pcm_sha256"))
 
 
 def verified_report(session_dir: Path) -> dict | None:
@@ -105,7 +144,11 @@ def _record(session_dir: Path, **fields) -> dict:
 
 
 def recycle_master_wav(session_dir: Path, *, trash=_trash) -> dict:
-    """Recycle ``master_*.wav`` once a compressed master is verified (the segments hold the same PCM)."""
+    """Recycle ``master_*.wav`` once a compressed master is verified (the segments hold the same PCM).
+
+    On a drive without a Recycle Bin it is deleted for good instead (state ``deleted``, or ``partial`` when a
+    file could not be deleted), but with ``keep_lossless`` on only once the FLAC is verified; before that the
+    drive's refusal (``NoRecycleBin``) is raised, as any other failure to recycle is."""
     session_dir = Path(session_dir)
     if verified_report(session_dir) is None:
         return {"state": "skipped", "reason": "압축 마스터 검증 기록 없음", "bytes": 0}
@@ -115,10 +158,42 @@ def recycle_master_wav(session_dir: Path, *, trash=_trash) -> dict:
     if not segment_paths(session_dir) and not (session_dir / FLAC).is_file():
         return {"state": "skipped", "reason": "세그먼트도 FLAC도 없어 병합 WAV를 남김", "bytes": 0}
     size = sum(p.stat().st_size for p in wavs)
-    trash(wavs)
+    from lecturehub.core import settings
+
+    if _without_bin(wavs) and (not settings.keep_lossless() or _flac_verified(session_dir)):
+        sizes = {p.name: p.stat().st_size for p in wavs}
+        deleted, kept = _delete_for_good(wavs)
+        names = [p.name for p in deleted]
+        _record_deleted(session_dir, names, kept)
+        return {"state": "partial" if kept else "deleted", "files": names, "deleted_permanently": names,
+                "not_deleted": sorted(kept), "permanent": True, "bytes": sum(sizes[n] for n in names),
+                **({"reason": _not_deleted_reason(kept)} if kept else {})}
+    trash(wavs)  # with keep_lossless and no verified FLAC yet, a drive without a bin refuses here (NoRecycleBin)
     previous = read_json(session_dir / COMPACT).get("masters_recycled") or []
     _record(session_dir, masters_recycled=previous + [p.name for p in wavs])
     return {"state": "recycled", "files": [p.name for p in wavs], "bytes": size}
+
+
+def _record_deleted(session_dir: Path, names: list[str], kept: dict[str, str], **fields) -> dict:
+    """compact.json after a permanent delete: what went for good (added to earlier runs) and what stayed."""
+    previous = read_json(Path(session_dir) / COMPACT).get("deleted_permanently") or []
+    return _record(session_dir, deleted_permanently=previous + names, not_deleted=dict(kept) or None,
+                   delete_error=_not_deleted_reason(kept) if kept else None, **fields)
+
+
+def _permanent_result(out: dict, session_dir: Path, paths: list[Path], *, flac_bytes: int, done: dict,
+                      failed_state: str, **record) -> dict:
+    """Delete ``paths`` for good (drive without a bin) and say so in compact.json and in the result."""
+    sizes = {p.name: p.stat().st_size for p in paths}
+    deleted, kept = _delete_for_good(paths)
+    names = [p.name for p in deleted]
+    freed = sum(sizes[n] for n in names)
+    _record_deleted(session_dir, names, kept, recycled=[], recycle_error=None, **record)
+    common = {"deleted_permanently": names, "recycled": [], "permanent": True, "flac_bytes": flac_bytes}
+    if kept:
+        return {**out, "state": failed_state, "reason": _not_deleted_reason(kept), "not_deleted": sorted(kept),
+                "bytes_freed": freed, **common}  # the WAV bytes that went
+    return {**out, **done, "bytes_freed": sum(sizes.values()) - flac_bytes, **common}
 
 
 def _segment_pcm(infos):
@@ -267,12 +342,19 @@ def _compact(session_dir: Path, *, busy, ffmpeg: str | None = None, trash=_trash
         if not (session_dir / FLAC).is_file():
             return {**out, "state": "skipped", "reason": "세그먼트도 FLAC도 없어 병합 WAV를 남김"}
         result = recycle_master_wav(session_dir, trash=trash)
-        return {**out, "state": "masters_only", "bytes_freed": result["bytes"]}
+        extra = {k: result[k] for k in ("permanent", "deleted_permanently", "not_deleted", "reason") if k in result}
+        return {**out, "state": "partial" if result["state"] == "partial" else "masters_only",
+                "bytes_freed": result["bytes"], **extra}
     from lecturehub.core import settings
 
     if not settings.keep_lossless():  # 2026-11-13: the verified MP3 master is the recording; no lossless copy
         _check(busy)
         names = [p.name for p in segments + masters]
+        if _without_bin(segments + masters):  # owner's decision 2026-11-19: the verified MP3 is the recording
+            return _permanent_result(out, session_dir, segments + masters, flac_bytes=0, failed_state="partial",
+                                     done={"state": "compacted", "wav_bytes": wav_bytes, "segments": len(segments),
+                                           "mp3_only": True},
+                                     lossless=False)
         try:
             trash(segments + masters)
         except OSError as exc:
@@ -331,6 +413,10 @@ def _compact(session_dir: Path, *, busy, ffmpeg: str | None = None, trash=_trash
                              seconds=round(time.monotonic() - started, 1))
     names = [p.name for p in segments + masters]
     _check(busy)  # the FLAC is kept and checked again next time
+    if _without_bin(segments + masters):  # the FLAC was verified above: delete the WAVs it replaces
+        return _permanent_result(out, session_dir, segments + masters, flac_bytes=record["flac_bytes"],
+                                 failed_state="flac_only",
+                                 done={"state": "compacted", "wav_bytes": wav_bytes, "segments": len(segments)})
     try:
         trash(segments + masters)
     except OSError as exc:  # the FLAC is verified; the WAVs simply stay until the next run

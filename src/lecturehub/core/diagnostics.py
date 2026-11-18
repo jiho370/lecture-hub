@@ -110,11 +110,12 @@ def info(root: Path | None) -> dict:
             return {"chosen": False}
         import shutil
 
+        from lecturehub.ui import setup  # the wizard's own test, so the report and the wizard's note agree
+
         exists = Path(root).is_dir()
         free = shutil.disk_usage(root).free if exists else None
         return {"chosen": True, "exists": exists, "free_gb": round(free / 2**30, 1) if free is not None else None,
-                "looks_cloud_synced": any(part.casefold().startswith(("onedrive", "dropbox", "google drive", "icloud"))
-                                          for part in Path(root).parts)}
+                "looks_cloud_synced": setup.cloud_synced(Path(root))}
 
     def library_part():
         from . import db

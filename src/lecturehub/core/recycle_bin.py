@@ -2,6 +2,10 @@
 
 No database here: the recorder uses it too (D-050), after a recording is compacted (P-053).
 Moved from ``index/wav_cleanup.py``, which re-exports these names.
+
+Nothing here ever deletes for good. On a drive that has no Recycle Bin (USB stick, network drive)
+``to_recycle_bin`` raises ``NoRecycleBin`` before it touches anything, so every file is still where it was;
+what that means for the user's action is each caller's business (keep the files and say so).
 """
 from __future__ import annotations
 
@@ -55,6 +59,18 @@ def _in_recycle_bin(paths: list[Path], entries=None, *, tries: int = BIN_CHECK_T
     return missing
 
 
+class NoRecycleBin(OSError):
+    """The drive has no Recycle Bin: nothing was moved and nothing was deleted.
+
+    An ``OSError``, so a caller that already keeps its files on ``OSError`` needs no change. A caller whose own
+    work does not depend on the bin (moving a link, index/relink.py) catches it, goes on and reports the files
+    it left. ``drives`` are the drive roots without a bin (``"E:\\\\"``)."""
+
+    def __init__(self, drives: list[str]):
+        self.drives = list(drives)
+        super().__init__(f"{', '.join(self.drives)} 드라이브에는 휴지통이 없어 옮기지 않았습니다(파일은 그대로 있습니다).")
+
+
 def has_recycle_bin(path: Path, drive_type=None) -> bool:
     """False for removable (USB) and network drives, which Windows gives no Recycle Bin; True when it cannot be
     told, so a normal disk is never refused. ``drive_type(anchor)`` is a test seam for GetDriveTypeW."""
@@ -78,6 +94,8 @@ def to_recycle_bin(paths: list[Path], shell=None, entries=None, sleep=None) -> N
     than the bin, bin off, no bin on that volume, path too long) are deleted outright and 0 comes
     back. FOF_WANTNUKEWARNING makes Windows ask first, and afterwards every item must still be gone
     from its place *and* be in the Recycle Bin, or this raises instead of reporting success.
+    A path on a drive without a bin raises ``NoRecycleBin`` first: then no item of the call was moved, also not
+    the ones on other drives.
     ``shell``/``entries``/``sleep`` are test seams (SHFileOperationW, recycle_bin_entries, time.sleep)."""
     if os.name != "nt" and shell is None:
         raise OSError("휴지통 이동은 Windows에서만 지원합니다")
@@ -92,11 +110,11 @@ def to_recycle_bin(paths: list[Path], shell=None, entries=None, sleep=None) -> N
     resolved = [Path(p).resolve() for p in paths]
     # Release review 2026-11-16: a USB stick or a network drive has no Recycle Bin. There Windows would ask
     # "delete permanently?" in a window — from a background helper nobody is looking at. Say no before asking:
-    # nothing is deleted, the caller keeps the files and reports it.
+    # nothing is deleted, the files stay, and the caller gets NoRecycleBin to report.
     if shell is None:
         binless = sorted({p.anchor for p in resolved if not has_recycle_bin(p)})
         if binless:
-            raise OSError(f"{', '.join(binless)} 드라이브에는 휴지통이 없어 옮기지 않았습니다(파일은 그대로 있습니다).")
+            raise NoRecycleBin(binless)
     listing = "\0".join(str(p) for p in resolved) + "\0\0"
     operation = SHFILEOPSTRUCTW(None, FO_DELETE, listing, None, RECYCLE_FLAGS, False, None, None)
     result = (shell or ctypes.windll.shell32.SHFileOperationW)(ctypes.byref(operation))
