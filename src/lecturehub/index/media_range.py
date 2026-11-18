@@ -92,25 +92,73 @@ def _class_end_ms(connection: sqlite3.Connection, lecture_id: str, recorded_star
 
 
 def _session_file(media: sqlite3.Row, name: str) -> dict | None:
-    """A JSON file the recorder/app left next to the recording's master (auto_stop.json, pauses.json)."""
+    """A JSON object the recorder/app left next to the recording's master (auto_stop.json, pauses.json,
+    gaps.json, stop.json); ``None`` when it is missing, unreadable or not an object."""
     try:
-        return json.loads((Path(media["path"]).parent / name).read_text(encoding="utf-8"))
+        data = json.loads((Path(media["path"]).parent / name).read_text(encoding="utf-8"))
     except (OSError, ValueError, TypeError):
         return None
+    return data if isinstance(data, dict) else None
+
+
+def _entries(data: dict | None, key: str) -> list[dict]:
+    items = (data or {}).get(key)
+    return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
 
 
 def pauses(connection: sqlite3.Connection, media_id: str) -> list[dict]:
-    """[{at_ms (audio position), paused_ms}] — the audio has no pauses in it; the wall clock does."""
-    data = _session_file(_media(connection, media_id), "pauses.json") or {}
-    out = []
-    for p in data.get("pauses", []):
-        if p.get("resumed_at") and p.get("paused_at") is not None and p.get("audio_ms") is not None:
-            out.append({"at_ms": int(p["audio_ms"]), "paused_ms": max(0, int(p["resumed_at"]) - int(p["paused_at"]))})
-    return out
+    """[{at_ms (audio position), paused_ms}] in audio order — every stretch of wall-clock time that is not in
+    the audio: the user's pauses (pauses.json) and the gaps left by a device that stopped delivering
+    (gaps.json, else the list in stop.json). A gap shifts the clock exactly as a pause does.
+
+    A device can die while the recording is paused; the two stretches then cover the same wall-clock time.
+    Stretches that overlap on the wall clock are merged, so no minute is counted twice. An entry whose numbers
+    cannot be read is left out.
+    """
+    media = _media(connection, media_id)
+    spans = []  # (wall-clock from, wall-clock to, audio position)
+    for p in _entries(_session_file(media, "pauses.json"), "pauses"):
+        try:
+            if p.get("resumed_at") and p.get("paused_at") is not None and p.get("audio_ms") is not None:
+                spans.append((int(p["paused_at"]), int(p["resumed_at"]), int(p["audio_ms"])))
+        except (TypeError, ValueError):
+            continue
+    gaps = _session_file(media, "gaps.json")
+    for g in _entries(gaps if gaps is not None else _session_file(media, "stop.json"), "gaps"):
+        try:  # ``at`` is when the gap ended, ``lost_ms`` how long it lasted (recorder/session.py note_gap)
+            if g.get("at") is not None and g.get("audio_ms") is not None and int(g.get("lost_ms") or 0) > 0:
+                spans.append((int(g["at"]) - int(g["lost_ms"]), int(g["at"]), int(g["audio_ms"])))
+        except (TypeError, ValueError):
+            continue
+    merged: list[list[int]] = []
+    for start, end, audio in sorted(spans):
+        end = max(start, end)
+        if merged and start < merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+            merged[-1][2] = min(merged[-1][2], audio)
+        else:
+            merged.append([start, end, audio])
+    return sorted(({"at_ms": audio, "paused_ms": end - start} for start, end, audio in merged),
+                  key=lambda item: item["at_ms"])
+
+
+def audio_position(wall_ms: int, holes: list[dict]) -> int:
+    """Audio position of a wall-clock offset from the recording start, given ``pauses()``: the stretches
+    before it are taken out. A moment inside a pause or gap maps to where the audio stopped."""
+    shift = 0
+    for hole in holes:
+        begins = hole["at_ms"] + shift  # wall-clock offset at which this stretch begins
+        if wall_ms <= begins:
+            break
+        if wall_ms < begins + hole["paused_ms"]:
+            return hole["at_ms"]
+        shift += hole["paused_ms"]
+    return wall_ms - shift
 
 
 def plan(connection: sqlite3.Connection, media_id: str) -> dict:
-    """What the [자르기] dialog starts from: the decided range, else the suggested end, else the whole recording."""
+    """What the [자르기] dialog starts from: the decided range, else the suggested end, else the whole recording.
+    ``pauses`` (pauses and gaps, see ``pauses()``) lets the dialog show the wall-clock time of an audio position."""
     media = _media(connection, media_id)
     decided = decided_range(connection, media_id)
     hint = suggest(connection, media_id)
@@ -122,7 +170,11 @@ def plan(connection: sqlite3.Connection, media_id: str) -> dict:
 
 
 def suggest(connection: sqlite3.Connection, media_id: str) -> dict:
-    """{ask, end_ms, reason, speech_end_ms, class_end_ms, duration_ms} — whether to show the one-click card."""
+    """{ask, end_ms, reason, speech_end_ms, class_end_ms, duration_ms, recorded_start, pauses} — whether to show
+    the one-click card. ``end_ms`` and ``speech_end_ms`` are audio positions. ``class_end_ms`` is the timetable
+    end as a wall-clock offset from the recording start; the end suggested from it is its audio position
+    (pauses and gaps before it taken out) plus the margin. ``pauses`` is ``pauses()``, for turning a typed
+    clock time into an audio position. When there is nothing to suggest: {ask: False, duration_ms}."""
     media = _media(connection, media_id)
     duration = media["duration_ms"]
     speech = _speech_minutes(connection, media_id)
@@ -130,19 +182,20 @@ def suggest(connection: sqlite3.Connection, media_id: str) -> dict:
     class_end = _class_end_ms(connection, media["lecture_id"], media["recorded_start"]) if media["lecture_id"] else None
     auto = _session_file(media, "auto_stop.json") or {}
     quiet_from = auto.get("quiet_since_ms")
+    holes = pauses(connection, media_id)
     if speech_end is not None:
         end, reason = speech_end + MARGIN_MS, "전사에서 강의 말소리가 끝난 뒤 2분"
     elif isinstance(quiet_from, int):  # stopped by itself after a long silence (user 2026-09-30)
         end, reason = quiet_from + MARGIN_MS, "소리가 끊긴 뒤 2분(자동 정지한 녹음)"
     elif class_end is not None:
-        end, reason = class_end + MARGIN_MS, "시간표 종료 시각 뒤 2분(전사가 아직 없음)"
+        end, reason = audio_position(class_end, holes) + MARGIN_MS, "시간표 종료 시각 뒤 2분(전사가 아직 없음)"
     else:
         return {"ask": False, "duration_ms": duration}
     end = min(end, duration)
     tail = duration - end
     ask = tail >= LONG_TAIL_MS and decided_range(connection, media_id) is None
     return {"ask": ask, "end_ms": end, "reason": reason, "speech_end_ms": speech_end, "class_end_ms": class_end,
-            "duration_ms": duration, "recorded_start": media["recorded_start"]}
+            "duration_ms": duration, "recorded_start": media["recorded_start"], "pauses": holes}
 
 
 def _sha256(path: Path) -> str:

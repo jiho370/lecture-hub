@@ -42,13 +42,20 @@ class RecordingSession:
         self._thread = None
         self._lock = None
         self._stopped = False
+        # Two clocks. ``_last_pcm_at`` is the writer's: when a block was last written to disk; only the level
+        # meter reads it. ``_arrival`` is the device's: (monotonic, wall-clock ms) of the last block the device
+        # delivered, stamped in the audio callback. Stall detection reads the second one, so a slow disk is
+        # never taken for a dead microphone.
         self._last_pcm_at = time.monotonic()
+        self._arrival = (time.monotonic(), now_ms())
+        self._heard_samples = 0  # taken from the device into the queue so far (counted in the callback)
         # Pause (user request 2026-09-29): the device stays open, incoming audio is simply not written.
         # Each pause is logged with wall-clock times and the audio position where it happened.
         self._paused = False
         self.pauses: list[dict] = []
-        # Stall recovery (release review 2026-11-16): each time the device had to be opened again, where in the
-        # audio it happened and how long nothing was heard. The audio simply continues after the gap, as with a pause.
+        # Stall recovery (release review 2026-11-16): each stretch in which the device delivered nothing, where
+        # in the audio it is and how long it lasted (last sound until sound again, or until the recording ended:
+        # ``open``). The audio simply continues after a gap, as with a pause.
         self.gaps: list[dict] = []
 
     @property
@@ -64,19 +71,36 @@ class RecordingSession:
             self.pauses.append({"paused_at": now_ms(), "resumed_at": None, "audio_ms": audio_ms})
         else:
             self.pauses[-1]["resumed_at"] = now_ms()
-            self._last_pcm_at = time.monotonic()  # the silence of the pause is not a stalled device
+            self._last_pcm_at = time.monotonic()  # the meter does not show the pause as "no sound for N s"
         self._paused = paused
         write_json(self.session_dir / "pauses.json", {"pauses": self.pauses})
         return True
 
     def idle_seconds(self) -> float:
-        """How long no sound has arrived from the device (0 while paused: nothing is expected then)."""
-        return 0.0 if self._paused else max(0.0, time.monotonic() - self._last_pcm_at)
+        """How long the device has delivered nothing. Also counted while paused: a healthy device keeps
+        delivering during a pause (the blocks are just not written), a dead one must still be noticed."""
+        return max(0.0, time.monotonic() - self._arrival[0])
+
+    def last_sound_ms(self) -> int:
+        """Wall clock (ms) of the last block the device delivered; the start of the recording before the first."""
+        return self._arrival[1]
+
+    def arrived_since(self, moment: float) -> bool:
+        """Whether the device delivered a block after ``moment`` (a ``time.monotonic()`` value taken while
+        recording). The clock ticks coarsely on Windows, so a block in the same tick as ``moment`` is not
+        counted; the next one is."""
+        return self._arrival[0] > moment
+
+    def heard_ms(self) -> int:
+        """Audio position (ms) just after everything taken from the device so far, whether the writer has
+        stored it yet or not. Blocks that were paused away or dropped are not part of the audio."""
+        return self._heard_samples * 1000 // self.source.sample_rate
 
     def swap_source(self, new: AudioSource) -> None:
         """Carry on with a newly opened device after the old one died or stalled (sleep/resume, unplugged and
         plugged back). The sample rate must be the same: the segments of one session share it. Raises when the new
-        device cannot start; the session then still holds the old (stopped) source and may try again."""
+        device cannot start; the session then still holds the old (stopped) source and may try again.
+        No clock is touched here: an opened device is not sound, only a delivered block is."""
         if new.sample_rate != self.source.sample_rate:
             raise ValueError("다시 연 장치의 샘플레이트가 달라 같은 녹음에 이어 쓸 수 없습니다.")
         old = self.source
@@ -89,17 +113,21 @@ class RecordingSession:
         except BaseException:
             self.source = old
             raise
-        self._last_pcm_at = time.monotonic()
 
-    def note_gap(self, lost_ms: int, reason: str) -> dict:
-        """Remember a recovered interruption (gaps.json, also in stop.json)."""
-        audio_ms = self.writer.total_samples * 1000 // self.source.sample_rate if self.writer else 0
-        gap = {"at": now_ms(), "audio_ms": audio_ms, "lost_ms": max(0, int(lost_ms)), "reason": reason}
+    def note_gap(self, lost_ms: int, reason: str, still_open: bool = False, audio_ms: int | None = None) -> dict:
+        """Remember an interruption (gaps.json, also in stop.json): ``at`` is when it ended, ``audio_ms`` where
+        in the audio it is (given by the caller, else what is written so far), ``lost_ms`` how long it lasted.
+        ``open`` is True when the sound had not come back by the time the recording ended (``still_open``).
+        Any gap makes the stop report partial."""
+        if audio_ms is None:
+            audio_ms = self.writer.total_samples * 1000 // self.source.sample_rate if self.writer else 0
+        gap = {"at": now_ms(), "audio_ms": int(audio_ms), "lost_ms": max(0, int(lost_ms)), "reason": reason,
+               "open": bool(still_open)}
         self.gaps.append(gap)
         try:
             write_json(self.session_dir / "gaps.json", {"gaps": self.gaps})
-        except OSError:
-            pass  # the stop report carries the same list
+        except (OSError, ValueError):
+            pass  # the sidecar could not be written; the stop report carries the same list
         return gap
 
     def level_snapshot(self) -> tuple[float, float, bool]:
@@ -113,6 +141,8 @@ class RecordingSession:
 
     def _callback(self, data: bytes, frames: int, status: int) -> None:
         # No disk IO, numpy, printing, waiting or blocking put in the audio callback.
+        if frames > 0:  # the arrival clock: one attribute store per delivered block, paused or not
+            self._arrival = (time.monotonic(), now_ms())
         if not self._accepting or self._paused:
             return
         if status:
@@ -122,6 +152,7 @@ class RecordingSession:
             return
         try:
             self.queue.put_nowait(data)
+            self._heard_samples += frames
             self.queue_high_water = max(self.queue_high_water, self.queue.qsize())
         except queue.Full:
             self.dropped_samples += frames
@@ -197,6 +228,8 @@ class RecordingSession:
             self._accepting = True
             self._last_pcm_at = time.monotonic()
             self.source.start(self._callback)
+            # The arrival clock starts once the device is open: however long opening took is not silence.
+            self._arrival = (time.monotonic(), now_ms())
         except BaseException:
             self.stop("unknown", "unknown")
             raise
@@ -225,7 +258,7 @@ class RecordingSession:
                 self.error = self.error or exc
         error = self.error or stop_error or self.source.error
         if error and cause == "source_lost" and not self.error:
-            error = None  # the device went away and did not come back: a known ending, the audio so far is whole
+            error = None  # the device went away and did not come back: a known ending, not an unknown failure
         if error:
             cause, certainty = "unknown", "unknown"
             if isinstance(self.error, OSError):
@@ -242,8 +275,9 @@ class RecordingSession:
             "pauses": self.pauses,
             "gaps": self.gaps,
             "paused_ms": sum((p["resumed_at"] or p["paused_at"]) - p["paused_at"] for p in self.pauses),
-            "partial": bool(error or no_pcm or cause == "unknown" or self.dropped_samples or self.status_count
-                            or self.gaps),
+            # source_lost: the recording ended because the sound never came back, so its tail is missing
+            "partial": bool(error or no_pcm or cause in ("unknown", "source_lost") or self.dropped_samples
+                            or self.status_count or self.gaps),
             "error": str(error) if error else ("캡처된 PCM 샘플이 없습니다." if no_pcm else None),
         }
         try:

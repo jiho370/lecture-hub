@@ -3,9 +3,11 @@
 - **Windows microphone privacy**: with "let desktop apps access your microphone" off, the device still opens and
   delivers pure silence. The sound check then read "almost no input — normal in a quiet room". ``microphone_access``
   reads the same switches Windows Settings shows, so the app can say what is wrong and where to turn it on.
-- **Disk space**: uncompressed audio is written while recording (about 5.8 MB a minute at 48 kHz mono) and the
-  MP3 is made at the end. A full disk used to be noticed only after the fact. ``disk_space`` says before the
-  start how many hours fit, and the recorder warns while it runs low.
+- **Disk space**: uncompressed audio is written while recording (about 5.8 MB a minute at 48 kHz mono). At the
+  end the pieces are merged into one WAV of the same size and the MP3 is made from it, all while the pieces are
+  still there, so a recording that ends with its MP3 needs a little over twice what was written. A full disk
+  used to be noticed only after the fact. ``disk_space`` says before the start how many hours of finished
+  recording fit, and the recorder warns while it runs low (``service._disk_state``).
 
 Neither ever refuses a recording (D-050): the registry can be read wrongly on some editions of Windows and a
 drive can report odd numbers; a wrong "no" here would be worse than a warning.
@@ -18,9 +20,22 @@ from pathlib import Path
 
 SETTINGS_URI = "ms-settings:privacy-microphone"
 _KEY = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone"
-BYTES_PER_HOUR = 48000 * 2 * 3600          # segments: 16-bit mono at 48 kHz (the common device rate)
-WARN_BELOW_HOURS = 3.0                      # say so before the start
-LOW_BELOW_BYTES = 500 * 1024 * 1024         # while recording: about 85 minutes of audio left
+COMMON_RATE = 48000                         # the usual device rate; the real one is known only once it is open
+MP3_BYTES_PER_SECOND = 96_000 // 8          # the master made at the end (finalize.py: mono speech at 96 kbps)
+WARN_BELOW_HOURS = 3.0                      # say so before the start (hours of finished recording)
+LOW_BELOW_BYTES = 500 * 1024 * 1024         # while recording: warn when less than this is spare (service._disk_state);
+#                                             at 48 kHz that is room to record and finish about 43 more minutes
+
+
+def finish_bytes(recorded_ms: int, sample_rate: int) -> int:
+    """What finishing a recording of this length still needs once its pieces are written: the merged WAV
+    (16-bit mono, the same bytes again) and the MP3. Making the pieces smaller afterwards is not counted."""
+    return max(0, int(recorded_ms)) * (sample_rate * 2 + MP3_BYTES_PER_SECOND) // 1000
+
+
+def finished_bytes_per_hour(sample_rate: int = COMMON_RATE) -> int:
+    """Disk room one hour of recording needs from start to MP3: the pieces plus ``finish_bytes``."""
+    return sample_rate * 2 * 3600 + finish_bytes(3_600_000, sample_rate)
 
 
 def microphone_access(read=None) -> dict:
@@ -64,7 +79,11 @@ BLOCKED_TEXT = {
 
 
 def disk_space(folder: Path, usage=shutil.disk_usage) -> dict:
-    """Free space where recordings go: ``{"free_bytes", "hours", "low"}`` (``None`` values when it cannot be read)."""
+    """Free space where recordings go: ``{"free_bytes", "hours", "low"}`` (``None`` values when it cannot be read).
+
+    ``hours`` is how long a recording may be and still end with its MP3 (``finished_bytes_per_hour`` at the
+    usual 48 kHz; one recording at a time). ``low`` is ``hours < WARN_BELOW_HOURS``.
+    """
     probe = Path(folder)
     while not probe.exists() and probe.parent != probe:
         probe = probe.parent
@@ -72,7 +91,7 @@ def disk_space(folder: Path, usage=shutil.disk_usage) -> dict:
         free = int(usage(probe).free)
     except OSError:
         return {"free_bytes": None, "hours": None, "low": False}
-    hours = free / BYTES_PER_HOUR
+    hours = free / finished_bytes_per_hour()
     return {"free_bytes": free, "hours": round(hours, 1), "low": hours < WARN_BELOW_HOURS}
 
 
@@ -82,5 +101,6 @@ def disk_warning(folder: Path, usage=shutil.disk_usage) -> str | None:
     if not space["low"]:
         return None
     gigabytes = space["free_bytes"] / 2**30
-    return (f"녹음을 저장할 디스크에 {gigabytes:.1f} GB만 남았습니다. 약 {space['hours']:.1f}시간 분량입니다. "
-            "공간이 다 차면 녹음이 멈춥니다. 필요 없는 파일을 지우거나 다른 드라이브의 학기 폴더를 쓰세요.")
+    return (f"녹음을 저장할 디스크에 {gigabytes:.1f} GB만 남았습니다. 끝까지 저장할 수 있는 녹음은 약 "
+            f"{space['hours']:.1f}시간입니다. 공간이 다 차면 녹음이 멈춥니다. "
+            "필요 없는 파일을 지우거나 다른 드라이브의 학기 폴더를 쓰세요.")

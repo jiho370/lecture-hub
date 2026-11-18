@@ -142,6 +142,106 @@ def test_D057_plan_for_manual_cut_uses_auto_stop_point_and_pauses(library):
     assert (again["start_ms"], again["end_ms"], again["reason"]) == (5 * MIN, 60 * MIN, None)  # the decided range
 
 
+def _session_recording(library, media_id="n", minutes=101):
+    """A second recording of lecture 'l' whose master sits in a recorder session folder; it has no transcript."""
+    root, connection, _master = library
+    session = root / "_lecturehub" / "recordings" / "20260929_100504_mic"
+    session.mkdir()
+    master = session / "master_합성2.m4a"
+    master.write_bytes(b"synthetic master audio 2")
+    connection.execute(
+        "INSERT INTO MediaAsset VALUES (?,'l',?, 'nh', ?, 'aac', 48000, 1, 9, 'app_mic', 'laptop', 1, NULL, NULL, "
+        "?, 0, '{}', 'metadata', 'medium')", (media_id, str(master), minutes * MIN, START))
+    return session
+
+
+def _write(path, payload):
+    import json
+
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+
+def test_a_gap_shifts_the_clock_exactly_as_a_pause_does(library, monkeypatch):
+    """Release review 2026-11-16: the device was lost for 8 minutes at audio minute 20 (gaps.json as the
+    recorder writes it) and the user paused for 5 minutes at audio minute 50. Both are wall-clock time that is
+    not in the audio: the [자르기] label needs both, and the timetable end lies 13 minutes earlier in the audio."""
+    from lecturehub.recorder.session import RecordingSession
+
+    _root, connection, _master = library
+    session = _session_recording(library)
+    recorder = RecordingSession.__new__(RecordingSession)  # only what note_gap uses
+    recorder.gaps, recorder.session_dir, recorder.writer = [], session, None
+    monkeypatch.setattr("lecturehub.recorder.session.now_ms", lambda: START + 28 * MIN)  # when the sound came back
+    gap = recorder.note_gap(8 * MIN, "source_lost", audio_ms=20 * MIN)
+    assert gap["open"] is False and (session / "gaps.json").is_file()
+    _write(session / "pauses.json", {"pauses": [
+        {"paused_at": START + 58 * MIN, "resumed_at": START + 63 * MIN, "audio_ms": 50 * MIN}]})
+    holes = [{"at_ms": 20 * MIN, "paused_ms": 8 * MIN}, {"at_ms": 50 * MIN, "paused_ms": 5 * MIN}]
+    plan = media_range.plan(connection, "n")
+    assert plan["pauses"] == holes
+
+    def label_shift(ms):  # app.js trimRecording: the clock label of an audio position adds this
+        return sum(x["paused_ms"] for x in plan["pauses"] if x["at_ms"] <= ms)
+
+    assert (label_shift(10 * MIN), label_shift(30 * MIN), label_shift(60 * MIN)) == (0, 8 * MIN, 13 * MIN)
+
+    s = media_range.suggest(connection, "n")
+    assert "시간표" in s["reason"] and s["pauses"] == holes
+    assert s["class_end_ms"] == (104 * 60 + 56) * 1000  # the timetable end on the wall clock: unchanged
+    assert s["end_ms"] == (104 * 60 + 56) * 1000 - 13 * MIN + 2 * MIN  # where that moment is in the audio, + 2 min
+    assert plan["end_ms"] == s["end_ms"]
+
+
+def test_wall_clock_to_audio_position_around_pauses_and_gaps():
+    holes = [{"at_ms": 20 * MIN, "paused_ms": 8 * MIN}, {"at_ms": 50 * MIN, "paused_ms": 5 * MIN}]
+    position = media_range.audio_position
+    assert position(10 * MIN, holes) == 10 * MIN        # before anything was missing
+    assert position(20 * MIN, holes) == 20 * MIN        # the moment the device was lost
+    assert position(24 * MIN, holes) == 20 * MIN        # inside the gap: nothing was recorded then
+    assert position(28 * MIN, holes) == 20 * MIN        # the moment the sound came back
+    assert position(40 * MIN, holes) == 32 * MIN
+    assert position(60 * MIN, holes) == 50 * MIN        # inside the pause (wall 58..63)
+    assert position(100 * MIN, holes) == 87 * MIN
+    assert position(100 * MIN, []) == 100 * MIN
+
+
+def test_a_class_that_ended_while_the_device_was_lost_is_cut_where_the_sound_stopped(library):
+    _root, connection, _master = library
+    session = _session_recording(library)
+    # no gaps.json (a session folder that lost it): the list in stop.json is used
+    _write(session / "stop.json", {"cause": "user_stop", "gaps": [
+        {"at": START + 120 * MIN, "audio_ms": 90 * MIN, "lost_ms": 30 * MIN, "reason": "no_data", "open": False}]})
+    assert media_range.pauses(connection, "n") == [{"at_ms": 90 * MIN, "paused_ms": 30 * MIN}]
+    s = media_range.suggest(connection, "n")  # the class ended at wall 104:56, inside the gap (wall 90..120)
+    assert s["end_ms"] == 90 * MIN + 2 * MIN
+
+
+def test_a_device_lost_during_a_pause_is_not_counted_twice(library):
+    """Paused from wall minute 10 to 20 at audio minute 10; the device died at wall minute 15 and delivered
+    again at minute 25. The audio stood still from minute 10 to 25: fifteen minutes, not twenty."""
+    _root, connection, _master = library
+    session = _session_recording(library)
+    _write(session / "pauses.json", {"pauses": [
+        {"paused_at": START + 10 * MIN, "resumed_at": START + 20 * MIN, "audio_ms": 10 * MIN}]})
+    _write(session / "gaps.json", {"gaps": [
+        {"at": START + 25 * MIN, "audio_ms": 10 * MIN, "lost_ms": 10 * MIN, "reason": "no_data", "open": False},
+        {"at": START + 70 * MIN, "audio_ms": 55 * MIN, "lost_ms": 2 * MIN, "reason": "source_lost", "open": False}]})
+    assert media_range.pauses(connection, "n") == [{"at_ms": 10 * MIN, "paused_ms": 15 * MIN},
+                                                   {"at_ms": 55 * MIN, "paused_ms": 2 * MIN}]
+
+
+def test_unreadable_pause_and_gap_entries_are_left_out_not_fatal(library):
+    _root, connection, _master = library
+    session = _session_recording(library)
+    _write(session / "pauses.json", ["not", "an", "object"])
+    _write(session / "gaps.json", {"gaps": [
+        "junk", {"at": "x", "audio_ms": 1, "lost_ms": 5}, {"at": 5, "audio_ms": None, "lost_ms": 3},
+        {"at": START + 9 * MIN, "audio_ms": 7 * MIN, "lost_ms": 0, "reason": "no_data"},  # nothing lost: no shift
+        {"at": START + 30 * MIN, "audio_ms": 20 * MIN, "lost_ms": 4 * MIN, "reason": "no_data"}]})
+    plan = media_range.plan(connection, "n")
+    assert plan["pauses"] == [{"at_ms": 20 * MIN, "paused_ms": 4 * MIN}]
+
+
 @pytest.mark.parametrize("zone", ["UTC", "America/Los_Angeles", "Asia/Seoul"])
 def test_TZ_001_class_end_is_kst_whatever_the_pc_zone(library, monkeypatch, zone):
     """TZ-001: the timetable is Korean time; the test machine's TZ must not move the class end."""

@@ -131,66 +131,139 @@ def probe(args, emit: Emitter) -> int:
 STALL_SECONDS = 5.0        # a microphone delivers sound every few ms; this long without any is a dead stream
 RETRY_EVERY_S = 3.0
 RECOVER_LIMIT_S = 600.0    # keep trying this long (a laptop that slept, a headset plugged back), then save and stop
+SLEPT_JUMP_S = 30.0        # the loop steps every 50 ms and an attempt normally takes a few seconds: a longer hole
+#                            between two steps means the engine did not run (the PC slept)
 DISK_CHECK_EVERY_S = 20.0
 
 
 class Recovery:
     """Open the device again when the sound stopped arriving (release review 2026-11-16).
 
-    Before this, a PC that slept and woke, or a headset pulled out and put back, left the recording either ended
-    or running without sound, and the only sign was a quiet-room warning half a minute later. Now the engine
-    says ``stalled``, opens the device again every few seconds and carries on in the same session
-    (``recovered``, with the gap written to gaps.json). After RECOVER_LIMIT_S without success it gives up and the
-    recording is saved as far as it got.
+    A PC that slept and woke, or a headset pulled out and put back, used to leave the recording either ended or
+    running without sound. Now one stall gives one ``stalled`` event, the device is opened again in the same
+    session, and when the sound is back there is one ``recovered`` event and one entry in gaps.json.
 
-    Only for real devices (``source.recoverable``): a synthetic source that ends has simply ended. A stream that
-    merely delivers nothing counts as stalled for the microphone only; a PC-sound (loopback) stream is silent by
-    design while nothing plays. Nothing here runs while sound is arriving, so it cannot disturb a healthy recording.
+    - A stall begins when the source reports an error or is no longer active (``source_lost``) or, for the
+      microphone only, when the device has delivered no block for STALL_SECONDS (``no_data``). That is measured
+      where the device delivers, not where the disk writes, and it is measured during a pause too. A PC-sound
+      (loopback) stream is silent by design while nothing plays, so silence alone is never a stall there.
+    - Attempts are at least RETRY_EVERY_S apart. For the microphone an opened device is not yet a recovery: the
+      stall stays open until a block has arrived after it was noticed or after the last reopen, and a device
+      that opened but delivers nothing for STALL_SECONDS is opened again. Pausing or resuming does not end a
+      stall. For PC sound a successful reopen ends the stall at once, because there may be nothing to hear.
+    - A stall ends well in ``finish``: ``lost_ms`` is wall-clock time from the last block the device delivered
+      before the stall to that moment, so the seconds it took to notice and any time the PC slept are in it.
+    - ``step`` answers ``"give_up"`` after RECOVER_LIMIT_S of trying. A hole of more than SLEPT_JUMP_S between
+      two steps (the engine did not run: the PC slept) is not counted as trying, and the step after such a hole
+      always makes an attempt first.
+    - When the recording ends inside a stall, ``end_open`` writes it as a gap with ``"open": true``.
+
+    The engine loop uses this only for real devices (``source.recoverable``). While the device delivers blocks
+    and reports no error, ``reason`` only reads; nothing is reopened or written.
+
+    ``clock`` times the attempts and the limit. Whether a block has arrived is asked of the session, which
+    stamps arrivals with ``time.monotonic()`` itself.
     """
 
-    def __init__(self, session, args, emit: Emitter, make=None, clock=time.monotonic):
-        self.session, self.args, self.emit, self.clock = session, args, emit, clock
+    def __init__(self, session, args, emit: Emitter, make=None, clock=None):
+        self.session, self.args, self.emit = session, args, emit
+        self.clock = clock or time.monotonic
         self.make = make or _make_source
-        self.since: float | None = None
-        self.since_ms = 0
+        self.since: float | None = None        # ``clock`` time at which the open stall was noticed
+        self.since_ms = 0                      # wall clock of the last sound before it
+        self.audio_ms = 0                      # where in the audio it is: everything heard before it
+        self.why = ""                          # the reason it began with
+        self.reopened_at: float | None = None  # ``clock`` time of the last successful reopen in this stall
+        self.tried_s = 0.0                     # time spent trying in this stall (what the limit counts)
         self.next_try = 0.0
         self.count = 0
         self.last_error = ""
+        self._seen = 0.0                       # ``clock`` time of the previous step
+        self._mark = 0.0                       # time.monotonic(): a block after this ends a microphone stall
 
     @property
     def stalled(self) -> bool:
         return self.since is not None
 
     def reason(self) -> str | None:
-        """Why the source needs reopening now, or ``None`` when sound is arriving."""
+        """What is wrong with the source now, or ``None``: it delivers (microphone) or is open (PC sound)."""
         source = self.session.source
         if source.error or not source.active:
             return "source_lost"
-        if self.args.mode == "mic" and self.session.idle_seconds() >= STALL_SECONDS:
-            return "no_data"
-        return None
+        if self.args.mode != "mic":
+            return None
+        if self.since is not None:  # an open stall ends with a block, not with a pause, a resume or an open device
+            return None if self.session.arrived_since(self._mark) else "no_data"
+        return "no_data" if self.session.idle_seconds() >= STALL_SECONDS else None
 
     def step(self, reason: str) -> str:
-        """One attempt (at most every RETRY_EVERY_S): ``"recovered"``, ``"waiting"`` or ``"give_up"``."""
+        """Called on every loop pass while ``reason()`` names a problem.
+
+        ``"waiting"``: nothing to do yet, or an attempt failed. ``"reopened"``: the microphone opened; the stall
+        stays open until a block arrives. ``"recovered"``: PC sound reopened and the stall finished.
+        ``"give_up"``: the limit is used up.
+        """
         now = self.clock()
+        woke = False
         if self.since is None:
-            self.since, self.since_ms, self.next_try = now, now_ms(), now
+            self.since, self.since_ms, self.why = now, self.session.last_sound_ms(), reason
+            self.audio_ms = self.session.heard_ms()
+            self.tried_s, self.next_try, self.reopened_at = 0.0, now, None
+            self._mark = time.monotonic()
             self.emit("stalled", reason=reason)
-        if now - self.since > RECOVER_LIMIT_S:
+        elif now - self._seen > SLEPT_JUMP_S:
+            woke = True  # the engine did not run: not time spent trying, and the device gets a try right now
+        else:
+            self.tried_s += now - self._seen
+        self._seen = now
+        if self.tried_s > RECOVER_LIMIT_S:
             return "give_up"
-        if now < self.next_try:
-            return "waiting"
+        if not woke:
+            if now < self.next_try:
+                return "waiting"
+            if reason == "no_data" and self.reopened_at is not None and now - self.reopened_at < STALL_SECONDS:
+                return "waiting"  # it opened a moment ago: let it deliver before opening it yet again
         self.next_try = now + RETRY_EVERY_S
         try:
             self.session.swap_source(self.make(self.args))
         except Exception as exc:  # noqa: BLE001 - the device may not be back yet: try again
             self.last_error = str(exc)
+            self._attempt_took(now)
             return "waiting"
-        gap = self.session.note_gap(now_ms() - self.since_ms, reason)
-        self.count += 1
-        self.since = None
-        self.emit("recovered", device=self.session.source.device_name, recoveries=self.count, **gap)
+        self._attempt_took(now)
+        self.reopened_at = self.clock()
+        self._mark = time.monotonic()
+        if self.args.mode == "mic":
+            return "reopened"
+        self.finish()
         return "recovered"
+
+    def _attempt_took(self, began: float) -> None:
+        """An attempt is time spent trying, however long the driver took: count it and move ``_seen`` past it,
+        so a device whose opening hangs for a long while is not mistaken for a PC that slept (which would never
+        use up the limit)."""
+        after = self.clock()
+        self.tried_s += max(0.0, after - began)
+        self._seen = after
+
+    def finish(self) -> dict:
+        """The one place a stall ends well: note the gap, count the recovery, say ``recovered``."""
+        gap = self.session.note_gap(now_ms() - self.since_ms, self.why, audio_ms=self.audio_ms)
+        self.count += 1
+        self.since = self.reopened_at = None
+        self.emit("recovered", device=self.session.source.device_name, recoveries=self.count, **gap)
+        return gap
+
+    def end_open(self) -> None:
+        """The recording ends while a stall is open: put the missing tail on record as a gap marked ``open``
+        (it makes the stop report partial). Never raises: stop.json is written next and must not be held up."""
+        if self.since is None:
+            return
+        try:
+            self.session.note_gap(now_ms() - self.since_ms, self.why, still_open=True, audio_ms=self.audio_ms)
+        except Exception:  # noqa: BLE001, S110 - D-050: the recording still has to be closed and reported
+            pass
+        self.since = self.reopened_at = None
 
 
 def _append_bookmark(session, emit: Emitter, count: int) -> dict:
@@ -261,16 +334,15 @@ def record(args, emit: Emitter) -> int:
                 broken = recovery.reason()
                 if broken:
                     if not getattr(session.source, "recoverable", False):
-                        break  # a synthetic source that ended; as before
-                    if recovery.step(broken) == "give_up":
+                        if broken == "source_lost":
+                            break  # a synthetic source that ended; as before
+                    elif recovery.step(broken) == "give_up":
                         cause, certainty, trigger = "source_lost", "confirmed", broken
                         break
-                elif recovery.stalled:  # sound came back by itself before the next attempt
-                    gap = session.note_gap(now_ms() - recovery.since_ms, "no_data")
-                    recovery.since = None
-                    emit("recovered", device=session.source.device_name, recoveries=recovery.count, **gap)
+                elif recovery.stalled:  # the sound is back: after a reopen, or by itself before one succeeded
+                    recovery.finish()
                 if now >= next_disk:
-                    disk = _disk_state(folder)
+                    disk = _disk_state(folder, session)
                     next_disk = now + DISK_CHECK_EVERY_S
                 if args.duration is not None and now - begin >= args.duration:
                     cause, certainty, trigger = "scheduled_stop", "confirmed", "duration"
@@ -291,6 +363,8 @@ def record(args, emit: Emitter) -> int:
                         next_live = now + 1.0
                     next_status = now + 0.25
                 time.sleep(0.05)
+            if cause != "user_discard":  # a thrown-away recording needs no account of what is missing
+                recovery.end_open()
             report = session.stop(cause, certainty, trigger)
             started = False
             guard.mark_stopped()
@@ -322,14 +396,29 @@ def record(args, emit: Emitter) -> int:
     return 0
 
 
-def _disk_state(folder: Path) -> dict:
-    """``{"disk_low": bool, "disk_minutes": n}`` for the status line; empty when the drive cannot be asked."""
-    from .preflight import BYTES_PER_HOUR, LOW_BELOW_BYTES, disk_space
+def _disk_state(folder: Path, session) -> dict:
+    """``{"disk_low": bool, "disk_minutes": n}`` for the status line; empty when the drive cannot be asked.
 
-    free = disk_space(folder)["free_bytes"]
+    Both figures are about a recording that ends with its MP3, at this recording's own sample rate. ``spare`` is
+    the free space minus what finishing the part recorded so far needs (the merged copy and the MP3).
+    ``disk_minutes``: how many more minutes can be recorded and still be finished out of ``spare`` (0 when even
+    the part so far no longer fits). ``disk_low``: ``spare`` is under LOW_BELOW_BYTES. The audio itself can
+    still be written for more than twice that long before the disk is full. A second engine on the same disk
+    is not counted here.
+    """
+    from . import preflight
+
+    try:
+        free = preflight.disk_space(folder)["free_bytes"]
+    except OSError:  # the folder could not even be looked at; the next check asks again
+        return {}
     if free is None:
         return {}
-    return {"disk_low": free < LOW_BELOW_BYTES, "disk_minutes": int(free / BYTES_PER_HOUR * 60)}
+    rate = session.source.sample_rate
+    recorded_ms = session.writer.total_samples * 1000 // rate
+    spare = free - preflight.finish_bytes(recorded_ms, rate)
+    minutes = spare / (preflight.finished_bytes_per_hour(rate) / 60)
+    return {"disk_low": spare < preflight.LOW_BELOW_BYTES, "disk_minutes": max(0, int(minutes))}
 
 
 def _bookmark_requests(folder: Path) -> int:
