@@ -32,6 +32,8 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import NamedTuple
 
+from lecturehub.core import etl_site
+
 from . import etl_sync, organize
 
 BIG = 300 * 1024 * 1024  # larger files are shown with their size and never fetched without a second yes
@@ -109,12 +111,17 @@ def _plain(html: str | None) -> str:
 def _courses(root: Path, token: str, fetch: etl_sync.Fetch) -> tuple[list[tuple[int, str]], list[str]]:
     prefix, subjects = etl_sync.term_prefix(root), etl_sync.timetable(root)
     matched, unmatched = [], []
-    for course in etl_sync._all(fetch, f"{etl_sync.BASE}/api/v1/courses?enrollment_state=active&per_page=100", token):
+    site = etl_site.base()
+    for course in etl_sync._all(fetch, f"{site}/api/v1/courses?enrollment_state=active&per_page=100", token):
         name = str(course.get("name") or "")
-        if not name.startswith(prefix + " "):
-            continue
-        subject = etl_sync._SECTION.sub("", name[len(prefix) + 1:]).strip()
-        folder = subjects.get(subject)
+        if name.startswith(prefix + " "):
+            subject = etl_sync._SECTION.sub("", name[len(prefix) + 1:]).strip()
+            folder = subjects.get(subject)
+        elif etl_site.is_default():
+            continue  # SNU's eTL: another term's course
+        else:  # another school's Canvas: find a timetable subject inside the course name
+            subject = etl_sync._SECTION.sub("", name).strip()
+            folder = etl_sync.match_subject(subject, subjects)
         if folder:
             matched.append((int(course["id"]), folder))
         else:
@@ -126,9 +133,10 @@ def fetch(root: Path, token: str, fetch: etl_sync.Fetch = etl_sync._http) -> dic
     """Announcements and file lists of this term's timetable courses. A course whose file list is closed is skipped."""
     year = etl_sync.term_prefix(root)[:4]
     courses, unmatched = _courses(root, token, fetch)
+    site = etl_site.base()
     announcements, files, closed = [], [], []
     for course_id, folder in courses:
-        url = (f"{etl_sync.BASE}/api/v1/announcements?context_codes[]=course_{course_id}&per_page=50"
+        url = (f"{site}/api/v1/announcements?context_codes[]=course_{course_id}&per_page=50"
                f"&start_date={year}-01-01&end_date={int(year) + 1}-03-01")
         for item in etl_sync._all(fetch, url, token):
             posted = item.get("posted_at") or item.get("delayed_post_at") or ""
@@ -138,7 +146,7 @@ def fetch(root: Path, token: str, fetch: etl_sync.Fetch = etl_sync._http) -> dic
                 "text": _plain(item.get("message")), "url": item.get("html_url"),
                 "attachments": [str(a.get("display_name") or "") for a in item.get("attachments") or []]})
         try:
-            listed = etl_sync._all(fetch, f"{etl_sync.BASE}/api/v1/courses/{course_id}/files?per_page=100", token)
+            listed = etl_sync._all(fetch, f"{site}/api/v1/courses/{course_id}/files?per_page=100", token)
         except urllib.error.HTTPError as exc:
             if exc.code not in (401, 403, 404):
                 raise
@@ -342,7 +350,7 @@ class _HttpsOnly(urllib.request.HTTPRedirectHandler):
 def _checked_url(url: str) -> str:
     """What eTL listed is input from outside: only an https address on the eTL host itself is asked for."""
     parts = urllib.parse.urlsplit(str(url))
-    if parts.scheme != "https" or parts.hostname != urllib.parse.urlsplit(etl_sync.BASE).hostname:
+    if parts.scheme != "https" or parts.hostname != urllib.parse.urlsplit(etl_site.base()).hostname:
         raise ValueError("eTL 주소가 아닌 내려받기 주소라 받지 않습니다.")
     return str(url)
 

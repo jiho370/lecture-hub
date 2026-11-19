@@ -315,11 +315,14 @@ class Api:
     def conn_remove(self, provider):
         return self._backend.conn_remove(str(provider))
 
+    def conn_etl_site(self, address=None):
+        return self._backend.conn_etl_site(None if address is None else str(address))
+
     def conn_open_help(self, provider):
         """Open the page that explains how to get a key / install a tool (only our own list of addresses)."""
         from lecturehub.core import connections, tools
 
-        url = (connections.PROVIDERS.get(provider) or tools.TOOLS.get(provider) or {}).get("help_url")
+        url = (connections.meta_for(provider) if provider in connections.PROVIDERS else tools.TOOLS.get(provider) or {}).get("help_url")
         if not url:
             return {"ok": False, "error": "안내 페이지가 없습니다."}
         import webbrowser
