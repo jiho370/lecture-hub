@@ -103,6 +103,9 @@ def test_refresh_writes_the_list_and_runs_again_only_after_a_week(semester):
     ("중간고사 성적 문의", "10월 20일 시험 성적은 조교에게", []),   # a date before the post
     ("자료 올림", "12월 1일 자료입니다", []),                        # no 과제/시험 word
     ("과제 안내", "식 3/4 배를 곱해 구하세요", []),                  # a fraction is not a date
+    ("실습자료 및 과제 참고자료", "11.29(일) 까지 제출할 파일", [("assignment", "2026-11-29")]),
+    ("설계홍수량 산정 과제", "11/25 (수) 23:59까지 제출", [("assignment", "2026-11-25")]),
+    ("과제 안내", "1.5일 정도 걸리는 과제입니다", []),
 ])
 def test_post_dates(title, text, expected):
     found = etl_board.post_dates(title, text, date(2026, 11, 19))

@@ -190,7 +190,10 @@ def refresh(root: Path, token: str, fetch_with: etl_sync.Fetch = etl_sync._http,
 _KINDS = [("assignment", re.compile(r"과제|숙제|레포트|리포트|보고서|제출|까지")),
           ("quiz", re.compile(r"퀴즈|쪽지\s*시험")), ("exam", re.compile(r"중간\s*고사|기말\s*고사|시험"))]
 _ABS = re.compile(r"(\d{1,2})\s*월\s*(\d{1,2})\s*일")
-_SLASH = re.compile(r"(?<![\d/.])(\d{1,2})\s*/\s*(\d{1,2})(?=\s*(?:\(|까지|일|[월화수목금토일]요일))")
+# "12/1까지", "10/25 (일) 23:59까지", "10.11(일) 까지" (real posts); a weekday or 까지 must follow, so "1.5일"
+# or a fraction is not a date
+_SLASH = re.compile(r"(?<![\d/.])(\d{1,2})\s*[./]\s*(\d{1,2})(?![\d.])"
+                    r"(?=\s*(?:\([월화수목금토일]\)|까지|[월화수목금토일]요일))")
 
 
 def post_dates(title: str, text: str, posted: date) -> list[tuple[str, date, str]]:
