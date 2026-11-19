@@ -14,6 +14,7 @@ msix = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(msix)
 NS = {"m": "http://schemas.microsoft.com/appx/manifest/foundation/windows10",
       "uap": "http://schemas.microsoft.com/appx/manifest/uap/windows10",
+      "uap3": "http://schemas.microsoft.com/appx/manifest/uap/windows10/3",
       "desktop": "http://schemas.microsoft.com/appx/manifest/desktop/windows10",
       "rescap": "http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"}
 
@@ -59,10 +60,14 @@ def test_manifest_is_valid_xml_with_the_identity_alias_and_capabilities():
     assert identity.get("Publisher") == "CN=SYNTHETIC-PUBLISHER"
     assert tree.find("m:Properties/m:PublisherDisplayName", NS).text == 'Synthetic & "Co"'
     apps = tree.findall("m:Applications/m:Application", NS)
-    assert [a.get("Executable") for a in apps] == ["LectureHub.exe", "LectureHubWorker.exe"]
-    assert all(a.get("EntryPoint") == "Windows.FullTrustApplication" for a in apps)
+    # one Application only: a second one hidden from Start (AppListEntry="none") is a headless app the Store refuses
+    assert [a.get("Executable") for a in apps] == ["LectureHub.exe"]
+    assert apps[0].get("EntryPoint") == "Windows.FullTrustApplication"
+    assert "AppListEntry" not in text
     aliases = [e.get("Alias") for e in tree.iter(f"{{{NS['desktop']}}}ExecutionAlias")]
     assert aliases == ["LectureHub.exe", "LectureHubWorker.exe"]
+    alias_exes = [e.get("Executable") for e in apps[0].iter(f"{{{NS['uap3']}}}Extension")]
+    assert alias_exes == ["LectureHub.exe", "LectureHubWorker.exe"]
     assert tree.find("m:Capabilities/rescap:Capability", NS).get("Name") == "runFullTrust"
     assert tree.find("m:Capabilities/m:DeviceCapability", NS).get("Name") == "microphone"
     assert "${" not in text

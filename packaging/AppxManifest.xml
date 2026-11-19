@@ -40,15 +40,9 @@
             <desktop:ExecutionAlias Alias="LectureHub.exe" />
           </uap3:AppExecutionAlias>
         </uap3:Extension>
-      </Extensions>
-    </Application>
-    <!-- The background helper: no Start menu entry. Its alias lets a console (the note helper, a check) run it inside
-         the package so it sees the same settings and data as the window. -->
-    <Application Id="Worker" Executable="LectureHubWorker.exe" EntryPoint="Windows.FullTrustApplication">
-      <uap:VisualElements DisplayName="${display_name} helper" Description="Lecture Hub background helper"
-                          BackgroundColor="transparent" AppListEntry="none"
-                          Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png" />
-      <Extensions>
+        <!-- The background helper, under the same Application (a second Application hidden from Start is a
+             "headless app", which the Store refuses without a waiver). The alias lets a console (the note helper, a
+             check) run it inside the package so it sees the same settings and data as the window. -->
         <uap3:Extension Category="windows.appExecutionAlias" Executable="LectureHubWorker.exe" EntryPoint="Windows.FullTrustApplication">
           <uap3:AppExecutionAlias>
             <desktop:ExecutionAlias Alias="LectureHubWorker.exe" />
