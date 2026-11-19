@@ -168,9 +168,17 @@ def test_heartbeat_updates_while_recording(tmp_path):
     session = RecordingSession(source, tmp_path, heartbeat_seconds=0.05)
     folder = session.start()
     try:
-        time.sleep(0.3)
-        heartbeat = json.loads((folder / "heartbeat.json").read_text(encoding="utf-8"))
-        assert heartbeat["total_samples"] > 0
+        heartbeat = {}
+        deadline = time.monotonic() + 30  # an upper bound only: on a busy PC the first block can take over 0.3 s
+        while time.monotonic() < deadline:
+            try:
+                heartbeat = json.loads((folder / "heartbeat.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):  # being replaced right now
+                heartbeat = {}
+            if heartbeat.get("total_samples", 0) > 0:
+                break
+            time.sleep(0.05)
+        assert heartbeat.get("total_samples", 0) > 0
         with pytest.raises(RuntimeError), SessionLock(folder):
             pass
     finally:

@@ -1,9 +1,23 @@
 """Course folder layout (2026-11-13): 기본 · 자세히 · 이미 쓰는 폴더, chosen at first run (synthetic folders only)."""
+import json
+import os
+from pathlib import Path
+
 import pytest
 
 from lecturehub.core import settings, timetable
 from lecturehub.index import organize
 from lecturehub.ui import setup
+
+
+@pytest.fixture(autouse=True)
+def _no_layout_chosen():
+    """This file is about the layout nobody chose yet and about choosing one: take away the layout that the shared
+    test settings carry for the other files' fixtures (tests/conftest.py)."""
+    path = Path(os.environ["LECTUREHUB_SETTINGS"])
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data.pop("folders", None)
+    path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
 
 def test_defaults_follow_the_edition(monkeypatch):
