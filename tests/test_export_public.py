@@ -58,6 +58,20 @@ def test_PUB_scan_covers_sql_spec_and_private_terms(tmp_path):
     assert any(h.startswith("packaging/app.spec") for h in hits) and any(h.startswith("schema.sql") for h in hits)
 
 
+def test_PUB_scan_flags_a_generic_course_only_next_to_a_date(tmp_path):
+    """A generic subject word may stay alone, but a dated file name built from the timetable names a real lecture."""
+    generic = sorted(export.GENERIC)[0]
+    table = tmp_path / "시간표.csv"
+    table.write_text(f"과목,폴더\n{generic},{generic}\n", encoding="utf-8")
+    assert export.dated_courses([table]) == [generic] and generic not in export.course_terms([table])
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "alone.py").write_text(f"# {generic} example\n", encoding="utf-8")
+    (out / "dated.py").write_text(f'"""``26.10.16 {generic} (MAI).txt``"""\n', encoding="utf-8")
+    hits = export.scan(out, export.course_terms([table]), export.dated_courses([table]))
+    assert [h.split(":")[0] for h in hits] == ["dated.py"]
+
+
 def _build_app():
     spec = importlib.util.spec_from_file_location("build_app", Path(__file__).parents[1] / "tools/build_app.py")
     module = importlib.util.module_from_spec(spec)
@@ -80,6 +94,9 @@ def test_PUB_build_passes_private_terms_and_warns_without_them(tmp_path, monkeyp
     (root / "시간표.csv").write_text("과목,폴더\n합성과목명,합성과목명\n", encoding="utf-8")
     monkeypatch.setenv("LECTUREHUB_ROOT", str(root))
     assert build.private_term_sources() == [private.resolve(), root / "시간표.csv"]
+    (root / "_lecturehub").mkdir()
+    (root / "_lecturehub" / "private_terms.txt").write_text("합성비밀어2\n", encoding="utf-8")
+    assert build.private_term_sources()[-1] == root / "_lecturehub" / "private_terms.txt"
     monkeypatch.setenv("LECTUREHUB_PRIVATE_TERMS", str(build.REPO / "terms.txt"))
     with pytest.raises(SystemExit):
         build.private_term_sources()

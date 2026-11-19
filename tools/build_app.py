@@ -62,6 +62,9 @@ def private_term_sources() -> list[Path]:
         table = (root / timetable.FILE) if root else None
         if table and table.is_file() and REPO not in table.resolve().parents:
             found.append(table)
+        kept = (root / "_lecturehub" / "private_terms.txt") if root else None  # the owner's standing list
+        if kept and kept.is_file() and REPO not in kept.resolve().parents and kept.resolve() not in found:
+            found.append(kept)
     except Exception as exc:  # noqa: BLE001 - a missing timetable only weakens the scan; the warning says so
         print(f"WARNING: could not read the configured timetable ({exc.__class__.__name__})", file=sys.stderr)
     if not found:

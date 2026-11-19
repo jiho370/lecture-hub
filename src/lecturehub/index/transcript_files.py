@@ -2,8 +2,8 @@
 
 A finished job writes its txt under ``_lecturehub\\out`` (the job does not know the lecture yet); the moment it
 is registered to a lecture (``app_ingest``) the file is moved here with the September naming —
-``26.11.10 수리학.txt`` (Google), ``26.11.10 수리학 (Whisper).txt``, ``26.10.16 수리학 (MAI).txt``, a second
-lecture that day ``26.10.16 회계원리 2 (Whisper).txt``. Nothing in 전사본 is ever replaced: a taken name moves on
+``26.9.29 구조역학.txt`` (Google), ``26.9.29 구조역학 (Whisper).txt``, ``26.9.29 구조역학 (MAI).txt``, a second
+lecture that day ``26.9.29 토질역학 2 (Whisper).txt``. Nothing in 전사본 is ever replaced: a taken name moves on
 to `` (2)``. ``move_registered`` brings transcripts registered earlier from ``_lecturehub\\out`` here (migration
 0008 lets the path change once an Evidence ``user_file_move`` names it; the bytes are checked first).
 """

@@ -167,11 +167,27 @@ def course_terms(paths) -> list[str]:
                 if row.get(key) and row[key].strip():
                     names.add(row[key].strip())
     old = {o for o, _ in NEUTRAL}
-    return sorted({n for n in names if n in old or n not in {"수리학", "저수지", "회계원리", "독일어"}} | private)
+    return sorted({n for n in names if n in old or n not in GENERIC} | private)
 
 
-def scan(out: Path, terms: list[str]) -> list[str]:
+GENERIC = {"수리학", "저수지", "회계원리", "독일어"}  # subject words that may appear alone, but not in a dated file name
+
+
+def dated_courses(paths) -> list[str]:
+    """The timetable's generic course names (allowed alone). Next to a date (``26.10.16 수리학``) they name one
+    person's real lecture, so the scan looks for that form."""
+    names = set()
+    for path in map(Path, [paths] if isinstance(paths, (str, Path)) else (paths or [])):
+        if path.suffix.lower() == ".csv":
+            for row in csv.DictReader(io.StringIO(path.read_text(encoding="utf-8-sig"))):
+                names |= {row[k].strip() for k in ("과목", "폴더") if row.get(k) and row[k].strip() in GENERIC}
+    return sorted(names)
+
+
+def scan(out: Path, terms: list[str], dated: list[str] = ()) -> list[str]:
     found = []
+    dated_pattern = (re.compile(r"\d{2}\.\d{1,2}\.\d{1,2}[ _]?(?:" + "|".join(map(re.escape, dated)) + ")")
+                     if dated else None)
     for path in sorted(out.rglob("*")):
         if not path.is_file() or ".git" in path.parts or (path.suffix.lower() not in TEXT and path.suffix):
             continue  # extensionless files (.gitignore, LICENSE) are scanned too; undecodable ones are skipped below
@@ -186,6 +202,9 @@ def scan(out: Path, terms: list[str]) -> list[str]:
         for term in terms:
             if term in text:
                 found.append(f"{rel}: private term from --terms-from ({term!r})")
+        if dated_pattern:
+            for match in dated_pattern.finditer(text):
+                found.append(f"{rel}:{text.count(chr(10), 0, match.start()) + 1}: real lecture file name (date + course)")
     return found
 
 
@@ -206,7 +225,7 @@ def main(argv: list[str] | None = None) -> int:
     out.mkdir(parents=True, exist_ok=True)
     copied = copy_tree(out)
     add_public_files(out)
-    problems = scan(out, course_terms(args.terms_from))
+    problems = scan(out, course_terms(args.terms_from), dated_courses(args.terms_from))
     print(f"copied {len(copied)} files to {out}")
     if problems:
         print(f"{len(problems)} possible personal-data hits:")
