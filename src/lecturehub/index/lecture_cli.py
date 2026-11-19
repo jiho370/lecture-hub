@@ -258,6 +258,23 @@ def register(app: typer.Typer) -> None:
             _fail(exc)
         typer.echo(json.dumps(results, ensure_ascii=False))
 
+    @lecture_app.command("move-transcripts")
+    def move_transcripts(root: RootOption = Path("."),
+                         dry_run: bool = typer.Option(False, "--dry-run", help="옮길 목록만 보여 줌"),
+                         course: str = typer.Option("", "--course", help="이 과목 폴더만")) -> None:
+        """_lecturehub\\out에 있는 등록된 전사본을 전사본\\<과목>\\'yy.M.d 과목 (엔진).txt'로 옮긴다(덮어쓰기 없음). JSON 한 줄."""
+        import json
+
+        from . import transcript_files
+
+        try:
+            with _library(root) as connection, connection:
+                moved = transcript_files.move_registered(connection, Path(root), dry_run=dry_run,
+                                                         course=course or None)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            _fail(exc)
+        typer.echo(json.dumps(moved, ensure_ascii=False))
+
     @lecture_app.command("pending")
     def pending(root: RootOption = Path(".")) -> None:
         """미확정 녹음 목록(JSON 한 줄)."""

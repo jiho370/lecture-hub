@@ -261,6 +261,12 @@ def register_job_transcript(connection: sqlite3.Connection, job_state: dict, *, 
     info = provider_info(job_state.get("provider") or "gemini_transcribe")
     outputs = [Path(p) for p in (job_state.get("outputs") or [job_state["output"]])]
     results = [_register_output(connection, job_state, info, output) for output in outputs]
+    now = [r.get("path") or str(o) for r, o in zip(results, outputs, strict=True)]
+    if now != [str(o) for o in outputs]:  # moved into 전사본 (2026-11-14): the job remembers where its files are now
+        if job_state.get("outputs"):
+            job_state["outputs"] = now
+        job_state["output"] = now[0]
+        job_state["_paths_changed"] = True
     if len(results) == 1:
         return results[0]
     first = next((r for r in results if r["state"] == "registered"), results[0])
@@ -276,9 +282,25 @@ def _job_media(connection: sqlite3.Connection, job_state: dict):
     return media
 
 
+def _root_of(output: Path) -> Path | None:
+    for parent in Path(output).parents:
+        if parent.name == "_lecturehub":
+            return parent.parent
+    return None
+
+
 def _register_output(connection: sqlite3.Connection, job_state: dict, info, output: Path) -> dict:
+    from . import transcript_files
+
+    if not output.is_file():  # moved into 전사본 earlier (transcript_files.move_registered)
+        row = connection.execute(
+            "SELECT t.id, t.lecture_id, t.source_file FROM Evidence e JOIN Transcript t ON t.id = e.subject_id "
+            "WHERE e.subject_type = 'Transcript' AND e.kind = 'user_file_move' AND json_valid(e.detail) "
+            "AND json_extract(e.detail, '$.from') = ? ORDER BY e.created_at DESC LIMIT 1", (str(output),)).fetchone()
+        if row is not None:
+            return {"state": "registered", "transcript_id": row[0], "lecture_id": row[1], "already": True, "path": row[2]}
     digest = _sha256(output)
-    existing = connection.execute("SELECT id, lecture_id FROM Transcript WHERE sha256=?", (digest,)).fetchone()
+    existing = connection.execute("SELECT id, lecture_id, source_file FROM Transcript WHERE sha256=?", (digest,)).fetchone()
     if existing:
         return {"state": "registered", "transcript_id": existing[0], "lecture_id": existing[1], "already": True}
     media = _job_media(connection, job_state)
@@ -294,6 +316,9 @@ def _register_output(connection: sqlite3.Connection, job_state: dict, info, outp
         raise ValueError(f"전사 결과를 읽지 못했습니다(판별 {parsed.engine})")
     preset = job_state.get("preset", {})
     version = preset.get("model") or preset.get("verified_at")
+    root = _root_of(output)
+    if root is not None and transcript_files.is_app_output(root, output):  # saved in 전사본\<과목> (2026-11-14)
+        output = transcript_files.place(root, connection, media[1], info.engine, output)
     transcript_id = new_ulid()
     connection.execute(
         "INSERT INTO Transcript (id,lecture_id,media_id,engine,engine_version,role,role_decided_by,chunk_plan_id,"
@@ -314,7 +339,7 @@ def _register_output(connection: sqlite3.Connection, job_state: dict, info, outp
                                   {"lecture_id": media[1], "job_id": job_state["job_id"], "engine": info.engine})
     changed = lectures.refresh_policy(connection, media[1])
     return {"state": "registered", "transcript_id": transcript_id, "lecture_id": media[1], "qa": qa,
-            "engine": info.engine, "in_use_changed": bool(changed)}
+            "engine": info.engine, "in_use_changed": bool(changed), "path": str(output)}
 
 
 def sync_jobs(connection: sqlite3.Connection, jobs_dir: Path, *, allow_mock: bool = False) -> list[dict]:
@@ -331,6 +356,10 @@ def sync_jobs(connection: sqlite3.Connection, jobs_dir: Path, *, allow_mock: boo
             continue
         try:
             result = register_job_transcript(connection, state, allow_mock=allow_mock)
+            if state.pop("_paths_changed", False):
+                tmp = state_path.with_suffix(".tmp")
+                tmp.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
+                tmp.replace(state_path)
         except (OSError, ValueError, MediaProbeError) as exc:
             result = {"state": "error", "reason": str(exc)}
         results.append({"job_id": state.get("job_id"), **result})

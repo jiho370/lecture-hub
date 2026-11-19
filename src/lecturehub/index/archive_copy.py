@@ -30,6 +30,9 @@ ALIAS_KIND = "source_alias"
 ROLE = "archive_copy_D055"
 OVERLONG_MS = 15 * 60_000  # D-057: a recording running this far past the class end waits for its range
 MIN_COPY_MS = 60_000  # a recording shorter than this (a mis-press, 9/29 13:59: 2 s) is not copied to 녹음본
+# User decision 2026-11-14: "녹음은 복사하지마" — no new copies into 녹음본 (copies made before stay as they are).
+# Tests of the copy itself switch it on.
+ENABLED = False
 
 
 def range_hold(connection: sqlite3.Connection, media_id: str) -> tuple[str | None, str]:
@@ -101,6 +104,8 @@ def _register(connection, media_id: str, dest: Path, digest: str) -> None:
 
 def copy_media(connection: sqlite3.Connection, root: Path, media_id: str) -> dict:
     """Copy one linked app recording; the caller commits."""
+    if not ENABLED:
+        return {"state": "skipped", "reason": "녹음본 복사는 하지 않습니다(사용자 결정 2026-11-14)"}
     row = connection.execute(
         "SELECT m.path, m.sha256, m.origin, l.date, c.folder_name, m.duration_ms FROM MediaAsset m "
         "JOIN Lecture l ON l.id = m.lecture_id JOIN Course c ON c.id = l.course_id WHERE m.id = ?",
