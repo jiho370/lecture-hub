@@ -796,7 +796,9 @@ def test_reattached_recording_gets_the_notice_and_the_auto_stop(semester, monkey
     for m in range(1, 17):
         now["at"] += timedelta(minutes=1)
         app._on_event({"type": "status", "elapsed_ms": m, "course": "구조역학", "quiet": True})
-    time.sleep(0.3)
+    deadline = time.monotonic() + 5  # the stop is written by a background thread; slow runners need longer than 0.3 s
+    while not (session / "control.stop").exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
     assert (session / "control.stop").exists()
 
 def _job(root, folder, provider, audio, state, **extra):

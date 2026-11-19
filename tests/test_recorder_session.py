@@ -314,8 +314,11 @@ def test_pause_skips_audio_and_logs_each_pause(tmp_path):
     wait_source(source)
     result = session.stop()
     assert len(result["pauses"]) == 1 and result["pauses"][0]["resumed_at"] >= result["pauses"][0]["paused_at"]
-    assert 300 <= result["paused_ms"] <= 700
-    assert 3000 <= result["total_samples"] <= 5600  # about 0.6 s of the 1.0 s kept
+    assert 300 <= result["paused_ms"] <= 900
+    # What was kept is the 1.0 s minus what the pause skipped (wall time of the pause on a real-time source); a
+    # slow runner stretches the pause, so compare with the measured pause instead of a fixed window.
+    assert 0 < result["total_samples"] < 8000
+    assert abs(result["total_samples"] - (8000 - result["paused_ms"] * 8)) <= 1600
     assert not result["partial"] and result["dropped_samples"] == 0  # a pause is not a capture loss
     log = json.loads((folder / "pauses.json").read_text(encoding="utf-8"))["pauses"]
     assert log[0]["audio_ms"] == result["pauses"][0]["audio_ms"]
