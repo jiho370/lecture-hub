@@ -38,8 +38,10 @@ def _set_app_id() -> None:
     if sys.platform == "win32":
         import ctypes
 
-        from lecturehub.core import edition
+        from lecturehub.core import edition, package
 
+        if package.packaged():  # the Store package gives the window its identity (tile, taskbar, pin)
+            return
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID_PUBLIC if edition.name() == "public" else APP_ID)
 
 
@@ -241,7 +243,9 @@ class Api:
             return {"ok": False, "error": "열 수 있는 폴더가 아닙니다."}
         if not target.is_dir():
             return {"ok": False, "error": "폴더가 아직 없습니다."}
-        subprocess.Popen(["explorer", str(target)])
+        from lecturehub.core import package
+
+        subprocess.Popen(["explorer", str(package.real_path(target))])  # Store build: Explorer sees the redirected copy
         return {"ok": True}
 
     # new-version notice (core/update.py): one daily request for the latest version number, nothing is installed
@@ -297,7 +301,9 @@ class Api:
         except OSError as exc:
             applog.swallowed("문제 보고 파일 만들기")
             return {"ok": False, "error": f"문제 보고 파일을 만들지 못했습니다: {exc}"}
-        subprocess.Popen(["explorer", "/select,", str(target)])
+        from lecturehub.core import package
+
+        subprocess.Popen(["explorer", "/select,", str(package.real_path(target))])
         return {"ok": True, "path": str(target), "name": target.name}
 
     def conn_save_unchecked(self, provider, key):
