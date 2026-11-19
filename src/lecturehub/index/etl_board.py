@@ -6,6 +6,10 @@ eTL (an LTI tool, ``external_tools/<id>``). No browser is needed: with the user'
 one-time launch (``sessionless_launch``); its form, posted back to the same host, gives the board's own API key
 (cookie ``xn_api_token``), and the board API lists boards and posts as JSON. Everything stays on myetl.snu.ac.kr.
 
+Files attached to those posts (eTL files with their own download link; comments' files are students') are kept
+with the post and joined to the 파일 tab's list by ``etl_files.listed_files``, so they are compared and fetched
+like any other eTL file.
+
 Read-only GETs (the one POST is the launch form itself). Written: ``_lecturehub\\etl\\board_posts.json`` and
 ``board_sync.json``. Runs when the user presses [게시판 확인] or once a week at app start (``due``) — not with
 every deadline sync. A post that names 과제/시험/퀴즈 and a date becomes a calendar candidate (never confirmed by
@@ -141,7 +145,17 @@ def fetch(root: Path, token: str, fetch_with: etl_sync.Fetch = etl_sync._http, l
                 if teachers is not None and not item.get("is_notice") \
                         and _who(str(item.get("user_name") or "")) not in teachers:
                     continue  # a student's post (a classmate's submission, a question)
+                files = []
+                if item.get("attachment_count"):  # the post's own files (eTL files); comments' files are students'
+                    detail = get(f"/boards/{board['id']}/posts/{item['id']}")
+                    updated = _kst(item.get("post_updated_at") or item.get("created_at"))
+                    for found in (detail.get("attachments") or []) if isinstance(detail, dict) else []:
+                        if found.get("canvas_file_id") and found.get("url"):
+                            files.append({"id": int(found["canvas_file_id"]), "name": str(found.get("filename") or ""),
+                                          "size": int(found.get("filesize") or 0), "url": str(found["url"]),
+                                          "updated": updated})
                 posts.append({
+                    "files": files,
                     "id": f"lxb:{item['id']}", "course": folder, "board": str(board.get("title") or "").strip(),
                     "title": str(item.get("title") or "").strip(), "author": str(item.get("user_name") or ""),
                     "posted": _kst(item.get("created_at")), "updated": _kst(item.get("updated_at")),

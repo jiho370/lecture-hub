@@ -2249,8 +2249,8 @@
           : `<span class="link" data-etlf="${f.big ? "big" : "take"}" data-id="${f.id}">${f.state === "local" ? "과목 폴더로 옮기기" : "받기"}</span>`;
         const detail = f.state === "changed"
           ? `<b>${esc(f.hint)}</b><br>내 파일 ${size(f.mine_size)} · 받은 때 ${esc(f.mine_created.replace("T", " "))} · 고친 때 ${esc(f.mine_changed.replace("T", " "))}<br>eTL 파일 ${size(f.size)} · 올라온 때 ${esc(f.updated.replace("T", " "))}`
-          : `${size(f.size)} · eTL ${esc(f.updated.slice(0, 10))}${f.big ? " · 큰 파일" : ""}`;
-        return `<div class="ef ${f.state}"><div><b>${esc(f.course)}</b> ${esc(f.name)} <small>${f.state === "changed" ? who[f.case] : what[f.state]}</small></div><div class="nsub">${detail}</div><div class="eacts">${acts}</div></div>`;
+          : `${size(f.size)} · eTL ${esc(f.updated.slice(0, 10))}${f.big ? " · 큰 파일" : ""}${f.where ? " · " + esc(f.where) : ""}`;
+        return `<div class="ef ${f.state}"><div><b>${esc(f.course)}</b> ${esc(f.name)} <small>${f.state === "changed" ? who[f.case] : what[f.state]}${f.where ? " · 게시판 첨부" : ""}</small></div><div class="nsub">${detail}</div><div class="eacts">${acts}</div></div>`;
       }).join("");
       /* course boards (게시판 tab): read on [게시판 확인] or once a week (user 2026-11-20) */
       const pc = b.post_check || {}, posts = (b.posts || []).slice(0, state.allPosts ? 30 : 5);

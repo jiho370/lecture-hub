@@ -9,7 +9,7 @@ import pytest
 
 from lecturehub.core import db
 from lecturehub.index import calendar_events as cal
-from lecturehub.index import etl_board, etl_sync
+from lecturehub.index import etl_board, etl_files, etl_sync
 
 BASE = etl_sync.BASE
 
@@ -49,7 +49,7 @@ POSTS = {"items": [
     {"id": 505, "depth": 0, "is_secret": False, "is_notice": True, "user_name": "합성대표", "title": "공지로 올린 글",
      "created_at": "2026-11-18T05:00:00Z", "content": "<p>합성</p>"},
     {"id": 501, "depth": 0, "is_secret": False, "user_name": "합성조교(2000-00000)", "title": "합성 상사법칙 과제제출",
-     "created_at": "2026-11-19T02:11:12.000000Z", "updated_at": "2026-11-19T02:11:12.000000Z", "attachment_count": 0,
+     "created_at": "2026-11-19T02:11:12.000000Z", "updated_at": "2026-11-19T02:11:12.000000Z", "attachment_count": 1,
      "content": "<p>네 모형의 물리량 비를 유도해 1인당 1개씩 12월1일까지 제출하세요(합성)</p>"},
     {"id": 502, "depth": 1, "is_secret": False, "user_name": "합성학생", "title": "제출합니다",
      "created_at": "2026-11-20T01:00:00Z", "content": "<p>합성</p>"},
@@ -65,6 +65,13 @@ def launch(course_id, tool_id, token):
     def get(path):
         if path == "/boards":
             return BOARDS
+        if path == "/boards/11/posts/501":
+            return {"attachments": [{"id": 1, "filename": "합성 과제 양식.hwp", "filesize": 5, "canvas_file_id": 9001,
+                                     "url": f"{BASE}/files/9001/download?verifier=합성"},
+                                    {"id": 2, "filename": "파일탭에도있음.pdf", "filesize": 7, "canvas_file_id": 9002,
+                                     "url": f"{BASE}/files/9002/download?verifier=합성"}],
+                    "comments": [{"user_name": "합성학생", "attachments": [  # a classmate's submission: never listed
+                        {"filename": "제출_합성학생.pdf", "filesize": 9, "canvas_file_id": 9003, "url": f"{BASE}/files/9003"}]}]}
         assert path.startswith("/boards/11/posts?"), path  # a board without posts is not asked
         return POSTS
     return get
@@ -139,6 +146,29 @@ def test_no_candidate_when_the_same_deadline_is_already_on_the_calendar(library,
     posts = etl_board.fetch(semester, "합성토큰", canvas, launch)["posts"]
     assert etl_board.import_candidates(library, posts, today=date(2026, 11, 20))["candidates_added"] == 0
     assert cal.candidates(library) == []
+
+
+def test_board_attachments_are_compared_and_fetched_like_files_tab_files(semester):
+    (semester / "합성수리").mkdir()
+    etl_board.refresh(semester, "합성토큰", canvas, launch)
+    assert [f["id"] for f in etl_board.posts(semester)[0]["files"]] == [9001, 9002]
+    etl_sync._write(semester / "_lecturehub" / "etl" / "files.json", {"files": [
+        {"id": 9002, "course": "합성수리", "name": "파일탭에도있음.pdf", "size": 7, "url": f"{BASE}/files/9002/x",
+         "updated": "2026-11-18T10:00"}], "closed": []})
+    rows = {r["id"]: r for r in etl_files.compare(semester, look_in=[])}
+    assert set(rows) == {9001, 9002}                      # listed once, the classmate's file not at all
+    assert rows[9001]["state"] == "missing" and rows[9001]["where"] == "게시판 · 합성 과제 제출 · 합성 상사법칙 과제제출"
+    assert rows[9002]["where"] == ""
+
+    asked = []
+
+    def download(url, target):
+        asked.append(url)
+        target.write_bytes(b"12345")
+
+    got = etl_files.take(semester, 9001, download=download, look_in=[])
+    assert asked == [f"{BASE}/files/9001/download?verifier=합성"] and got["name"] == "합성 과제 양식.hwp"
+    assert {r["id"]: r["state"] for r in etl_files.compare(semester, look_in=[])}[9001] == "have"
 
 
 def test_launch_never_leaves_etl(monkeypatch):

@@ -293,10 +293,24 @@ def _which(item: dict, own: Path, placed: dict | None) -> dict:
     return {**times, "case": case, "certain": certain, "hint": HINTS[case] + ("" if certain else " — 파일 시각으로 본 추정")}
 
 
+def listed_files(root: Path) -> list[dict]:
+    """The 파일 tab's list and, after it, the files attached to professor/TA board posts (etl_board, user
+    2026-11-20) that the 파일 tab does not list — they are eTL files too (same id, size and download link)."""
+    listed = list(_read(_dir(root) / "files.json", {}).get("files", []))
+    seen = {item["id"] for item in listed}
+    for post in _read(_dir(root) / "board_posts.json", []):
+        for item in post.get("files") or []:
+            if item.get("id") in seen:
+                continue
+            seen.add(item["id"])
+            listed.append({**item, "course": post["course"], "where": f"게시판 · {post['board']} · {post['title']}"})
+    return listed
+
+
 def compare(root: Path, *, look_in: list[Path] | None = None) -> list[dict]:
     """Every eTL file with what this PC has of it. Reads names, sizes and dates only."""
     root = Path(root)
-    listed = _read(_dir(root) / "files.json", {}).get("files", [])
+    listed = listed_files(root)
     decided = _read(_dir(root) / "decisions.json", {})
     placed = {entry["path"]: entry for entry in _read(_dir(root) / "placed.json", [])}  # the latest record of a path
     look_in = places() if look_in is None else look_in
@@ -308,7 +322,8 @@ def compare(root: Path, *, look_in: list[Path] | None = None) -> list[dict]:
             inside[item["course"]] = _scan(root / item["course"], deep=True)
         mine = inside[item["course"]]
         key = _key(item["name"])
-        row = {**{k: item[k] for k in ("id", "course", "name", "size", "updated")}, "big": item["size"] > BIG}
+        row = {**{k: item[k] for k in ("id", "course", "name", "size", "updated")}, "big": item["size"] > BIG,
+               "where": item.get("where", "")}
         same_size = [f for f in mine if f.size == item["size"] and f.path.suffix.lower() == key[1]]
         same_name = [f for f in mine if f.key == key]
         if same_size:
@@ -404,7 +419,7 @@ def take(root: Path, file_id: int, *, beside: bool = False, allow_big: bool = Fa
     else:
         if row["big"] and not allow_big:
             raise ValueError(f"큰 파일입니다({row['size'] / 1024 ** 3:.2f}GB). 받으려면 한 번 더 확인해 주세요.")
-        url = next((f.get("url") for f in _read(_dir(root) / "files.json", {}).get("files", []) if f["id"] == row["id"]), None)
+        url = next((f.get("url") for f in listed_files(root) if f["id"] == row["id"]), None)
         if not url:
             raise ValueError("이 파일의 내려받기 주소가 없습니다. [지금 가져오기]를 다시 눌러 주세요.")
         _checked_url(url)  # also when a test or another caller brings its own download function
