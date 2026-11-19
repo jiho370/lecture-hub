@@ -65,9 +65,11 @@ def test_manifest_is_valid_xml_with_the_identity_alias_and_capabilities():
     assert apps[0].get("EntryPoint") == "Windows.FullTrustApplication"
     assert "AppListEntry" not in text
     aliases = [e.get("Alias") for e in tree.iter(f"{{{NS['desktop']}}}ExecutionAlias")]
-    assert aliases == ["LectureHub.exe", "LectureHubWorker.exe"]
-    alias_exes = [e.get("Executable") for e in apps[0].iter(f"{{{NS['uap3']}}}Extension")]
-    assert alias_exes == ["LectureHub.exe", "LectureHubWorker.exe"]
+    assert aliases == ["LectureHubWorker.exe"]
+    # makeappx: "windows.appExecutionAlias must only be declared once" per Application
+    alias_exes = [e.get("Executable") for e in apps[0].iter(f"{{{NS['uap3']}}}Extension")
+                  if e.get("Category") == "windows.appExecutionAlias"]
+    assert alias_exes == ["LectureHubWorker.exe"]
     assert tree.find("m:Capabilities/rescap:Capability", NS).get("Name") == "runFullTrust"
     assert tree.find("m:Capabilities/m:DeviceCapability", NS).get("Name") == "microphone"
     assert "${" not in text
@@ -105,6 +107,25 @@ def test_real_path_finds_the_redirected_copy_only_when_it_exists(tmp_path, monke
     assert package.real_path(roaming / "LectureHub") == cache / "Roaming" / "LectureHub"
     elsewhere = tmp_path / "Documents" / "학기"
     assert package.real_path(elsewhere) == elsewhere
+
+
+def test_helpers_are_called_through_the_package_alias_in_the_store_build(tmp_path, monkeypatch):
+    import sys
+
+    from lecturehub.core import proc
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "app" / "LectureHub.exe"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "Local"))
+    monkeypatch.delenv("LECTUREHUB_FAKE_PACKAGE", raising=False)
+    assert proc.console_python() == str(tmp_path / "app" / "LectureHubWorker.exe")  # installer build
+    monkeypatch.setenv("LECTUREHUB_FAKE_PACKAGE", "Synthetic.LectureHub_1.0.0.0_x64__abc")
+    package.full_name.cache_clear()
+    assert proc.console_python() == str(tmp_path / "app" / "LectureHubWorker.exe")  # alias missing: install folder
+    alias = tmp_path / "Local" / "Microsoft" / "WindowsApps" / "LectureHubWorker.exe"
+    alias.parent.mkdir(parents=True)
+    alias.write_bytes(b"")
+    assert proc.console_python() == str(alias)
 
 
 def test_the_store_build_never_checks_github_for_updates(monkeypatch):

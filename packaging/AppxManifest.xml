@@ -34,15 +34,10 @@
         <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" />
       </uap:VisualElements>
       <Extensions>
-        <!-- "LectureHub.exe" on PATH runs the window inside the package (used by the self-check on the build machine) -->
-        <uap3:Extension Category="windows.appExecutionAlias" Executable="LectureHub.exe" EntryPoint="Windows.FullTrustApplication">
-          <uap3:AppExecutionAlias>
-            <desktop:ExecutionAlias Alias="LectureHub.exe" />
-          </uap3:AppExecutionAlias>
-        </uap3:Extension>
-        <!-- The background helper, under the same Application (a second Application hidden from Start is a
-             "headless app", which the Store refuses without a waiver). The alias lets a console (the note helper, a
-             check) run it inside the package so it sees the same settings and data as the window. -->
+        <!-- One alias only (an Application may declare appExecutionAlias once, and a second Application hidden from
+             Start is a "headless app", which the Store refuses without a waiver). It is for the background helper:
+             a console (the note helper, a check) runs "LectureHubWorker.exe" from PATH inside the package, so it sees
+             the same settings and data as the window. The window itself starts from the Start menu. -->
         <uap3:Extension Category="windows.appExecutionAlias" Executable="LectureHubWorker.exe" EntryPoint="Windows.FullTrustApplication">
           <uap3:AppExecutionAlias>
             <desktop:ExecutionAlias Alias="LectureHubWorker.exe" />

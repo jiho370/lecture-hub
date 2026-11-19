@@ -106,9 +106,16 @@ jobs:
           $pkg = Get-AppxPackage -Name "LectureHub.Test"
           if (-not $pkg) { Write-Error "the MSIX did not install"; exit 1 }
           $alias = "$env:LOCALAPPDATA\Microsoft\WindowsApps"
-          $p = Start-Process -FilePath "$alias\LectureHub.exe" -ArgumentList "--smoke","--out","$env:RUNNER_TEMP\build\selfcheck-msix-app.json" -Wait -PassThru
-          Get-Content "$env:RUNNER_TEMP\build\selfcheck-msix-app.json" -ErrorAction SilentlyContinue
-          if ($p.ExitCode -ne 0) { Write-Error "packaged LectureHub.exe --smoke failed ($($p.ExitCode))"; exit 1 }
+          # the window has no alias (one per Application, kept for the worker): start it inside the package
+          $smoke = "$env:RUNNER_TEMP\build\selfcheck-msix-app.json"
+          Invoke-CommandInDesktopPackage -PackageFamilyName $pkg.PackageFamilyName -AppId "LectureHub" `
+            -Command "$($pkg.InstallLocation)\LectureHub.exe" -Args "--smoke --out `"$smoke`""
+          $deadline = (Get-Date).AddMinutes(5)
+          Start-Sleep -Seconds 5
+          while ((Get-Process -Name LectureHub -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
+          Get-Content $smoke -ErrorAction SilentlyContinue
+          $result = Get-Content $smoke -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json
+          if (-not $result.ok) { Write-Error "packaged LectureHub.exe --smoke failed"; exit 1 }
           & "$alias\LectureHubWorker.exe" selfcheck --out "$env:RUNNER_TEMP\build\selfcheck-msix-worker.json"
           if ($LASTEXITCODE -ne 0) { Write-Error "packaged worker self-check failed"; exit 1 }
           $cache = "$env:LOCALAPPDATA\Packages\$($pkg.PackageFamilyName)\LocalCache"
