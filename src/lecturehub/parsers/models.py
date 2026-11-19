@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-Engine = Literal["daglo", "clova", "gemini_transcribe", "mai", "unknown"]
+Engine = Literal["daglo", "clova", "gemini_transcribe", "mai", "live_captions", "unknown"]
 
 
 @dataclass(frozen=True, slots=True)

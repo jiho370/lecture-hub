@@ -972,6 +972,28 @@ def test_QA_006_running_chirp_gets_gemini_live_for_the_qa_and_back_after(semeste
 
 
 @pytest.mark.skipif(not edition.has("qa"), reason="Q&A is excluded from the public edition")
+def test_QA_016_ending_the_helper_stops_the_captions_it_started(semester, monkeypatch):
+    """User 2026-11-17: "끝내도 계속 녹음이 되고" — captions the helper switched on end with [끝내기];
+    captions the user had on before stay on."""
+    from lecturehub.transcription import captions
+
+    app = Backend(clock=tuesday, fake_engine=True)
+    stops, switched = [], []
+    monkeypatch.setattr(backend_module, "spawn", lambda args, **kw: _Done())
+    monkeypatch.setattr(captions, "request_stop", lambda root: stops.append(root))
+    monkeypatch.setattr(captions, "request_quick", lambda root, on: switched.append(on))
+    folder = semester / "합성 자료"
+    folder.mkdir()
+    running = {"on": False}
+    monkeypatch.setattr(app, "captions_status", lambda: {"running": running["on"], "engines": {"quick": "gemini"}})
+    assert app.qa_start("구조역학", str(folder), store_qa=True, store_live=True)["ok"]  # captions were off: it starts them
+    assert app.qa_stop() == {"ok": True, "captions_stopped": True} and len(stops) == 1
+    running["on"] = True  # now the user's own captions are on
+    assert app.qa_start("구조역학", str(folder), store_qa=True)["ok"]
+    assert app.qa_stop() == {"ok": True} and len(stops) == 1 and switched == [True]
+
+
+@pytest.mark.skipif(not edition.has("qa"), reason="Q&A is excluded from the public edition")
 def test_QA_007_api_stores_qa_consent_only_with_the_native_token(semester, monkeypatch):
     from lecturehub.ui.app import Api
 

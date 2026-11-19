@@ -1023,6 +1023,11 @@ class Api:
             return {"ok": False, "error": "녹음 중에는 받지 않습니다. 녹음이 끝난 뒤 다시 누르세요."}
         return self._library.etl_file_take(file_id, beside, allow_big)
 
+    def etl_file_take_all(self):
+        if self._busy():  # downloads next to a recording: wait (AGENTS §2.7)
+            return {"ok": False, "error": "녹음 중에는 받지 않습니다. 녹음이 끝난 뒤 다시 누르세요."}
+        return self._library.etl_file_take_all()
+
     def etl_file_keep(self, file_id):
         return self._library.etl_file_keep(file_id)
 

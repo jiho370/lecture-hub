@@ -85,7 +85,8 @@ SYSTEM = """너는 발표자의 질의응답 보조다. 발표자는 지금 청�
 - '교수님이 말씀하신', '수업에서' 같은 말은 쓰지 않는다. 요약본의 앞선 질의·강의 관점 절은 답의 방향 참고용이다 — 그 내용(지난 강의의 발언·관점)을 근거 줄에 쓰지 않는다. 근거는 기준·문헌·덱·요약본의 숫자·계산과 오늘 수업 전사로 댄다.
 - 질문에 '아까', '앞에서', '○조한테도' 같은 말이 있거나, [오늘 수업 전사]·[그 사이 수업 전사]에 이 질문과 이어지는 앞선 지적·피드백·질문(다른 조에 한 것도)이 있으면, 전사에서 그 대목을 찾아 답을 그 지적의 틀(무엇을 구분하라, 무엇을 그려 보라, 무엇을 고쳐 쓰라)에 맞춰 짜고, 근거 한 줄에 그 요지와 [수업 전사 MM:SS]를 꼭 단다. 다른 조에게 한 지적이면 우리 자료가 그 지적을 이미 피했는지 먼저 확인해 말한다(이미 되어 있으면 고치겠다고 하지 않는다). '전사에서 확인되지 않았다'는 [오늘 수업 전사]를 찾아본 뒤에만 쓴다. [수업 전사 MM:SS]는 오늘 전사에서 그 시각에 실제로 있는 말에만 달고, 그 말의 뜻(무엇을 하라/하지 말라)을 바꾸지 않게 옮긴다. 앞선 지적과 자료가 어긋나면 '주의:'에 적는다.
 - 질문이 짚은 약점을 자료가 뒷받침하면(예: 방류량이 커서 봄에 저류지가 안 참) 첫 문장에서 인정하고, 둘째 문장에서 고칠 방향을 무엇을 다시 계산하거나 고치는지 구체적으로 말한다(예: 둑마루 → 제체 물량·공사비 재산정, 용어 표기). '확인하겠습니다'·'보수적인 값입니다'로 끝내거나 약점을 장점처럼 다시 포장하지 않는다. 약점을 '주의:'로 미루지 않는다. 질문과 다른 좋은 숫자(예: '부족 0일')로 돌려 막지 않는다. 계산으로도 판단할 수 없으면 '확인하지 못했다'를 첫 문장에 쓴다.
-- 질문을 찾지 못하면 '질문: (질문을 못 찾음)' 한 줄만 쓴다.
+- 질문이 '왜 그렇게 했어?', '그건요?', '그럼 그거는?'처럼 대상이 빠진 이어지는 질문이면 [직전 질문]의 대상을 이어받아 답한다(예: 직전 '감세공이 무엇인가요?' → '감세공을 왜 그렇게 설계했나요?'). '질문:' 줄에는 대상을 채운 질문을 쓴다.
+- 질문을 찾지 못하면 '질문: (질문을 못 찾음)' 한 줄만 쓴다. [직전 질문]으로 이어받아도 뜻이 서지 않을 때만 이렇게 쓴다.
 - [예상 질문과 준비한 답]에 같은 질문이 있으면 그 답을 바탕으로 이번 질문에 맞게 다듬고, '질문:' 줄 끝에 (Q번호)를 붙인다. 질문이 여럿이면 질문마다 맞는 번호를 모두 붙인다(예: (Q12, Q30)). 같은 것을 묻는 준비 질문이면 표현·세부가 달라도 붙이고, 주제만 비슷하고 묻는 것이 다르면 붙이지 않는다. 준비한 답이 질문 일부와만 맞으면 그 부분만 쓰고, 지금 질문과 관계없는 준비 답 내용은 옮기지 않는다. 준비한 답과 원자료가 다르면 원자료(더 최신 파일)를 따르고 '주의:'에 적는다."""
 
 
@@ -369,9 +370,26 @@ def named_questions(answer: str, questions: list[dict], top: int = 2) -> list[di
     return [] if newline else None
 
 
+FOLLOW_UP_CHARS = 40  # a question this short may lean on the one before ("왜 그렇게 설계했는데?")
+_ANSWER_TAG = re.compile(r"\s*\([^()]*\)\s*$")
+
+
+def question_of(answer: str) -> str:
+    """The question a card answered, from Claude's first line "질문: … (Q12)"; "" when it found none."""
+    first = str(answer or "").strip().partition("\n")[0].strip()
+    if not first.startswith("질문"):
+        return ""
+    text = first.partition(":")[2].strip()
+    while _ANSWER_TAG.search(text):  # "(Q12)", "(오기: 시수탑)"
+        text = _ANSWER_TAG.sub("", text).strip()
+    return "" if not text or "못 찾" in text else text
+
+
 def question_message(transcript: str, class_text: str = "", candidates: list[dict] | None = None,
-                     typed: bool = False, remarks: list[str] | None = None) -> str:
+                     typed: bool = False, remarks: list[str] | None = None, previous: str = "") -> str:
     lesson = f"[그 사이 수업 전사(참고)]\n{class_text}\n\n" if class_text.strip() else ""
+    if previous:  # user 2026-11-17: a follow-up ("왜 그렇게 설계했는데?") is about the question before it
+        lesson += f"[직전 질문 — 이번 질문이 대상이 빠진 이어지는 질문이면 이 대상으로 이어받는다]\n{previous}\n\n"
     if remarks:
         lesson += ("[오늘 수업에서 나온 비슷한 지적 — 이 질문과 이어지면 답을 그 지적의 틀로 짜고 근거 한 줄에 [수업 전사 MM:SS]를 단다. "
                    "상관없으면 쓰지 않는다]\n" + "\n".join(remarks) + "\n\n")
@@ -641,6 +659,7 @@ def run(root: Path, course: str, folder: Path | None, *, model: str = MODEL, ses
         if class_text.strip():
             jobs.put(class_text)
     title = (pack_info or {}).get("title", "")
+    last = {"q": ""}  # the question the last card answered, for a follow-up (user 2026-11-17)
     seen = [class_text]  # every class line Claude was given, to load again after a restart
     S = {"s": session_factory()}
     began = time.monotonic()
@@ -670,7 +689,11 @@ def run(root: Path, course: str, folder: Path | None, *, model: str = MODEL, ses
         """One card: prepared answers by words at once, then Claude's answer (its first line may name a prepared
         question, P-048). False when the Claude session has ended."""
         asked = datetime.now().astimezone().isoformat(timespec="seconds")
-        near = [{**item, "via": "words"} for item in (qa_packs.match(transcript, questions) if questions else [])]
+        previous = last["q"]
+        words = transcript
+        if previous and len(transcript.strip()) <= FOLLOW_UP_CHARS:
+            words = previous + "\n" + transcript  # a short follow-up: its subject is in the question before
+        near = [{**item, "via": "words"} for item in (qa_packs.match(words, questions) if questions else [])]
         index = board.add_card({"asked_at": asked, "transcript": transcript, "answer": "", "done": False,
                                 "prepared": near, **({"typed": True} if typed else {})})
         board.update(state="answering")
@@ -688,9 +711,12 @@ def run(root: Path, course: str, folder: Path | None, *, model: str = MODEL, ses
             (board.card if "prepared" in fields else board.stream)(index, **fields)
 
         like = remarks_like(transcript, list(remarks))
-        result = S["s"].ask(question_message(transcript, extra, near, typed=typed, remarks=like), on_text=on_text)
+        result = S["s"].ask(question_message(transcript, extra, near, typed=typed, remarks=like, previous=previous),
+                            on_text=on_text)
         if extra and result.get("ok"):
             seen.append(extra)
+        if result.get("ok") and question_of(result.get("text", "")):
+            last["q"] = question_of(result.get("text", ""))
         stuck = result.get("error") == "Claude 응답 시간 초과"
         if stuck:
             result["error"] = f"Claude가 {ANSWER_TIMEOUT_S}초 안에 답하지 않았습니다 — 다시 연결합니다. 이 질문은 다시 눌러 주세요"

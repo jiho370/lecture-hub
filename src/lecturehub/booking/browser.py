@@ -40,6 +40,10 @@ def run(action: dict, *, stop=None, which: str | None = None) -> dict:
 
     if edition.has("gsr_prefs") and "rooms" not in action:  # the owner's room order (full build; gsr_core.js useRoomPrefs)
         action = {**action, "rooms": settings.gsr_rooms()}
+    if edition.has("gsr_prefs") and action.get("action") == "book" and not action["companions"]:
+        # full build: a booking without typed names (scheduled booking, chat) uses the list saved on this PC, as the
+        # owner's app always did (user 2026-11-19: the owner's build keeps its own 그스룸 features)
+        action = {**action, "companions": settings.gsr_companions()}
     name = which or choice()
     module = aside_cli if name == "aside" else claude_cli
     started = time.monotonic()

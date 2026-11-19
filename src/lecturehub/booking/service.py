@@ -1,7 +1,8 @@
 """그스룸 화면의 뒤쪽: Claude 작업 하나씩 돌리기, 결과를 status/log에 남기기, 앱이 켜져 있을 때 자동반납(P-019).
 
 Claude 한 번에 1분 안팎이 걸리므로 작업은 스레드에서 돌리고 화면은 ``state()``를 다시 부른다.
-자동반납은 종료 7분 전에 한다. 앱 밖의 예약 작업(종료 5분 전)은 log.jsonl에 반납 기록이 있으면
+자동반납은 종료 29분 전에 한다(사용자 2026-11-14: 30분 전부터는 다른 사람이 새로 예약할 수 없으니 그 직후에 비운다).
+앱 밖의 예약 작업(같은 29분 전)은 log.jsonl에 반납 기록이 있으면
 건너뛰므로 같은 예약을 두 번 반납하지 않는다(반납 API는 예약취소와 같아서 코어가 사용중일 때만 보낸다).
 """
 from __future__ import annotations
@@ -15,7 +16,7 @@ from pathlib import Path
 from . import chat as chat_module
 from . import browser, slots, store
 
-AUTO_LEAD_MIN = 7
+AUTO_LEAD_MIN = 29  # user 2026-11-14 (was 7)
 BOOK_DAYS = 4  # 오늘 + 3일 전부터 예약 가능(도서관 규정)
 ACTIVE = (2, 3)  # 예약완료, 사용중
 STATUS_TONE = {2: "wait", 3: "ok", 4: "rec", 5: "done"}
@@ -163,7 +164,7 @@ class RoomService:
                 return {"ok": False, "needs_confirmation": True, "error": "방과 시각을 확인한 뒤 예약해 주세요",
                         "booking": {"day": day, "start": start, "end": slots.hm(slots.to_min(start) + int(hours * 60)),
                                     "use": use, "room": str(room), "hours": hours}}
-        if companions is None and by == "chat":
+        if companions is None and by == "chat" and not self._saved_companions():
             return {"ok": False, "needs_confirmation": True, "needs_companions": True,
                     "error": "예약 화면의 '함께 쓰는 사람'에 이름과 학번을 적은 뒤 확인을 눌러 주세요",
                     "booking": {"day": day, "start": start, "end": slots.hm(slots.to_min(start) + int(hours * 60)),
@@ -285,7 +286,14 @@ class RoomService:
             self._job = {**self._job, "stopping": True}
         return {"ok": True}
 
-    def due_returns(self, lead_min: int = 5) -> list[dict]:
+    @staticmethod
+    def _saved_companions() -> bool:
+        """Full build with enough names saved on this PC: a chat booking goes ahead like the owner's app did."""
+        from lecturehub.core import edition, settings
+
+        return edition.has("gsr_prefs") and len(settings.gsr_companions()) >= settings.MIN_COMPANIONS
+
+    def due_returns(self, lead_min: int = AUTO_LEAD_MIN) -> list[dict]:
         """반납 작업을 걸어야 할 예약: 예약완료·사용중이고, 끝나기 lead_min+1분 전보다 뒤에 끝나며, 아직 반납 시도가 없는 것."""
         if store.public_mode():
             return []

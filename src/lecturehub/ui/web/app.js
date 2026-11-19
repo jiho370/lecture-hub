@@ -615,7 +615,11 @@
       p.querySelector("#qaNext").onclick = () => qaSlide(qa.page + 1);
       p.querySelector("#qaGo").onkeydown = (e) => { if (e.key === "Enter") { qaSlide(parseInt(e.target.value, 10) || qa.page); e.target.value = ""; e.target.blur(); } };
       p.querySelector("#qaCards").onclick = (e) => { const t = e.target.closest("[data-slide]"); if (t) qaSlide(+t.dataset.slide); };
-      p.querySelector("#qaEnd").onclick = async () => { await api.qa_stop(); toast("질의응답 도우미를 끕니다"); };
+      p.querySelector("#qaEnd").onclick = async () => {  // ends the helper (and captions it started) and closes the panel
+        const r = await api.qa_stop();
+        p.remove(); qa.shown = false;
+        toast(r && r.captions_stopped ? "질의응답 도우미와 자막을 끕니다" : "질의응답 도우미를 끕니다");
+      };
       p.querySelector("#qaClose").onclick = () => { p.remove(); qa.shown = false; };
     }
     qa.shown = true;
@@ -2248,11 +2252,17 @@
         return `<div class="ef ${f.state}"><div><b>${esc(f.course)}</b> ${esc(f.name)} <small>${f.state === "changed" ? who[f.case] : what[f.state]}</small></div><div class="nsub">${detail}</div><div class="eacts">${acts}</div></div>`;
       }).join("");
       return `<div class="sl">eTL 공지${b.announcements.length > 5 && !state.allAnn ? ` <span class="link" data-c="ann-all">전체 ${b.announcements.length}건</span>` : ""}</div>${notes || `<div class="hint">가져온 공지가 없습니다.</div>`}` +
-        `<div class="sl">eTL 자료 — 과목 폴더에 없는 것 ${b.files.length}개 <small>(있는 것 ${b.have} / 전체 ${b.total})</small></div>${files || `<div class="hint">${b.total ? "eTL에 올라온 파일이 모두 과목 폴더에 있습니다." : "아직 파일 목록을 가져오지 않았습니다. [지금 가져오기]를 누르세요."}</div>`}` +
+        `<div class="sl">eTL 자료 — 과목 폴더에 없는 것 ${b.files.length}개 <small>(있는 것 ${b.have} / 전체 ${b.total})</small>${b.files.some((f) => f.state !== "changed" && !f.big) ? ` <span class="link" data-etlf="all" data-id="0">빠진 파일 모두 받기 (${b.files.filter((f) => f.state !== "changed" && !f.big).length}개)</span>` : ""}</div>${files || `<div class="hint">${b.total ? "eTL에 올라온 파일이 모두 과목 폴더에 있습니다." : "아직 파일 목록을 가져오지 않았습니다. [지금 가져오기]를 누르세요."}</div>`}` +
         (b.closed.length ? `<div class="nsub">파일 목록을 열어 두지 않은 과목: ${esc(b.closed.join(", "))}</div>` : "");
     };
     const etlFile = async (t) => {
       const id = +t.dataset.id, how = t.dataset.etlf;
+      if (how === "all") {  // 다운로드 폴더에 있으면 옮기고, 없으면 받는다. 크기가 다른 내 파일·큰 파일은 그대로
+        toast("eTL 파일을 모두 넣는 중…");
+        const r = await api.etl_file_take_all();
+        toast(r.ok ? `받음 ${r.downloaded}개 · 옮김 ${r.moved}개` + (r.failed.length ? ` · 못 넣음 ${r.failed.length}개: ${r.failed.map((f) => f.name + " (" + f.error + ")").join(", ")}` : "") : r.error);
+        return load();
+      }
       if (how === "keep") { const r = await api.etl_file_keep(id); if (!r.ok) toast(r.error); return load(); }
       if (how === "big" && !(await dialog({ title: "큰 파일입니다 — 받을까요?", body: "용량이 커서 시간이 걸립니다. 과목 폴더에 그대로 저장합니다.", ok: "받기" }))) return;
       toast("eTL 파일을 넣는 중…");
@@ -2511,7 +2521,7 @@
         const books = r.log.filter((e) => e.kind === "book");
         main.innerHTML = `<div class="sl">규칙</div>${ruleRows(true)}${ruleActs}
           <div class="sl">다음 예약 시도${st.dirty ? " <small>(저장된 규칙 기준)</small>" : ""}</div>${plan}
-          <div class="hint">따로 설정한 예약 작업이 매일 ${TRY.map((t) => tryText(...t)).join("·")}에 3일 뒤 날짜를 봅니다. 작업을 돌리는 프로그램이 켜져 있어야 하고, 그날 이미 예약이 있으면 건너뜁니다. 3시간을 넘으면 3시간 블록을 이어서 잡고, 블록마다 끝나기 5분 전 자동반납을 걸어 둡니다.</div>
+          <div class="hint">따로 설정한 예약 작업이 매일 ${TRY.map((t) => tryText(...t)).join("·")}에 3일 뒤 날짜를 봅니다. 작업을 돌리는 프로그램이 켜져 있어야 하고, 그날 이미 예약이 있으면 건너뜁니다. 3시간을 넘으면 3시간 블록을 이어서 잡고, 블록마다 끝나기 29분 전 자동반납을 걸어 둡니다.</div>
           <div class="sl">예약 기록</div>${books.map(logRow).join("") || `<div class="hint">아직 예약 기록이 없습니다.</div>`}`;
         return;
       }
@@ -3297,6 +3307,7 @@
           <div class="gsr-rooms"><label>먼저 볼 층 <select data-g="floor_first">${[["", "상관없음"], ["4", "4층"], ["2", "2층"]].map(([k, v]) => `<option value="${k}"${s.gsr.rooms.floor_first === k ? " selected" : ""}>${v}</option>`).join("")}</select></label>
             <label>뒤로 미룰 방 <input class="ask" data-g="avoid" value="${esc(s.gsr.rooms.avoid)}" placeholder="예: G404 G405"></label>
             <label>가까운 방 번호 <input class="ask short" data-g="center" value="${esc(s.gsr.rooms.center)}" placeholder="416" inputmode="decimal"></label>
+            <label class="dlg-check"><input type="checkbox" data-g="even_first"${s.gsr.rooms.even_first ? " checked" : ""}> 짝수 방 먼저</label>
             <label class="dlg-check"><input type="checkbox" data-g="prefer_monitor"${s.gsr.rooms.prefer_monitor ? " checked" : ""}> 모니터 있는 방 먼저</label></div>
           <div class="ca"><button data-a="gsrrooms">순서 저장</button><span class="cmsg">${esc(s.gsr.rmsg)}</span></div></div>` : ""}
         ${aboutSection(s.about, report, s.update)}
@@ -3373,7 +3384,7 @@
       }
       if (a === "gsrsave" && gsr) { const r = await api.gsr_companions_set(matesText(gsr.rows)); gsr.msg = r.ok ? `저장했습니다(${r.count}명)` : r.error; return draw(last); }
       if (a === "gsrrooms" && gsr) {
-        const q = gsr.rooms, r = await api.gsr_rooms_set({ floor_first: q.floor_first, avoid: q.avoid, center: String(q.center).trim(), prefer_monitor: !!q.prefer_monitor });
+        const q = gsr.rooms, r = await api.gsr_rooms_set({ floor_first: q.floor_first, even_first: !!q.even_first, avoid: q.avoid, center: String(q.center).trim(), prefer_monitor: !!q.prefer_monitor });
         gsr.rmsg = r.ok ? "저장했습니다" : r.error; return draw(last);
       }
       if (a === "help" || a === "thelp") { await api.conn_open_help(id); return; }

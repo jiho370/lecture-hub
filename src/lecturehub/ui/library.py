@@ -794,6 +794,12 @@ class Library:
         return etl_files.take(self.root, int(file_id), beside=bool(beside), allow_big=bool(allow_big))
 
     @_safe
+    def etl_file_take_all(self) -> dict:
+        from lecturehub.index import etl_files
+
+        return etl_files.take_all(self.root)
+
+    @_safe
     def etl_file_keep(self, file_id: int) -> dict:
         from lecturehub.index import etl_files
 

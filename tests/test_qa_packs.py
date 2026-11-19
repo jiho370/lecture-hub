@@ -51,13 +51,14 @@ def test_PACK_001_a_pack_takes_its_course_from_the_materials_folder(root, tmp_pa
     assert qa_packs.create(root, "토질역학 2조 발표", root / "토질역학")["id"] == "토질역학_2조_발표_2"  # same title, new id
     outside = tmp_path / "밖"
     outside.mkdir()
-    for bad in (outside, root / "_lecturehub", root, root / "없는 폴더"):
-        assert not qa_packs.create(root, "x", bad)["ok"], bad
+    assert not qa_packs.create(root, "x", root / "없는 폴더")["ok"]
+    for loose in (outside, root / "_lecturehub"):  # outside the course folders: a course-less pack
+        assert qa_packs.create(root, "x", loose)["course"] == qa_packs.NO_COURSE, loose
     # the next presentation: a newer folder of the same course, never another course
     assert qa_packs.set_folder(root, made["id"], root / "토질역학" / "과제" / "다음발표")["folder"] == "토질역학/과제/다음발표"
     assert "토질역학 과목" in qa_packs.set_folder(root, made["id"], root / "구조역학")["error"]
     assert not qa_packs.set_folder(root, "../밖", root / "구조역학")["ok"]
-    assert {p["id"] for p in qa_packs.list_packs(root)} == {"토질역학_2조_발표", "토질역학_2조_발표_2"}
+    assert {p["id"] for p in qa_packs.list_packs(root)} == {"토질역학_2조_발표", "토질역학_2조_발표_2", "x", "x_2"}
 
 
 def test_PACK_002_questions_are_cleaned_and_files_stay_inside_the_pack(root):
@@ -172,11 +173,11 @@ def test_PACK_004_a_pack_with_only_questions_still_starts_and_a_missing_pack_nev
     session = FakeSession(root)
     stop = threading.Event()
     stop.set()
-    assert qa_assist.run(root, "", None, pack_id=made["id"], session_factory=lambda: session, live_reader=lambda: {},
+    assert qa_assist.run(root, "", None, pack_id=made["id"], session_factory=lambda: session, live_reader=dict,
                          stop=stop)["ok"]
     assert "Q01" in session.sent[0] and "[원자료]" not in session.sent[0]
     result = qa_assist.run(root, "", None, pack_id="없는_묶음", session_factory=lambda: pytest.fail("no Claude"),
-                           live_reader=lambda: {})
+                           live_reader=dict)
     assert not result["ok"] and "찾지 못했습니다" in result["error"]
 
 
@@ -195,7 +196,7 @@ def test_PACK_006_pack_only_reading_skips_the_folder_and_reads_extra_files(root)
     session = FakeSession(root)
     stop = threading.Event()
     stop.set()
-    assert qa_assist.run(root, "", None, pack_id=made["id"], session_factory=lambda: session, live_reader=lambda: {},
+    assert qa_assist.run(root, "", None, pack_id=made["id"], session_factory=lambda: session, live_reader=dict,
                          stop=stop)["ok"]
     first = session.sent[0]
     assert first.index("[요약본") < first.index("[참고 — 덱색인.md]") < first.index("[예상 질문과 준비한 답]")
@@ -256,6 +257,48 @@ def test_PACK_007_the_prepared_answer_claude_picked_goes_on_screen_before_the_an
     assert done["ok"]
 
 
+def test_PACK_011_a_follow_up_question_leans_on_the_question_before(root):
+    """User 2026-11-17: "왜 그렇게 설계했는데?" after "감세공이 뭐야?" got '질문을 못 찾음' — Claude gets the question it
+    answered last, and the instant match reads the short follow-up together with it."""
+    assert qa_assist.question_of("질문: 감세공이 무엇인가요? (오기: 강세공)\n답: …") == "감세공이 무엇인가요?"
+    assert qa_assist.question_of("질문: 설계 빈도 근거 (Q02)") == "설계 빈도 근거"
+    assert qa_assist.question_of("질문: (질문을 못 찾음)") == "" and qa_assist.question_of("") == ""
+    assert "[직전 질문" not in qa_assist.question_message("물넘이 폭", "", None)
+    assert "[직전 질문" in qa_assist.question_message("왜 그렇게 했어요", "", None, previous="설계빈도 근거")
+    assert "대상이 빠진 이어지는 질문" in qa_assist.SYSTEM
+
+    class FollowUp(FakeSession):
+        def ask(self, text, on_text=None, timeout=0):
+            self.sent.append(text)
+            if text.startswith("[발표 자료]"):
+                return {"ok": True, "text": "준비됨"}
+            self.cards_at_ask.append(qa_assist.status(self.root)["cards"][-1])
+            answer = "질문: 설계빈도를 200년으로 잡은 근거 (Q02)\n답: 합성 답입니다."
+            return {"ok": True, "text": answer, "first_s": 0.1, "total_s": 0.2}
+
+    made = make_pack(root)
+    session = FollowUp(root)
+    stop, done = threading.Event(), {}
+    th = threading.Thread(target=lambda: done.update(qa_assist.run(root, "", None, pack_id=made["id"],
+                                                                   session_factory=lambda: session,
+                                                                   live_reader=dict, stop=stop, poll_s=0.02)),
+                          daemon=True)
+    th.start()
+    deadline = time.monotonic() + 30  # upper bound only; slow under a BelowNormal full run
+    while qa_assist.status(root).get("state") != "ready" and time.monotonic() < deadline:
+        time.sleep(0.02)
+    for n, text in enumerate(("설계빈도를 200년으로 잡은 근거가 뭐예요", "그건 기준이 뭐예요")):
+        qa_assist.request_answer(root, text)
+        while len([c for c in qa_assist.status(root).get("cards") or [] if c.get("done")]) <= n and time.monotonic() < deadline:
+            time.sleep(0.02)
+    assert "[직전 질문" not in session.sent[1]
+    assert "[직전 질문 — " in session.sent[2] and "설계빈도를 200년으로 잡은 근거" in session.sent[2]
+    assert session.cards_at_ask[1]["prepared"][0]["id"] == "Q02"  # "그건 기준이 뭐예요" alone shares little with Q02
+    qa_assist.request_stop(root)
+    th.join(timeout=5)
+    assert done["ok"]
+
+
 def test_PACK_005_ui_picks_a_presentation_and_skill_describes_the_format():
     repo = Path(__file__).resolve().parents[1]
     app = (repo / "src" / "lecturehub" / "ui" / "web" / "app.js").read_text(encoding="utf-8")
@@ -280,7 +323,7 @@ def test_PACK_008_the_deck_to_flip_through_in_the_panel(root):
     assert qa_packs.load(root, made["id"])["deck"] == ""  # no deck in the folder
     (folder / "옛판.pptx").write_bytes(b"x")
     (folder / "~$잠금.pptx").write_bytes(b"x")
-    assert qa_packs.load(root, made["id"])["deck"] == str((folder / "옛판.pptx"))  # the folder's deck, not a lock file
+    assert qa_packs.load(root, made["id"])["deck"] == str(folder / "옛판.pptx")  # the folder's deck, not a lock file
     base = Path(made["path"])
     meta = json.loads((base / "pack.json").read_text(encoding="utf-8"))
     (folder / "최종.pdf").write_bytes(b"%PDF")
@@ -309,3 +352,39 @@ def test_PACK_009_pack_terms_become_chirp_hints_for_the_course(root):
     assert set(qa_packs.terms_for(root, "토질역학")) == {"유효저수량", "사수위", "7", "필지용수량"}
     assert len(qa_packs.terms_for(root, "토질역학")) == 4  # no repeats across packs
     assert qa_packs.terms_for(root, "다른 과목") == [] and qa_packs.terms_for(root, "") == []
+
+
+def test_PACK_010_a_presentation_without_a_course(root, tmp_path):
+    """2026-11-10 user: "질의응답 과목 없이도 되게" — no folder, or one outside the course folders."""
+    bare = qa_packs.create(root, "동아리 발표", None)
+    assert bare["ok"] and bare["course"] == qa_packs.NO_COURSE and bare["folder"] == "" and not bare["folder_ok"]
+    assert not qa_packs.create(root, "", None)["ok"]  # no folder and no title: nothing to name it by
+    (Path(bare["path"]) / "questions.json").write_text(json.dumps(QUESTIONS, ensure_ascii=False), encoding="utf-8")
+    loaded = qa_packs.load(root, bare["id"])
+    assert loaded["course"] == qa_packs.NO_COURSE and loaded["folder_path"] is None and loaded["questions"] == 3
+    # a folder anywhere on the computer is kept as an absolute path and read
+    deck = tmp_path / "면접 자료"
+    deck.mkdir()
+    away = qa_packs.create(root, "", deck)
+    assert away["title"] == "면접 자료" and away["course"] == qa_packs.NO_COURSE and away["folder_ok"]
+    assert qa_packs.load(root, away["id"])["folder_path"] == deck.resolve()
+    # it stays course-less: a course folder is refused, another loose folder is fine
+    assert "과목이 없는 발표" in qa_packs.set_folder(root, away["id"], root / "구조역학")["error"]
+    other = tmp_path / "면접 자료 2"
+    other.mkdir()
+    assert qa_packs.set_folder(root, away["id"], other)["folder_ok"]
+    # an old pack.json with no course reads as course-less instead of refusing to start
+    old = Path(bare["path"]) / "pack.json"
+    meta = json.loads(old.read_text(encoding="utf-8"))
+    meta["course"] = ""
+    old.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    assert qa_packs.load(root, bare["id"])["course"] == qa_packs.NO_COURSE
+    # the helper starts with it; the shared course-less name is a real consent unit
+    session = FakeSession(root)
+    stop = threading.Event()
+    stop.set()
+    assert qa_assist.run(root, "", None, pack_id=bare["id"], session_factory=lambda: session, live_reader=dict,
+                         stop=stop)["ok"]
+    assert "Q01" in session.sent[0]
+    from lecturehub.transcription.consent import named
+    assert named(qa_packs.NO_COURSE)

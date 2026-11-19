@@ -125,3 +125,54 @@ def test_join_does_not_hold_the_library_while_ffmpeg_encodes(library):
     c.commit()
     assert wrote == [True]
     assert c.execute("SELECT title FROM Lecture WHERE id = ?", (first["lecture_id"],)).fetchone()[0].startswith("다른 프로세스")
+
+
+def test_join_003_a_laptop_mic_piece_joins_a_phone_piece_but_pc_sound_stays_apart(library):
+    """2026-11-09: the laptop battery died and the class went on in the phone — mic and phone are one room recording."""
+    root, c = library
+    a = app_ingest.link_recording(c, session(root, "20260929_194942_a_mic", "2026-09-29T19:49:42+09:00",
+                                             1790679000000, mode="mic"))
+    b = app_ingest.link_recording(c, session(root, "20260929_201500_b_mic", "2026-09-29T20:15:00+09:00",
+                                             1790679000000 + 25 * 60_000, mode="mic"))
+    assert join._kind("app_mic") == join._kind("other") == join._kind("phone") == "room"
+    assert join._kind("app_loopback") == "pc"
+    assert [x["id"] for x in join.candidates(c, a["media_id"])] == [b["media_id"]]
+    assert len(join.plan(c, [a["media_id"], b["media_id"]])["pieces"]) == 2
+
+
+def test_join_004_short_result_is_refused_and_discarding_a_join_frees_its_pieces(library):
+    from lecturehub.index import discard
+
+    root, c = library
+    first, second = _two(library)
+
+    def concat(sources, target):
+        target.write_bytes(b"short synthetic join")
+
+    total = join.plan(c, [first["media_id"], second["media_id"]])["duration_ms"]
+    with pytest.raises(ValueError, match="조각들보다 짧습니다"):
+        join.join(c, root, [first["media_id"], second["media_id"]], concat=concat,
+                  probe=lambda path: MediaMetadata(total - 60_000, "mp3", 48000, 1))
+    assert not list((root / "_lecturehub" / "derived").glob("joined_*.mp3"))
+    result = join.join(c, root, [first["media_id"], second["media_id"]], concat=concat,
+                       probe=lambda path: MediaMetadata(total, "mp3", 48000, 1))
+    assert join.joined_parts(c) == {first["media_id"], second["media_id"]}
+    discard._evidence(c, result["joined_id"], "discarded", {"decided_by": "user"})
+    assert join.joined_parts(c) == set()
+
+
+def test_join_005_real_ffmpeg_joins_pieces_with_different_codecs(tmp_path):
+    """The concat demuxer dropped an M4A after an MP3 (83 of 108 min); the concat filter keeps both."""
+    import shutil
+    import subprocess
+
+    from lecturehub.index.media import probe_media
+
+    if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
+        pytest.skip("ffmpeg not installed")
+    mp3, m4a, out = tmp_path / "앞 (합성).mp3", tmp_path / "뒤 (합성).m4a", tmp_path / "joined.mp3"
+    for target, seconds, codec in ((mp3, 3, "libmp3lame"), (m4a, 4, "aac")):
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"sine=frequency=440:duration={seconds}",
+                        "-ac", "2", "-ar", "44100", "-c:a", codec, str(target)], check=True)
+    join._ffmpeg_concat([mp3, m4a], out)
+    assert abs(probe_media(out).duration_ms - 7000) < 400

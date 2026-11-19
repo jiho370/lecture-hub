@@ -242,7 +242,7 @@ def keep_lossless() -> bool:
     return load().get("keep_lossless") is True
 
 # ---------- 그스룸 owner preferences (full edition only; the public build never shows or reads them, user 2026-11-14)
-ROOMS_NEUTRAL = {"floor_first": None, "avoid": [], "prefer_monitor": False, "center": None}
+ROOMS_NEUTRAL = {"floor_first": None, "even_first": False, "avoid": [], "prefer_monitor": False, "center": None}
 
 
 def gsr_companions() -> list[list[str]]:
@@ -296,7 +296,8 @@ def clean_gsr_rooms(prefs: dict) -> dict:
         raise ValueError("미룰 방은 G404처럼 적어 주세요(12개까지)")
     if center is not None and not 200 <= center < 500:
         raise ValueError("가까운 방 번호는 416처럼 방 번호로 적어 주세요")
-    return {"floor_first": floor, "avoid": avoid, "prefer_monitor": bool(prefs.get("prefer_monitor")), "center": center}
+    return {"floor_first": floor, "even_first": bool(prefs.get("even_first")), "avoid": avoid,
+            "prefer_monitor": bool(prefs.get("prefer_monitor")), "center": center}
 
 
 def set_gsr_rooms(prefs: dict) -> dict:

@@ -427,6 +427,25 @@ def take(root: Path, file_id: int, *, beside: bool = False, allow_big: bool = Fa
     return {"state": how, "path": str(target), "name": target.name}
 
 
+def take_all(root: Path, *, download: Callable[[str, Path], None] = _download,
+             look_in: list[Path] | None = None) -> dict:
+    """[빠진 파일 모두 받기] (user request 2026-11-14): every file that is only in Downloads or nowhere, one by one
+    through ``take``. Files with another size (the user's notes) and big files are left for their own button."""
+    rows = [r for r in compare(root, look_in=look_in) if r["state"] in ("local", "missing")]
+    done, failed = [], []
+    for row in rows:
+        if row["big"]:
+            failed.append({"name": row["name"], "course": row["course"], "error": "큰 파일이라 따로 받습니다"})
+            continue
+        try:
+            got = take(root, row["id"], download=download, look_in=look_in)
+            done.append({"name": got["name"], "course": row["course"], "state": got["state"]})
+        except (ValueError, OSError) as exc:
+            failed.append({"name": row["name"], "course": row["course"], "error": str(exc)})
+    return {"taken": done, "failed": failed, "moved": sum(d["state"] == "moved" for d in done),
+            "downloaded": sum(d["state"] == "downloaded" for d in done)}
+
+
 def keep(root: Path, file_id: int) -> dict:
     """The user's answer to a changed file: mine stays, do not ask again for this eTL version."""
     row = next((r for r in compare(root, look_in=[]) if r["id"] == int(file_id)), None)

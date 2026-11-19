@@ -40,7 +40,9 @@ GAP_S = 20               # between chunks (back-to-back sends seemed to draw ref
 REFUSED_WAIT_S = 60      # a refusal is retried once after this (2026-09-29: every retry after 60 s worked)
 SOURCE = Path(__file__).resolve().parent / "assets" / "mai_aside.js"
 ACCEPTED_AUTHORITY = (CONFIRMED, "once_for_this_recording")
-RETRY_ONCE = ("couldnt_read", "submit_check", "timeout", "empty")
+# signin: the session lapsed while the account still looked signed in (L-017) — the next run logs in again first.
+# not_ready: the page had not drawn its Verbatim box yet (L-027).
+RETRY_ONCE = ("couldnt_read", "submit_check", "timeout", "empty", "signin", "not_ready")
 LOGIN_MESSAGE = ("Aside에서 MAI 로그인 필요 — Aside 창에서 playground.microsoft.ai에 로그인한 뒤 [다시]를 누르세요"
                  "(저장된 계정 클릭만으로 안 되는 경우)")
 
@@ -179,7 +181,7 @@ def run(job: Job, deps: Deps, *, execute: Callable | None = None, stop=None,
             if (err in RETRY_ONCE or err == "starting") and tries < 2 and not (stop is not None and stop.is_set()):
                 sleep(5)
                 continue
-            if result.get("login_required"):
+            if result.get("login_required") or err == "signin":
                 return _stop(job, deps, entry, LOGIN_MESSAGE, login_required=True)
             return _stop(job, deps, entry, f"{label}: {result.get('error') or err or '알 수 없는 오류'}")
         job.state["uploader"]["done"] = number + 1

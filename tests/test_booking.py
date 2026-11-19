@@ -338,7 +338,7 @@ def test_GSR_006_book_runs_claude_and_records_status_and_log(root):
     assert entry["kind"] == "book" and entry["ok"] and entry["room"] == "G415" and entry["by"] == "app"
     state = svc.state()
     assert state["job"]["state"] == "done" and state["active"][0]["when"] == "9/30(수) 15:00~18:00"
-    assert state["active"][0]["auto_at"] == "17:53 자동반납"
+    assert state["active"][0]["auto_at"] == "17:31 자동반납"
 
 
 def test_GSR_006_book_input_is_checked_before_claude_runs(root):
@@ -389,11 +389,11 @@ def test_GSR_006_failed_booking_keeps_alternatives_for_the_screen(root):
 def test_GSR_007_auto_return_fires_once_inside_the_window(root):
     store.save_status(root, [booking("1", "2026-09-29 15:00:00", "2026-09-29 18:00:00", status=3, returnable=True),
                              booking("2", "2026-09-29 15:00:00", "2026-09-29 18:00:00", status=5)], "app", at(15))
-    now = {"t": at(17, 50)}
+    now = {"t": at(17, 30)}
     runner = Runner({"ok": True, "id": "1", "room": "G415", "bookings": []})
     svc = RoomService(root, list, lambda: now["t"], runner, start_thread=lambda fn: fn())
-    assert svc.tick() is None  # 17:50 < 18:00 - 7 min
-    now["t"] = at(17, 53)
+    assert svc.tick() is None  # 17:30 < 18:00 - 29 min (user 2026-11-14)
+    now["t"] = at(17, 31)
     assert svc.tick() == {"ok": True}
     assert runner.calls == [{"action": "return", "id": "1"}]
     assert store.read_log(root)[-1]["by"] == "app-auto"
@@ -426,10 +426,10 @@ def test_GSR_010_due_and_rules_for_read_the_shared_files(root):
                              booking("2", "2026-09-30 15:00:00", "2026-09-30 18:00:00"),
                              booking("3", "2026-09-29 11:00:00", "2026-09-29 14:00:00", status=4)], "app", at(12))
     store.append_log(root, {"kind": "return", "id": "2", "ok": True})
-    svc, _ = make(root, now=at(19, 10))
+    svc, _ = make(root, now=at(18, 50))
     assert svc.due_returns() == [{"id": "1", "seat": "G415", "start": "2026-09-29 18:00:00",
-                                  "end": "2026-09-29 19:30:00", "return_at": at(19, 25).isoformat(timespec="seconds")}]
-    assert make(root, now=at(19, 25))[0].due_returns() == []  # too late to schedule
+                                  "end": "2026-09-29 19:30:00", "return_at": at(19, 1).isoformat(timespec="seconds")}]
+    assert make(root, now=at(19, 0))[0].due_returns() == []  # too late to schedule
     store.save_settings(root, [{"weekday": "수", "start": "15:00"}, {"weekday": "수", "start": "19:00", "enabled": False},
                                {"weekday": "목", "start": "13:00"}], True)
     plan = svc.rules_for(date(2026, 9, 30))
@@ -491,12 +491,12 @@ def test_GSR_014_monitor_room_list_is_the_same_in_python_and_the_core():
 
 
 # The order tests below were written for the owner's room preferences (2026-10-17), now passed in from settings.
-OWNER_ROOMS = "\nGSR.useRoomPrefs({floor_first: 4, avoid: ['G404', 'G405'], prefer_monitor: true, center: 416.5});\n"
+OWNER_ROOMS = "\nGSR.useRoomPrefs({floor_first: 4, even_first: true, avoid: ['G404', 'G405'], prefer_monitor: true, center: 416.5});\n"
 
 
 def test_GSR_room_order_without_preferences_is_slack_then_name(tmp_path):
     out = run_core(tmp_path, FLOOR4 + """
-GSR.useRoomPrefs({floor_first: null, avoid: [], prefer_monitor: false, center: null});
+GSR.useRoomPrefs({floor_first: null, even_first: false, avoid: [], prefer_monitor: false, center: null});
 const rooms = all.map((n) => room(n, free(10, n === 'G430' ? 15 : 13))).concat([room('G204', free(10, 13), 2)]);
 console.log(JSON.stringify({ order: names(GSR.orderRooms(rooms, '1000', 180)) }));
 """)
@@ -512,18 +512,25 @@ def test_GSR_saved_companions_and_room_order_full_build_only(monkeypatch):
     api = Backend.__new__(Backend)
     assert api.gsr_companions_set("가나 20200001\n다라 20200002")["count"] == 2
     assert api.gsr_companions_get()["rows"][0] == ["가나", "20200001"]
-    assert api.gsr_rooms_set({"floor_first": 4, "avoid": "g404, G405", "center": "416.5", "prefer_monitor": True})["ok"]
-    assert settings.gsr_rooms() == {"floor_first": 4, "avoid": ["G404", "G405"], "prefer_monitor": True, "center": 416.5}
+    assert api.gsr_rooms_set({"floor_first": 4, "even_first": True, "avoid": "g404, G405", "center": "416.5",
+                              "prefer_monitor": True})["ok"]
+    assert settings.gsr_rooms() == {"floor_first": 4, "even_first": True, "avoid": ["G404", "G405"], "prefer_monitor": True,
+                                    "center": 416.5}
     assert not api.gsr_rooms_set({"floor_first": 3})["ok"]
     seen = []
     monkeypatch.setattr(browser.claude_cli, "run", lambda action, stop=None: seen.append(action) or {"ok": True})
     browser.run({"action": "book"}, which="chrome")
-    assert seen[-1]["rooms"]["avoid"] == ["G404", "G405"]
+    assert seen[-1]["rooms"]["avoid"] == ["G404", "G405"] and seen[-1]["rooms"]["even_first"] is True
+    assert seen[-1]["companions"] == [["가나", "20200001"], ["다라", "20200002"]]  # a booking without typed names: the saved list
+    browser.run({"action": "book", "companions": [["마바", "20200003"]]}, which="chrome")
+    assert seen[-1]["companions"] == [["마바", "20200003"]]  # typed names win
 
     monkeypatch.setenv("LECTUREHUB_EDITION", "public")
     assert not api.gsr_companions_get()["ok"] and not api.gsr_rooms_set({})["ok"]
     browser.run({"action": "list"}, which="chrome")
     assert "rooms" not in seen[-1]
+    browser.run({"action": "book", "user_confirmed": True}, which="chrome")
+    assert seen[-1]["companions"] == []  # the public build never reads a saved list
 
 
 def test_GSR_companions_typed_per_booking_go_into_the_action_only(root):
@@ -540,6 +547,21 @@ def test_GSR_chat_booking_waits_for_the_typed_companions(root):
     svc, runner = make(root, {"ok": True, "action": "book", "bookings": []})
     blocked = svc.book("2026-09-30", "15:00", by="chat")
     assert blocked["needs_confirmation"] and blocked["needs_companions"] and not runner.calls
+
+
+def test_GSR_full_build_chat_booking_uses_the_saved_companions(root, monkeypatch):
+    """User 2026-11-19: the owner's build keeps its 그스룸 features — with three names saved on this PC a chat booking
+    goes ahead like the owner's app did; with fewer it still waits for the typed box, and the public build always waits."""
+    from lecturehub.core import settings
+
+    svc, runner = make(root, {"ok": True, "action": "book", "bookings": []})
+    settings.set_gsr_companions([["가나", "20200001"], ["다라", "20200002"]])
+    assert svc.book("2026-09-30", "15:00", by="chat").get("needs_companions") and not runner.calls
+    settings.set_gsr_companions([["가나", "20200001"], ["다라", "20200002"], ["마바", "20200003"]])
+    assert svc.book("2026-09-30", "15:00", by="chat")["ok"] and len(runner.calls) == 1
+    assert "20200001" not in json.dumps(store.read_log(root), ensure_ascii=False)
+    monkeypatch.setenv("LECTUREHUB_EDITION", "public")
+    assert svc.book("2026-09-30", "15:00", "과제", "G405", by="chat").get("needs_confirmation")
 
 
 def run_core(tmp_path, body, raw_fetch=False):
@@ -569,7 +591,7 @@ const names = (rooms) => rooms.map((r) => r.name);
 FLOOR4 = "const all = ['G404','G405','G410','G413','G416','G420','G430'];"
 
 
-def test_GSR_014_order_is_floor_then_slack_then_monitor_then_the_middle_with_the_end_rooms_last(tmp_path):
+def test_GSR_014_order_is_floor_then_even_then_slack_then_monitor_then_the_middle_with_the_end_rooms_last(tmp_path):
     out = run_core(tmp_path, FLOOR4 + """
 const open = (n, to) => room(n, free(10, to));            // free from 10:00 to `to`; a 3-hour booking at 10:00 ends 13:00
 const rooms = (slackOf) => all.map((n) => open(n, slackOf.includes(n) ? 15 : 13));
@@ -582,14 +604,13 @@ console.log(JSON.stringify({
   everyoneHasSlack: order(all),
 }));
 """)
-    # nobody has slack: the monitor room outside the ends first, the rest by distance to the middle, then the end rooms
-    # (G405 is a monitor room but also an end room: the end rule comes first, so it follows every other room)
-    base = ["G413", "G416", "G420", "G410", "G430", "G405", "G404"]
+    # even rooms first (user 2026-11-09, again 2026-11-14), then within each: end rooms last, slack, monitor, the middle
+    base = ["G416", "G420", "G410", "G430", "G404", "G413", "G405"]
     assert out["noSlackAnywhere"] == base and out["everyoneHasSlack"] == base
-    assert out["slackOnMiddle"] == ["G416", "G413", "G420", "G410", "G430", "G405", "G404"]   # a room that stays free afterwards wins
-    assert out["slackOnFarRoom"] == ["G430", "G413", "G416", "G420", "G410", "G405", "G404"]
-    # the exception: an end room is the last choice even when it is the only one with slack (slack still orders the two ends)
-    assert out["slackOnAnEndRoomOnly"] == ["G413", "G416", "G420", "G410", "G430", "G404", "G405"]
+    assert out["slackOnMiddle"] == base   # G416 already leads the even rooms
+    assert out["slackOnFarRoom"] == ["G430", "G416", "G420", "G410", "G404", "G413", "G405"]   # slack wins among even rooms
+    # an end room stays behind the other even rooms even when it is the only one with slack, but ahead of every odd room
+    assert out["slackOnAnEndRoomOnly"] == base
 
 
 def test_GSR_014_the_end_rooms_are_fixed_names_not_the_lowest_and_highest_of_the_day(tmp_path):
@@ -597,7 +618,7 @@ def test_GSR_014_the_end_rooms_are_fixed_names_not_the_lowest_and_highest_of_the
 const rooms = ['G402', 'G404', 'G405', 'G416', 'G432'].map((n) => room(n, free(10, 13)));   // G402 and G432 exist: they are not ends
 console.log(JSON.stringify({ order: names(GSR.orderRooms(rooms, '1000', 180)) }));
 """)
-    assert out["order"] == ["G416", "G402", "G432", "G405", "G404"]   # G405 (monitor) is ahead of G404 only because both are ends
+    assert out["order"] == ["G416", "G402", "G432", "G404", "G405"]   # even first; G404 is an end room, so after G402·G432
 
 
 def test_GSR_014_fourth_floor_beats_second_floor_and_second_floor_keeps_its_name_order(tmp_path):
@@ -608,7 +629,7 @@ const mixed = [...second, ...ends, ...all.filter((n) => !['G404', 'G405'].includ
 console.log(JSON.stringify({ order: names(GSR.orderRooms(mixed, '1000', 180)) }));
 """)
     # the 4th floor wins even with only its end rooms left; the 2nd floor follows (slack for all, no monitor info, name order)
-    assert out["order"] == ["G405", "G404", "G204", "G205", "G211"]
+    assert out["order"] == ["G404", "G405", "G204", "G205", "G211"]
 
 
 def test_GSR_014_no_slack_at_closing_time_and_the_middle_decides_among_equals(tmp_path):
@@ -626,7 +647,7 @@ def test_GSR_014_when_a_booking_is_shortened_the_same_order_breaks_ties_without_
 const rooms = all.map((n) => room(n, free(10, n === 'G404' ? 13 : 12)));
 console.log(JSON.stringify({ ranked: names(GSR.rankRooms(rooms, '1000', null)) }));
 """)
-    assert out["ranked"] == ["G413", "G416", "G420", "G410", "G430", "G405", "G404"]
+    assert out["ranked"] == ["G416", "G420", "G410", "G430", "G404", "G413", "G405"]
 
 
 # ---------------------------------------------------------------- any length, any start the site allows (2026-10-17)

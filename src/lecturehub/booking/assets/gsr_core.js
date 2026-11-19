@@ -20,6 +20,7 @@
     // 방 고르는 취향(req.rooms, useRoomPrefs)은 앱이 보내지 않는다. 기본은 취향 없음.
     preferFloor: null,       // 이 층을 먼저(예: 4)
     endRooms: [],            // 다른 방이 있으면 뒤로 미룰 방(예: 양끝 방) — 뒤에 여유가 있어도, 모니터 방이어도
+    evenFirst: false,        // 짝수 번호 방을 먼저(층 다음)
     monitorFirst: false,     // 모니터 방을 먼저
     center: null,            // 이 방 번호(예: 416.5)에 가까운 방부터 — 같은 층에서만
     exclude: ['G431'],       // 개방형(예약 없이 선착순)
@@ -85,7 +86,7 @@
 
   const fits = (room, start, dur) => slotsOf(start, dur).every((s) => room.able.has(s));
 
-  // ---- 방 고르는 순서: (설정한 층 먼저) → (미룰 방은 맨 뒤) → 뒤에 여유 있는 방 → (모니터 방) → (설정한 방 번호에 가까운 방) → 이름순.
+  // ---- 방 고르는 순서: (설정한 층 먼저) → (짝수 방 먼저) → (미룰 방은 맨 뒤) → 뒤에 여유 있는 방 → (모니터 방) → (설정한 방 번호에 가까운 방) → 이름순.
   // 괄호 안은 설정(req.rooms)이 있을 때만 쓴다.
   // 순수 함수: 방 목록·시작·길이만 보고 정한다(네트워크·시계 없음). rooms = {name, able:Set, sec:{floor}}.
   const roomNo = (name) => Number(String(name).replace(/\D/g, ''));
@@ -100,6 +101,7 @@
     const centerFloor = CFG.center == null ? null : Math.floor(CFG.center / 100);
     const key = (r) => [
       CFG.preferFloor == null || r.sec.floor === CFG.preferFloor ? 0 : 1,
+      CFG.evenFirst && roomNo(r.name) % 2 !== 0 ? 1 : 0,   // (짝수 방 먼저) — 미룰 방·뒤 여유·모니터 방보다 앞(소유자 설정, 사용자 2026-11-09·11-14)
       CFG.endRooms.includes(r.name) ? 1 : 0,
       dur != null && hasSlack(r, start, dur) ? 0 : 1,
       CFG.monitorFirst && CFG.monitorRooms.includes(r.name) ? 0 : 1,
@@ -315,6 +317,7 @@
     if (!prefs || typeof prefs !== 'object') return;
     if ('floor_first' in prefs) CFG.preferFloor = Number.isInteger(prefs.floor_first) ? prefs.floor_first : null;
     if (Array.isArray(prefs.avoid)) CFG.endRooms = prefs.avoid.filter((n) => /^G\d{3}$/.test(String(n))).map(String);
+    if ('even_first' in prefs) CFG.evenFirst = !!prefs.even_first;
     if ('prefer_monitor' in prefs) CFG.monitorFirst = !!prefs.prefer_monitor;
     if ('center' in prefs) CFG.center = Number.isFinite(prefs.center) ? prefs.center : null;
   }

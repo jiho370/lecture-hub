@@ -215,3 +215,25 @@ def test_audit10_move_never_replaces_a_file_that_appears_meanwhile(tmp_path, mon
     dest.unlink()
     etl_files._move_no_clobber(src, dest)
     assert dest.read_bytes() == b"new" and not src.exists()
+
+
+def test_take_all_moves_or_fetches_every_missing_file_and_leaves_my_notes_and_big_files(semester):
+    """User 2026-11-14: one click for every file that is not in the course folder yet."""
+    root, downloads = semester
+    course = root / "합성수리"
+    (course / "강의자료" / "Week 3.pdf").write_bytes(b"c" * 35)              # my notes on week 3 (another size)
+    (downloads / "Week 5.pdf").write_bytes(b"e" * 50)
+    files = [listed(3, "Week 3.pdf", 30), listed(5, "Week 5.pdf", 50), listed(6, "Week 6.pdf", 60),
+             listed(7, "GIS 자료.zip", etl_files.BIG + 1), listed(8, "잘린 파일.pdf", 80)]
+    etl_files.refresh(root, "합성토큰", canvas(files))
+
+    def download(url, target):
+        target.write_bytes(b"z" * (60 if url.endswith("/6") else 5))
+
+    result = etl_files.take_all(root, download=download, look_in=[downloads])
+    assert (result["moved"], result["downloaded"]) == (1, 1)
+    assert {f["name"] for f in result["failed"]} == {"GIS 자료.zip", "잘린 파일.pdf"}
+    assert (course / "강의자료" / "Week 3.pdf").read_bytes() == b"c" * 35   # never touched
+    assert (course / "강의자료" / "Week 6.pdf").stat().st_size == 60
+    again = etl_files.take_all(root, download=download, look_in=[downloads])
+    assert again["taken"] == [] and len(again["failed"]) == 2

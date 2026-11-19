@@ -10,7 +10,7 @@ from pathlib import Path
 
 from lecturehub.core.textio import decode_text
 
-from . import clova, daglo, gemini_transcribe, mai
+from . import clova, daglo, gemini_transcribe, live_captions, mai
 from .dedupe import deduplicate_files
 from .detect import detect_engine
 from .models import ParsedTranscript, TranscriptParseError, TranscriptSegment
@@ -20,7 +20,8 @@ __all__ = [
     "detect_engine", "parse_file", "parse_files",
 ]
 
-_PARSERS = {"daglo": daglo.parse, "clova": clova.parse, "gemini_transcribe": gemini_transcribe.parse, "mai": mai.parse}
+_PARSERS = {"daglo": daglo.parse, "clova": clova.parse, "gemini_transcribe": gemini_transcribe.parse, "mai": mai.parse,
+            "live_captions": live_captions.parse}
 
 
 def parse_file(path: str | Path) -> ParsedTranscript:
