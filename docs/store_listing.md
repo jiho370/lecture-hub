@@ -1,0 +1,48 @@
+# Microsoft Store 등록 내용 (초안)
+
+Partner Center의 "스토어 목록"에 붙여 넣을 글이다. 한국어를 기본으로, 영어를 두 번째 언어로 둔다. 제출 전에 사용자가 읽고 고친다.
+
+## 제품 정보
+
+| 칸 | 값 |
+|---|---|
+| 앱 이름(예약) | Lecture Hub (이미 있으면 "Lecture Hub - 강의 녹음·정리") |
+| 범주 | 교육 (하위: 학습 도구) |
+| 개인정보 처리방침 URL | https://github.com/jiho370/lecturehub/blob/main/docs/PRIVACY.md |
+| 웹사이트 | https://github.com/jiho370/lecturehub |
+| 지원 연락처 | https://github.com/jiho370/lecturehub/issues |
+| 가격 | 무료, 앱 내 구매 없음 |
+| 시장 | 대한민국만 (eTL·그스룸이 서울대 전용이고, 화면이 한국어뿐이므로). 넓히는 것은 나중에 |
+| 연령 등급 설문 | 폭력·성적 내용·도박 없음. 사용자 간 소통 없음. 인터넷을 쓰고(전사 서비스, 사용자가 동의한 경우), 마이크를 쓴다. 개인 정보를 수집하지 않음(앱 개발자에게 보내는 것 없음) |
+| 제한된 기능(runFullTrust) 사유 | 데스크톱 앱(PyInstaller + WebView2)이라 전체 신뢰 실행이 필요하다. 녹음(WASAPI), 사용자가 고른 학기 폴더의 파일 읽기·쓰기, ffmpeg로 소리 변환을 한다 |
+
+## 설명 (한국어)
+
+수업을 녹음하고, 글로 바꾸고, 슬라이드와 이어서 근거가 달린 강의 정리본을 만드는 앱입니다.
+
+- 녹음: 마이크와 PC 소리(온라인 강의)를 함께 녹음합니다. 절전이나 이어폰을 뺐다 꽂아도 이어서 녹음하고, 끊긴 구간을 기록합니다.
+- 전사: Google Gemini, Groq(Whisper) 중 고른 서비스로 녹음을 글로 바꿉니다. 과목마다 처음 한 번 동의를 묻고, 동의한 과목만 보냅니다. 키는 Windows 자격 증명 관리자에 저장합니다.
+- 정리본: Codex CLI 또는 Claude Code로 전사와 슬라이드를 함께 읽어 강의 노트를 만듭니다. 문장마다 전사의 시각을 근거로 답니다.
+- 체험 학기: 녹음 없이도 만들어 둔 예시 학기로 전체 흐름을 둘러볼 수 있습니다.
+- 내 PC 우선: 녹음과 노트는 사용자가 고른 폴더에만 저장됩니다. 앱 개발자에게 보내는 정보는 없습니다.
+
+수업 녹음은 교수님의 허락을 받은 수업에서만 하세요. eTL 과제 연동과 그룹스터디룸 예약 기능은 서울대학교 전용입니다.
+
+## Description (English)
+
+Record lectures, turn them into text, and build lecture notes that cite the transcript, together with the slides.
+
+- Records the microphone and PC sound together, and keeps going after sleep or a headset unplug.
+- Transcribes with a service you choose (Google Gemini or Groq Whisper), only for courses you consented to.
+- Builds notes with Codex CLI or Claude Code; every statement links to a time in the transcript.
+- Local first: recordings and notes stay in the folder you pick. Nothing is sent to the developer.
+
+The interface is in Korean. Some features (eTL, study-room booking) work only at Seoul National University.
+
+## 스크린샷 (최소 1장, 1366×768 이상)
+
+체험 학기 화면으로 만든다(실제 수업 내용이 보이면 안 됨). 후보: 수업 목록, 녹음 화면, 전사·재생기, 정리본, 설정의 외부 전송 동의.
+
+## 제출 메모(인증 담당자에게)
+
+"This is a desktop app packaged with runFullTrust. To try it without an account or a recording, choose '체험 학기로 둘러보기' on the first screen: it builds a sample semester with a recording, a transcript and a note. Transcription needs the user's own API key and is optional."

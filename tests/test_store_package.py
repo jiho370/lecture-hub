@@ -35,6 +35,12 @@ def test_store_version_has_four_parts_and_a_zero_revision():
             msix.store_version(bad)
 
 
+def test_version_comes_from_the_repository_not_the_compiled_build():
+    from lecturehub import __version__
+
+    assert msix.app_version() == __version__
+
+
 def test_identity_must_look_like_partner_center_values():
     msix.check_identity("12345Synthetic.LectureHub", "CN=00000000-0000-0000-0000-000000000000")
     with pytest.raises(ValueError):

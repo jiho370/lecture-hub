@@ -80,11 +80,13 @@ def find_makeappx() -> Path | None:
     return candidates[0] if candidates else None
 
 
-def app_version(app: Path) -> str:
-    text = (app / "_internal" / "lecturehub" / "__init__.py").read_text(encoding="utf-8")
+def app_version(source: Path = REPO / "src") -> str:
+    """The version in this repository's ``__init__.py`` (the build carries only compiled modules, and
+    tools/build_app.py stamps the same value into the exe)."""
+    text = (source / "lecturehub" / "__init__.py").read_text(encoding="utf-8")
     found = re.search(r'__version__\s*=\s*"([^"]+)"', text)
     if not found:
-        raise SystemExit("version not found in the build")
+        raise SystemExit("version not found")
     return found.group(1)
 
 
@@ -96,6 +98,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--publisher", default=os.environ.get("LECTUREHUB_MSIX_PUBLISHER") or TEST_PUBLISHER)
     parser.add_argument("--publisher-display-name",
                         default=os.environ.get("LECTUREHUB_MSIX_PUBLISHER_DISPLAY") or TEST_PUBLISHER_DISPLAY)
+    parser.add_argument("--version", default=None, help="major.minor.patch (default: this repository's version)")
     args = parser.parse_args(argv)
     app, out = args.app.resolve(), args.out.resolve()
     if not (app / "LectureHub.exe").is_file() or not (app / "LectureHubWorker.exe").is_file():
@@ -108,7 +111,7 @@ def main(argv: list[str] | None = None) -> int:
     makeappx = find_makeappx()
     if makeappx is None:
         raise SystemExit("makeappx.exe not found (Windows SDK). It is on GitHub's Windows runners.")
-    version = app_version(app)
+    version = args.version or app_version()
     stage = out / "msix-stage"
     if stage.exists():
         shutil.rmtree(stage)
