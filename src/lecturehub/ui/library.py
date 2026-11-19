@@ -783,9 +783,23 @@ class Library:
     @_safe
     def etl_board(self) -> dict:
         """eTL announcements and the course files that are not in the course folder yet (index/etl_files.py)."""
-        from lecturehub.index import etl_files
+        from lecturehub.index import etl_board, etl_files
 
-        return etl_files.board(self.root)
+        return {**etl_files.board(self.root), "posts": etl_board.posts(self.root)[:30],
+                "post_check": etl_board.status(self.root)}
+
+    @_safe
+    def etl_board_check(self) -> dict:
+        """[게시판 확인]: read the course boards now (index/etl_board.py) and add dated posts as calendar candidates."""
+        from lecturehub.index import etl_board, etl_sync
+
+        token = etl_sync.load_token()
+        if not token:
+            raise ValueError("eTL에 연결돼 있지 않습니다. 먼저 [eTL 연결]에서 토큰을 넣어 주세요")
+        result = etl_board.refresh(self.root, token)
+        with self._open() as connection, connection:
+            found = etl_board.import_candidates(connection, etl_board.posts(self.root))
+        return {**result, **found}
 
     @_safe
     def etl_file_take(self, file_id: int, beside: bool = False, allow_big: bool = False) -> dict:
@@ -1008,8 +1022,19 @@ class Library:
                     etl_files.refresh(self.root, etl_sync.load_token())
                 except Exception:  # noqa: BLE001, S110 - the deadlines above are what must not fail
                     pass
+            from lecturehub.index import etl_board
+
+            board_posts = None
+            if etl_sync.load_token() and etl_board.due(self.root):  # course boards once a week (user 2026-11-20)
+                try:
+                    etl_board.refresh(self.root, etl_sync.load_token())
+                    board_posts = etl_board.posts(self.root)
+                except Exception:  # noqa: BLE001, S110 - kept in board_sync.json, shown beside [게시판 확인]
+                    pass
             with self._open() as connection, connection:
                 etl = calendar_events.import_etl(connection, self.root / "_lecturehub" / "etl" / "assignments.json")
+                if board_posts:
+                    etl_board.import_candidates(connection, board_posts)
             from datetime import datetime
 
             notices = self.notices_scan(datetime.now().astimezone().date())

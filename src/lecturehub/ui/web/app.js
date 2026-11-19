@@ -892,7 +892,7 @@
       (e.kind === "assignment" && ed("assignment") ? `<span class="hw-acts"><button class="mini" data-hw="${e.id}" title="과제 파일·작성요령·관련 수업 노트를 모아 Claude Code로 과제를 시작합니다">과제 준비</button><button class="mini" data-hwopen="${e.id}" title="모아 둔 과제 폴더 열기">폴더</button></span>` : "") + `</div>`).join("");
     const holds = side ? side.holds : 0, cands = r ? r.candidates.length : 0;
     const checks = (holds ? `<div class="td" data-inbox="1"><span class="dd">${holds}건</span><span class="what">확인함 — 어느 수업 것인지 골라 줄 녹음·파일</span></div>` : "") +
-      (cands ? `<div class="td" data-cands="1"><span class="dd">${cands}건</span><span class="what">달력 후보 — 수업 중 언급된 날짜</span></div>` : "") + etlTodo();
+      (cands ? `<div class="td" data-cands="1"><span class="dd">${cands}건</span><span class="what">달력 후보 — 수업 중 언급·게시판 글의 날짜</span></div>` : "") + etlTodo();
     $("todo").innerHTML = `<div class="sl">오늘 수업</div>${classes || `<div class="none">오늘은 수업이 없습니다</div>`}` +
       `<div class="sl">마감·시험 (3주 안)</div>${due || `<div class="none">3주 안에 잡힌 일정이 없습니다</div>`}` +
       (checks ? `<div class="sl">확인할 것</div>${checks}` : "");
@@ -902,8 +902,9 @@
   function etlTodo() {
     const b = ui.homeBoard; if (!b) return "";
     const since = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10);
-    const fresh = b.announcements.filter((a) => a.posted.slice(0, 10) >= since);
-    return (fresh.length ? `<div class="td" data-cands="1"><span class="dd">${fresh.length}건</span><span class="what">eTL 새 공지<small>${esc(fresh.slice(0, 2).map((a) => a.course + " · " + a.title).join(" / "))}</small></span></div>` : "") +
+    const fresh = [...b.announcements, ...(b.posts || [])].filter((a) => a.posted.slice(0, 10) >= since)
+      .sort((x, y) => (x.posted < y.posted ? 1 : -1));
+    return (fresh.length ? `<div class="td" data-cands="1"><span class="dd">${fresh.length}건</span><span class="what">eTL 새 공지·게시판 글<small>${esc(fresh.slice(0, 2).map((a) => a.course + " · " + a.title).join(" / "))}</small></span></div>` : "") +
       (b.files.length ? `<div class="td" data-cands="1"><span class="dd">${b.files.length}개</span><span class="what">eTL 자료 — 과목 폴더에 없는 파일<small>${b.files.some((f) => f.case === "etl" || f.case === "both") ? "eTL에서 바뀐 자료 있음" : b.files.some((f) => f.state === "changed") ? "내가 고친 파일 확인" : "받기·옮기기"}</small></span></div>` : "");
   }
 
@@ -2251,7 +2252,15 @@
           : `${size(f.size)} · eTL ${esc(f.updated.slice(0, 10))}${f.big ? " · 큰 파일" : ""}`;
         return `<div class="ef ${f.state}"><div><b>${esc(f.course)}</b> ${esc(f.name)} <small>${f.state === "changed" ? who[f.case] : what[f.state]}</small></div><div class="nsub">${detail}</div><div class="eacts">${acts}</div></div>`;
       }).join("");
+      /* course boards (게시판 tab): read on [게시판 확인] or once a week (user 2026-11-20) */
+      const pc = b.post_check || {}, posts = (b.posts || []).slice(0, state.allPosts ? 30 : 5);
+      const postRows = posts.map((p) =>
+        `<div class="ann${open.has(p.id) ? " open" : ""}" data-ann="${esc(p.id)}"><div class="ah"><span class="num">${esc(mdText(p.posted.slice(0, 10)))}</span><b>${esc(p.course)}</b><span>${esc(p.title)}<small> · ${esc(p.board)}</small></span></div>` +
+        (open.has(p.id) ? `<div class="at">${esc(p.text)}<div class="nsub">${esc(p.author)}${p.attachments ? ` · 첨부 ${p.attachments}개` : ""} · eTL 게시판에서 보기: ${esc(p.url)}</div></div>` : "") + `</div>`).join("");
+      const checked = pc.ok_at ? `${ago(pc.ok_at)} 확인` : "아직 확인 안 함";
+      const postHead = `<div class="sl">eTL 게시판 <small>${checked}${pc.error && (!pc.ok_at || pc.error_at > pc.ok_at) ? ` · <span class="warn">${esc(pc.error)}</span>` : ""}</small> <span class="link" data-c="board-check">게시판 확인</span>${(b.posts || []).length > 5 && !state.allPosts ? ` <span class="link" data-c="posts-all">전체 ${b.posts.length}건</span>` : ""}</div>`;
       return `<div class="sl">eTL 공지${b.announcements.length > 5 && !state.allAnn ? ` <span class="link" data-c="ann-all">전체 ${b.announcements.length}건</span>` : ""}</div>${notes || `<div class="hint">가져온 공지가 없습니다.</div>`}` +
+        postHead + (postRows || `<div class="hint">${pc.ok_at ? "게시판에 글이 없습니다." : "과제 탭·공지에 없고 게시판에만 올라오는 글이 있습니다. [게시판 확인]을 누르면 읽어 옵니다(주 1회는 앱이 열릴 때 저절로)."}</div>`) +
         `<div class="sl">eTL 자료 — 과목 폴더에 없는 것 ${b.files.length}개 <small>(있는 것 ${b.have} / 전체 ${b.total})</small>${b.files.some((f) => f.state !== "changed" && !f.big) ? ` <span class="link" data-etlf="all" data-id="0">빠진 파일 모두 받기 (${b.files.filter((f) => f.state !== "changed" && !f.big).length}개)</span>` : ""}</div>${files || `<div class="hint">${b.total ? "eTL에 올라온 파일이 모두 과목 폴더에 있습니다." : "아직 파일 목록을 가져오지 않았습니다. [지금 가져오기]를 누르세요."}</div>`}` +
         (b.closed.length ? `<div class="nsub">파일 목록을 열어 두지 않은 과목: ${esc(b.closed.join(", "))}</div>` : "");
     };
@@ -2305,13 +2314,14 @@
       const up = r.upcoming.map((e) => `<div class="up" data-edit="${e.id}"><span class="dd">${dday(e.d_day)}</span><span>${e.course ? esc(e.course) + " · " : ""}${esc(e.title)}<small>${mdText(e.date)}${e.start_ms !== null ? " " + hhmm(e.start_ms) : ""}${e.source === "etl" ? " · eTL" : ""}${e.note && e.source !== "etl" ? " · " + esc(e.note) : ""}</small>${hw(e)}</span></div>`).join("") || `<div class="hint">60일 안에 잡힌 일정이 없습니다.</div>`;
       const cand = r.candidates.map((c) => {
         const ev = c.evidence || {};
-        return `<div class="cand"><div><b>${c.course ? esc(c.course) + " · " : ""}${esc(c.kind_label)} ${esc(c.date_text || mdText(c.date))}</b> <small>${esc(c.title)}${ev.engines_agree > 1 ? ` · 엔진 ${ev.engines_agree}개 일치` : " · 한 엔진만"}</small></div>` +
-          `<div class="q">${masked ? "(전사 가림 — 전사 탭의 [전사 보기]를 누르면 인용이 보입니다)" : "“" + esc(ev.quote || "") + "”"}</div>` +
+        const where = ev.post_id ? ` · eTL 게시판 '${esc(ev.board)}' ${esc(mdText((ev.posted || "").slice(0, 10)))}` : ev.engines_agree > 1 ? ` · 엔진 ${ev.engines_agree}개 일치` : " · 한 엔진만";
+        return `<div class="cand"><div><b>${c.course ? esc(c.course) + " · " : ""}${esc(c.kind_label)} ${esc(c.date_text || mdText(c.date))}</b> <small>${esc(c.title)}${where}</small></div>` +
+          `<div class="q">${masked && !ev.post_id ? "(전사 가림 — 전사 탭의 [전사 보기]를 누르면 인용이 보입니다)" : "“" + esc(ev.quote || "") + "”"}</div>` +
           `<div class="acts">${ev.lecture_id ? `<button class="ghost" data-go="${ev.lecture_id}" data-ms="${ev.at_ms || 0}">전사로 가기</button>` : ""}<button class="ghost" data-edit="${c.id}">날짜 고쳐서 확정</button><button class="primary" data-confirm="${c.id}">확정</button><button class="ghost" data-dismiss="${c.id}">무시</button></div></div>`;
       }).join("");
       scrim.querySelector("#calSide").innerHTML = (state.editing ? form() : "") +
-        `<div class="sl">다가오는 일정</div>${up}` + (cand ? `<div class="sl">확인 필요 — 수업 중 언급 ${r.candidates.length}건</div>${cand}` : "") +
-        etlLine() + etlBoard() + `<div class="src">출처: 직접 입력 · eTL 과제 마감·공지·자료 목록(읽기만, 받기는 누를 때만) · 수업 중 발언(확정 전까지 후보)</div>`;
+        `<div class="sl">다가오는 일정</div>${up}` + (cand ? `<div class="sl">확인 필요 — 수업 중 언급·게시판 글 ${r.candidates.length}건</div>${cand}` : "") +
+        etlLine() + etlBoard() + `<div class="src">출처: 직접 입력 · eTL 과제 마감·공지·게시판·자료 목록(읽기만, 받기는 누를 때만) · 수업 중 발언·게시판 글의 날짜(확정 전까지 후보)</div>`;
     };
     const form = () => {
       const e = state.editing, r = state.data;
@@ -2334,6 +2344,13 @@
       if (t.dataset.etlf) return etlFile(t);
       if (t.dataset.ann) { const o = state.openAnn; o.has(t.dataset.ann) ? o.delete(t.dataset.ann) : o.add(t.dataset.ann); return draw(); }
       if (c === "ann-all") { state.allAnn = true; return draw(); }
+      if (c === "posts-all") { state.allPosts = true; return draw(); }
+      if (c === "board-check") {
+        toast("eTL 게시판을 읽는 중…");
+        const r = await api.etl_board_check();
+        toast(r.ok ? `게시판 글 ${r.posts}건 확인 · 달력 후보 새로 ${r.candidates_added}건` + (r.failed.length ? ` · 못 읽은 과목: ${r.failed.join(", ")}` : "") : r.error);
+        return load();
+      }
       if (c === "close") return close();
       if (t.dataset.hw) return prepareAssignment(t.dataset.hw);
       if (t.dataset.hwopen) { const x = await api.assignment_open(t.dataset.hwopen); if (!x.ok) toast(x.error); return; }

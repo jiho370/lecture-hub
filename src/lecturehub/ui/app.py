@@ -1018,6 +1018,11 @@ class Api:
     def etl_board(self):
         return self._library.etl_board()
 
+    def etl_board_check(self):
+        if self._busy():  # network next to a recording: wait (AGENTS §2.7)
+            return {"ok": False, "error": "녹음 중에는 게시판을 읽지 않습니다. 녹음이 끝난 뒤 다시 누르세요."}
+        return self._library.etl_board_check()
+
     def etl_file_take(self, file_id, beside=False, allow_big=False):
         if self._busy():  # a download next to a recording: wait (AGENTS §2.7)
             return {"ok": False, "error": "녹음 중에는 받지 않습니다. 녹음이 끝난 뒤 다시 누르세요."}
