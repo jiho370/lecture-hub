@@ -1,32 +1,32 @@
-# Microsoft Store ?깅줉 ?댁슜 (珥덉븞)
+# Microsoft Store 등록 내용 (초안)
 
-Partner Center??"?ㅽ넗??紐⑸줉"??遺숈뿬 ?ｌ쓣 湲?대떎. ?쒓뎅?대? 湲곕낯?쇰줈, ?곸뼱瑜???踰덉㎏ ?몄뼱濡??붾떎. ?쒖텧 ?꾩뿉 ?ъ슜?먭? ?쎄퀬 怨좎튇??
+Partner Center의 "스토어 목록"에 붙여 넣을 글이다. 한국어를 기본으로, 영어를 두 번째 언어로 둔다. 제출 전에 사용자가 읽고 고친다.
 
-## ?쒗뭹 ?뺣낫
+## 제품 정보
 
-| 移?| 媛?|
+| 칸 | 값 |
 |---|---|
-| ???대쫫(?덉빟) | Lecture Hub (?대? ?덉쑝硫?"Lecture Hub - 媛뺤쓽 ?뱀쓬쨌?뺣━") |
-| 踰붿＜ | 援먯쑁 (?섏쐞: ?숈뒿 ?꾧뎄) |
-| 媛쒖씤?뺣낫 泥섎━諛⑹묠 URL | https://github.com/jiho370/lecturehub/blob/main/docs/PRIVACY.md |
-| ?뱀궗?댄듃 | https://github.com/jiho370/lecturehub |
-| 吏???곕씫泥?| https://github.com/jiho370/lecturehub/issues |
-| 媛寃?| 臾대즺, ????援щℓ ?놁쓬 |
-| ?쒖옣 | ??쒕?援?쭔 (eTL쨌洹몄뒪猷몄씠 ?쒖슱? ?꾩슜?닿퀬, ?붾㈃???쒓뎅?대퓧?대?濡?. ?볧엳??寃껋? ?섏쨷??|
-| ?곕졊 ?깃툒 ?ㅻЦ | ??젰쨌?깆쟻 ?댁슜쨌?꾨컯 ?놁쓬. ?ъ슜??媛??뚰넻 ?놁쓬. ?명꽣?룹쓣 ?곌퀬(?꾩궗 ?쒕퉬?? ?ъ슜?먭? ?숈쓽??寃쎌슦), 留덉씠?щ? ?대떎. 媛쒖씤 ?뺣낫瑜??섏쭛?섏? ?딆쓬(??媛쒕컻?먯뿉寃?蹂대궡??寃??놁쓬) |
-| ?쒗븳??湲곕뒫(runFullTrust) ?ъ쑀 | ?곗뒪?ы넲 ??PyInstaller + WebView2)?대씪 ?꾩껜 ?좊ː ?ㅽ뻾???꾩슂?섎떎. ?뱀쓬(WASAPI), ?ъ슜?먭? 怨좊Ⅸ ?숆린 ?대뜑???뚯씪 ?쎄린쨌?곌린, ffmpeg濡??뚮━ 蹂?섏쓣 ?쒕떎 |
+| 앱 이름(예약) | Lecture Hub (이미 있으면 "Lecture Hub - 강의 녹음·정리") |
+| 범주 | 교육 (하위: 학습 도구) |
+| 개인정보 처리방침 URL | https://github.com/jiho370/lecturehub/blob/main/docs/PRIVACY.md |
+| 웹사이트 | https://github.com/jiho370/lecturehub |
+| 지원 연락처 | https://github.com/jiho370/lecturehub/issues |
+| 가격 | 무료, 앱 내 구매 없음 |
+| 시장 | 대한민국만 (eTL·그스룸이 서울대 전용이고, 화면이 한국어뿐이므로). 넓히는 것은 나중에 |
+| 연령 등급 설문 | 폭력·성적 내용·도박 없음. 사용자 간 소통 없음. 인터넷을 쓰고(전사 서비스, 사용자가 동의한 경우), 마이크를 쓴다. 개인 정보를 수집하지 않음(앱 개발자에게 보내는 것 없음) |
+| 제한된 기능(runFullTrust) 사유 | 데스크톱 앱(PyInstaller + WebView2)이라 전체 신뢰 실행이 필요하다. 녹음(WASAPI), 사용자가 고른 학기 폴더의 파일 읽기·쓰기, ffmpeg로 소리 변환을 한다 |
 
-## ?ㅻ챸 (?쒓뎅??
+## 설명 (한국어)
 
-?섏뾽???뱀쓬?섍퀬, 湲濡?諛붽씀怨? ?щ씪?대뱶? ?댁뼱??洹쇨굅媛 ?щ┛ 媛뺤쓽 ?뺣━蹂몄쓣 留뚮뱶???깆엯?덈떎.
+수업을 녹음하고, 글로 바꾸고, 슬라이드와 이어서 근거가 달린 강의 정리본을 만드는 앱입니다.
 
-- ?뱀쓬: 留덉씠?ъ? PC ?뚮━(?⑤씪??媛뺤쓽)瑜??④퍡 ?뱀쓬?⑸땲?? ?덉쟾?대굹 ?댁뼱?곗쓣 類먮떎 苑귥븘???댁뼱???뱀쓬?섍퀬, ?딄릿 援ш컙??湲곕줉?⑸땲??
-- ?꾩궗: Google Gemini, Groq(Whisper) 以?怨좊Ⅸ ?쒕퉬?ㅻ줈 ?뱀쓬??湲濡?諛붽퓠?덈떎. 怨쇰ぉ留덈떎 泥섏쓬 ??踰??숈쓽瑜?臾산퀬, ?숈쓽??怨쇰ぉ留?蹂대깄?덈떎. ?ㅻ뒗 Windows ?먭꺽 利앸챸 愿由ъ옄????ν빀?덈떎.
-- ?뺣━蹂? Codex CLI ?먮뒗 Claude Code濡??꾩궗? ?щ씪?대뱶瑜??④퍡 ?쎌뼱 媛뺤쓽 ?명듃瑜?留뚮벊?덈떎. 臾몄옣留덈떎 ?꾩궗???쒓컖??洹쇨굅濡??듬땲??
-- 泥댄뿕 ?숆린: ?뱀쓬 ?놁씠??留뚮뱾?????덉떆 ?숆린濡??꾩껜 ?먮쫫???섎윭蹂????덉뒿?덈떎.
-- ??PC ?곗꽑: ?뱀쓬怨??명듃???ъ슜?먭? 怨좊Ⅸ ?대뜑?먮쭔 ??λ맗?덈떎. ??媛쒕컻?먯뿉寃?蹂대궡???뺣낫???놁뒿?덈떎.
+- 녹음: 마이크와 PC 소리(온라인 강의)를 함께 녹음합니다. 절전이나 이어폰을 뺐다 꽂아도 이어서 녹음하고, 끊긴 구간을 기록합니다.
+- 전사: Google Gemini, Groq(Whisper) 중 고른 서비스로 녹음을 글로 바꿉니다. 과목마다 처음 한 번 동의를 묻고, 동의한 과목만 보냅니다. 키는 Windows 자격 증명 관리자에 저장합니다.
+- 정리본: Codex CLI 또는 Claude Code로 전사와 슬라이드를 함께 읽어 강의 노트를 만듭니다. 문장마다 전사의 시각을 근거로 답니다.
+- 체험 학기: 녹음 없이도 만들어 둔 예시 학기로 전체 흐름을 둘러볼 수 있습니다.
+- 내 PC 우선: 녹음과 노트는 사용자가 고른 폴더에만 저장됩니다. 앱 개발자에게 보내는 정보는 없습니다.
 
-?섏뾽 ?뱀쓬? 援먯닔?섏쓽 ?덈씫??諛쏆? ?섏뾽?먯꽌留??섏꽭?? eTL 怨쇱젣 ?곕룞怨?洹몃９?ㅽ꽣?붾８ ?덉빟 湲곕뒫? ?쒖슱??숆탳 ?꾩슜?낅땲??
+수업 녹음은 교수님의 허락을 받은 수업에서만 하세요. eTL 과제 연동과 그룹스터디룸 예약 기능은 서울대학교 전용입니다.
 
 ## Description (English)
 
@@ -39,10 +39,10 @@ Record lectures, turn them into text, and build lecture notes that cite the tran
 
 The interface is in Korean. Some features (eTL, study-room booking) work only at Seoul National University.
 
-## ?ㅽ겕由곗꺑 (理쒖냼 1?? 1366횞768 ?댁긽)
+## 스크린샷 (최소 1장, 1366×768 이상)
 
-泥댄뿕 ?숆린 ?붾㈃?쇰줈 留뚮뱺???ㅼ젣 ?섏뾽 ?댁슜??蹂댁씠硫?????. ?꾨낫: ?섏뾽 紐⑸줉, ?뱀쓬 ?붾㈃, ?꾩궗쨌?ъ깮湲? ?뺣━蹂? ?ㅼ젙???몃? ?꾩넚 ?숈쓽.
+체험 학기 화면으로 만든다(실제 수업 내용이 보이면 안 됨). `docs/store_screenshots/`에 1920×1080 네 장이 있다: 녹음과 실시간 자막, 근거가 달린 정리본, 회차와 전사, 정리본 전체 화면. 웹 체험판(tools/web_trial)을 1.0.0 공개판 화면으로 다시 빌드해 headless Edge로 찍었다.
 
-## ?쒖텧 硫붾え(?몄쬆 ?대떦?먯뿉寃?
+## 제출 메모(인증 담당자에게)
 
-"This is a desktop app packaged with runFullTrust. To try it without an account or a recording, choose '泥댄뿕 ?숆린濡??섎윭蹂닿린' on the first screen: it builds a sample semester with a recording, a transcript and a note. Transcription needs the user's own API key and is optional."
+"This is a desktop app packaged with runFullTrust. To try it without an account or a recording, choose '체험 학기로 둘러보기' on the first screen: it builds a sample semester with a recording, a transcript and a note. Transcription needs the user's own API key and is optional."
