@@ -5,8 +5,9 @@ nothing about the user or this PC in it (only a generic ``User-Agent`` with the 
 release is newer, the window says so and offers to open the download page in the browser. The user downloads
 and installs it themselves.
 
-Off when: the user switched it off in settings (``update_check: false``), ``REPO`` is empty (a build made before
-the public repository existed), or the app runs from source (developers update with git).
+Off when: the user switched it off in settings (``update_check: false``), no repository is named (``REPO`` empty,
+or ``LECTUREHUB_UPDATE_REPO`` set to an empty string), or the app runs from source (developers update with git).
+Until the repository is public the request finds nothing, which reads as "no newer version".
 A failed check is silent: no network must never look like a problem with the app.
 """
 from __future__ import annotations
@@ -19,7 +20,8 @@ import urllib.request
 
 from . import applog, settings
 
-REPO = ""  # "owner/name" of the public repository; filled in when it exists (LECTUREHUB_UPDATE_REPO overrides it)
+REPO = "jiho370/lecturehub"  # "owner/name" of the public repository. LECTUREHUB_UPDATE_REPO overrides it; set to an
+#                             empty string it switches the check off (tests and the self-check do that)
 EVERY_SECONDS = 24 * 3600
 TIMEOUT = 6
 _VERSION = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
@@ -28,7 +30,7 @@ _VERSION = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
 def repo() -> str:
     import os
 
-    value = (os.environ.get("LECTUREHUB_UPDATE_REPO") or REPO).strip()
+    value = os.environ.get("LECTUREHUB_UPDATE_REPO", REPO).strip()  # set but empty = off; not set = REPO
     return value if re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", value) else ""
 
 

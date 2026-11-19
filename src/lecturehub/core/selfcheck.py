@@ -44,11 +44,12 @@ def run(*, window: bool = False, keep: bool = False) -> dict:
     scratch = Path(tempfile.mkdtemp(prefix="lecturehub-selfcheck-"))
     saved = {name: os.environ.get(name) for name in ("LECTUREHUB_SETTINGS", "LECTUREHUB_RECORDER_CONFIG",
                                                      "LECTUREHUB_ROOT", "LECTUREHUB_AGENT_WORKSPACE",
-                                                     "LECTUREHUB_NO_AUTO_COMPACT")}
+                                                     "LECTUREHUB_NO_AUTO_COMPACT", "LECTUREHUB_UPDATE_REPO")}
     os.environ["LECTUREHUB_SETTINGS"] = str(scratch / "appdata" / "settings.json")
     os.environ["LECTUREHUB_RECORDER_CONFIG"] = str(scratch / "appdata" / "recorder.toml")
     os.environ["LECTUREHUB_AGENT_WORKSPACE"] = str(scratch / "agent-workspace")
     os.environ["LECTUREHUB_NO_AUTO_COMPACT"] = "1"  # nothing of the check goes to the real Recycle Bin
+    os.environ["LECTUREHUB_UPDATE_REPO"] = ""  # the page asks for a newer version when it starts: not from a check
     os.environ.pop("LECTUREHUB_ROOT", None)
     try:
         _step(results, "앱 정보", _about)
