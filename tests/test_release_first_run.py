@@ -83,6 +83,7 @@ def test_window_upgrades_only_in_an_installed_or_public_build(tmp_path, monkeypa
         with sqlite3.connect(root / "_lecturehub" / "lecturehub.sqlite") as connection:
             return max(v for (v,) in connection.execute("SELECT version FROM schema_version"))
 
+    monkeypatch.setenv("LECTUREHUB_EDITION", "full")  # said here: this file is also run in the public tree
     Library(root)._ensure()  # the owner's source checkout: upgrades stay a deliberate, hand-run step
     assert version() == newest - 1
     monkeypatch.setattr(sys, "frozen", True, raising=False)

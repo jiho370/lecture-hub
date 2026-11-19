@@ -241,7 +241,7 @@ def test_blocks_from_before_the_bridge_and_before_the_script_reach_the_log(tmp_p
     shutil.copytree(WEB, site)
     page = (site / "index.html").read_text(encoding="utf-8")
     first, script = '<div class="app">', '<script src="app.js"></script>'
-    assert first in page and script in page and page.index(first) < page.index('<script src="german.js">')
+    assert first in page and script in page and page.index(first) < page.index("<script")  # above every script
     page = page.replace(first, '<img src="http://localhost:9/early.png" alt="">' + first, 1)
     page = page.replace(script, script + '<script src="bridge.js"></script><img src="http://localhost:9/between.png" alt="">', 1)
     (site / "index.html").write_text(page, encoding="utf-8")

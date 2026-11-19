@@ -37,7 +37,12 @@ def synthetic_library(root):
                    seq=seq, start_ms=seq * 1000, text=text, chunk_index=0)
 
 
-def test_search_and_status_do_not_create_a_missing_database(tmp_path):
+def test_search_and_status_do_not_create_a_missing_database(tmp_path, monkeypatch):
+    """The owner's source checkout: reading commands never make a database. (An installed build and the public
+    edition make one, because their users have no command line: tests/test_release_first_run.py.)"""
+    from lecturehub.core import db
+
+    monkeypatch.setattr(db, "auto_upgrade_allowed", lambda: False)
     cli._register_all()
     runner = CliRunner()
     for arguments in (["search", "부력"], ["status"]):

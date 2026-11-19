@@ -2,7 +2,8 @@
 
     python tools/build_app.py [--out FOLDER] [--installer] [--ffmpeg pinned|path|none] [--cache FOLDER]
 
-1. exports the public edition into FOLDER/public (tools/export_public.py; personal-data scan must be clean). The scan
+1. exports the public edition into FOLDER/public (tools/export_public.py; personal-data scan must be clean). In the
+   public repository, which is that export and does not carry the export tool, it builds from the repository itself. The scan
    also looks for the terms in LECTUREHUB_PRIVATE_TERMS (a local text file OUTSIDE the repository, one term per line)
    and the course names in the configured semester's 시간표.csv; it warns when it has neither,
 2. runs PyInstaller (packaging/lecturehub.spec) on that export: FOLDER/dist/LectureHub with LectureHub.exe and
@@ -218,14 +219,22 @@ def main(argv: list[str] | None = None) -> int:
     if REPO in out.parents or out == REPO:
         raise SystemExit("--out must be outside the repository")
     public = out / "public"
-    sys.path.insert(0, str(REPO / "tools"))
-    import export_public  # noqa: E402
+    if (REPO / "tools" / "export_public.py").is_file():  # the development repository: export the public edition
+        sys.path.insert(0, str(REPO / "tools"))
+        import export_public  # noqa: E402
 
-    terms = []
-    for source in private_term_sources():
-        terms += ["--terms-from", str(source)]
-    if export_public.main([str(public), *terms]) != 0:
-        raise SystemExit("public export failed (see the scan above)")
+        terms = []
+        for source in private_term_sources():
+            terms += ["--terms-from", str(source)]
+        if export_public.main([str(public), *terms]) != 0:
+            raise SystemExit("public export failed (see the scan above)")
+    else:
+        # The public repository IS the public edition (it was made by that export, which is not part of it): build
+        # from its own files. The marker is checked here and again in the finished build below.
+        if not (REPO / "src" / "lecturehub" / "core" / "edition.json").is_file():
+            raise SystemExit("neither tools/export_public.py nor the public edition marker is here: nothing to build from")
+        public = REPO
+        print("building from this repository (it is the public edition)")
     version = app_version(public / "src")
     env = {**os.environ, "LECTUREHUB_BUILD_SRC": str(public / "src"), "LECTUREHUB_BUILD_VERSION": version}
     subprocess.run([sys.executable, "-m", "PyInstaller", str(public / "packaging" / "lecturehub.spec"), "--noconfirm",

@@ -14,11 +14,16 @@ os.environ["LECTUREHUB_NO_AUTO_COMPACT"] = "1"
 def _isolated_user_settings(tmp_path_factory, monkeypatch):
     """Every test reads its own settings file, never the real %APPDATA%\\LectureHub\\settings.json.
 
-    It carries the one older-semester convention the existing fixtures use (a notes folder called 수업정리html).
+    It carries the conventions the existing fixtures use: a notes folder of an older semester (수업정리html) and
+    the detailed folder layout with a copy of each recording under 녹음본. The layout is written here because its
+    default differs by edition (basic, no copies, in the public one) and this suite also runs in the public tree;
+    a test about the default removes the key.
     Child processes inherit the variable.
     """
     path = tmp_path_factory.mktemp("settings") / "settings.json"
-    path.write_text(json.dumps({"legacy_note_folders": ["수업정리html"]}, ensure_ascii=False), encoding="utf-8")
+    path.write_text(json.dumps({"legacy_note_folders": ["수업정리html"],
+                                "folders": {"style": "detailed", "archive_copies": True}}, ensure_ascii=False),
+                    encoding="utf-8")
     monkeypatch.setenv("LECTUREHUB_SETTINGS", str(path))
     monkeypatch.setenv("LECTUREHUB_AGENT_WORKSPACE", str(path.parent / "agent-workspace"))
     monkeypatch.setenv("LECTUREHUB_LOG_DIR", str(path.parent / "logs"))  # never the real %LOCALAPPDATA% log (core/applog.py)

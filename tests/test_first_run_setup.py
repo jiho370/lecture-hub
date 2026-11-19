@@ -169,5 +169,6 @@ def test_browser_run_hands_the_typed_companions_to_the_adapter(monkeypatch):
 
     monkeypatch.setattr(browser, "aside_cli", Fake)
     crew = [["가나", "20200001"], ["다라", "20200002"]]
-    result = browser.run({"action": "book", "companions": crew}, which="aside")
+    # user_confirmed: the public edition books only what the user confirmed (booking/browser.py); the full one ignores it
+    result = browser.run({"action": "book", "companions": crew, "user_confirmed": True}, which="aside")
     assert result["ok"] and seen["companions"] == crew  # rooms: full build only (test_booking)

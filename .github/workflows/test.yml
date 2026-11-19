@@ -45,3 +45,19 @@ jobs:
 
       - name: Tests
         run: python -m pytest -q
+
+      # The public repository is an export of this one with some features taken out, and it runs this same workflow
+      # on its own files. Its tree is tested here too, so a test that only holds in the full edition is found before
+      # the export is published (2026-11-19: 15 such tests were found only after the first push there).
+      # In the public repository itself the export tool does not exist and this step is skipped.
+      - name: The public edition's tree passes its own tests
+        if: hashFiles('tools/export_public.py') != ''
+        shell: pwsh
+        run: |
+          python tools/export_public.py "$env:RUNNER_TEMP\public"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Push-Location "$env:RUNNER_TEMP\public"
+          python -m pytest -q -p no:cacheprovider
+          $code = $LASTEXITCODE
+          Pop-Location
+          exit $code
