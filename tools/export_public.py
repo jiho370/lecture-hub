@@ -62,7 +62,7 @@ PATTERNS = {
     "claude.ai link": r"claude\.ai/(?:code/)?(?:artifact|public/artifacts|chat)/[A-Za-z0-9-]{20,}",
     # the owner's login must not appear, except as the address of the public repository itself (core/update.py
     # asks it for the latest version; the address is public by definition)
-    "owner github": r"jiho370(?!/lecturehub)",
+    "owner github": r"jiho370(?!/lecturehub\b)",
     "e-mail": r"[A-Za-z0-9._%+-]+@(?:gmail|snu|naver|daum)\.[a-z.]+",
     "student number": r"\b20\d{2}-?\d{5}\b",
     "phone number": r"\b01[016789]-?\d{3,4}-?\d{4}\b",

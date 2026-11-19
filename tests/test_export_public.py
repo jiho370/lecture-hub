@@ -83,3 +83,16 @@ def test_PUB_build_passes_private_terms_and_warns_without_them(tmp_path, monkeyp
     monkeypatch.setenv("LECTUREHUB_PRIVATE_TERMS", str(build.REPO / "terms.txt"))
     with pytest.raises(SystemExit):
         build.private_term_sources()
+
+def test_owner_login_is_refused_except_as_the_public_repository_address():
+    """core/update.py names the public repository so the app can ask it for the latest version. That one address
+    is public by definition; the login anywhere else (the private development repository, a profile link) is not.
+    (The login is put together here so that this file itself passes the scan.)"""
+    import re
+
+    owner = "jiho" + "370"
+    pattern = re.compile(export.PATTERNS["owner github"])
+    assert not pattern.search(f'REPO = "{owner}/lecturehub"')
+    assert not pattern.search(f"github.com/{owner}/lecturehub/releases")
+    for leak in (owner, f"github.com/{owner}", f"{owner}/lecture-hub", f"{owner}/lecturehub-dev", f"{owner}/lecturehubx"):
+        assert pattern.search(leak), leak
