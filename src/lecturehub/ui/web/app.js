@@ -839,9 +839,9 @@
   }
 
   /* ---------- start screen: this month's calendar + today's to-do (user 2026-09-29: "C안처럼") ---------- */
-  function dayAttrs(iso, today, count) {
+  function dayAttrs(iso, today, count, tabStop) {
     const [y, m, d] = iso.split("-").map(Number), wd = "일월화수목금토"[new Date(y, m - 1, d).getDay()];
-    const stop = today && today.slice(0, 7) === iso.slice(0, 7) ? iso === today : d === 1;
+    const stop = tabStop !== undefined ? tabStop : today && today.slice(0, 7) === iso.slice(0, 7) ? iso === today : d === 1;
     return ` role="button" tabindex="${stop ? 0 : -1}" aria-label="${m}월 ${d}일 ${wd}요일${iso === today ? ", 오늘" : ""}${count ? `, 일정 ${count}개` : ""}"`;
   }
   document.addEventListener("keydown", (e) => {
@@ -852,24 +852,49 @@
     if (!next) return;
     e.preventDefault(); all.forEach((x) => { x.tabIndex = -1; }); next.tabIndex = 0; next.focus();
   });
+  const isoOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  function homeToday() {
+    const t = ui.info && ui.info.today_iso ? ui.info.today_iso.split("-").map(Number) : null, now = new Date();
+    return t ? new Date(t[0], t[1] - 1, t[2]) : new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  }
+  /* The start screen opens on this week at the top (5 weeks, across the month end); ◀ ▶ page whole months
+     and [이번 주] comes back (user 2026-11-20). */
+  const HOME_WEEKS = 5;
+  async function homeCalendar(H) {
+    if (!H.week) return { r: await api.calendar(H.year, H.month), cells: null };
+    const today = homeToday(), mon = new Date(today.getFullYear(), today.getMonth(), today.getDate() - (today.getDay() + 6) % 7);
+    const cells = [...Array(HOME_WEEKS * 7)].map((_, i) => new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + i));
+    const months = [...new Set(cells.map((d) => `${d.getFullYear()}-${d.getMonth() + 1}`))].map((k) => k.split("-").map(Number));
+    const parts = await Promise.all(months.map(([y, m]) => api.calendar(y, m)));
+    const bad = parts.find((p) => !p.ok), mine = parts[months.findIndex(([y, m]) => y === today.getFullYear() && m === today.getMonth() + 1)] || parts[0];
+    if (bad) return { r: bad, cells };
+    // upcoming·candidates·next exam do not depend on the month asked; events and 휴강 rows are per month
+    return { r: { ...mine, events: parts.flatMap((p) => p.events), exceptions: parts.flatMap((p) => p.exceptions) }, cells };
+  }
   async function renderHome() {
-    const now = new Date(), H = ui.home || (ui.home = { year: now.getFullYear(), month: now.getMonth() + 1 });
-    const [r, board] = await Promise.all([api.calendar(H.year, H.month), api.etl_board()]);
+    const now = homeToday(), H = ui.home || (ui.home = { week: true, year: now.getFullYear(), month: now.getMonth() + 1 });
+    const [{ r, cells }, board] = await Promise.all([homeCalendar(H), api.etl_board()]);
     showExamChip(r);  // next_exam does not depend on the month shown: no second calendar call
     if (ui.view !== "home") return;
     ui.homeData = r; ui.homeBoard = board.ok ? board : null;
-    $("homeTitle").textContent = `${H.year}년 ${H.month}월`;
+    $("homeWeek").hidden = !!H.week;
+    if (H.week) {
+      const a = cells[0], b = cells[cells.length - 1];
+      $("homeTitle").textContent = `${a.getFullYear()}년 ${a.getMonth() + 1}월 ${a.getDate()}일 – ${b.getMonth() + 1}월 ${b.getDate()}일`;
+    } else $("homeTitle").textContent = `${H.year}년 ${H.month}월`;
     if (!r.ok) { $("homeGrid").innerHTML = `<div class="hint">달력을 열 수 없습니다: ${esc(r.error)}</div>`; renderTodo(null); return; }
-    const first = new Date(H.year, H.month - 1, 1), days = new Date(H.year, H.month, 0).getDate(), lead = (first.getDay() + 6) % 7;
+    const first = new Date(H.year, H.month - 1, 1), lead = H.week ? 0 : (first.getDay() + 6) % 7;
+    const days = cells || [...Array(new Date(H.year, H.month, 0).getDate())].map((_, i) => new Date(H.year, H.month - 1, i + 1));
     const byDay = {}; r.events.forEach((e) => { (byDay[e.date] = byDay[e.date] || []).push(e); });
     const exc = {}; r.exceptions.forEach((e) => { (exc[e.date] = exc[e.date] || []).push(e); });
     let html = "월화수목금토일".split("").map((d) => `<div class="dow">${d}</div>`).join("") + "<div></div>".repeat(lead);
-    for (let d = 1; d <= days; d++) {
-      const iso = `${H.year}-${String(H.month).padStart(2, "0")}-${String(d).padStart(2, "0")}`, list = byDay[iso] || [];
+    days.forEach((day, i) => {
+      const iso = isoOf(day), d = day.getDate(), list = byDay[iso] || [];
+      const label = H.week && (d === 1 || i === 0) ? `${day.getMonth() + 1}/${d}` : `${d}`;  // say where a month starts
       const items = list.slice(0, 3).map((e) => `<div class="ev k-${e.kind}${e.source === "etl" ? " etl" : ""}" data-ev="${e.id}" title="${esc(e.title + (e.note ? " — " + e.note : ""))}">${e.course ? esc(e.course) + " " : ""}${esc(e.kind_label)}</div>`).join("");
       const ex = (exc[iso] || []).map((e) => `<div class="ex" title="${esc(e.note)}">${esc(e.course)} ${esc(e.kind)}${e.confirmation === "confirmed_by_user" ? "" : "(추정)"}</div>`).join("");
-      html += `<div class="day${iso === r.today ? " today" : ""}" data-day="${iso}"${dayAttrs(iso, r.today, list.length)}><span class="n">${d}</span>${ex}${items}${list.length > 3 ? `<div class="more">+${list.length - 3}</div>` : ""}</div>`;
-    }
+      html += `<div class="day${iso === r.today ? " today" : ""}${iso < r.today ? " past" : ""}" data-day="${iso}"${dayAttrs(iso, r.today, list.length, H.week ? iso === r.today : undefined)}><span class="n">${label}</span>${ex}${items}${list.length > 3 ? `<div class="more">+${list.length - 3}</div>` : ""}</div>`;
+    });
     $("homeGrid").innerHTML = html;
     renderTodo(r);
   }
@@ -2879,13 +2904,17 @@
     $("examBtn").onclick = () => openNotes();
     $("importBtn").onclick = () => openImport();
     bindDrop();
-    $("homePrev").onclick = () => { const d = new Date(ui.home.year, ui.home.month - 2, 1); ui.home = { year: d.getFullYear(), month: d.getMonth() + 1 }; renderHome(); };
-    $("homeNext").onclick = () => { const d = new Date(ui.home.year, ui.home.month, 1); ui.home = { year: d.getFullYear(), month: d.getMonth() + 1 }; renderHome(); };
+    // from the week view ◀ shows this whole month and ▶ the next one; after that whole months
+    const homeMonth = (step) => { const H = ui.home, d = new Date(H.year, H.month - 1 + (H.week && step < 0 ? 0 : step), 1); ui.home = { year: d.getFullYear(), month: d.getMonth() + 1 }; renderHome(); };
+    $("homePrev").onclick = () => homeMonth(-1);
+    $("homeNext").onclick = () => homeMonth(1);
+    $("homeWeek").onclick = () => { ui.home = null; renderHome(); };
     $("homeAdd").onclick = () => openCalendar(ui.home.year, ui.home.month, { day: ui.info.today_iso });
     $("homeGrid").addEventListener("click", (e) => {
       const ev = e.target.closest("[data-ev]"), day = e.target.closest("[data-day]");
-      if (ev) openCalendar(ui.home.year, ui.home.month, { id: ev.dataset.ev });
-      else if (day) openCalendar(ui.home.year, ui.home.month, { day: day.dataset.day });
+      const [y, m] = day ? day.dataset.day.split("-").map(Number) : [ui.home.year, ui.home.month];  // the week view crosses months
+      if (ev) openCalendar(y, m, { id: ev.dataset.ev });
+      else if (day) openCalendar(y, m, { day: day.dataset.day });
     });
     $("todo").addEventListener("click", async (e) => {
       const t = e.target.closest("[data-hw],[data-hwopen],[data-lecture],[data-course],[data-ev],[data-inbox],[data-cands]"); if (!t) return;
