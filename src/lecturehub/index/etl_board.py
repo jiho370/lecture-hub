@@ -11,8 +11,9 @@ with the post and joined to the 파일 tab's list by ``etl_files.listed_files``,
 like any other eTL file.
 
 Read-only GETs (the one POST is the launch form itself). Written: ``_lecturehub\\etl\\board_posts.json`` and
-``board_sync.json``. Runs when the user presses [게시판 확인] or once a week at app start (``due``) — not with
-every deadline sync. A post that names 과제/시험/퀴즈 and a date becomes a calendar candidate (never confirmed by
+``board_sync.json``. Runs when the user presses [게시판 확인] or once a day while the app is open (``due``) — not
+with every deadline sync. A new post (with or without files or dates) is told once by a Windows notification and
+stays in the app's banner with its text until 확인함 (``unseen``/``to_tell``/``mark_seen``, ``board_seen.json``). A post that names 과제/시험/퀴즈 and a date becomes a calendar candidate (never confirmed by
 itself) unless a confirmed event of that course, kind and day already exists. Its row is source ``etl`` (the
 column allows user/etl/transcript) with ref ``lxb:<post>#<date words>`` and an Evidence ``board_quote``.
 """
@@ -34,7 +35,8 @@ from lecturehub.core.ids import new_ulid
 
 from . import calendar_events, etl_files, etl_sync
 
-WEEK_S = 7 * 86400
+CHECK_S = 86400               # read the boards once a day
+TELL_DAYS = 14                # a post older than this is not told as new
 POSTS_PER_BOARD = 20          # newest page of each board
 MAX_TEXT = 4000
 HORIZON_DAYS = 150
@@ -179,9 +181,43 @@ def posts(root: Path) -> list[dict]:
 
 
 def due(root: Path, now: float | None = None) -> bool:
-    """Once a week at app start (the user's choice, not every few hours like the deadlines)."""
+    """Once a day while the app is open (first a week, the user's choice; once a day since new posts are told,
+    user 2026-11-20: "파일 없어도 무슨 내용인지, 올라왔다고 알려 주었으면")."""
     ok_at = status(root).get("ok_at")
-    return not ok_at or (now or time.time()) - ok_at >= WEEK_S
+    return not ok_at or (now or time.time()) - ok_at >= CHECK_S
+
+
+# ------------------------------------------------------------------ new posts are told (with or without files)
+def _seen(root: Path) -> dict:
+    found = etl_files._read(_dir(root) / "board_seen.json", {})
+    return {"seen": list(found.get("seen") or []), "told": list(found.get("told") or [])}
+
+
+def unseen(root: Path, now: datetime | None = None) -> list[dict]:
+    """Posts of the last ``TELL_DAYS`` not marked 확인함, newest first (older ones are not news any more)."""
+    since = ((now or datetime.now()) - timedelta(days=TELL_DAYS)).strftime("%Y-%m-%dT%H:%M")
+    seen = set(_seen(root)["seen"])
+    return [p for p in posts(root) if p["id"] not in seen and p.get("posted", "") >= since]
+
+
+def mark_seen(root: Path, ids: list[str]) -> int:
+    state = _seen(root)
+    known = {p["id"] for p in posts(root)}
+    state["seen"] = [i for i in dict.fromkeys(state["seen"] + [str(i) for i in ids]) if i in known]
+    etl_sync._write(_dir(root) / "board_seen.json", state)
+    return len(state["seen"])
+
+
+def to_tell(root: Path, now: datetime | None = None) -> list[dict]:
+    """New posts not yet told by a Windows notification; they are noted as told (the banner stays until 확인함)."""
+    state = _seen(root)
+    told = set(state["told"])
+    new = [p for p in unseen(root, now) if p["id"] not in told]
+    if new:
+        known = {p["id"] for p in posts(root)}
+        state["told"] = [i for i in state["told"] if i in known] + [p["id"] for p in new]
+        etl_sync._write(_dir(root) / "board_seen.json", state)
+    return new
 
 
 def refresh(root: Path, token: str, fetch_with: etl_sync.Fetch = etl_sync._http, launch: Launch = _launch) -> dict:

@@ -94,12 +94,26 @@ def test_only_professor_or_ta_posts_are_kept_and_one_bad_course_does_not_stop_th
     assert found["missing"] == ["탭없는과목"] and found["failed"] == ["막힌과목(ValueError)"]
 
 
-def test_refresh_writes_the_list_and_runs_again_only_after_a_week(semester):
+def test_refresh_writes_the_list_and_runs_again_only_after_a_day(semester):
     assert etl_board.due(semester)
     result = etl_board.refresh(semester, "합성토큰", canvas, launch)
     assert result["posts"] == 2 and etl_board.posts(semester)[0]["id"] == "lxb:501"
     ok_at = etl_board.status(semester)["ok_at"]
-    assert not etl_board.due(semester, ok_at + 6 * 86400) and etl_board.due(semester, ok_at + 7 * 86400)
+    assert not etl_board.due(semester, ok_at + 23 * 3600) and etl_board.due(semester, ok_at + 24 * 3600)
+
+
+def test_new_posts_are_told_once_and_shown_until_seen_even_without_files(semester):
+    from datetime import datetime
+
+    etl_board.refresh(semester, "합성토큰", canvas, launch)
+    now = datetime(2026, 11, 20, 12, 0)
+    # 505 has no file and no date: it is news all the same
+    assert [p["id"] for p in etl_board.unseen(semester, now)] == ["lxb:501", "lxb:505"]
+    assert [p["id"] for p in etl_board.to_tell(semester, now)] == ["lxb:501", "lxb:505"]
+    assert etl_board.to_tell(semester, now) == []                       # one Windows notification per post
+    etl_board.mark_seen(semester, ["lxb:505"])
+    assert [p["id"] for p in etl_board.unseen(semester, now)] == ["lxb:501"]   # the banner keeps the other
+    assert etl_board.unseen(semester, datetime(2026, 12, 10)) == []     # two weeks on it is not new any more
 
 
 @pytest.mark.parametrize(("title", "text", "expected"), [

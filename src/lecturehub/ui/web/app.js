@@ -936,19 +936,37 @@
   /* schedule notices heard in class (AI reads the whole transcript, user request 2026-10-30): a banner until "확인함" */
   async function loadNotices() {
     if (!api || !api.notices) return;
-    const r = await api.notices();
-    if (!r || !r.ok) return;
-    // decided on the calendar already (confirmed or ignored): nothing left to tell
-    const done = r.unseen.filter((n) => n.status === "confirmed" || n.status === "cancelled").map((n) => n.key);
-    if (done.length) api.notices_seen(done);
-    ui.notices = r.unseen.filter((n) => !done.includes(n.key));
+    const [r, posts] = await Promise.all([api.notices(), api.etl_board_new ? api.etl_board_new() : null]);
+    if (posts && posts.ok) ui.boardNew = posts.items;
+    if (r && r.ok) {
+      // decided on the calendar already (confirmed or ignored): nothing left to tell
+      const done = r.unseen.filter((n) => n.status === "confirmed" || n.status === "cancelled").map((n) => n.key);
+      if (done.length) api.notices_seen(done);
+      ui.notices = r.unseen.filter((n) => !done.includes(n.key));
+    }
     renderNotices();
   }
 
+  /* new eTL board posts, with or without files: what was posted, until 확인함 (user 2026-11-20) */
+  function boardNewHtml() {
+    const list = ui.boardNew || [], open = ui.boardOpen || (ui.boardOpen = new Set());
+    if (!list.length) return "";
+    const rows = list.slice(0, 4).map((p) => {
+      const text = (p.text || "").replace(/\s+/g, " ").trim(), long = text.length > 160, full = open.has(p.id);
+      const files = (p.files || []).map((f) => f.name);
+      return `<div class="nb-item" data-key="${esc(p.id)}">
+      <div class="nb-head"><b>${esc(p.course)} · ${esc(p.title)}</b><span class="nb-cert">${esc(mdText(p.posted.slice(0, 10)))} 올림</span></div>
+      <div class="nb-sum">${text ? esc(full || !long ? text : text.slice(0, 160) + "…") : "본문 없음"}</div>
+      <div class="nb-why">${esc(p.board)} · ${esc(p.author)}${files.length ? ` · 첨부: ${esc(files.join(", "))}` : p.attachments ? ` · 첨부 ${p.attachments}개` : " · 첨부 없음"}</div>
+      <div class="nb-acts">${long ? `<button class="mini" data-bn-more="${esc(p.id)}">${full ? "접기" : "내용 전체"}</button>` : ""}<button class="mini" data-bn-seen="${esc(p.id)}">확인함</button></div></div>`;
+    }).join("");
+    return `<div class="nb-top"><b>eTL 게시판 새 글 ${list.length}건</b><small>교수·조교가 올린 글 · 하루 한 번 읽음</small><span class="grow"></span>${list.length > 1 ? `<button class="mini" data-bn-all="1">모두 확인함</button>` : ""}</div>${rows}${list.length > 4 ? `<div class="nb-more">외 ${list.length - 4}건</div>` : ""}`;
+  }
+
   function renderNotices() {
-    const bar = $("noticeBar"), list = ui.notices || [];
-    bar.hidden = !list.length;
-    if (!list.length) { bar.innerHTML = ""; return; }
+    const bar = $("noticeBar"), list = ui.notices || [], board = boardNewHtml();
+    bar.hidden = !list.length && !board;
+    if (!list.length) { bar.innerHTML = board; return; }
     const when = (n) => n.date ? `${dayText(n.date)}${n.date_precision === "approx" ? " 쯤" : ""}` : "날짜 미정";
     const who = { professor: "교수", ta: "조교", student: "학생" };
     const rows = list.slice(0, 4).map((n) => `<div class="nb-item" data-key="${esc(n.key)}">
@@ -958,12 +976,16 @@
       ${n.date_reasoning ? `<div class="nb-why">날짜 근거: ${esc(n.date_reasoning)}</div>` : ""}
       ${n.stt_note ? `<div class="nb-why">잘못 들렸을 수 있음(추정): ${esc(n.stt_note)}</div>` : ""}
       <div class="nb-acts">${n.event_id && n.date ? `<button class="mini" data-nb-cal="${esc(n.key)}">달력에서 확정·무시</button>` : ""}<button class="mini" data-nb-seen="${esc(n.key)}">확인함</button></div></div>`).join("");
-    bar.innerHTML = `<div class="nb-top"><b>수업 중 공지 ${list.length}건</b><small>AI가 전사본 전체를 읽고 찾은 것 · 확정 전까지는 후보</small><span class="grow"></span>${list.length > 1 ? `<button class="mini" data-nb-all="1">모두 확인함</button>` : ""}</div>${rows}${list.length > 4 ? `<div class="nb-more">외 ${list.length - 4}건</div>` : ""}`;
+    bar.innerHTML = `<div class="nb-top"><b>수업 중 공지 ${list.length}건</b><small>AI가 전사본 전체를 읽고 찾은 것 · 확정 전까지는 후보</small><span class="grow"></span>${list.length > 1 ? `<button class="mini" data-nb-all="1">모두 확인함</button>` : ""}</div>${rows}${list.length > 4 ? `<div class="nb-more">외 ${list.length - 4}건</div>` : ""}` + board;
   }
 
   function bindNotices() {
     $("noticeBar").addEventListener("click", async (ev) => {
       const t = ev.target.closest("button"); if (!t) return;
+      const posts = ui.boardNew || [];
+      if (t.dataset.bnMore) { const o = ui.boardOpen; o.has(t.dataset.bnMore) ? o.delete(t.dataset.bnMore) : o.add(t.dataset.bnMore); renderNotices(); return; }
+      if (t.dataset.bnAll) { await api.etl_board_seen(posts.map((p) => p.id)); ui.boardNew = []; renderNotices(); return; }
+      if (t.dataset.bnSeen) { await api.etl_board_seen([t.dataset.bnSeen]); ui.boardNew = posts.filter((p) => p.id !== t.dataset.bnSeen); renderNotices(); return; }
       const list = ui.notices || [];
       if (t.dataset.nbAll) { await api.notices_seen(list.map((n) => n.key)); ui.notices = []; renderNotices(); return; }
       if (t.dataset.nbSeen) { await api.notices_seen([t.dataset.nbSeen]); ui.notices = list.filter((n) => n.key !== t.dataset.nbSeen); renderNotices(); return; }
@@ -2285,7 +2307,7 @@
       const checked = pc.ok_at ? `${ago(pc.ok_at)} 확인` : "아직 확인 안 함";
       const postHead = `<div class="sl">eTL 게시판 <small>${checked}${pc.error && (!pc.ok_at || pc.error_at > pc.ok_at) ? ` · <span class="warn">${esc(pc.error)}</span>` : ""}</small> <span class="link" data-c="board-check">게시판 확인</span>${(b.posts || []).length > 5 && !state.allPosts ? ` <span class="link" data-c="posts-all">전체 ${b.posts.length}건</span>` : ""}</div>`;
       return `<div class="sl">eTL 공지${b.announcements.length > 5 && !state.allAnn ? ` <span class="link" data-c="ann-all">전체 ${b.announcements.length}건</span>` : ""}</div>${notes || `<div class="hint">가져온 공지가 없습니다.</div>`}` +
-        postHead + (postRows || `<div class="hint">${pc.ok_at ? "게시판에 글이 없습니다." : "과제 탭·공지에 없고 게시판에만 올라오는 글이 있습니다. [게시판 확인]을 누르면 읽어 옵니다(주 1회는 앱이 열릴 때 저절로)."}</div>`) +
+        postHead + (postRows || `<div class="hint">${pc.ok_at ? "게시판에 글이 없습니다." : "과제 탭·공지에 없고 게시판에만 올라오는 글이 있습니다. [게시판 확인]을 누르면 읽어 옵니다(앱이 열려 있으면 하루 한 번 저절로 읽고, 새 글은 위에 알려 줍니다)."}</div>`) +
         `<div class="sl">eTL 자료 — 과목 폴더에 없는 것 ${b.files.length}개 <small>(있는 것 ${b.have} / 전체 ${b.total})</small>${b.files.some((f) => f.state !== "changed" && !f.big) ? ` <span class="link" data-etlf="all" data-id="0">빠진 파일 모두 받기 (${b.files.filter((f) => f.state !== "changed" && !f.big).length}개)</span>` : ""}</div>${files || `<div class="hint">${b.total ? "eTL에 올라온 파일이 모두 과목 폴더에 있습니다." : "아직 파일 목록을 가져오지 않았습니다. [지금 가져오기]를 누르세요."}</div>`}` +
         (b.closed.length ? `<div class="nsub">파일 목록을 열어 두지 않은 과목: ${esc(b.closed.join(", "))}</div>` : "");
     };
@@ -2374,6 +2396,7 @@
         toast("eTL 게시판을 읽는 중…");
         const r = await api.etl_board_check();
         toast(r.ok ? `게시판 글 ${r.posts}건 확인 · 달력 후보 새로 ${r.candidates_added}건` + (r.failed.length ? ` · 못 읽은 과목: ${r.failed.join(", ")}` : "") : r.error);
+        loadNotices();  // new posts go to the banner on top
         return load();
       }
       if (c === "close") return close();

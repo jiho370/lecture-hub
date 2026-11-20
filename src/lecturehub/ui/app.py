@@ -880,6 +880,7 @@ class Api:
             if not self._busy() and hasattr(self._library, "calendar_refresh"):
                 refreshed = self._library.calendar_refresh()  # eTL deadlines + notices heard in class (candidates)
                 self._announce((refreshed or {}).get("notices"))
+                self._tell_board((refreshed or {}).get("board_new"))
             if not self._busy() and hasattr(self._library, "audio_cleanup"):
                 self._library.audio_cleanup()  # recordings whose Google transcript is N days old → Recycle Bin
             if not self._busy() and hasattr(self._library, "prewarm"):
@@ -928,8 +929,36 @@ class Api:
         except Exception:  # noqa: BLE001 - the page polls the inbox as well
             applog.swallowed("수업 공지 화면 갱신")
 
+    def _tell_board(self, posts):
+        """New eTL board posts, with or without files (user 2026-11-20): what was posted, by a Windows
+        notification, and the page's banner (it shows the text until 확인함)."""
+        if not posts:
+            return
+        def line(post):
+            text = " ".join(str(post.get("text") or "").split())
+            return f"{post['course']} · {post['title']}" + (f" — {text[:60]}" if text else "")
+        try:
+            from .notify import toast
+
+            toast(f"eTL 게시판 새 글 {len(posts)}건", "\n".join(line(p) for p in posts[:3]),
+                  icon=str(ICON) if ICON.exists() else None)
+        except Exception:  # noqa: BLE001 - the banner below still shows it
+            applog.swallowed("게시판 새 글 Windows 알림")
+        try:
+            if self._main is not None:
+                self._main.evaluate_js("window.__lecturehubNotices && window.__lecturehubNotices()")
+        except Exception:  # noqa: BLE001 - the page reads the list when it opens
+            applog.swallowed("게시판 새 글 화면 갱신")
+
+    def etl_board_new(self):
+        return self._library.etl_board_new()
+
+    def etl_board_seen(self, ids):
+        return self._library.etl_board_seen(list(ids or []))
+
     def _notice_loop(self, every_seconds=600):
-        """Every 10 minutes: read lectures whose transcripts changed (network only, so it runs while recording)."""
+        """Every 10 minutes: read lectures whose transcripts changed (network only, so it runs while recording),
+        and once a day the eTL course boards (not while recording, AGENTS §2.7)."""
         import time
 
         time.sleep(30)  # after start-up (the calendar refresh reads once too)
@@ -938,6 +967,11 @@ class Api:
                 self._announce(self._library.notices_scan(_now().date()))
             except Exception:  # noqa: BLE001 - tried again next round
                 applog.swallowed("수업 공지 읽기")
+            try:
+                if not self._busy() and hasattr(self._library, "etl_board_auto"):
+                    self._tell_board(self._library.etl_board_auto())
+            except Exception:  # noqa: BLE001 - tried again next round
+                applog.swallowed("게시판 읽기")
             time.sleep(every_seconds)
 
     def _clova_loop(self, every_seconds=3600):

@@ -801,6 +801,35 @@ class Library:
             found = etl_board.import_candidates(connection, etl_board.posts(self.root))
         return {**result, **found}
 
+    def etl_board_auto(self) -> list[dict]:
+        """Once a day (app start and the 10-minute loop, never while recording — the caller checks): read the
+        boards when due, add dated posts as candidates, and return the new posts to tell (user 2026-11-20)."""
+        from lecturehub.index import etl_board, etl_sync
+
+        token = etl_sync.load_token()
+        if token and etl_board.due(self.root):
+            try:
+                etl_board.refresh(self.root, token)
+            except Exception:  # noqa: BLE001 - kept in board_sync.json, shown beside [게시판 확인]
+                return []
+            if self.path.is_file():
+                with self._open() as connection, connection:
+                    etl_board.import_candidates(connection, etl_board.posts(self.root))
+        return etl_board.to_tell(self.root)
+
+    @_safe
+    def etl_board_new(self) -> dict:
+        """New board posts not marked 확인함 (the banner on top)."""
+        from lecturehub.index import etl_board
+
+        return {"items": etl_board.unseen(self.root)}
+
+    @_safe
+    def etl_board_seen(self, ids: list[str]) -> dict:
+        from lecturehub.index import etl_board
+
+        return {"seen": etl_board.mark_seen(self.root, list(ids))}
+
     @_safe
     def etl_file_take(self, file_id: int, beside: bool = False, allow_big: bool = False) -> dict:
         from lecturehub.index import etl_files
@@ -1022,19 +1051,9 @@ class Library:
                     etl_files.refresh(self.root, etl_sync.load_token())
                 except Exception:  # noqa: BLE001, S110 - the deadlines above are what must not fail
                     pass
-            from lecturehub.index import etl_board
-
-            board_posts = None
-            if etl_sync.load_token() and etl_board.due(self.root):  # course boards once a week (user 2026-11-20)
-                try:
-                    etl_board.refresh(self.root, etl_sync.load_token())
-                    board_posts = etl_board.posts(self.root)
-                except Exception:  # noqa: BLE001, S110 - kept in board_sync.json, shown beside [게시판 확인]
-                    pass
             with self._open() as connection, connection:
                 etl = calendar_events.import_etl(connection, self.root / "_lecturehub" / "etl" / "assignments.json")
-                if board_posts:
-                    etl_board.import_candidates(connection, board_posts)
+            board_new = self.etl_board_auto()  # course boards once a day; new posts are told (user 2026-11-20)
             from datetime import datetime
 
             notices = self.notices_scan(datetime.now().astimezone().date())
@@ -1055,7 +1074,7 @@ class Library:
                 if unread:
                     with self._open() as connection, connection:
                         spoken = calendar_events.scan_transcripts(connection, unread)
-            return {"ok": True, "etl": etl, "notices": notices, **spoken}
+            return {"ok": True, "etl": etl, "notices": notices, "board_new": board_new, **spoken}
         except Exception as exc:  # noqa: BLE001 - e.g. the calendar table does not exist yet
             return {"ok": False, "error": str(exc)}
 
