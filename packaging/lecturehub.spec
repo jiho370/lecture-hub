@@ -50,8 +50,10 @@ if (PKG / "core" / "edition.json").is_file():
 
 
 def analysis(script):
+    # noarchive: the Python modules go into _internal as .pyc files that both exes share. With an archive, each exe
+    # carried its own identical copy of every module (about 15 MB each in the download).
     return Analysis([str(HERE / script)], pathex=[SRC], datas=datas, hiddenimports=hidden, excludes=EXCLUDES,
-                    noarchive=False)
+                    noarchive=True)
 
 
 VERSION = os.environ.get("LECTUREHUB_BUILD_VERSION", "0.0.0")
