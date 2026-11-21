@@ -41,7 +41,29 @@ The interface is in Korean. Some features (eTL, study-room booking) work only at
 
 ## 스크린샷 (최소 1장, 1366×768 이상)
 
-체험 학기 화면으로 만든다(실제 수업 내용이 보이면 안 됨). `docs/store_screenshots/`에 1920×1080 네 장이 있다: 녹음과 실시간 자막, 근거가 달린 정리본, 회차와 전사, 정리본 전체 화면. 웹 체험판(tools/web_trial)을 1.0.0 공개판 화면으로 다시 빌드해 headless Edge로 찍었다.
+체험 학기 화면으로 만든다(실제 수업 내용이 보이면 안 됨). `docs/store_screenshots/`에 1920×1080 네 장이 있다: 녹음과 실시간 자막, 근거가 달린 정리본, 회차와 전사, 정리본 전체 화면. 웹 체험판(tools/web_trial)을 그 버전의 화면으로 다시 빌드해 headless Edge로 찍는다. 지금 있는 네 장은 1.0.2 화면이다(2026-11-21: 다듬은 화면, 아이콘, 왼쪽 [미니] 버튼 없음).
+
+## 새로운 기능 (1.0.2, Store에서는 1.0.0 다음 버전)
+
+Store에는 1.0.1을 올리지 않았으므로 1.0.1에서 바뀐 것도 함께 적는다.
+
+한국어:
+
+- 서울대 eTL 말고 다른 학교의 Canvas도 연결할 수 있습니다(설정 → 계정 연결 → 다른 학교 Canvas).
+- 시작 화면 달력이 이번 주부터 5주를 보여 줍니다.
+- 화면을 다듬었습니다. 글자 크기와 간격을 고르게 맞추고, 글자 기호를 아이콘으로 바꿨습니다.
+- 앱 아이콘이 노트와 음파 그림으로 바뀌었습니다.
+- 왼쪽의 [미니] 버튼을 없앴습니다. 작은 녹음 창은 창을 내려 둔 동안 알림이 올 때만 뜨고, 녹음 중에 창을 닫으면 작업 표시줄로 내려갑니다.
+- 설치 크기가 줄었고, 쉬는 동안 CPU를 덜 씁니다.
+
+English:
+
+- Connect a Canvas site of another school, not only SNU eTL (Settings → Accounts → Other school's Canvas).
+- The start calendar shows five weeks from this week.
+- Polished interface: even type sizes and spacing, icons instead of text symbols.
+- New app icon (a note page with a sound wave).
+- The [Mini] button is gone. The small recording window appears only for a notice while the main window is minimized; closing the window during a recording sends it to the taskbar.
+- Smaller install and less CPU use while idle.
 
 ## 제출 메모(인증 담당자에게)
 
