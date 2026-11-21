@@ -11,6 +11,7 @@ Per recording: the latest job of each engine and whether it can be started now (
 """
 from __future__ import annotations
 
+import os
 import threading
 import time
 from datetime import datetime
@@ -34,7 +35,7 @@ _STATE_LOCK = threading.Lock()
 
 def _cached_states(base: Path) -> list[dict]:
     paths = sorted(base.glob("*/state.json")) if base.is_dir() else []
-    prefix = str(base)
+    prefix = str(base) + os.sep  # with the separator: "jobs" must not match "jobs_whisper" and wipe its entries
     live: set[str] = set()
     states: list[dict] = []
     for p in paths:

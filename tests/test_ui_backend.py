@@ -854,6 +854,15 @@ def test_usage_state_cache_skips_unchanged_files_and_follows_changes(tmp_path, m
     p1.parent.rmdir()
     assert [s["job_id"] for s in usage._jobs(tmp_path, "whisper_groq")] == ["job-b"]
     assert str(p1) not in usage._STATE_CACHE and str(p2) in usage._STATE_CACHE
+    # another provider's folder with the same name prefix ("jobs" vs "jobs_whisper") does not wipe these entries
+    other = tmp_path / "_lecturehub" / "jobs" / "job-g" / "state.json"
+    other.parent.mkdir(parents=True)
+    other.write_text(json.dumps({"job_id": "job-g"}), encoding="utf-8")
+    before = len(reads)
+    assert [s["job_id"] for s in usage._jobs(tmp_path, "gemini_transcribe")] == ["job-g"]
+    assert str(p2) in usage._STATE_CACHE
+    usage._jobs(tmp_path, "whisper_groq")
+    assert len(reads) == before + 1  # only job-g was read
 
 
 def test_usage_state_cache_does_not_hide_a_repaired_file(tmp_path, monkeypatch):
