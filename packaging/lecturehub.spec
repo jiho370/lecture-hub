@@ -36,11 +36,14 @@ datas = list(_public_data()) + collect_data_files("webview")
 EXCLUDES = ["tkinter", "matplotlib", "IPython", "pytest", "pymupdf", "fitz",
             # Pillow's AVIF codec (7.9 MB): the app only draws PDF pages to PNG (materials/pdfdoc.py). Pillow
             # treats a missing _avif as "no AVIF support" (AvifImagePlugin catches the ImportError).
-            "PIL._avif"]
+            "PIL._avif",
+            # cryptography (9.9 MB): pywebview imports it only for webview.start(ssl=True) and requests only when
+            # Python's ssl lacks SNI, both inside try/except ImportError. The app starts the window without ssl.
+            "cryptography"]
 # Live captions are off in the public edition (core/edition.py PUBLIC_OFF). Their optional Chirp line is the only
 # user of Google Cloud Speech; captions.py imports it inside chirp_recognizer(), whose caller (transcription/cli.py
 # captions start --confirmed) reports a missing library and goes on without it. That stack is about 12 MB in the
-# download: grpcio, google-api-core, google-auth (which alone pulls in cryptography), protobuf, proto-plus,
+# download: grpcio, google-api-core, google-auth, protobuf, proto-plus,
 # googleapis-common-protos, grpcio-status, opentelemetry-api, pyasn1. Kept when building a tree without the marker.
 if (PKG / "core" / "edition.json").is_file():
     EXCLUDES += ["google", "grpc", "grpc_status", "proto", "opentelemetry", "pyasn1", "pyasn1_modules"]
