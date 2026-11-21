@@ -68,6 +68,7 @@ def run(*, window: bool = False, keep: bool = False) -> dict:
         if window:  # last: it points the temporary settings at the trial semester
             _step(results, "실제 화면 걷기(숨김 창: 회차·녹음·정리본·설정·미니 창·주소 고정)",
                   lambda: _window(trial.get("root")))
+        _step(results, "앱 모듈 모두 불러오기", _all_modules)  # after the window, so its start-up time stays comparable
     finally:
         for name, value in saved.items():
             if value is None:
@@ -91,6 +92,38 @@ def _imports() -> str:
     for name in REQUIRED_MODULES:
         importlib.import_module(name)
     return f"{len(REQUIRED_MODULES)}개"
+
+
+def _all_modules() -> str:
+    """Every module of the app's own package imports in THIS program. The window and the worker are separate exes,
+    and background jobs run ``LectureHubWorker.exe -m lecturehub.<module>``: a module the build left out, or one
+    that needs a left-out library when it is imported, fails here instead of on a user's PC."""
+    import importlib
+    import pkgutil
+
+    import lecturehub
+
+    from importlib.resources import files
+
+    names = [m.name for m in pkgutil.walk_packages(lecturehub.__path__, "lecturehub.")]
+    # lecturehub.ui has no __init__.py: walk_packages skips such a folder when the modules are loose files
+    for folder in files("lecturehub").iterdir():
+        name = f"lecturehub.{folder.name}"
+        if folder.is_dir() and folder.name.isidentifier() and name not in names:
+            package = importlib.import_module(name)
+            names += [name] + [m.name for m in pkgutil.walk_packages(getattr(package, "__path__", []), name + ".")]
+    names = [name for name in dict.fromkeys(names) if not name.endswith("__main__")]
+    failed = []
+    for name in names:
+        try:
+            importlib.import_module(name)
+        except Exception as exc:  # noqa: BLE001 - collect them all
+            failed.append(f"{name}: {type(exc).__name__}: {str(exc)[:120]}")
+    if failed:
+        raise RuntimeError(f"불러오지 못한 모듈 {len(failed)}개: {failed[:5]}")
+    if len(names) < 50:
+        raise RuntimeError(f"앱 모듈이 {len(names)}개뿐입니다(목록을 읽지 못함)")
+    return f"{len(names)}개"
 
 
 def _forbidden() -> str:

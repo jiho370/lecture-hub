@@ -32,11 +32,26 @@ def _public_data():
 hidden = sorted(_public_modules()) + collect_submodules("webview") + ["clr"]
 datas = list(_public_data()) + collect_data_files("webview")
 
+# pymupdf/fitz: AGPL, dev-only (test PDFs). Never in the MIT app, even when the build venv has it.
+EXCLUDES = ["tkinter", "matplotlib", "IPython", "pytest", "pymupdf", "fitz",
+            # Pillow's AVIF codec (7.9 MB): the app only draws PDF pages to PNG (materials/pdfdoc.py). Pillow
+            # treats a missing _avif as "no AVIF support" (AvifImagePlugin catches the ImportError).
+            "PIL._avif",
+            # cryptography (9.9 MB): pywebview imports it only for webview.start(ssl=True) and requests only when
+            # Python's ssl lacks SNI, both inside try/except ImportError. The app starts the window without ssl.
+            "cryptography"]
+# Live captions are off in the public edition (core/edition.py PUBLIC_OFF). Their optional Chirp line is the only
+# user of Google Cloud Speech; captions.py imports it inside chirp_recognizer(), whose caller (transcription/cli.py
+# captions start --confirmed) reports a missing library and goes on without it. That stack is about 12 MB in the
+# download: grpcio, google-api-core, google-auth, protobuf, proto-plus,
+# googleapis-common-protos, grpcio-status, opentelemetry-api, pyasn1. Kept when building a tree without the marker.
+if (PKG / "core" / "edition.json").is_file():
+    EXCLUDES += ["google", "grpc", "grpc_status", "proto", "opentelemetry", "pyasn1", "pyasn1_modules"]
+
 
 def analysis(script):
-    return Analysis([str(HERE / script)], pathex=[SRC], datas=datas, hiddenimports=hidden,
-                    # pymupdf/fitz: AGPL, dev-only (test PDFs). Never in the MIT app, even when the build venv has it.
-                    excludes=["tkinter", "matplotlib", "IPython", "pytest", "pymupdf", "fitz"], noarchive=False)
+    return Analysis([str(HERE / script)], pathex=[SRC], datas=datas, hiddenimports=hidden, excludes=EXCLUDES,
+                    noarchive=False)
 
 
 VERSION = os.environ.get("LECTUREHUB_BUILD_VERSION", "0.0.0")
