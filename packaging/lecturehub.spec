@@ -50,6 +50,10 @@ if (PKG / "core" / "edition.json").is_file():
 
 
 def analysis(script):
+    # noarchive stays off. Loose .pyc files shared by both exes would cut ~16 MB from the download (each exe carries
+    # its own copy of the module archive), but measured 2026-11-21 on a PC with Defender: the first start after
+    # unpacking took 9-14 s instead of ~4 s (3240 files to scan instead of 983) and unpacking took twice as long.
+    # Later starts were the same. A slow first launch costs more than 16 MB of download (branch slim, commit 4007cc7).
     return Analysis([str(HERE / script)], pathex=[SRC], datas=datas, hiddenimports=hidden, excludes=EXCLUDES,
                     noarchive=False)
 
