@@ -34,7 +34,11 @@ _STATE_LOCK = threading.Lock()
 
 
 def _cached_states(base: Path) -> list[dict]:
-    paths = sorted(base.glob("*/state.json")) if base.is_dir() else []
+    try:  # one listing of the job folders; glob("*/state.json") would list the inside of every job folder as well
+        with os.scandir(base) as entries:
+            paths = sorted(base / entry.name / "state.json" for entry in entries if entry.is_dir())
+    except OSError:
+        paths = []
     prefix = str(base) + os.sep  # with the separator: "jobs" must not match "jobs_whisper" and wipe its entries
     live: set[str] = set()
     states: list[dict] = []
@@ -43,7 +47,7 @@ def _cached_states(base: Path) -> list[dict]:
         try:
             st = p.stat()
         except OSError:
-            continue  # vanished between glob and stat: same as absent
+            continue  # a job folder without state.json (or one that just vanished): same as absent
         live.add(key)
         stamp = (st.st_mtime_ns, st.st_size)
         with _STATE_LOCK:
