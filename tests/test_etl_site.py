@@ -108,10 +108,10 @@ def test_the_token_goes_only_to_the_chosen_site():
 
 
 def test_other_schools_course_names_find_the_timetable_subject():
-    subjects = {"도시계획론": "도시계획", "수리학": "수리학", "수리학실험": "수리실험"}
+    subjects = {"도시계획론": "도시계획", "합성역학": "역학", "합성역학실험": "역학실험"}
     assert etl_sync.match_subject("도시계획론", subjects) == "도시계획"
     assert etl_sync.match_subject("[2026-2] 도시 계획론-01", subjects) == "도시계획"
-    assert etl_sync.match_subject("수리학실험 (Hydraulics Lab)", subjects) == "수리실험"  # the longest subject wins
+    assert etl_sync.match_subject("합성역학실험 (Mechanics Lab)", subjects) == "역학실험"  # the longest subject wins
     assert etl_sync.match_subject("Calculus", subjects) is None
 
 

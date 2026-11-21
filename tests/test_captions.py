@@ -65,7 +65,7 @@ def level_db(audio):
 
 def test_CAP_010_quiet_room_is_raised_before_sending_loud_speech_is_left_alone():
     gain = captions.AutoGain()
-    quiet = [gain(p) for p in pieces(tone(8, amp=110))]          # about -52 dB, like 회계원리 2026-11-20
+    quiet = [gain(p) for p in pieces(tone(8, amp=110))]          # about -52 dB, like a real class 2026-11-20
     assert level_db(tone(1, amp=110)) < -50
     assert -30 <= level_db(b"".join(quiet[-10:])) <= -24 and gain.gain_db <= captions.MAX_GAIN_DB
     loud = captions.AutoGain()

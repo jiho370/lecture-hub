@@ -1,6 +1,6 @@
 """eTL course boards (the "게시판" tab) — posts the Canvas API does not show (user request 2026-11-20).
 
-A TA put the 수리학 homework ("상사법칙 과제제출, 12월 1일까지") only on the course board, not as an eTL
+A TA put a homework ("… 과제제출, 12월 1일까지") only on the course board, not as an eTL
 assignment or announcement, so the deadline sync never saw it. The board is the LearningX board tool inside
 eTL (an LTI tool, ``external_tools/<id>``). No browser is needed: with the user's own eTL token Canvas hands out a
 one-time launch (``sessionless_launch``); its form, posted back to the same host, gives the board's own API key
@@ -250,7 +250,7 @@ _SLASH = re.compile(r"(?<![\d/.])(\d{1,2})\s*[./]\s*(\d{1,2})(?![\d.])"
 
 def post_dates(title: str, text: str, posted: date) -> list[tuple[str, date, str]]:
     """(kind, day, wording) for a written post: the kind word may be in the title and the date in the body
-    ("수리학 상사법칙 과제제출" / "… 12월1일까지 제출하세요"). Dates before the post or past the term are dropped."""
+    ("… 과제제출" / "… 12월1일까지 제출하세요"). Dates before the post or past the term are dropped."""
     whole = f"{title}\n{text}"
     kind = next((k for k, pattern in _KINDS if pattern.search(whole)), None)
     if kind is None:

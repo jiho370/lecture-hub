@@ -18,7 +18,7 @@ BASE = etl_sync.BASE
 def semester(tmp_path):
     root = tmp_path / "26-2"
     (root / "_lecturehub").mkdir(parents=True)
-    (root / "시간표.csv").write_text("폴더,과목,요일,시작,끝\n합성수리,합성 수리학,화,10:00,11:50\n"
+    (root / "시간표.csv").write_text("폴더,과목,요일,시작,끝\n합성역학,합성 역학,화,10:00,11:50\n"
                                    "막힌과목,막힌 과목,수,10:00,11:50\n탭없는과목,탭 없는 과목,목,10:00,11:50\n",
                                    encoding="utf-8")
     return root
@@ -27,7 +27,7 @@ def semester(tmp_path):
 def canvas(url, token):
     assert token == "합성토큰"
     if url.startswith(f"{BASE}/api/v1/courses?"):
-        return [{"id": 1, "name": "2026-2 합성 수리학 (001)"}, {"id": 2, "name": "2026-2 막힌 과목 (001)"},
+        return [{"id": 1, "name": "2026-2 합성 역학 (001)"}, {"id": 2, "name": "2026-2 막힌 과목 (001)"},
                 {"id": 3, "name": "2026-2 탭 없는 과목 (001)"}], None
     if url == f"{BASE}/api/v1/courses/1/tabs" or url == f"{BASE}/api/v1/courses/2/tabs":
         return [{"id": "context_external_tool_83", "label": "주차학습"},
@@ -88,7 +88,7 @@ def test_only_professor_or_ta_posts_are_kept_and_one_bad_course_does_not_stop_th
     # no classmate's submission, reply or secret post; a post marked 공지 stays whoever wrote it
     assert [p["id"] for p in found["posts"]] == ["lxb:501", "lxb:505"]
     post = found["posts"][0]
-    assert post["course"] == "합성수리" and post["board"] == "합성 과제 제출" and post["posted"] == "2026-11-19T11:11"
+    assert post["course"] == "합성역학" and post["board"] == "합성 과제 제출" and post["posted"] == "2026-11-19T11:11"
     assert post["text"] == "네 모형의 물리량 비를 유도해 1인당 1개씩 12월1일까지 제출하세요(합성)"
     assert post["url"] == f"{BASE}/courses/1/external_tools/85"
     assert found["missing"] == ["탭없는과목"] and found["failed"] == ["막힌과목(ValueError)"]
@@ -137,7 +137,7 @@ def test_post_dates(title, text, expected):
 def library(tmp_path):
     with closing(db.connect(tmp_path / "lecturehub.sqlite")) as connection:
         db.migrate(connection)
-        connection.execute("INSERT INTO Course VALUES ('hy','HY','합성수리','hy','26-2')")
+        connection.execute("INSERT INTO Course VALUES ('hy','HY','합성역학','hy','26-2')")
         connection.commit()
         yield connection
 
@@ -163,11 +163,11 @@ def test_no_candidate_when_the_same_deadline_is_already_on_the_calendar(library,
 
 
 def test_board_attachments_are_compared_and_fetched_like_files_tab_files(semester):
-    (semester / "합성수리").mkdir()
+    (semester / "합성역학").mkdir()
     etl_board.refresh(semester, "합성토큰", canvas, launch)
     assert [f["id"] for f in etl_board.posts(semester)[0]["files"]] == [9001, 9002]
     etl_sync._write(semester / "_lecturehub" / "etl" / "files.json", {"files": [
-        {"id": 9002, "course": "합성수리", "name": "파일탭에도있음.pdf", "size": 7, "url": f"{BASE}/files/9002/x",
+        {"id": 9002, "course": "합성역학", "name": "파일탭에도있음.pdf", "size": 7, "url": f"{BASE}/files/9002/x",
          "updated": "2026-11-18T10:00"}], "closed": []})
     rows = {r["id"]: r for r in etl_files.compare(semester, look_in=[])}
     assert set(rows) == {9001, 9002}                      # listed once, the classmate's file not at all

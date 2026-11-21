@@ -141,7 +141,7 @@ LIMIT = 32000                 # no sample past this after the gain
 
 class AutoGain:
     """Raises a quietly picked-up room before the audio goes to Gemini/Chirp (user 2026-11-20: "글이 거의 안
-    나옴" — 회계원리 from the back of the room came in at about -52 dB and Gemini Live gave two lines in nine
+    나옴" — one course heard from the back of the room came in at about -52 dB and Gemini Live gave two lines in nine
     minutes; transcription_lessons: Google gave empty pieces at -47 dB until the level was raised). The level is read from the
     louder pieces of the last 5 s, so pauses do not pump the noise up; the gain rises 1 dB per piece and falls
     3 dB, never past +24 dB, and a peak limiter keeps it from clipping. Only what is sent changes; the recorder
