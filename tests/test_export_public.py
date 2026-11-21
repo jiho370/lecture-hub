@@ -101,6 +101,17 @@ def test_PUB_build_passes_private_terms_and_warns_without_them(tmp_path, monkeyp
     with pytest.raises(SystemExit):
         build.private_term_sources()
 
+def test_public_export_keeps_the_same_app_icon(tmp_path, monkeypatch):
+    repo = Path(__file__).parents[1]
+    rels = [Path("src/lecturehub/ui/assets/app.png"), Path("src/lecturehub/ui/assets/app.ico")]
+    monkeypatch.setattr(export, "tracked", lambda paths: rels)
+    out = tmp_path / "public"
+    export.copy_tree(out)
+    for rel in rels:
+        assert (out / rel).read_bytes() == (repo / rel).read_bytes()
+    assert not list((out / "src/lecturehub/ui/assets").glob("app_public.*"))
+
+
 def test_owner_login_is_refused_except_as_the_public_repository_address():
     """core/update.py names the public repository so the app can ask it for the latest version. That one address
     is public by definition; the login anywhere else (the private development repository, a profile link) is not.

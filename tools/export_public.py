@@ -136,10 +136,6 @@ def add_public_files(out: Path) -> None:
             target = out / base / skill.parent.name
             target.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(skill, target / "SKILL.md")
-    assets = out / "src" / "lecturehub" / "ui" / "assets"  # the public app has its own logo (user 2026-11-14: linked pages)
-    for ext in ("ico", "png"):
-        if (assets / f"app_public.{ext}").is_file():
-            (assets / f"app_public.{ext}").replace(assets / f"app.{ext}")
     page = out / "src" / "lecturehub" / "ui" / "web" / "index.html"  # the page must not ask for a script that was removed
     if page.is_file() and not (page.parent / "german.js").exists():
         text = page.read_bytes()
