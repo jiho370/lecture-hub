@@ -35,7 +35,7 @@ def canvas(url, token):
     if url == f"{BASE}/api/v1/courses/3/tabs":
         return [{"id": "announcements", "label": "공지"}], None
     if url.startswith(f"{BASE}/api/v1/courses/1/users?enrollment_type[]=teacher&enrollment_type[]=ta"):
-        return [{"name": "합성교수"}, {"name": "합성조교(2000-00000)"}], None
+        return [{"name": "합성교수"}, {"name": "합성조교(학번)"}], None
     if url.startswith(f"{BASE}/api/v1/courses/2/users?"):
         return [], None
     raise AssertionError(url)
@@ -44,11 +44,11 @@ def canvas(url, token):
 BOARDS = [{"id": 10, "title": "Q&A 게시판", "total_post_count": 0},
           {"id": 11, "title": "합성 과제 제출", "total_post_count": 3}]
 POSTS = {"items": [
-    {"id": 504, "depth": 0, "is_secret": False, "user_name": "합성학생(2000-00001)", "title": "중간고사 풀이_합성학생",
+    {"id": 504, "depth": 0, "is_secret": False, "user_name": "합성학생(학번)", "title": "중간고사 풀이_합성학생",
      "created_at": "2026-11-19T05:00:00Z", "content": "<p>11월 30일까지 내는 풀이(합성)</p>"},  # a classmate's submission
     {"id": 505, "depth": 0, "is_secret": False, "is_notice": True, "user_name": "합성대표", "title": "공지로 올린 글",
      "created_at": "2026-11-18T05:00:00Z", "content": "<p>합성</p>"},
-    {"id": 501, "depth": 0, "is_secret": False, "user_name": "합성조교(2000-00000)", "title": "합성 상사법칙 과제제출",
+    {"id": 501, "depth": 0, "is_secret": False, "user_name": "합성조교(학번)", "title": "합성 상사법칙 과제제출",
      "created_at": "2026-11-19T02:11:12.000000Z", "updated_at": "2026-11-19T02:11:12.000000Z", "attachment_count": 1,
      "content": "<p>네 모형의 물리량 비를 유도해 1인당 1개씩 12월1일까지 제출하세요(합성)</p>"},
     {"id": 502, "depth": 1, "is_secret": False, "user_name": "합성학생", "title": "제출합니다",

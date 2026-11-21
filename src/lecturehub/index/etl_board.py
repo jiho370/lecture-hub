@@ -106,7 +106,7 @@ def _kst(stamp: str | None) -> str:
 
 
 def _who(name: str) -> str:
-    """"조교(2000-00000)" and "조교" are the same person; the board shows the first, Canvas either."""
+    """"조교(학번)" and "조교" are the same person; the board shows the first, Canvas either."""
     return re.sub(r"\s*\(.*\)\s*$", "", name or "").strip()
 
 
