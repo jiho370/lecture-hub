@@ -321,7 +321,7 @@ def find_running_session(out_dir: Path) -> Path | None:
 
 # ------------------------------------------------------------------ backend
 class Backend:
-    """State shared by the main and mini windows; the UI polls ``state()``."""
+    """State behind the app window; the UI polls ``state()``."""
 
     def __init__(self, *, config_path: Path | None = None, python: str | None = None,
                  clock=lambda: datetime.now().astimezone(), fake_engine: bool = False):
@@ -1221,7 +1221,7 @@ class Backend:
             self._state["class_over"] = notice
             self._attention("class_over")
 
-    attention_hook = None  # set by the app: flash the taskbar button, beep, show the mini window's card
+    attention_hook = None  # set by the app: flash the taskbar button, beep, bring the window back
 
     def _attention(self, kind: str) -> None:
         """Beep, flash, Windows notification (ui/app.py Api._attention) on its own thread. Called from the threads
@@ -1258,7 +1258,7 @@ class Backend:
         self._attention("stalled")
 
     def _note_disk(self) -> None:
-        """Called with the lock held. ``state["disk"]`` = ``{"low", "minutes"}`` for both windows, from the status
+        """Called with the lock held. ``state["disk"]`` = ``{"low", "minutes"}`` for the window, from the status
         lines of the engines that are recording now, and one announcement per recording when room runs low.
 
         Each engine reports the minutes its own file could go on for. Two engines fill the same disk, so together
@@ -1844,7 +1844,7 @@ class Backend:
 
     def set_selection(self, course: str, mode: str, device_name: str | None,
                       course_source: str = "unknown", with_pc: bool = False) -> dict:
-        """The main window's choices; the mini window starts recordings with them."""
+        """The window's choices (course, sound source, device); a course switch and the second sound use them."""
         self.selection = {"course": course or "", "mode": mode if mode in ("mic", "loopback") else "mic",
                           "device_name": device_name, "course_source": course_source, "with_pc": bool(with_pc)}
         return {"ok": True}
