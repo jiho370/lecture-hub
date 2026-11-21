@@ -80,6 +80,16 @@ def find_makeappx() -> Path | None:
     return candidates[0] if candidates else None
 
 
+def public_icon(*folders: Path) -> Path:
+    """The public edition's app icon: ``app_public.png`` in this repository, ``app.png`` in the public export
+    (tools/export_public.py renames it), whichever is found first."""
+    for folder in folders:
+        for name in ("app_public.png", "app.png"):
+            if (folder / name).is_file():
+                return folder / name
+    raise SystemExit("app icon not found")
+
+
 def app_version(source: Path = REPO / "src") -> str:
     """The version in this repository's ``__init__.py`` (the build carries only compiled modules, and
     tools/build_app.py stamps the same value into the exe)."""
@@ -119,8 +129,7 @@ def main(argv: list[str] | None = None) -> int:
     manifest = manifest_text((REPO / MANIFEST).read_text(encoding="utf-8"), name=args.name, publisher=args.publisher,
                              publisher_display_name=args.publisher_display_name, version=version)
     (stage / "AppxManifest.xml").write_text(manifest, encoding="utf-8")
-    icon = app / "_internal" / "lecturehub" / "ui" / "assets" / "app_public.png"
-    make_tiles(icon if icon.is_file() else REPO / "src" / "lecturehub" / "ui" / "assets" / "app_public.png",
+    make_tiles(public_icon(app / "_internal" / "lecturehub" / "ui" / "assets", REPO / "src" / "lecturehub" / "ui" / "assets"),
                stage / "Assets")
     target = out / f"LectureHub-{version}-x64.msix"
     target.unlink(missing_ok=True)
