@@ -1,10 +1,10 @@
 """The window side of the release review of 2026-11-16 (docs/reviews/release_bundle2_review_open_2026-11-16.md).
 
-What the window shows and announces about a recording that lost sound or runs out of disk, for either engine; the
+What both windows show and announce about a recording that lost sound or runs out of disk, for either engine; the
 start notices; the settings switch for reading notices; and the rule that a window never leaves the app's page.
 
 Python parts run against ``Backend`` with the engine process stubbed (events are fed in by hand). The pages' own
-logic is run by node from the real file (app.js) with a stub page and a stub API; those tests are skipped
+logic is run by node from the real files (app.js, mini.html) with a stub page and a stub API; those tests are skipped
 where node is not installed. Nothing here opens a window, a sound device or the network.
 """
 from __future__ import annotations
@@ -233,7 +233,7 @@ OWN = "http://127.0.0.1:42001/index.html"
 
 
 @pytest.mark.parametrize(("target", "stays"), [
-    (OWN, True), (OWN + "#part", True), ("http://127.0.0.1:42001/other.html", True), ("about:blank", True),
+    (OWN, True), (OWN + "#part", True), ("http://127.0.0.1:42001/mini.html", True), ("about:blank", True),
     ("http://127.0.0.1:42002/m/note.html", False),  # the media server: another port is another origin
     ("http://localhost:42001/index.html", False), ("https://127.0.0.1:42001/index.html", False),
     ("https://example.com/", False), ("http://127.0.0.1:x/", False), ("data:text/html,x", False),
@@ -294,26 +294,44 @@ def test_a_window_whose_engine_control_cannot_be_reached_still_opens():
         attach()  # written to the log, never raised: the window opens as before
 
 
-def test_the_app_guards_its_only_window():
-    """The window carries the whole API. (That the guard works in the real engine is the last step of the
-    hidden-window self-check: core/selfcheck.py.) There is no second window any more (the mini window, removed
-    2026-11-21)."""
+def test_a_window_made_after_start_is_guarded_at_once():
+    """The small window is made on the first notice, after webview.start: pywebview has already raised its
+    before_show, so the guard is attached right away instead of waiting for an event that will not come."""
+    window, control = _window()
+
+    class Shown(_Hook):
+        def is_set(self):
+            return True
+
+    window.events.before_show = Shown()
+    ui_app.guard_navigation(window)
+    (handler,) = control.NavigationStarting.handlers
+    args = _Holder(Uri="https://attacker.example/", Cancel=False)
+    handler(control, args)
+    assert args.Cancel is True
+
+
+def test_the_app_guards_both_of_its_windows():
+    """Both windows carry the whole API: the main one from the start, the small one when a notice first needs it
+    (Api._mini_window → _create_mini). (That the guard works in the real engine is the last step of the
+    hidden-window self-check: core/selfcheck.py.)"""
     import inspect
 
     from lecturehub.core import selfcheck
 
     main = inspect.getsource(ui_app.main)
-    assert "guard_navigation(main_window)" in main and main.count("create_window(") == 1 and "mini" not in main
+    assert "guard_navigation(main_window)" in main and main.count("create_window(") == 1  # no small window at start
+    made = inspect.getsource(ui_app._create_mini)
+    assert "guard_navigation(mini)" in made and "api._on_mini_closing" in made
     walk = inspect.getsource(selfcheck._window)
-    assert walk.count("create_window(") == 1 and "mini" not in walk
     assert "guard_navigation(window, on_refused=refused.append)" in walk and "_LEAVE_TO" in walk
 
 
 # ---------------------------------------------------------------- the pages' own logic, run by node
 HARNESS = r"""
 const fs = require("fs");
-const [mode, appJs] = process.argv.slice(2);
-const src = fs.readFileSync(appJs, "utf8");
+const [mode, appJs, miniHtml] = process.argv.slice(2);
+const src = fs.readFileSync(appJs, "utf8"), mini = fs.readFileSync(miniHtml, "utf8");
 const cut = (text, from, to) => { const a = text.indexOf(from), b = text.indexOf(to, a + 1); if (a < 0 || b < 0) throw new Error("marker not found: " + (a < 0 ? from : to)); return text.slice(a, b); };
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const out = {};
@@ -325,15 +343,72 @@ function health() {  // app.js: healthHtml and the helpers written in front of i
     esc, (x) => String(x || ""), (x) => (x === null || x === undefined ? "-inf dB" : Math.round(x) + " dB"), (x) => "T" + x, {});
 }
 
+function miniPage() {  // mini.html: its inline script against a stub page and a stub API
+  const code = mini.slice(mini.indexOf("<script>") + 8, mini.lastIndexOf("</script>"));
+  const els = {}, timers = [], calls = [];
+  const el = () => ({ textContent: "", title: "", hidden: false, disabled: false, dataset: {}, style: {}, onclick: null, firstElementChild: { style: {} },
+    classList: { on: new Set(), toggle(n, v) { if (v === undefined ? !this.on.has(n) : v) this.on.add(n); else this.on.delete(n); } } });
+  const page = { state: { phase: "idle" }, start: { ok: true }, mic: { ok: true } };
+  const api = { state: async () => page.state, start_selected: async () => { calls.push("start_selected"); return page.start; },
+    open_mic_settings: async () => { calls.push("open_mic_settings"); return page.mic; }, stop: async () => ({ ok: true }),
+    next_class_answer: async (a) => { calls.push("next:" + a); }, class_over_answer: async (a) => { calls.push("over:" + a); },
+    pause: async () => ({}), bookmark: async () => ({}), show_main: async () => ({}), set_on_top: async () => ({}) };
+  for (const id of ["note", "noteText", "noteA", "noteB", "levelRow", "level", "what", "recBtn"]) els[id] = el();
+  new Function("document", "window", "setTimeout", code)(
+    { getElementById: (id) => els[id] || (els[id] = el()) }, { pywebview: { api }, addEventListener() {} }, (fn) => { timers.push(fn); return 0; });
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+  const show = async (state) => { page.state = state; const poll = timers.pop(); if (poll) await poll(); await tick(); return look(); };
+  const look = () => ({ note: els.note.hidden ? null : els.noteText.textContent, title: els.noteText.title, level: !els.levelRow.hidden,
+    a: els.noteA.hidden ? null : els.noteA.textContent, b: els.noteB.hidden ? null : els.noteB.textContent,
+    what: els.what.textContent, alarm: els.what.classList.on.has("warn"), bar: els.level.classList.on.has("warn") });
+  return { els, page, calls, show, look, tick };
+}
+
 (async () => {
   if (mode === "health") {
-    const { healthHtml } = health(), cases = JSON.parse(fs.readFileSync(process.argv[4], "utf8"));
+    const { healthHtml } = health(), cases = JSON.parse(fs.readFileSync(process.argv[5], "utf8"));
     for (const [name, st] of Object.entries(cases)) out[name] = healthHtml(st);
   } else if (mode === "gaps") {
-    const { gapsText, diskText } = health(), samples = JSON.parse(fs.readFileSync(process.argv[4], "utf8"));
-    out.app = samples.map(gapsText);
+    const { gapsText, diskText } = health(), samples = JSON.parse(fs.readFileSync(process.argv[5], "utf8"));
+    const theirs = new Function(cut(mini, "  function lostText(ms) {", "  const noSound") + "\n return { gapsText, diskText: typeof diskText === 'function' ? diskText : () => null };")();
+    out.app = samples.map(gapsText); out.mini = samples.map(theirs.gapsText);
     const minutes = [null, undefined, 0, -3, 12, 12.7];
-    out.disk_app = minutes.map(diskText);
+    out.disk_app = minutes.map(diskText); out.disk_mini = minutes.map(theirs.diskText);
+  } else if (mode === "mini") {
+    const rec = { phase: "recording", status: { course: "구조역학", mode: "mic", rms: -30, elapsed_ms: 5000 } };
+    let m = miniPage(); await m.tick();
+    out.normal = await m.show(rec);
+    out.stalled = await m.show({ ...rec, status: { ...rec.status, stalled: true } });
+    out.second_stalled = await m.show({ ...rec, pc: { state: "recording", mode: "loopback", status: { stalled: true } } });
+    out.disk = await m.show({ ...rec, disk: { low: true, minutes: 12 } });
+    out.disk_and_over = await m.show({ ...rec, disk: { low: true, minutes: 12 }, class_over: { kind: "over", reason: "수업 종료" } });
+    out.stall_and_over = await m.show({ ...rec, status: { ...rec.status, stalled: true }, class_over: { kind: "over", reason: "수업 종료" } });
+    out.lost_tail = await m.show({ phase: "done", summary: { total_ms: 9, dropped_samples: 0, gaps: 1, lost_ms: 600000, tail_lost_ms: 600000, cause: "source_lost" } });
+    out.lost_middle_second = await m.show({ phase: "done", summary: { total_ms: 9, dropped_samples: 0, gaps: 0, lost_ms: 0, tail_lost_ms: null },
+      pc: { state: "done", mode: "loopback", gaps: 2, lost_ms: 65000, tail_lost_ms: null } });
+    out.clean = await m.show({ phase: "done", summary: { total_ms: 9, dropped_samples: 0, gaps: 0, lost_ms: 0, tail_lost_ms: null } });
+    // start notices: the answer of start() arrives while the last state read is still the old recording's "done"
+    m = miniPage(); await m.tick();
+    await m.show({ phase: "done", summary: { total_ms: 9, dropped_samples: 0 } });
+    m.page.start = { ok: true, notices: [{ kind: "mic_blocked", text: "MIC TEXT" }, { kind: "disk_low", text: "DISK TEXT" }] };
+    await m.els.recBtn.onclick(); await m.tick();
+    out.notice_before_running = m.look();
+    out.notice_mic = await m.show(rec);
+    await m.els.noteA.onclick(); await m.tick(); await m.tick();
+    out.notice_disk = m.look(); out.calls = m.calls.slice();
+    await m.els.noteB.onclick(); await m.tick();
+    out.notice_closed = m.look();
+    // Windows Settings could not be opened: said in the card
+    m = miniPage(); await m.tick();
+    m.page.start = { ok: true, notices: [{ kind: "mic_blocked", text: "MIC TEXT" }] }; m.page.mic = { ok: false, error: "열지 못했습니다" };
+    await m.els.recBtn.onclick(); await m.show(rec);
+    await m.els.noteA.onclick(); await m.tick(); await m.tick();
+    out.settings_failed = m.look();
+    // a start that was refused stays on screen
+    m = miniPage(); await m.tick();
+    m.page.start = { ok: false, reason: "녹음 허락이 필요합니다" };
+    await m.els.recBtn.onclick(); await m.tick();
+    out.refused = await m.show({ phase: "idle" });
   } else if (mode === "settings") {
     const body = cut(src, "  function layoutSection(L, mode, pick) {", "  /* ---------- timetable and term editor (TT-001)");
     const run = async ({ startOn, clickTo, fails, redrawWhileSaving }) => {
@@ -387,11 +462,11 @@ function health() {  // app.js: healthHtml and the helpers written in front of i
     const names = Object.keys(env);
     const made = new Function(...names, body + "\n return { rangeAction, audioPosition: typeof audioPosition === 'function' ? audioPosition : null };")(...names.map((n) => env[n]));
     await made.rangeAction({ dataset: { range: "adjust", end: "0" } });
-    const walls = JSON.parse(fs.readFileSync(process.argv[4], "utf8"));
+    const walls = JSON.parse(fs.readFileSync(process.argv[5], "utf8"));
     Object.assign(out, { asked, cuts, toasts, positions: made.audioPosition ? walls.map((w) => made.audioPosition(w, holes)) : null, holes });
   } else if (mode === "relink") {
     const relinkText = new Function(cut(src, "  function relinkText(r) {", "  function moveRecording(anchor) {") + "\n return relinkText;")();
-    out.texts = JSON.parse(fs.readFileSync(process.argv[4], "utf8")).map(relinkText);
+    out.texts = JSON.parse(fs.readFileSync(process.argv[5], "utf8")).map(relinkText);
   } else if (mode === "start") {
     const loop = cut(src, "    for (const n of r.notices || []) {", "\n    if (ui.course) {");
     const dialogs = [], toasts = [], opened = [];
@@ -420,7 +495,7 @@ def _node(tmp_path: Path, mode: str, data=None) -> dict:
     if data is not None:
         (tmp_path / "data.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         extra = [str(tmp_path / "data.json")]
-    done = subprocess.run(["node", str(script), mode, str(WEB / "app.js"), *extra],
+    done = subprocess.run(["node", str(script), mode, str(WEB / "app.js"), str(WEB / "mini.html"), *extra],
                           capture_output=True, text=True, encoding="utf-8", timeout=120, check=False)
     assert done.returncode == 0, done.stderr[-2000:]
     return json.loads(done.stdout.strip().splitlines()[-1])
@@ -532,14 +607,49 @@ def test_summary_says_once_when_the_cleanup_left_the_wav_files(tmp_path):
 
 
 @needs_node
-def test_the_window_words_the_lost_sound(tmp_path):
+def test_both_windows_word_the_lost_sound_the_same(tmp_path):
     samples = [{"gaps": 1, "lost_ms": 42000, "tail_lost_ms": None}, {"gaps": 1, "lost_ms": 500, "tail_lost_ms": 500, "cause": "user_stop"},
                {"gaps": 3, "lost_ms": 3725000, "tail_lost_ms": 3600000, "cause": "source_lost"}, {"cause": "source_lost"}, {}]
-    words = _node(tmp_path, "gaps", samples)
-    assert words["app"][1] == " · 끝날 때까지 소리가 돌아오지 않음(마지막 1초 빠짐)"  # floor, at least one second
-    assert words["app"][2] == " · 중간에 끊김 2번(2분 5초 빠짐) · 장치가 돌아오지 않아 여기까지 저장(마지막 60분 빠짐)"
-    assert words["app"][4] == ""
-    assert "약 12분" in words["disk_app"][5]
+    both = _node(tmp_path, "gaps", samples)
+    assert both["app"] == both["mini"]
+    assert both["app"][1] == " · 끝날 때까지 소리가 돌아오지 않음(마지막 1초 빠짐)"  # floor, at least one second
+    assert both["app"][2] == " · 중간에 끊김 2번(2분 5초 빠짐) · 장치가 돌아오지 않아 여기까지 저장(마지막 60분 빠짐)"
+    assert both["app"][4] == ""
+    assert both["disk_app"] == both["disk_mini"] and "약 12분" in both["disk_app"][5]
+
+
+@needs_node
+def test_mini_window_shows_the_stall_low_disk_and_what_was_lost(tmp_path):
+    seen = _node(tmp_path, "mini")
+    assert seen["normal"]["note"] is None and seen["normal"]["what"] == "구조역학 · 녹음 중" and not seen["normal"]["alarm"]
+    stalled = seen["stalled"]
+    assert stalled["note"] == "소리가 들어오지 않습니다 — 장치를 다시 여는 중" and stalled["a"] is None and stalled["b"] is None
+    assert stalled["what"] == "소리 끊김" and stalled["alarm"] and stalled["bar"]
+    assert seen["second_stalled"]["note"] == "PC 소리가 들어오지 않습니다 — 장치를 다시 여는 중"
+    assert seen["disk"]["note"] == "디스크 부족 · 끝까지 저장 가능 약 12분"
+    assert seen["disk"]["title"] == "디스크 공간 부족 — 끝까지 저장할 수 있는 녹음은 약 12분 남았습니다. 파일을 지워 주세요"
+    assert seen["disk"]["what"] == "디스크 공간 부족" and seen["disk"]["alarm"]
+    # a question with buttons keeps its card; low disk stays on the foot line. A stall goes before the question.
+    assert seen["disk_and_over"]["a"] == "멈추기" and seen["disk_and_over"]["what"] == "디스크 공간 부족"
+    assert "들어오지 않습니다" in seen["stall_and_over"]["note"] and seen["stall_and_over"]["a"] is None
+    assert seen["lost_tail"]["note"] == "저장됨 · 장치가 돌아오지 않아 여기까지 저장(마지막 10분 빠짐)"
+    assert seen["lost_middle_second"]["note"] == "저장됨 · PC 소리 쪽 중간에 끊김 2번(1분 5초 빠짐)"
+    assert seen["clean"]["note"] is None and seen["clean"]["what"] == "저장됨 · 누락 0"
+
+
+@needs_node
+def test_mini_window_shows_what_start_said_until_it_is_closed(tmp_path):
+    seen = _node(tmp_path, "mini")
+    assert seen["notice_before_running"]["note"] is None  # the old recording's summary is still the last state read
+    mic = seen["notice_mic"]
+    assert mic["note"] == "Windows에서 마이크가 꺼져 있어요" and mic["title"] == "MIC TEXT"
+    assert (mic["a"], mic["b"]) == ("설정 열기", "닫기")
+    assert seen["calls"] == ["start_selected", "open_mic_settings"]
+    disk = seen["notice_disk"]
+    assert disk["note"] == "디스크 공간이 얼마 남지 않았어요" and disk["title"] == "DISK TEXT" and (disk["a"], disk["b"]) == (None, "닫기")
+    assert seen["notice_closed"]["note"] is None and seen["notice_closed"]["level"]
+    assert seen["settings_failed"]["note"].startswith("열지 못했습니다") and "MIC TEXT" in seen["settings_failed"]["note"]
+    assert seen["refused"]["what"] == "녹음 허락이 필요합니다"  # still there after the next state read
 
 
 @needs_node

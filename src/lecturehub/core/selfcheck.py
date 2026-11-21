@@ -66,7 +66,7 @@ def run(*, window: bool = False, keep: bool = False) -> dict:
         _step(results, "도우미 작업 폴더", _agent_workspace)
         _step(results, "문제 보고 파일", lambda: _report(scratch, root_holder.get("root")))
         if window:  # last: it points the temporary settings at the trial semester
-            _step(results, "실제 화면 걷기(숨김 창: 회차·녹음·정리본·설정·주소 고정)",
+            _step(results, "실제 화면 걷기(숨김 창: 회차·녹음·정리본·설정·미니 창·주소 고정)",
                   lambda: _window(trial.get("root")))
         _step(results, "앱 모듈 모두 불러오기", _all_modules)  # after the window, so its start-up time stays comparable
     finally:
@@ -267,6 +267,10 @@ _WALK = (
 )
 _BROKEN_IMAGES = ("Array.prototype.filter.call(document.images,function(i){return i.getAttribute('src') && i.complete && "
                   "i.naturalWidth === 0}).map(function(i){return String(i.src).slice(0, 80)}).join(' | ')")
+# The small recording window (mini.html) has drawn itself from the real API at least once: its script empties the
+# level text ("-∞ dB" in the markup) when nothing is recording, and writes the button label.
+_MINI_DRAWN = ("(function(){var d=document.getElementById('db'),l=document.getElementById('label');"
+               "return !!(d && l && d.textContent === '' && l.textContent === '녹음 시작')})()")
 # An address that is not the app's page. Nothing is asked of it: the window must refuse before any request, and if
 # it did not, the engine itself does not connect to this port.
 _LEAVE_TO = "http://127.0.0.1:9/lecturehub-selfcheck-leave"
@@ -274,11 +278,11 @@ _STILL_HOME = "window.__lecturehubReady === true && location.pathname.indexOf('i
 
 
 def _window(trial_root: Path | None = None) -> str:
-    """A hidden window with the REAL page and the REAL API on the trial semester (fake sound engine): the main page
+    """Hidden windows with the REAL pages and the REAL API on the trial semester (fake sound engine): the main page
     must finish starting, open a lecture with its sound and its note, and open the settings, without one thing
-    being blocked by the page's own security policy and without a script error; and the window must refuse to
-    leave the app's page. This is what would catch a policy (or a packaging slip) that breaks the window while every
-    unit test still passes."""
+    being blocked by the page's own security policy and without a script error; the small recording window must
+    draw itself; and the main window must refuse to leave the app's page. This is what would catch a policy (or a
+    packaging slip) that breaks a window while every unit test still passes."""
     import threading
 
     import webview
@@ -309,13 +313,16 @@ def _window(trial_root: Path | None = None) -> str:
     refused: list[str] = []
     window = webview.create_window("Lecture Hub self-check", url=str(WEB / "index.html"), js_api=api, hidden=True,
                                    width=1400, height=900)
-    api._main = window
+    mini = webview.create_window("Lecture Hub self-check mini", url=str(WEB / "mini.html"), js_api=api, hidden=True,
+                                 width=340, height=150)
+    api._main, api._mini = window, mini
     guard_navigation(window, on_refused=refused.append)  # as the app does (ui/app.py main)
+    guard_navigation(mini)
 
-    def until(expression: str, seconds: float) -> bool:
+    def until(expression: str, seconds: float, page=window) -> bool:
         end = time.monotonic() + seconds
         while time.monotonic() < end:
-            if window.evaluate_js(expression):
+            if page.evaluate_js(expression):
                 return True
             time.sleep(0.4)
         return False
@@ -339,6 +346,10 @@ def _window(trial_root: Path | None = None) -> str:
             if trial_root is not None:
                 time.sleep(1.5)  # late violations (images, fonts) arrive after the screen is drawn
                 seen["broken_images"] = window.evaluate_js(_BROKEN_IMAGES)
+            if not mini.events.loaded.wait(READY_WAIT_S) or not until(_MINI_DRAWN, 40, mini):
+                seen["error"] = "미니 녹음 창이 그려지지 않았습니다"
+                return
+            seen["steps"].append("미니 창")
             # last, because a window that did leave is of no further use: the app's page must not be left
             window.evaluate_js(f"location.href = {json.dumps(_LEAVE_TO)}")
             end = time.monotonic() + 20
@@ -354,7 +365,10 @@ def _window(trial_root: Path | None = None) -> str:
             try:
                 backend.stop_live_helpers()
             finally:
-                window.destroy()
+                try:
+                    mini.destroy()
+                finally:
+                    window.destroy()
 
     threading.Thread(target=walk, daemon=True).start()
     webview.start(private_mode=True)

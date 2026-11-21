@@ -212,28 +212,160 @@ def test_closing_while_recording_does_not_fail_when_the_state_cannot_be_read(mon
     assert api._on_main_closing() is False and commands  # minimized; the notification part was skipped and logged
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="the attention path is Windows-only")
-@pytest.mark.parametrize("fails", [False, True])
-def test_a_notice_brings_back_a_minimized_window(monkeypatch, fails):
-    """Class over, next class, long pause, sound lost, disk nearly full: a minimized window is restored so the
-    notice card and its buttons are in sight (before 2026-11-21 the mini window popped up instead)."""
-    import winsound
+class _Handlers(list):
+    """A pywebview event: `+=` adds a handler."""
+
+    def __iadd__(self, handler):
+        self.append(handler)
+        return self
+
+
+class _FakeWindow:
+    """A pywebview window as the app uses it: show/hide, events, and (for the small one) on_top."""
+
+    def __init__(self, calls, name):
+        self.calls, self.name, self.on_top = calls, name, True
+        self.events = type("Events", (), {})()
+        self.events.closing = _Handlers()
+
+    def show(self):
+        self.calls.append(f"{self.name}.show")
+
+    def hide(self):
+        self.calls.append(f"{self.name}.hide")
+
+    def destroy(self):
+        self.calls.append(f"{self.name}.destroy")
+
+
+def _notice_api(monkeypatch, *, create_fails=False, show_fails=False):
+    """An Api with a fake main window and a fake ``webview.create_window``; nothing real is opened."""
+    import types
 
     from lecturehub.ui import app as ui_app
 
-    api, _backend, commands, toasts = _closing_api(monkeypatch, minimize_fails=fails)
-    monkeypatch.setattr(winsound, "MessageBeep", lambda kind: None)
-    api._main_hwnd = lambda: 0  # nothing to flash: no real window is touched
-    api._main_out_of_sight = lambda: True
-    api._attention("class_over")  # a failing restore is logged, never raised into the engine's thread
-    assert commands == [ui_app.SW_RESTORE]
-    api._main_out_of_sight = lambda: False
-    api._attention("next_class")
-    assert commands == [ui_app.SW_RESTORE]  # a window in sight is left alone
-    api._main_out_of_sight = lambda: (_ for _ in ()).throw(OSError("user32"))
-    api._attention("stalled")  # the check itself failing does not raise either
-    assert toasts and toasts[-1][0] == "녹음 소리가 끊겼습니다"
+    api, _backend, commands, _toasts = _closing_api(monkeypatch)
+    calls, made, guarded = [], [], []
+    api._main = _FakeWindow(calls, "main")
 
+    def create_window(title, url=None, **kw):
+        if create_fails:
+            raise RuntimeError("WebView2 could not start")
+        window = _FakeWindow(calls, "mini")
+        if show_fails:
+            window.show = lambda: (_ for _ in ()).throw(RuntimeError("show"))
+        made.append({"title": title, "url": url, **kw, "window": window})
+        return window
+
+    monkeypatch.setitem(sys.modules, "webview", types.SimpleNamespace(create_window=create_window))
+    monkeypatch.setattr(ui_app, "guard_navigation", lambda window, on_refused=None: guarded.append(window))
+    api._main_hwnd = lambda *title: 0  # nothing to flash or restore for real
+    return api, calls, made, guarded, commands
+
+
+def _notice(api, kind="class_over"):
+    """The attention hook runs on its own thread (backend._attention): pywebview makes windows only there."""
+    import threading
+    import winsound
+
+    saved, winsound.MessageBeep = winsound.MessageBeep, lambda kind: None
+    try:
+        worker = threading.Thread(target=api._attention, args=(kind,))
+        worker.start()
+        worker.join(10)
+    finally:
+        winsound.MessageBeep = saved
+
+
+windows_only = pytest.mark.skipif(sys.platform != "win32", reason="the attention path is Windows-only")
+
+
+@windows_only
+def test_a_notice_while_minimized_makes_the_small_window_once_and_shows_it(monkeypatch):
+    """Owner 2026-11-21: a notice during a recording goes to the small window, not the whole main window over the
+    slides. It is not made at start-up (about 68 MB) but on the first notice that needs it, and then kept."""
+    from lecturehub.ui import app as ui_app
+
+    api, calls, made, guarded, commands = _notice_api(monkeypatch)
+    api._main_out_of_sight = lambda: True
+    assert api._mini is None  # nothing at start
+    _notice(api)
+    assert len(made) == 1 and made[0]["url"].endswith("mini.html") and made[0]["title"] == ui_app.MINI_TITLE
+    assert made[0]["hidden"] is True and made[0]["on_top"] is True and made[0]["js_api"] is api
+    mini = made[0]["window"]
+    assert guarded == [mini] and mini.events.closing == [api._on_mini_closing]
+    assert calls == ["main.hide", "mini.show"] and commands == []
+    _notice(api, "next_class")  # the second notice reuses it
+    assert len(made) == 1 and calls == ["main.hide", "mini.show"] * 2
+    assert api._on_mini_closing() is False and calls[-2:] == ["mini.hide", "main.show"]  # closing it: back
+    api._quitting = True
+    assert api._on_mini_closing() is True
+    api._on_main_closed()
+    assert calls[-1] == "mini.destroy"
+
+
+@windows_only
+def test_notices_racing_make_one_small_window(monkeypatch):
+    import threading
+
+    api, _calls, made, _guarded, _commands = _notice_api(monkeypatch)
+    api._main_out_of_sight = lambda: True
+    workers = [threading.Thread(target=api._mini_window) for _ in range(8)]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(10)
+    assert len(made) == 1
+
+
+@windows_only
+@pytest.mark.parametrize(("create_fails", "show_fails"), [(True, False), (False, True)])
+def test_a_small_window_that_cannot_be_made_or_shown_brings_back_the_main_window(monkeypatch, create_fails,
+                                                                                 show_fails):
+    from lecturehub.ui import app as ui_app
+
+    api, _calls, _made, _guarded, commands = _notice_api(monkeypatch, create_fails=create_fails, show_fails=show_fails)
+    api._main_out_of_sight = lambda: True
+    _notice(api)  # nothing raised into the engine's thread
+    assert commands == [ui_app.SW_RESTORE]
+
+
+@windows_only
+def test_a_notice_with_the_main_window_in_sight_makes_nothing(monkeypatch):
+    api, calls, made, _guarded, commands = _notice_api(monkeypatch)
+    api._main_out_of_sight = lambda: False
+    _notice(api)
+    assert made == [] and calls == [] and commands == [] and api._mini is None
+    api._main_out_of_sight = lambda: (_ for _ in ()).throw(OSError("user32"))
+    _notice(api, "stalled")  # the check itself failing does not raise either
+
+
+def test_the_small_window_is_never_made_on_the_main_thread_or_while_quitting(monkeypatch):
+    """pywebview only queues a window made on the main thread (it is shown at the next start, i.e. never)."""
+    api, _calls, made, _guarded, _commands = _notice_api(monkeypatch)
+    assert api._mini_window() is None and made == []
+    api._quitting = True
+    import threading
+
+    seen = []
+    worker = threading.Thread(target=lambda: seen.append(api._mini_window()))
+    worker.start()
+    worker.join(10)
+    assert seen == [None] and made == []
+
+
+def test_back_to_the_main_window_unminimizes_it(monkeypatch):
+    """[크게] after a notice that came while the main window was minimized: Show() alone would leave it minimized."""
+    from lecturehub.ui import app as ui_app
+
+    api, calls, _made, _guarded, commands = _notice_api(monkeypatch)
+    api._main_hwnd = lambda *title: 1
+    import ctypes
+
+    iconic = type("U", (), {"IsIconic": staticmethod(lambda hwnd: 1)})()
+    monkeypatch.setattr(ctypes, "windll", type("W", (), {"user32": iconic})(), raising=False)
+    assert api.show_main() == {"ok": True}
+    assert calls == ["main.show"] and commands == [ui_app.SW_RESTORE]
 
 def test_blank_course_transcription_asks_each_time_and_passes_consent_once(semester, monkeypatch):
     spawned = []

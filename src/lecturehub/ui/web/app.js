@@ -3215,7 +3215,7 @@
       }
       if (ui.state.phase !== ui.lastPhase) {
         const was = ui.lastPhase; ui.lastPhase = ui.state.phase;
-        // a recording started here: live transcription follows (not a re-attached one)
+        // a recording started here or from the mini window: live transcription follows (not a re-attached one)
         if (was && !POLL_ACTIVE.includes(was) && ["starting", "recording"].includes(ui.state.phase) && !ui.state.attached) cap.pendingAuto = true;
         if (was && ["recording", "stopping", "finalizing"].includes(was) && ["done", "idle", "error"].includes(ui.state.phase)
             && ui.courseSource === "user_pick") {
