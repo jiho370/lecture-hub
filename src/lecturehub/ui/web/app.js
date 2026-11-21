@@ -2404,7 +2404,7 @@
       if (t.dataset.hwopen) { const x = await api.assignment_open(t.dataset.hwopen); if (!x.ok) toast(x.error); return; }
       if (c === "etl-sync") return etlSync();
       if (c === "etl-connect") {
-        const token = await askText({ title: "eTL 연결", ok: "연결", secret: true, body: "eTL(myetl.snu.ac.kr) → 계정 → 설정 → '새 액세스 토큰'에서 용도에 Lecture Hub를 적고 만든 토큰을 붙여 넣으세요. 과제 목록을 읽기만 하고, 토큰은 이 PC의 Windows 자격 증명 관리자에만 저장됩니다." });
+        const token = await askText({ title: "eTL 연결", ok: "연결", secret: true, body: "eTL(myetl.snu.ac.kr, 다른 학교는 설정에서 고른 학교 Canvas) → 계정 → 설정 → '새 액세스 토큰'에서 용도에 Lecture Hub를 적고 만든 토큰을 붙여 넣으세요. 과제 목록을 읽기만 하고, 토큰은 이 PC의 Windows 자격 증명 관리자에만 저장됩니다." });
         if (token && token.trim()) return etlSync(token.trim());
         return;
       }
@@ -3343,6 +3343,7 @@
       const keys = s.keys.map((k) => `<div class="conn" data-id="${esc(k.id)}">
         <div class="ct"><b>${esc(k.label)}</b> <span class="pill ${k.connected ? "on" : "off"}">${k.connected ? "연결됨" + (k.source === "env" ? " (환경 변수)" : "") : "연결 안 됨"}</span></div>
         <div class="cn">${esc(k.steps)} ${esc(k.note)}</div>
+        ${k.site ? `<div class="cn">학교: ${k.site.default ? "서울대 eTL (myetl.snu.ac.kr)" : esc(k.site.base)} <button class="ghost" data-a="etlsite" ${busy ? "disabled" : ""}>다른 학교 Canvas</button></div>` : ""}
         <div class="ca"><button data-a="connect" ${busy ? "disabled" : ""}>${k.connected ? "키 바꾸기" : "연결"}</button>
           ${k.connected ? `<button data-a="test" ${busy ? "disabled" : ""}>테스트</button><button class="ghost" data-a="remove">연결 끊기</button>` : ""}
           <button class="ghost" data-a="help">키 받는 곳 ↗</button><span class="cmsg${note[k.id] ? " " + note[k.id].tone : ""}" id="cm-${esc(k.id)}">${busy === k.id ? "서비스에 확인하는 중… (몇 초)" : note[k.id] ? esc(note[k.id].text) : ""}</span></div></div>`).join("");
@@ -3457,6 +3458,14 @@
         gsr.rmsg = r.ok ? "저장했습니다" : r.error; return draw(last);
       }
       if (a === "help" || a === "thelp") { await api.conn_open_help(id); return; }
+      if (a === "etlsite") {  // another school's Canvas (2026-11-20); blank = SNU's eTL. The old token is not sent to a new site.
+        const k = (last && last.keys || []).find((x) => x.id === "etl"), now = k && k.site && !k.site.default ? k.site.base : "";
+        const value = await askText({ title: "학교 Canvas 주소", ok: "저장", value: now, body: "학교 학습 사이트가 Canvas라면 그 주소를 넣으세요(예: canvas.school.ac.kr). 비워 두면 서울대 eTL입니다. 주소를 바꾸면 전에 저장한 토큰은 쓰지 않으니, 새 학교 Canvas에서 토큰을 만들어 다시 연결하세요." });
+        if (value === null || value === undefined) return;
+        const r = await api.conn_etl_site(value.trim());
+        toast(r.ok ? (r.default ? "서울대 eTL로 정했습니다" : `학교 Canvas를 ${r.base}로 정했습니다`) + (r.ok && !r.token_fits ? " · 토큰을 다시 연결하세요" : "") : r.error);
+        await load(); return;
+      }
       if (a === "remove") {
         if (!(await dialog({ title: "연결 끊기", body: "이 PC에 저장된 키를 지웁니다. 서비스 쪽 키는 그대로이니 필요하면 그곳에서 지우세요.", ok: "끊기", tone: "danger" }))) return;
         const r = await api.conn_remove(id); toast(r.ok ? (r.still_from_env ? "저장된 키를 지웠습니다. 환경 변수의 키는 남아 있습니다." : "끊었습니다") : r.error); await load(); return;

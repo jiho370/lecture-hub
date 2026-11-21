@@ -553,6 +553,7 @@ def etl_description(url: str | None, *, fetch=None, token: str | None = None) ->
     Canvas token (never logged). None when not connected or no eTL link; {"error": ...} when eTL fails."""
     import urllib.error
 
+    from lecturehub.core import etl_site
     from lecturehub.index import etl_sync
     from lecturehub.materials.doc_text import html_text
 
@@ -562,7 +563,7 @@ def etl_description(url: str | None, *, fetch=None, token: str | None = None) ->
     token = token or etl_sync.load_token()
     if not token:
         return None
-    api = f"{etl_sync.BASE}/api/v1/courses/{found[1]}/assignments/{found[2]}"
+    api = f"{etl_site.base()}/api/v1/courses/{found[1]}/assignments/{found[2]}"
     try:
         data, _next = (fetch or etl_sync._http)(api, token)
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
