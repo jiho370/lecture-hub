@@ -324,6 +324,8 @@ def test_the_app_guards_both_of_its_windows():
     made = inspect.getsource(ui_app._create_mini)
     assert "guard_navigation(mini)" in made and "api._on_mini_closing" in made
     walk = inspect.getsource(selfcheck._window)
+    # the self-check makes the small window the app's way (after start, through Api._mini_window), not up front
+    assert walk.count("create_window(") == 1 and "api._mini_window()" in walk and "_show_mini" not in walk.split('"""')[2]
     assert "guard_navigation(window, on_refused=refused.append)" in walk and "_LEAVE_TO" in walk
 
 
