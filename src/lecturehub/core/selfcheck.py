@@ -103,7 +103,16 @@ def _all_modules() -> str:
 
     import lecturehub
 
-    names = [m.name for m in pkgutil.walk_packages(lecturehub.__path__, "lecturehub.") if not m.name.endswith("__main__")]
+    from importlib.resources import files
+
+    names = [m.name for m in pkgutil.walk_packages(lecturehub.__path__, "lecturehub.")]
+    # lecturehub.ui has no __init__.py: walk_packages skips such a folder when the modules are loose files
+    for folder in files("lecturehub").iterdir():
+        name = f"lecturehub.{folder.name}"
+        if folder.is_dir() and folder.name.isidentifier() and name not in names:
+            package = importlib.import_module(name)
+            names += [name] + [m.name for m in pkgutil.walk_packages(getattr(package, "__path__", []), name + ".")]
+    names = [name for name in dict.fromkeys(names) if not name.endswith("__main__")]
     failed = []
     for name in names:
         try:
