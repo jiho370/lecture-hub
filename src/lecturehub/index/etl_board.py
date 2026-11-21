@@ -4,7 +4,8 @@ A TA put the 수리학 homework ("상사법칙 과제제출, 12월 1일까지") 
 assignment or announcement, so the deadline sync never saw it. The board is the LearningX board tool inside
 eTL (an LTI tool, ``external_tools/<id>``). No browser is needed: with the user's own eTL token Canvas hands out a
 one-time launch (``sessionless_launch``); its form, posted back to the same host, gives the board's own API key
-(cookie ``xn_api_token``), and the board API lists boards and posts as JSON. Everything stays on myetl.snu.ac.kr.
+(cookie ``xn_api_token``), and the board API lists boards and posts as JSON. Everything stays on the eTL site's host (etl_site.base(); SNU's eTL unless another school's Canvas is set — a
+Canvas without the LearningX board simply has no 게시판 tab).
 
 Files attached to those posts (eTL files with their own download link; comments' files are students') are kept
 with the post and joined to the 파일 tab's list by ``etl_files.listed_files``, so they are compared and fetched
@@ -31,6 +32,7 @@ from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from lecturehub.core import etl_site
 from lecturehub.core.ids import new_ulid
 
 from . import calendar_events, etl_files, etl_sync
@@ -59,7 +61,7 @@ def _form(page: str) -> tuple[str, dict[str, str]]:
 
 def _launch(course_id: int, tool_id: int, token: str) -> Getter:
     """Open the board tool the way the eTL page does, without a browser; every URL must stay on eTL's host."""
-    data, _ = etl_sync._http(f"{etl_sync.BASE}/api/v1/courses/{course_id}/external_tools/sessionless_launch"
+    data, _ = etl_sync._http(f"{etl_site.base()}/api/v1/courses/{course_id}/external_tools/sessionless_launch"
                              f"?id={tool_id}", token)
     url = str(data.get("url") or "")
     if not etl_sync._same_host(url):
@@ -77,7 +79,7 @@ def _launch(course_id: int, tool_id: int, token: str) -> Getter:
     key = next((c.value for c in jar if c.name == "xn_api_token"), None)
     if not key:
         raise ValueError("게시판이 열쇠를 주지 않았습니다(eTL 화면이 바뀌었을 수 있음)")
-    base = f"{etl_sync.BASE}/learningx/api/v1/learningx_board/courses/{course_id}"
+    base = f"{etl_site.base()}/learningx/api/v1/learningx_board/courses/{course_id}"
 
     def get(path: str) -> object:
         request = urllib.request.Request(base + path, headers={"Accept": "application/json",
@@ -111,7 +113,7 @@ def _who(name: str) -> str:
 def staff(course_id: int, token: str, fetch_with: etl_sync.Fetch = etl_sync._http) -> set[str] | None:
     """Names of the course's professors and TAs (None when eTL does not list them)."""
     try:
-        users = etl_sync._all(fetch_with, f"{etl_sync.BASE}/api/v1/courses/{course_id}/users"
+        users = etl_sync._all(fetch_with, f"{etl_site.base()}/api/v1/courses/{course_id}/users"
                               "?enrollment_type[]=teacher&enrollment_type[]=ta&per_page=100", token)
     except Exception:  # noqa: BLE001 - an unlisted roster keeps every post rather than none
         return None
@@ -126,7 +128,7 @@ def fetch(root: Path, token: str, fetch_with: etl_sync.Fetch = etl_sync._http, l
     courses, unmatched = etl_files._courses(root, token, fetch_with)
     posts, missing, failed = [], [], []
     for course_id, folder in courses:
-        tool = board_tool(etl_sync._all(fetch_with, f"{etl_sync.BASE}/api/v1/courses/{course_id}/tabs", token))
+        tool = board_tool(etl_sync._all(fetch_with, f"{etl_site.base()}/api/v1/courses/{course_id}/tabs", token))
         if tool is None:
             missing.append(folder)
             continue
@@ -163,7 +165,7 @@ def fetch(root: Path, token: str, fetch_with: etl_sync.Fetch = etl_sync._http, l
                     "posted": _kst(item.get("created_at")), "updated": _kst(item.get("updated_at")),
                     "text": etl_files._plain(item.get("content"))[:MAX_TEXT],
                     "notice": bool(item.get("is_notice")), "attachments": int(item.get("attachment_count") or 0),
-                    "url": f"{etl_sync.BASE}/courses/{course_id}/external_tools/{tool}"})
+                    "url": f"{etl_site.base()}/courses/{course_id}/external_tools/{tool}"})
     posts.sort(key=lambda p: p["posted"], reverse=True)
     return {"posts": posts, "courses": len(courses), "unmatched": unmatched, "missing": missing, "failed": failed}
 
