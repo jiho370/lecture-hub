@@ -208,10 +208,7 @@ def serve(port: int, scratch: Path, first_run: bool = False, demo: bool = False)
                 import re
 
                 body = re.sub(rb'<meta http-equiv="Content-Security-Policy"[^>]*>', b"", body, count=1)
-            if rel == "index.html" or rel == "mini.html":
                 body = body.replace(b'<script src="app.js"></script>', SHIM.encode() + b'<script src="app.js"></script>', 1)
-                if SHIM.encode() not in body:  # mini.html has its own inline script
-                    body = body.replace(b"<head>", b"<head>" + SHIM.encode(), 1)
             kinds = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                      ".css": "text/css; charset=utf-8", ".woff2": "font/woff2", ".svg": "image/svg+xml"}
             self._send(200, body, kinds.get(target.suffix, "application/octet-stream"))

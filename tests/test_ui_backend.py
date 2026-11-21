@@ -129,45 +129,110 @@ def test_open_folder_only_inside_lecturehub(semester):
     assert app.open_folder(str(semester / "녹음본"))["ok"] is False
 
 
-def test_closing_the_window_while_recording_asks_first():
-    from lecturehub.ui.app import Api
+class _ClosingBackend:
+    """What ``Api._on_main_closing`` reads from the backend: is a recording running, and which one."""
 
-    class FakeBackend:
-        recording = True
-        helpers_stopped = 0
+    def __init__(self):
+        self.recording, self.session, self.helpers_stopped = True, "s1", 0
 
-        def stop_live_helpers(self):  # P-053: the Q&A helper and captions stop with the app
-            FakeBackend.helpers_stopped += 1
-            return []
+    def state(self):
+        return {"phase": "recording" if self.recording else "idle", "status": {"session_dir": self.session}}
 
-    class FakeWindow:
-        def __init__(self, answer):
-            self.answer, self.asked = answer, []
+    def stop_live_helpers(self):  # P-053: the Q&A helper and captions stop with the app
+        self.helpers_stopped += 1
+        return []
 
-        def create_confirmation_dialog(self, title, message):
-            self.asked.append(message)
-            return self.answer
 
-    class FakeMini:
-        shown = 0
+def _closing_api(monkeypatch, *, minimize_fails=False, toast_fails=False):
+    """An Api whose window commands and Windows notifications are recorded, never sent (no real window is touched)."""
+    from lecturehub.ui import app as ui_app
+    from lecturehub.ui import notify
 
-        def show(self):
-            FakeMini.shown += 1
+    backend = _ClosingBackend()
+    api = ui_app.Api(backend)
+    commands, toasts = [], []
 
-    api = Api(FakeBackend())
-    api._main, api._mini = FakeWindow(True), FakeMini()
-    api._main.hide = lambda: None
-    assert api._on_main_closing() is False and FakeMini.shown == 1  # user 2026-09-30: to the mini window, not away
-    assert api._main.asked == []
-    api._mini = None  # no mini window (older setups): ask as before
-    api._main = FakeWindow(False)
-    assert api._on_main_closing() is False and "녹음은 계속" in api._main.asked[0]
-    assert FakeBackend.helpers_stopped == 0  # stayed open: helpers keep going
-    api._main = FakeWindow(True)
-    assert api._on_main_closing() is True and FakeBackend.helpers_stopped == 1
-    FakeBackend.recording = False
-    api._main = FakeWindow(False)
-    assert api._on_main_closing() is True and api._main.asked == [] and FakeBackend.helpers_stopped == 2
+    def command(sw):
+        commands.append(sw)
+        if minimize_fails:
+            raise OSError("no window")
+        return True
+
+    def toast(title, body, **kw):
+        toasts.append((title, body))
+        if toast_fails:
+            raise RuntimeError("no notification area")
+        return True
+
+    api._show_main_window = command
+    monkeypatch.setattr(notify, "toast", toast)
+    return api, backend, commands, toasts
+
+
+def test_closing_the_window_while_recording_minimizes_it_and_says_why_once_per_recording(monkeypatch):
+    """User 2026-09-30: a recording nobody can see runs for hours, so the app does not close while it records.
+    Since the mini window went (2026-11-21) the window goes to the taskbar instead, with one notification."""
+    from lecturehub.ui import app as ui_app
+
+    api, backend, commands, toasts = _closing_api(monkeypatch)
+    assert api._on_main_closing() is False
+    assert commands == [ui_app.SW_MINIMIZE] and toasts == [ui_app.CLOSE_WHILE_RECORDING]
+    assert toasts[0] == ("녹음 중입니다", "창을 닫지 않고 작업 표시줄로 내렸습니다. 녹음을 끝낸 뒤에 닫을 수 있습니다.")
+    assert api._on_main_closing() is False  # again during the same recording: down again, told only once
+    assert commands == [ui_app.SW_MINIMIZE] * 2 and len(toasts) == 1
+    assert backend.helpers_stopped == 0 and api._quitting is False  # stayed open: helpers keep going
+    backend.session = "s2"  # the next recording is told again
+    assert api._on_main_closing() is False and len(toasts) == 2
+
+
+def test_closing_the_window_when_not_recording_closes_and_stops_the_helpers(monkeypatch):
+    api, backend, commands, toasts = _closing_api(monkeypatch)
+    backend.recording = False
+    assert api._on_main_closing() is True
+    assert backend.helpers_stopped == 1 and api._quitting is True and commands == [] and toasts == []
+
+
+def test_closing_while_quitting_is_not_held_back(monkeypatch):
+    api, _backend, commands, toasts = _closing_api(monkeypatch)
+    api._quitting = True  # e.g. the first-run screen closing the app
+    assert api._on_main_closing() is True and commands == [] and toasts == []
+
+
+@pytest.mark.parametrize(("minimize_fails", "toast_fails"), [(True, False), (False, True), (True, True)])
+def test_a_failing_minimize_or_notification_still_refuses_the_close(monkeypatch, minimize_fails, toast_fails):
+    """pywebview lets the window close when the closing handler raises, so nothing may escape it."""
+    api, backend, commands, toasts = _closing_api(monkeypatch, minimize_fails=minimize_fails, toast_fails=toast_fails)
+    assert api._on_main_closing() is False
+    assert commands and toasts and backend.helpers_stopped == 0
+
+
+def test_closing_while_recording_does_not_fail_when_the_state_cannot_be_read(monkeypatch):
+    api, backend, commands, _toasts = _closing_api(monkeypatch)
+    backend.state = lambda: (_ for _ in ()).throw(RuntimeError("state"))
+    assert api._on_main_closing() is False and commands  # minimized; the notification part was skipped and logged
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the attention path is Windows-only")
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_notice_brings_back_a_minimized_window(monkeypatch, fails):
+    """Class over, next class, long pause, sound lost, disk nearly full: a minimized window is restored so the
+    notice card and its buttons are in sight (before 2026-11-21 the mini window popped up instead)."""
+    import winsound
+
+    from lecturehub.ui import app as ui_app
+
+    api, _backend, commands, toasts = _closing_api(monkeypatch, minimize_fails=fails)
+    monkeypatch.setattr(winsound, "MessageBeep", lambda kind: None)
+    api._main_hwnd = lambda: 0  # nothing to flash: no real window is touched
+    api._main_out_of_sight = lambda: True
+    api._attention("class_over")  # a failing restore is logged, never raised into the engine's thread
+    assert commands == [ui_app.SW_RESTORE]
+    api._main_out_of_sight = lambda: False
+    api._attention("next_class")
+    assert commands == [ui_app.SW_RESTORE]  # a window in sight is left alone
+    api._main_out_of_sight = lambda: (_ for _ in ()).throw(OSError("user32"))
+    api._attention("stalled")  # the check itself failing does not raise either
+    assert toasts and toasts[-1][0] == "녹음 소리가 끊겼습니다"
 
 
 def test_blank_course_transcription_asks_each_time_and_passes_consent_once(semester, monkeypatch):

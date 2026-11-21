@@ -2951,7 +2951,6 @@
       if (t.dataset.cands) return openCalendar();
       if (t.dataset.ev) { const [y, m] = t.dataset.date.split("-").map(Number); openCalendar(y, m, { id: t.dataset.ev }); }
     });
-    $("miniBtn").onclick = async () => { await syncSelection(); api.show_mini(); };
     $("recBtn").onclick = onRec;
     $("engines").onclick = openEnginePop;
     $("lvEngines").addEventListener("click", (e) => { const b = e.target.closest("button[data-eng]"); if (b && !b.disabled) startEngine(b); });
@@ -3216,7 +3215,7 @@
       }
       if (ui.state.phase !== ui.lastPhase) {
         const was = ui.lastPhase; ui.lastPhase = ui.state.phase;
-        // a recording started here or from the mini window: live transcription follows (not a re-attached one)
+        // a recording started here: live transcription follows (not a re-attached one)
         if (was && !POLL_ACTIVE.includes(was) && ["starting", "recording"].includes(ui.state.phase) && !ui.state.attached) cap.pendingAuto = true;
         if (was && ["recording", "stopping", "finalizing"].includes(was) && ["done", "idle", "error"].includes(ui.state.phase)
             && ui.courseSource === "user_pick") {
