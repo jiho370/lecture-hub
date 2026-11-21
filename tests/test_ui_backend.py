@@ -828,6 +828,48 @@ def test_engines_overview_counts_whisper_audio_and_mai_chunks(semester, monkeypa
     assert "quota" in view["google"]
 
 
+def test_usage_state_cache_skips_unchanged_files_and_follows_changes(tmp_path, monkeypatch):
+    from lecturehub.transcription import usage
+
+    def write(job, **extra):
+        path = tmp_path / "_lecturehub" / "jobs_whisper" / job / "state.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"job_id": job, "provider": "whisper_groq", **extra}), encoding="utf-8")
+        return path
+
+    reads = []
+    real = usage.read_json
+    monkeypatch.setattr(usage, "read_json", lambda p, *a, **k: (reads.append(p), real(p, *a, **k))[1])
+    p1, p2 = write("job-a", state="done"), write("job-b", state="queued")
+    first = usage._jobs(tmp_path, "whisper_groq")
+    assert [s["job_id"] for s in first] == ["job-a", "job-b"] and len(reads) == 2
+    assert usage._jobs(tmp_path, "whisper_groq") == first and len(reads) == 2  # unchanged: stat only
+    # a rewritten file is picked up (mtime bumped explicitly, so the test does not depend on timer resolution)
+    write("job-b", state="done", extra_field="longer content")
+    os.utime(p2, ns=(1_000_000_000, 2_000_000_000))
+    states = {s["job_id"]: s for s in usage._jobs(tmp_path, "whisper_groq")}
+    assert states["job-b"]["state"] == "done" and len(reads) == 3
+    # a deleted job leaves the results and the cache
+    p1.unlink()
+    p1.parent.rmdir()
+    assert [s["job_id"] for s in usage._jobs(tmp_path, "whisper_groq")] == ["job-b"]
+    assert str(p1) not in usage._STATE_CACHE and str(p2) in usage._STATE_CACHE
+
+
+def test_usage_state_cache_does_not_hide_a_repaired_file(tmp_path, monkeypatch):
+    from lecturehub.transcription import store, usage
+
+    monkeypatch.setattr(store, "_keep_broken", lambda path: None)
+    path = tmp_path / "_lecturehub" / "jobs_whisper" / "job-c" / "state.json"
+    path.parent.mkdir(parents=True)
+    path.write_text("{ not json", encoding="utf-8")
+    assert usage._jobs(tmp_path, "whisper_groq") == []  # broken reads as absent (empty state, filtered out)
+    assert str(path) not in usage._STATE_CACHE
+    path.write_text(json.dumps({"job_id": "job-c", "provider": "whisper_groq"}), encoding="utf-8")
+    os.utime(path, ns=(1_000_000_000, 3_000_000_000))
+    assert [s["job_id"] for s in usage._jobs(tmp_path, "whisper_groq")] == ["job-c"]
+
+
 def test_recording_engines_say_why_a_button_is_off(semester, monkeypatch):
     from lecturehub.transcription import groq
     from lecturehub.ui import backend as backend_module
