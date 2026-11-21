@@ -9,7 +9,7 @@ What it does:
   1. copies the tracked files of an allowlist (src, tests, tools, pyproject, LICENSE, notices, .gitignore) - never the
      owner's docs, skills, runbooks, screenshots or history;
   2. deletes the modules and tests of the features the public edition does not have (assignment helper, MAI
-     automation, live Q&A helper, the owner's 암기장 link) and writes ``edition.json`` so the app hides their buttons;
+     automation, live Q&A helper, the owner's 암기장 link, the eTL course-board reader) and writes ``edition.json`` so the app hides their buttons;
   3. replaces the few course names that identify one person's timetable with neutral ones;
   4. adds the public docs from tools/public_docs (README, AGENTS.md, install, privacy, responsible use) and the skills pack;
   5. scans the result for personal data (paths, e-mails, student numbers, ids, the course names in ``--terms-from``)
@@ -44,6 +44,7 @@ DROP = [
     "src/lecturehub/index/assignment_guides.py", "src/lecturehub/materials/docx_export.py",
     "src/lecturehub/transcription/mai_aside.py", "src/lecturehub/transcription/qa_assist.py",
     "src/lecturehub/transcription/qa_packs.py",
+    "src/lecturehub/index/etl_board.py", "tests/test_etl_board.py",  # LearningX board via its unpublished API (2026-11-21)
     "src/lecturehub/ui/memorizer_link.py", "src/lecturehub/ui/web/german.js",
     "tests/test_assignment*.py", "tests/test_mai_aside.py", "tests/test_qa_*.py", "tests/test_memorizer_link.py",
     "tools/ui_verify.py", "tools/shortcut_app_id.py", "tools/export_public.py",
