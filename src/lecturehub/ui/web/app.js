@@ -1828,17 +1828,21 @@
       if (!typing && e.key === "ArrowLeft") go(S.at - 1);
     };
     document.addEventListener("keydown", key);
-    const S = { cards: [], at: 0, done: {}, pick: {}, deferred: 0 };
+    const S = { cards: [], at: 0, done: {}, pick: {}, deferred: 0, auto: [] };
     const box = () => scrim.querySelector("#hlist");
     const evidenceRows = (c) => (c.evidence || []).filter((e) => !["파일", "보류 이유"].includes(e.label))
       .map((e) => `<li><span>${esc(e.label)}</span> ${esc(e.value)}</li>`).join("");
+    /* HOLD-006: what the app's first pass took out (with its reason and 되돌리기), and its recommendation on a card */
+    const autoList = () => S.auto.length ? `<details class="hq-auto"><summary>앱이 먼저 정리한 ${S.auto.length}건 <small>회차에 연결하지 않고 목록에서만 뺐습니다 · 파일은 그대로</small></summary><ul>${S.auto.map((a) =>
+      `<li><b title="${esc(a.path)}">${esc(a.name)}</b><span>${esc(a.why)}</span><span class="link" data-undo="${esc(a.id)}">되돌리기</span></li>`).join("")}</ul></details>` : "";
+    const recLine = (c) => c.recommend ? `<div class="hq-rec">${ic("tick")} <b>앱 추천: ${esc(mdText(c.recommend.date))}</b> <span>${esc(c.recommend.why)}</span></div>` : "";
     function answers(c, i) {
-      const g = c.guesses || {};
+      const g = { ...(c.guesses || {}), ...(c.recommend && c.question === "identity" ? { date: c.recommend.date } : {}) };
       if (c.question === "identity") {
         const pick = S.pick[c.id] || g.course || "";
         return `<div class="hq-group"><div class="hq-lab">과목</div><div class="hq-chips">${(c.folders || []).map((f) =>
           `<button class="chip${f === pick ? " on" : ""}" data-course-pick="${esc(f)}" aria-pressed="${f === pick}">${esc(f)}${f === g.course ? " <small>이름에서 추정</small>" : ""}</button>`).join("")}</div></div>` +
-          `<div class="hq-group"><label class="hq-lab" for="hq-date">수업 날짜</label><input id="hq-date" data-f="date" type="date" value="${esc(g.date || "")}">${g.date ? `<small class="hq-note">파일 이름에서 읽은 날짜입니다. 맞는지 확인하세요.</small>` : ""}</div>` +
+          `<div class="hq-group"><label class="hq-lab" for="hq-date">수업 날짜</label><input id="hq-date" data-f="date" type="date" value="${esc(g.date || "")}">${g.date ? `<small class="hq-note">${c.recommend ? "앱이 추천한 날짜입니다" : "파일 이름에서 읽은 날짜입니다"}. 맞는지 확인하세요.</small>` : ""}</div>` +
           `<details class="hq-more"><summary>그날 같은 과목 수업이 두 번 있었다면</summary><input data-f="session" placeholder="몇 번째 수업인지 (예: 2)" size="18" inputmode="numeric"></details>` +
           `<div class="hq-go"><button class="primary" data-save="${i}">이 회차로 연결</button></div>`;
       }
@@ -1848,7 +1852,9 @@
           `<small class="hq-note">시작 시각을 모르면 기기만 알려 줘도 됩니다. 이 경우 보류로 남을 수 있습니다.</small>`;
       }
       if (c.question === "date" && c.options.length) {
-        return `<div class="hq-choices">${c.options.map((o, j) => `<button class="choice" data-opt="${i}:${j}">${esc(o.label)}</button>`).join("")}</div>` +
+        const rec = c.recommend ? c.recommend.date : "";
+        const order = c.options.map((o, j) => [o, j]).sort((a, b) => (b[0].value.date === rec) - (a[0].value.date === rec));
+        return `<div class="hq-choices">${order.map(([o, j]) => `<button class="choice${o.value.date === rec ? " rec" : ""}" data-opt="${i}:${j}">${esc(o.label)}${o.value.date === rec ? " <small>추천</small>" : ""}</button>`).join("")}</div>` +
           `<div class="hq-group hq-inline"><label class="hq-lab" for="hq-other">다른 날짜</label><input id="hq-other" data-f="other" type="date"><button class="ghost" data-other="${i}">이 날짜로</button></div>`;
       }
       if (c.options.length) return `<div class="hq-choices">${c.options.map((o, j) => `<button class="choice" data-opt="${i}:${j}">${esc(o.label)}</button>`).join("")}</div>`;
@@ -1858,7 +1864,7 @@
       const n = S.cards.length;
       if (!n) {
         box().innerHTML = `<div class="hq-empty"><svg style="width:34px;height:34px;color:var(--faint)"><use href="#i-check"/></svg><b>확인할 것이 없습니다</b>` +
-          `<span>${S.deferred ? `나중에 보기로 한 ${S.deferred}개는 내일 다시 묻습니다.` : "앱이 모든 파일을 스스로 정리했습니다."}</span><button class="ghost" data-close="1">닫기</button></div>`;
+          `<span>${S.deferred ? `나중에 보기로 한 ${S.deferred}개는 내일 다시 묻습니다.` : "앱이 모든 파일을 스스로 정리했습니다."}</span><button class="ghost" data-close="1">닫기</button></div>` + autoList();
         return;
       }
       S.at = Math.max(0, Math.min(S.at, n - 1));
@@ -1874,10 +1880,10 @@
         `<div class="hq-what"><span class="hkind">${esc(HOLD_KIND[c.kind] || "파일")}</span><b class="hfile" title="${esc((c.items[0] || {}).path || "")}">${esc(c.file || (c.items[0] || {}).name || "")}</b></div>` +
         `<div class="hq-why"><span>왜 묻나요</span>${esc(c.reason_ko || "")}</div>` +
         (ev ? `<ul class="hq-ev">${ev}</ul>` : "") + same + pv +
-        `<h3 class="hq-ask">${esc(c.text)}</h3>` +
+        `<h3 class="hq-ask">${esc(c.text)}</h3>` + (done ? "" : recLine(c)) +
         (done ? `<div class="hres">${done}</div>` : `<div class="hq-ans">${answers(c, i)}</div><div class="hres" id="hres"></div>`) +
         `<div class="hq-foot">${done ? "" : `<button class="ghost" data-later="${i}" title="내일 다시 묻습니다">나중에</button><button class="ghost subtle" data-reject="${i}">학습 대상 아님</button>`}` +
-        `<span class="grow"></span><button class="ghost" data-prev="1"${i ? "" : " disabled"}>‹ 이전</button><button class="${done ? "primary" : "ghost"}" data-next="1"${i < n - 1 ? "" : " disabled"}>다음 ›</button></div></div>`;
+        `<span class="grow"></span><button class="ghost" data-prev="1"${i ? "" : " disabled"}>‹ 이전</button><button class="${done ? "primary" : "ghost"}" data-next="1"${i < n - 1 ? "" : " disabled"}>다음 ›</button></div></div>` + autoList();
       const first = scrim.querySelector(done ? '[data-next="1"]:not([disabled])' : ".hq-ans button, .hq-ans input");
       if (first) first.focus({ preventScroll: true });
     }
@@ -1885,7 +1891,7 @@
     const load = async () => {
       const r = await api.holds();
       if (!r.ok) { box().innerHTML = `<div class="hint">${esc(r.error)}</div>`; return; }
-      S.cards = r.cards || []; S.deferred = r.deferred || 0; draw();
+      S.cards = r.cards || []; S.deferred = r.deferred || 0; S.auto = r.auto || []; draw();
     };
     const ids = (i) => S.cards[i].items.map((x) => x.id);
     const say = (html) => { const el = scrim.querySelector("#hres"); if (el) el.innerHTML = html; };

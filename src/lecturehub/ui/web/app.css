@@ -974,6 +974,20 @@ body:has(.qa-panel.with-deck) .cap-panel{display:none}
 .hq-empty{display:flex;flex-direction:column;align-items:center;gap:8px;padding:36px 12px;color:var(--sub);text-align:center}
 .hq-empty b{color:var(--ink);font-size:15px}
 .hq-empty .ghost{margin-top:6px;border:1px solid var(--line);border-radius:999px;padding:6px 16px}
+/* HOLD-006: the app's recommendation on a card, and what its first pass took out */
+.hq-rec{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;margin:0 0 10px;padding:8px 12px;border-radius:8px;background:var(--accent-soft);font-size:13px;line-height:1.5}
+.hq-rec svg{width:14px;height:14px;color:var(--accent);align-self:center}
+.hq-rec span{color:var(--sub)}
+.hq-choices .choice.rec{border-color:var(--accent)}
+.hq-choices .choice small{font-weight:400;color:var(--accent);margin-left:4px}
+.hq-auto{margin-top:14px;font-size:13px;color:var(--sub)}
+.hq-auto summary{cursor:pointer;font-weight:600;color:var(--ink)}
+.hq-auto summary small{font-weight:400;color:var(--faint);margin-left:6px}
+.hq-auto ul{list-style:none;margin:8px 0 0;padding:0;max-height:240px;overflow:auto}
+.hq-auto li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;padding:6px 0;border-top:1px solid var(--line-2)}
+.hq-auto li b{font-weight:600;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hq-auto li span:not(.link){grid-column:1;font-size:12px;color:var(--faint)}
+.hq-auto li .link{grid-column:2;grid-row:1;color:var(--accent);cursor:pointer;white-space:nowrap}
 /* settings: folder layout with its tree, recording cleanup */
 .layout-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:12px;align-items:start;margin:6px 0 8px}
 .layout-opts{display:flex;flex-direction:column;gap:6px}
