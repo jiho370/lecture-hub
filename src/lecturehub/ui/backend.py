@@ -873,7 +873,9 @@ class Backend:
     CONSENT_LABELS = {"gemini_transcribe": "Google · 녹음 전사", "whisper_groq": "Groq · 녹음 전사",
                       "google_live": "Google · 실시간 자막", "mai_playground": "Microsoft · MAI 전사",
                       "codex_note": "OpenAI Codex · 정리본", "claude_note": "Anthropic · 정리본",
-                      "claude_qa": "Anthropic · 질의응답 도우미", "claude_assignment": "Anthropic · 과제 도우미"}
+                      "claude_qa": "Anthropic · 질의응답 도우미",
+                      # the assignment helper was removed (2026-11-22); an old consent still shows so it can be taken back
+                      "claude_assignment": "Anthropic · 과제 도우미(없어진 기능)"}
 
     def consent_list(self) -> dict:
         from lecturehub.transcription.consent import ConsentStore
@@ -1108,7 +1110,7 @@ class Backend:
         return stopped
 
     def _open_claude(self, prompt: str, title: str) -> bool:
-        """A console with Claude Code in this app's repository (same way as the assignment helper)."""
+        """A console with Claude Code in this app's repository."""
         claude = _claude_exe()
         if not claude:
             return False

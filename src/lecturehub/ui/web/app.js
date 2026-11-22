@@ -22,7 +22,7 @@
   const isTop = (el) => { if (!el || $("menu")) return false; const all = document.querySelectorAll("body > .scrim"); return all[all.length - 1] === el; };
   // rows drawn as <div>/<span> and handled by click delegation: reachable with Tab, Enter/Space click them
   const CLICKABLE = "[data-toggle],[data-lecture],[data-course],[data-files],[data-memo],[data-open],[data-ev],[data-day],[data-sday]," +
-    "[data-inbox],[data-cands],[data-hw],[data-hwopen],[data-seek],[data-path],[data-event],[data-edit],[data-key],[data-note],[data-f]," +
+    "[data-inbox],[data-cands],[data-seek],[data-path],[data-event],[data-edit],[data-key],[data-note],[data-f]," +
     "[data-media],[data-session],[data-join],[data-sort],[data-range],[data-move],[data-etlf],[data-ann],.hcard,.seg-row";
   const NATIVE = /^(BUTTON|A|INPUT|SELECT|TEXTAREA|LABEL|OPTION|IFRAME)$/;
   function keyable(root) {
@@ -915,8 +915,7 @@
     }).join("");
     const soon = r ? r.upcoming.filter((e) => e.d_day >= 0 && e.d_day <= 21) : [];
     const due = soon.map((e) => `<div class="td" data-ev="${e.id}" data-date="${e.date}"><span class="dd${e.d_day <= 2 ? " urgent" : ""}">${dday(e.d_day)}</span>` +
-      `<span class="what">${e.course ? esc(e.course) + " · " : ""}${esc(e.title)}<small>${mdText(e.date)}${e.start_ms !== null ? " " + hhmm(e.start_ms) : ""} · ${esc(e.kind_label)}</small></span>` +
-      (e.kind === "assignment" && ed("assignment") ? `<span class="hw-acts"><button class="mini" data-hw="${e.id}" title="과제 파일·작성요령·관련 수업 노트를 모아 Claude Code로 과제를 시작합니다">과제 준비</button><button class="mini" data-hwopen="${e.id}" title="모아 둔 과제 폴더 열기">폴더</button></span>` : "") + `</div>`).join("");
+      `<span class="what">${e.course ? esc(e.course) + " · " : ""}${esc(e.title)}<small>${mdText(e.date)}${e.start_ms !== null ? " " + hhmm(e.start_ms) : ""} · ${esc(e.kind_label)}</small></span></div>`).join("");
     const holds = side ? side.holds : 0, cands = r ? r.candidates.length : 0;
     const checks = (holds ? `<div class="td" data-inbox="1"><span class="dd">${holds}건</span><span class="what">확인함 — 어느 수업 것인지 골라 줄 녹음·파일</span></div>` : "") +
       (cands ? `<div class="td" data-cands="1"><span class="dd">${cands}건</span><span class="what">달력 후보 — 수업 중 언급·게시판 글의 날짜</span></div>` : "") + etlTodo();
@@ -2228,31 +2227,6 @@
     });
     load();
   }
-  /* assignment helper (user request 2026-09-29): gather files + notes, then a Claude Code session does the writing */
-  async function prepareAssignment(id) {
-    toast("과제 자료를 모으는 중…");
-    let r = await api.assignment_prepare(id);
-    if (r.ok && r.need_consent) {
-      // stored consent: the native window hands out a one-time token (security review 2026-11-05)
-      const q = await api.consent_confirm("claude_assignment", r.need_consent);
-      if (!q.ok) { toast(q.error); return; }
-      if (!q.yes) return;
-      const c = await api.assignment_consent(r.need_consent, q.token);
-      if (!c.ok) { toast(c.error); return; }
-      r = await api.assignment_prepare(id);
-    }
-    if (!r.ok) { toast(r.error); return; }
-    const n = r.counts;
-    const body = `과제 파일 ${n.assignment} · 작성요령 ${n.guide} · 강의계획서 ${n.syllabus} · 수업 ${r.lectures}회` +
-      (r.top_lectures.length ? `\n관련 높은 수업: ${r.top_lectures.map(mdText).join(", ")}` : "") + `\n${r.ai_policy}` +
-      (r.etl ? "" : "\neTL 과제 설명은 가져오지 못했습니다(eTL 연결 전이면 Claude가 내용을 물어봅니다).") +
-      "\n\nClaude Code 창에서 과제 내용을 정리해 보여 주고, 모르는 것만 묻고 초안을 씁니다.";
-    const go = await dialog({ title: "과제 묶음을 만들었습니다", body, ok: "Claude Code로 시작", cancel: "닫기" });
-    if (!go) return;
-    const x = await api.assignment_claude(id);
-    toast(x.ok ? "Claude Code 창을 열었습니다" : x.error);
-  }
-
   function openCalendar(year, month, pick) {
     const now = new Date();
     const state = { year: year || now.getFullYear(), month: month || now.getMonth() + 1, data: null, editing: null };
@@ -2359,8 +2333,7 @@
       }
       scrim.querySelector("#calGrid").innerHTML = html;
       const masked = document.body.classList.contains("masked");
-      const hw = (e) => (e.kind === "assignment" && ed("assignment") && e.d_day >= 0 ? `<span class="hw-acts"><button class="mini" data-hw="${e.id}" title="과제 파일·작성요령·관련 수업 노트를 모아 Claude Code로 과제를 시작합니다">과제 준비</button><button class="mini" data-hwopen="${e.id}" title="모아 둔 과제 폴더 열기">폴더</button></span>` : "");
-      const up = r.upcoming.map((e) => `<div class="up" data-edit="${e.id}"><span class="dd">${dday(e.d_day)}</span><span>${e.course ? esc(e.course) + " · " : ""}${esc(e.title)}<small>${mdText(e.date)}${e.start_ms !== null ? " " + hhmm(e.start_ms) : ""}${e.source === "etl" ? " · eTL" : ""}${e.note && e.source !== "etl" ? " · " + esc(e.note) : ""}</small>${hw(e)}</span></div>`).join("") || `<div class="hint">60일 안에 잡힌 일정이 없습니다.</div>`;
+      const up = r.upcoming.map((e) => `<div class="up" data-edit="${e.id}"><span class="dd">${dday(e.d_day)}</span><span>${e.course ? esc(e.course) + " · " : ""}${esc(e.title)}<small>${mdText(e.date)}${e.start_ms !== null ? " " + hhmm(e.start_ms) : ""}${e.source === "etl" ? " · eTL" : ""}${e.note && e.source !== "etl" ? " · " + esc(e.note) : ""}</small></span></div>`).join("") || `<div class="hint">60일 안에 잡힌 일정이 없습니다.</div>`;
       const cand = r.candidates.map((c) => {
         const ev = c.evidence || {};
         const where = ev.post_id ? ` · eTL 게시판 '${esc(ev.board)}' ${esc(mdText((ev.posted || "").slice(0, 10)))}` : ev.engines_agree > 1 ? ` · 엔진 ${ev.engines_agree}개 일치` : " · 한 엔진만";
@@ -2388,7 +2361,7 @@
     const findEvent = (id) => { const r = state.data; return [...r.events, ...r.upcoming, ...r.candidates].find((x) => x.id === id); };
     scrim.addEventListener("click", async (e) => {
       if (e.target === scrim) { close(); return; }
-      const t = e.target.closest("[data-c],[data-hw],[data-hwopen],[data-edit],[data-confirm],[data-dismiss],[data-go],[data-day],[data-etlf],[data-ann]"); if (!t) return;
+      const t = e.target.closest("[data-c],[data-edit],[data-confirm],[data-dismiss],[data-go],[data-day],[data-etlf],[data-ann]"); if (!t) return;
       const c = t.dataset.c;
       if (t.dataset.etlf) return etlFile(t);
       if (t.dataset.ann) { const o = state.openAnn; o.has(t.dataset.ann) ? o.delete(t.dataset.ann) : o.add(t.dataset.ann); return draw(); }
@@ -2402,8 +2375,6 @@
         return load();
       }
       if (c === "close") return close();
-      if (t.dataset.hw) return prepareAssignment(t.dataset.hw);
-      if (t.dataset.hwopen) { const x = await api.assignment_open(t.dataset.hwopen); if (!x.ok) toast(x.error); return; }
       if (c === "etl-sync") return etlSync();
       if (c === "etl-connect") {
         const token = await askText({ title: "eTL 연결", ok: "연결", secret: true, body: "eTL(myetl.snu.ac.kr, 다른 학교는 설정에서 고른 학교 Canvas) → 계정 → 설정 → '새 액세스 토큰'에서 용도에 Lecture Hub를 적고 만든 토큰을 붙여 넣으세요. 과제 목록을 읽기만 하고, 토큰은 이 PC의 Windows 자격 증명 관리자에만 저장됩니다." });
@@ -2942,9 +2913,7 @@
       else if (day) openCalendar(y, m, { day: day.dataset.day });
     });
     $("todo").addEventListener("click", async (e) => {
-      const t = e.target.closest("[data-hw],[data-hwopen],[data-lecture],[data-course],[data-ev],[data-inbox],[data-cands]"); if (!t) return;
-      if (t.dataset.hw) return prepareAssignment(t.dataset.hw);
-      if (t.dataset.hwopen) { const x = await api.assignment_open(t.dataset.hwopen); if (!x.ok) toast(x.error); return; }
+      const t = e.target.closest("[data-lecture],[data-course],[data-ev],[data-inbox],[data-cands]"); if (!t) return;
       if (t.dataset.lecture) return openLecture(t.dataset.lecture);
       if (t.dataset.course) return openToday(t.dataset.course);
       if (t.dataset.inbox) return openInbox();
@@ -3243,7 +3212,7 @@
   const FEATURE_BADGE = { ready: ["on", "사용 가능"], fallback: ["mid", "대체 방법으로"], missing: ["off", "연결 필요"] };
 
   /* optional features: hidden until switched on in settings; greyed (with the reason) while the program they need is missing */
-  const ed = (k) => !(ui.info && ui.info.edition && ui.info.edition[k] === false);  // public edition: no assignment / mai / qa
+  const ed = (k) => !(ui.info && ui.info.edition && ui.info.edition[k] === false);  // public edition: no mai / qa
 
   function applyLabs() {
     // the public edition has no 질의응답 and no 자막 buttons (user 2026-11-14); the owner's app keeps both

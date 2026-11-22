@@ -57,7 +57,6 @@ NOTICES = {
         "정책: https://learn.chatgpt.com/docs/pricing"),
     "claude_note": TEXT_RIGHTS + "이 과목의 전사본·강의자료 글을 Claude Code(Anthropic)로 보내 노트를 만듭니다. HTML 도우미에서는 자료 파일·그림도 읽을 수 있습니다.\n" + CLAUDE_POLICY,
     "claude_qa": TEXT_RIGHTS + "발표 자료 글과 실시간 자막 글을 Claude Code(Anthropic)로 보내 답할 거리를 받습니다.\n" + CLAUDE_POLICY,
-    "claude_assignment": TEXT_RIGHTS + "과제 파일·강의계획서·노트·슬라이드 글과 전사를 Claude Code(Anthropic)로 보냅니다.\n" + CLAUDE_POLICY,
 }
 
 

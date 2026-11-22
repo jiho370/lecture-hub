@@ -396,10 +396,6 @@ body.html-full .html-float{display:flex;align-items:center;gap:8px;padding:6px 1
 body.html-full .html-float #htmlFloatName{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 body.html-full .html-float > button{font-size:14px;padding:2px 8px;border-radius:8px;color:var(--sub)}
 body.html-full .html-float > button:hover{background:var(--chip);color:var(--ink)}
-/* assignment helper buttons in the calendar's upcoming list (user request 2026-09-29) */
-.cal-side .hw-acts{display:flex;gap:6px;margin-top:4px}
-.cal-side .mini{font-size:12px;padding:2px 8px;border-radius:999px;background:var(--chip);color:var(--ink);white-space:nowrap}
-.cal-side .mini:hover{background:var(--line-2)}
 
 /* 그스룸 예약 (P-019) — 달력 창 틀(.cal-panel/.cal-head/.cal-body/.cal-side)을 그대로 쓰고 안쪽만 추가 */
 .room-sub{color:var(--faint);font-size:12px;margin-left:4px}
@@ -498,8 +494,6 @@ body.home-view #r-tr{display:none!important}
 .td .what{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .td .what small{display:block;color:var(--faint);font-size:12px}
 .td .st{font-size:12px;color:var(--faint);white-space:nowrap}
-.td .hw-acts{display:flex;gap:6px}
-.td .mini{font-size:12px;padding:2px 8px;border-radius:999px;background:var(--chip);color:var(--ink);white-space:nowrap}
 .todo .none{color:var(--faint);font-size:13px;padding:6px 10px}
 
 /* second source on its own, next to the record button (user 2026-09-29) */

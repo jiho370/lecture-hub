@@ -13,8 +13,6 @@ def public(monkeypatch):
 
 @pytest.mark.parametrize("method,args", [
     ("qa_status", ()), ("qa_check", ()), ("qa_start", ()), ("qa_packs", ()), ("qa_ask", ()), ("qa_stop", ()),
-    ("assignment_prepare", ("synthetic",)), ("assignment_consent", ("synthetic",)),
-    ("assignment_open", ("synthetic",)), ("assignment_claude", ("synthetic",)),
     ("memorizer_status", ()), ("memorizer_config", ()), ("memorizer_open", ()), ("mai_prepare", ("synthetic",))])
 def test_EDITION_002_api_refuses_excluded_features_before_delegate(method, args):
     api = Api(object())
@@ -31,18 +29,11 @@ def test_EDITION_002_backend_refuses_without_database_or_tools(method, args):
     assert getattr(backend, method)(*args)["ok"] is False
 
 
-@pytest.mark.parametrize("method", ["assignment_prepare", "assignment_consent", "assignment_open", "assignment_claude"])
-def test_EDITION_002_library_refuses_without_opening_database(method):
-    library = object.__new__(Library)
-    assert getattr(library, method)("synthetic")["ok"] is False
-
-
 def test_EDITION_002_absent_module_helpers_and_native_consent_are_gated():
     api = Api(object())
     for provider in ("claude_assignment", "claude_qa", "mai_playground"):
         assert api.consent_confirm(provider, "synthetic")["ok"] is False
     with pytest.raises(ValueError): api._memorizer()
-    with pytest.raises(ValueError): object.__new__(Library).assignment_notice()
 
 
 def test_EDITION_002_public_edition_has_no_course_board_reader(tmp_path, monkeypatch):

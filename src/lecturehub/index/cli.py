@@ -96,16 +96,10 @@ def _recording_busy(root: Path) -> str | None:
 
 
 def register(app: typer.Typer) -> None:
-    from lecturehub.core import edition
-
     from . import clova_cli, lecture_cli, organize_cli, quiz_cli, schedule_cli
 
     schedule_cli.register(app)
     lecture_cli.register(app)
-    if edition.has("assignment"):  # the public edition has no assignment helper (module deleted at export)
-        from . import assignment_cli
-
-        assignment_cli.register(app)
     organize_cli.register(app)
     quiz_cli.register(app)
     clova_cli.register(app)

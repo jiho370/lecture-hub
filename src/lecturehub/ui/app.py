@@ -30,8 +30,7 @@ MINI_TITLE = "수업 녹음 · 미니"  # the small window that shows a notice w
 CLOSE_WHILE_RECORDING = ("녹음 중입니다", "창을 닫지 않고 작업 표시줄로 내렸습니다. 녹음을 끝낸 뒤에 닫을 수 있습니다.")
 CONSENT_UNCONFIRMED = "동의 확인 창을 거치지 않아 동의를 저장하지 않았습니다. 다시 눌러 주세요."
 CONSENT_TOKEN_TTL_S = 300
-ASSIGNMENT_PROVIDER = "claude_assignment"  # = index.assignment_pack.PROVIDER (D-050: no index import here)
-CONSENT_TITLES = {"gemini_transcribe": "Google로 녹음을 보낼까요?", ASSIGNMENT_PROVIDER: "과제 도우미 동의",
+CONSENT_TITLES = {"gemini_transcribe": "Google로 녹음을 보낼까요?",
                   "google_live": "Google로 수업 소리를 보낼까요?", "claude_qa": "Anthropic으로 자료 글을 보낼까요?",
                   "whisper_groq": "Groq로 녹음을 보낼까요?", "mai_playground": "Microsoft로 녹음을 보낼까요?",
                   "codex_note": "OpenAI Codex로 자료 글을 보낼까요?", "claude_note": "Anthropic으로 자료 글을 보낼까요?"}
@@ -464,12 +463,10 @@ class Api:
         from lecturehub.core import edition
         from lecturehub.transcription.consent import NOTICES
 
-        feature = {ASSIGNMENT_PROVIDER: "assignment", "claude_qa": "qa", "mai_playground": "mai"}.get(provider)
+        feature = {"claude_qa": "qa", "mai_playground": "mai"}.get(provider)
         if feature and not edition.has(feature):
             return None
-        if provider == ASSIGNMENT_PROVIDER and self._library is not None:
-            return self._library.assignment_notice()
-        return NOTICES.get(provider)
+        return NOTICES.get(provider)  # an unknown provider (e.g. the removed assignment helper's) gets None
 
     def _take_consent_token(self, token, provider, course) -> bool:
         import time
@@ -1085,38 +1082,6 @@ class Api:
 
     def etl_file_keep(self, file_id):
         return self._library.etl_file_keep(file_id)
-
-    def assignment_prepare(self, event_id):
-        from lecturehub.core import edition
-
-        if not edition.has("assignment"):
-            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
-        if self._busy():  # reading PDFs/HWP is kept away from a running recording (AGENTS §2.7)
-            return {"ok": False, "error": "녹음 중에는 과제 자료를 모으지 않습니다. 녹음이 끝난 뒤 눌러 주세요."}
-        return self._library.assignment_prepare(event_id)
-
-    def assignment_consent(self, course, token=None):
-        from lecturehub.core import edition
-
-        if not edition.has("assignment"):
-            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
-        if not self._take_consent_token(token, ASSIGNMENT_PROVIDER, str(course or "")):
-            return {"ok": False, "error": CONSENT_UNCONFIRMED}
-        return self._library.assignment_consent(course)
-
-    def assignment_open(self, event_id):
-        from lecturehub.core import edition
-
-        if not edition.has("assignment"):
-            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
-        return self._library.assignment_open(event_id)
-
-    def assignment_claude(self, event_id):
-        from lecturehub.core import edition
-
-        if not edition.has("assignment"):
-            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
-        return self._library.assignment_claude(event_id)
 
     def note_claude(self, lecture_id, token=None):
         if self._busy():  # the note session renders slides: not next to a recording (AGENTS §2.7)
