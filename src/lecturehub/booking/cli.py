@@ -77,7 +77,7 @@ def register(app: typer.Typer) -> None:
 
     @gsr.command("due")
     def due_command(root: Root = None,
-                    lead: Annotated[int, typer.Option("--lead", help="끝나기 몇 분 전에 반납할지")] = 29) -> None:
+                    lead: Annotated[int, typer.Option("--lead", help="끝나기 몇 분 전에 반납할지")] = 10) -> None:
         """반납 작업이 필요한 예약(아직 반납 시도 없음, 끝나기 lead+1분 전보다 뒤)을 JSON 목록으로."""
         if store.public_mode():
             _echo({"ok": False, "error": "공개판에서는 자동 예약·예약 작업용 due 명령을 사용하지 않습니다"})

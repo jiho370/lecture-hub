@@ -338,7 +338,7 @@ def test_GSR_006_book_runs_claude_and_records_status_and_log(root):
     assert entry["kind"] == "book" and entry["ok"] and entry["room"] == "G415" and entry["by"] == "app"
     state = svc.state()
     assert state["job"]["state"] == "done" and state["active"][0]["when"] == "9/30(수) 15:00~18:00"
-    assert state["active"][0]["auto_at"] == "17:31 자동반납"
+    assert state["active"][0]["auto_at"] == "17:50 자동반납"
 
 
 def test_GSR_006_book_input_is_checked_before_claude_runs(root):
@@ -392,8 +392,8 @@ def test_GSR_007_auto_return_fires_once_inside_the_window(root):
     now = {"t": at(17, 30)}
     runner = Runner({"ok": True, "id": "1", "room": "G415", "bookings": []})
     svc = RoomService(root, list, lambda: now["t"], runner, start_thread=lambda fn: fn())
-    assert svc.tick() is None  # 17:30 < 18:00 - 29 min (user 2026-11-14)
-    now["t"] = at(17, 31)
+    assert svc.tick() is None  # 17:49 < 18:00 - 10 min (user 2026-11-23)
+    now["t"] = at(17, 50)
     assert svc.tick() == {"ok": True}
     assert runner.calls == [{"action": "return", "id": "1"}]
     assert store.read_log(root)[-1]["by"] == "app-auto"
@@ -428,8 +428,8 @@ def test_GSR_010_due_and_rules_for_read_the_shared_files(root):
     store.append_log(root, {"kind": "return", "id": "2", "ok": True})
     svc, _ = make(root, now=at(18, 50))
     assert svc.due_returns() == [{"id": "1", "seat": "G415", "start": "2026-09-29 18:00:00",
-                                  "end": "2026-09-29 19:30:00", "return_at": at(19, 1).isoformat(timespec="seconds")}]
-    assert make(root, now=at(19, 0))[0].due_returns() == []  # too late to schedule
+                                  "end": "2026-09-29 19:30:00", "return_at": at(19, 20).isoformat(timespec="seconds")}]
+    assert make(root, now=at(19, 19))[0].due_returns() == []  # too late to schedule
     store.save_settings(root, [{"weekday": "수", "start": "15:00"}, {"weekday": "수", "start": "19:00", "enabled": False},
                                {"weekday": "목", "start": "13:00"}], True)
     plan = svc.rules_for(date(2026, 9, 30))

@@ -2455,8 +2455,13 @@
     if (prefs && !rulesOnly) api.gsr_companions_get().then((r) => {
       if (!r.ok || !r.rows.length) return;
       st.saved = r.rows;
-      if (!matesText(st.mates)) { st.mates = matesFrom(r.rows); if (st.data && main.querySelector(".room-mates")) draw(); }
+      if (!matesText(st.mates)) { st.mates = matesFrom(r.rows); if (st.data && main.querySelector(".room-mates")) drawSoon(); }
     });
+    // A background redraw (job poll every 2 s, saved companions arriving) rebuilds the form with innerHTML, which
+    // destroys an open <select> and its dropdown list closes under the user's mouse. Wait until the select loses focus.
+    const selectOpen = () => { const a = document.activeElement; return !!a && a.tagName === "SELECT" && scrim.contains(a); };
+    const drawSoon = () => { if (selectOpen()) { st.redraw = true; return; } st.redraw = false; draw(); };
+    scrim.addEventListener("focusout", (e) => { if (st.redraw && e.target.tagName === "SELECT") setTimeout(drawSoon, 0); });
     const hm = (t) => (t && t.length === 4 ? `${t.slice(0, 2)}:${t.slice(2)}` : t || "");
     const viaAside = () => ((st.data || {}).browser || "aside") === "aside";
     const browserName = () => (viaAside() ? "Aside" : "Chrome");
@@ -2515,7 +2520,7 @@
         st.lastJob = job.state;
         if (job.state === "running") timer = setTimeout(load, 2000);
       }
-      draw();
+      drawSoon();
     };
     const finished = (job) => {
       const res = job.result || {};
@@ -2565,7 +2570,7 @@
         const books = r.log.filter((e) => e.kind === "book");
         main.innerHTML = `<div class="sl">규칙</div>${ruleRows(true)}${ruleActs}
           <div class="sl">다음 예약 시도${st.dirty ? " <small>(저장된 규칙 기준)</small>" : ""}</div>${plan}
-          <div class="hint">따로 설정한 예약 작업이 매일 ${TRY.map((t) => tryText(...t)).join("·")}에 3일 뒤 날짜를 봅니다. 작업을 돌리는 프로그램이 켜져 있어야 하고, 그날 이미 예약이 있으면 건너뜁니다. 3시간을 넘으면 3시간 블록을 이어서 잡고, 블록마다 끝나기 29분 전 자동반납을 걸어 둡니다.</div>
+          <div class="hint">따로 설정한 예약 작업이 매일 ${TRY.map((t) => tryText(...t)).join("·")}에 3일 뒤 날짜를 봅니다. 작업을 돌리는 프로그램이 켜져 있어야 하고, 그날 이미 예약이 있으면 건너뜁니다. 3시간을 넘으면 3시간 블록을 이어서 잡고, 블록마다 끝나기 ${r.auto_lead_min}분 전 자동반납을 걸어 둡니다.</div>
           <div class="sl">예약 기록</div>${books.map(logRow).join("") || `<div class="hint">아직 예약 기록이 없습니다.</div>`}`;
         return;
       }
@@ -2603,8 +2608,12 @@
       if (t.id === "rAuto") { st.auto = t.checked; st.dirty = true; draw(); return; }
       if (t.dataset.ri !== undefined) { st.rules[+t.dataset.ri][t.dataset.rk] = t.type === "checkbox" ? t.checked : t.dataset.rk === "hours" ? +t.value : t.value; st.dirty = true; draw(); }
     });
+    // close on the backdrop only when the press also began there: picking from a long dropdown list that hangs
+    // over the backdrop can deliver the release to the backdrop, which used to close the whole panel
+    let downOnBackdrop = false;
+    scrim.addEventListener("pointerdown", (e) => { downOnBackdrop = e.target === scrim; });
     scrim.addEventListener("click", async (e) => {
-      if (e.target === scrim) { close(); return; }
+      if (e.target === scrim) { if (downOnBackdrop) close(); return; }
       if (matesClick(e.target, st.mates)) return draw();
       const t = e.target.closest("[data-c],[data-day],[data-sday],[data-alt-room],[data-ret],[data-cancel],[data-rdel],[data-chat-do],[data-chat-no]"); if (!t || t.disabled) return;
       const c = t.dataset.c;
