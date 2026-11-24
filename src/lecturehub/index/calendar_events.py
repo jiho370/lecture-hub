@@ -22,8 +22,8 @@ from lecturehub.core.textio import read_text_any
 from lecturehub.core.events import EventStore
 from lecturehub.core.ids import new_ulid
 
-KINDS = ("exam", "quiz", "assignment", "closure", "personal", "other")
-KIND_LABEL = {"exam": "시험", "quiz": "퀴즈", "assignment": "과제", "closure": "휴강", "personal": "개인", "other": "기타"}
+KINDS = ("exam", "quiz", "assignment", "presentation", "report", "closure", "personal", "other")  # 발표·보고서: 0009 (사용자 2026-11-24)
+KIND_LABEL = {"exam": "시험", "quiz": "퀴즈", "assignment": "과제", "presentation": "발표", "report": "보고서", "closure": "휴강", "personal": "개인", "other": "기타"}
 FIELDS = ("course_id", "kind", "title", "date", "date_precision", "date_text", "start_ms", "end_ms", "note")
 
 

@@ -270,11 +270,13 @@ textarea,input{user-select:text}
 .cal-grid .ev,.cal-grid .ex{font-size:12px;border-radius:4px;padding:1px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cal-grid .ev{background:var(--chip);color:var(--ink)}
 .cal-grid .ev.k-exam,.cal-grid .ev.k-quiz{background:#f3d9d3;color:#8a2f1d}
-.cal-grid .ev.k-assignment{background:var(--accent-soft);color:var(--accent)}
+.cal-grid .ev.k-assignment,.cal-grid .ev.k-report{background:var(--accent-soft);color:var(--accent)}
+.cal-grid .ev.k-presentation{background:#e6def4;color:#4b2f86}
 .cal-grid .ev.etl{box-shadow:inset 2px 0 0 var(--accent)}
 .cal-grid .ex{color:var(--faint);background:transparent;border:1px dashed var(--line)}
 .cal-grid .more{font-size:12px;color:var(--faint)}
 :root[data-theme="dark"] .cal-grid .ev.k-exam,:root[data-theme="dark"] .cal-grid .ev.k-quiz{background:#4a2a24;color:#f0c2b6}
+:root[data-theme="dark"] .cal-grid .ev.k-presentation{background:#3a2f52;color:#d6c8f2}
 .cal-side{border-left:1px solid var(--line-2);overflow:auto;padding:10px 12px;display:flex;flex-direction:column;gap:6px}
 .cal-side .sl{font-size:12px;color:var(--faint);margin-top:6px}
 .cal-side .up{display:flex;gap:10px;align-items:flex-start;padding:6px 8px;border-radius:8px;cursor:pointer;font-size:13px}

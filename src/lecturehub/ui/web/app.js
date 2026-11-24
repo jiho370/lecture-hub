@@ -2058,7 +2058,7 @@
     return (a ? "…" : "") + esc(t.slice(a, i)) + `<mark>${esc(q)}</mark>` + esc(t.slice(i + q.length, b)) + (b < t.length ? "…" : "");
   }
   /* ---------- calendar: exams · quizzes · assignments · closures · personal (sources: user / eTL / class speech) ---------- */
-  const KIND_OPTIONS = [["exam", "시험"], ["quiz", "퀴즈"], ["assignment", "과제"], ["closure", "휴강"], ["personal", "개인"], ["other", "기타"]];
+  const KIND_OPTIONS = [["exam", "시험"], ["quiz", "퀴즈"], ["assignment", "과제"], ["presentation", "발표"], ["report", "보고서"], ["closure", "휴강"], ["personal", "개인"], ["other", "기타"]];
   const dday = (n) => (n === 0 ? "D-day" : n > 0 ? `D-${n}` : `D+${-n}`);
   const hhmm = (ms) => (ms === null || ms === undefined ? "" : `${String(Math.floor(ms / 3600000)).padStart(2, "0")}:${String(Math.floor(ms % 3600000 / 60000)).padStart(2, "0")}`);
   async function loadExamChip() {
