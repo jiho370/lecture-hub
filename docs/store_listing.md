@@ -25,7 +25,8 @@ Partner Center의 "스토어 목록"에 붙여 넣을 글이다. 한국어를 �
 - 정리본: Codex CLI 또는 Claude Code로 전사와 슬라이드를 함께 읽어 강의 노트를 만듭니다. 문장마다 전사의 시각을 근거로 답니다.
 - 체험 학기: 녹음 없이도 만들어 둔 예시 학기로 전체 흐름을 둘러볼 수 있습니다.
 - 내 PC 우선: 녹음과 노트는 사용자가 고른 폴더에만 저장됩니다. 앱 개발자에게 보내는 정보는 없습니다.
-- AI 앱 연결(선택, 기본 꺼짐): 이 PC의 AI 앱(Claude 데스크톱, Claude Code, ChatGPT 데스크톱·Codex)이 내가 허용한 과목의 전사와 정리본을 읽기 전용으로 볼 수 있게 합니다. 소리 파일은 건네지 않습니다.
+- 수업 중 공지 찾기: 전사 글에서 휴강·시험·과제 마감 공지를 ChatGPT(이 PC의 Codex, 로그인한 ChatGPT 계정)로 찾아 달력 후보로 넣습니다. 보낼 과목은 하나씩 허용하고, 설정에서 Google Gemini로 바꾸거나 끌 수 있습니다.
+- AI 앱 연결(선택, 기본 꺼짐): 이 PC의 AI 앱(ChatGPT 데스크톱·Codex, Claude 데스크톱, Claude Code)이 내가 허용한 과목의 전사와 정리본을 읽기 전용으로 볼 수 있게 합니다. 소리 파일은 건네지 않습니다.
 
 수업 녹음은 교수님의 허락을 받은 수업에서만 하세요. eTL 과제 연동과 그룹스터디룸 예약 기능은 서울대학교 전용입니다.
 
@@ -37,7 +38,8 @@ Record lectures, turn them into text, and build lecture notes that cite the tran
 - Transcribes with a service you choose (Google Gemini or Groq Whisper), only for courses you consented to.
 - Builds notes with Codex CLI or Claude Code; every statement links to a time in the transcript.
 - Local first: recordings and notes stay in the folder you pick. Nothing is sent to the developer.
-- Optional and off by default: let an AI app on this PC (Claude desktop, Claude Code, ChatGPT desktop/Codex) read the courses you allow, read-only, without an internet server in between.
+- Finds schedule notices spoken in class (cancelled classes, exams, deadlines) with ChatGPT through the Codex CLI on this PC and your ChatGPT login, and adds them to the calendar as candidates. You allow each course; you can switch to Google Gemini or turn it off in Settings.
+- Optional and off by default: let an AI app on this PC (ChatGPT desktop/Codex, Claude desktop, Claude Code) read the courses you allow, read-only, without an internet server in between.
 
 The interface is in Korean. Some features (eTL, study-room booking) work only at Seoul National University.
 
@@ -49,14 +51,18 @@ The interface is in Korean. Some features (eTL, study-room booking) work only at
 
 한국어:
 
-- AI 앱 연결: 쓰던 AI 앱(Claude 데스크톱, Claude Code, ChatGPT 데스크톱·Codex)이 내가 허용한 과목의 전사, 정리본, 강의자료 글, 일정, 공지를 읽기 전용으로 물어볼 수 있습니다. 기본은 꺼져 있고(설정 → AI 앱 연결), 과목마다 허용하며, 소리 파일은 건네지 않습니다.
+- AI 앱 연결: 쓰던 AI 앱(ChatGPT 데스크톱·Codex, Claude 데스크톱, Claude Code)이 내가 허용한 과목의 전사, 정리본, 강의자료 글, 일정, 공지를 읽기 전용으로 물어볼 수 있습니다. 기본은 꺼져 있고(설정 → AI 앱 연결), 과목마다 허용하며, 소리 파일은 건네지 않습니다. 확인한 것은 Codex 명령줄 도구와 Claude Code입니다.
+- AI 앱용 스킬: 이번 주 수업 브리핑(week-brief)과 복습 계획(review-plan). 줄마다 출처(과목, 날짜, 녹음 시각이나 자료 쪽)를 붙입니다.
+- 수업 중 공지 찾기를 ChatGPT(Codex)로 합니다. 과목마다 허용하고, 과목 없는 일정과 소리는 보내지 않으며, 녹음 중에는 쉽니다. Codex가 없으면 보내지 않고 설정에 그렇게 나옵니다. 설정에서 Google Gemini로 바꾸거나 끌 수 있습니다.
 - 연결을 켜 두면 강의자료(PDF·PPTX)의 글을 앱이 뒤에서 미리 뽑아 둡니다(녹음 중에는 쉽니다).
 - 확인함: 이미 등록된 같은 파일처럼 규칙으로 정할 수 있는 것은 앱이 먼저 정리하고, [되돌리기]로 다시 꺼낼 수 있습니다. 어느 수업에 연결할지는 추천만 합니다.
 - 그스룸: 시작 시간 목록을 펼쳐 둔 동안 닫히던 문제를 고쳤고, 자동반납은 끝나기 10분 전에 합니다.
 
 English:
 
-- AI app link: an AI app on this PC (Claude desktop, Claude Code, ChatGPT desktop/Codex) can read the transcripts, notes, slide text, schedule and announcements of the courses you allow, read-only. Off by default (Settings → AI app link), allowed course by course, and no audio files are handed over.
+- AI app link: an AI app on this PC (ChatGPT desktop/Codex, Claude desktop, Claude Code) can read the transcripts, notes, slide text, schedule and announcements of the courses you allow, read-only. Off by default (Settings → AI app link), allowed course by course, and no audio files are handed over. Checked with the Codex CLI and Claude Code.
+- Skills for AI apps: a weekly class brief (week-brief) and a review plan (review-plan). Every line names its source (course, date, recording time or slide page).
+- Class notices are now found with ChatGPT (Codex). You allow each course; calendar entries without a course and audio are not sent, and nothing runs during a recording. Without Codex nothing is sent and Settings says so. You can switch to Google Gemini or turn it off.
 - While the link is on, the app prepares the text of your PDF and PPTX slides in the background (not during a recording).
 - Inbox: the app now sorts out what plain rules can decide, such as a file that is already registered, and you can bring any of it back with Undo. Which lecture a file belongs to is only recommended, never decided for you.
 - Room booking (SNU only): the start-time list no longer closes while it is open, and auto-return now happens 10 minutes before the end.
