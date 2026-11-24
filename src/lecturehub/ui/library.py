@@ -1105,6 +1105,19 @@ class Library:
                 "recent": sorted(items, key=lambda i: -i["found_at"])[:30]}
 
     @_safe
+    def notices_attention(self) -> dict:
+        """The banner line when the reading is on with ChatGPT (Codex) but cannot send (class_notices.attention)."""
+        from lecturehub.index import class_notices
+
+        return class_notices.attention(self.root)
+
+    @_safe
+    def notices_attention_seen(self, key: str) -> dict:
+        from lecturehub.index import class_notices
+
+        return {"changed": class_notices.attention_seen(self.root, str(key or ""))}
+
+    @_safe
     def notices_seen(self, keys: list) -> dict:
         from lecturehub.index import class_notices
 
