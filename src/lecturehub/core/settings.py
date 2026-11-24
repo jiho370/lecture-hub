@@ -161,7 +161,19 @@ def set_lab(name: str, on: bool) -> dict[str, bool]:
     return current
 
 
-MIN_COMPANIONS = 3  # 그스룸 needs 4 people; the applicant (the signed-in account) is added by the site script
+# ---------- AI app link (D-072): the master switch of the read-only MCP server (lecturehub.mcp). Off on a new install.
+def ai_link() -> dict:
+    """{"enabled"}. Read on every tool call of the MCP process, so turning it off applies at once."""
+    saved = load().get("ai_link")
+    return {"enabled": isinstance(saved, dict) and saved.get("enabled") is True}
+
+
+def set_ai_link(enabled: bool) -> dict:
+    save({"ai_link": {"enabled": bool(enabled)}})
+    return ai_link()
+
+
+MIN_COMPANIONS = 3 # 그스룸 needs 4 people; the applicant (the signed-in account) is added by the site script
 
 
 def parse_companions(text: str) -> list[list[str]]:
