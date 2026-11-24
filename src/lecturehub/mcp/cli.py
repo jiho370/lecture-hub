@@ -1,0 +1,38 @@
+"""AI app link CLI (D-072).
+
+    lecturehub mcp serve    the read-only MCP server on stdin/stdout (an AI app starts this; nothing to type)
+    lecturehub mcp config   what to paste into Claude desktop, ChatGPT desktop/Codex and Claude Code
+"""
+from __future__ import annotations
+
+import typer
+
+
+def register(app: typer.Typer) -> None:
+    mcp = typer.Typer(no_args_is_help=True, help="AI 앱 연결(MCP) — 허용한 과목의 수업 자료를 AI 앱이 읽기 전용으로 봄")
+
+    @mcp.command("serve")
+    def serve_command() -> None:
+        """AI 앱이 실행하는 읽기 전용 서버(표준 입출력). 직접 실행할 일은 없습니다."""
+        from .server import serve
+
+        raise typer.Exit(serve())
+
+    @mcp.command("config")
+    def config_command() -> None:
+        """AI 앱에 붙여 넣을 설정 문구를 보여 줍니다(다른 앱의 설정 파일은 고치지 않음)."""
+        from lecturehub.core import settings
+
+        from .config import snippets
+
+        found = snippets()
+        state = "켜짐" if settings.ai_link()["enabled"] else "꺼짐 — 앱의 설정 → 'AI 앱 연결'에서 켜고 과목을 고르세요"
+        typer.echo(f"AI 앱 연결: {state}\n")
+        typer.echo("Claude 데스크톱 (claude_desktop_config.json):")
+        typer.echo(found["claude_desktop"] + "\n")
+        typer.echo("ChatGPT 데스크톱 · Codex (config.toml):")
+        typer.echo(found["codex"] + "\n")
+        typer.echo("Claude Code (명령 한 줄):")
+        typer.echo(found["claude_code"])
+
+    app.add_typer(mcp, name="mcp")

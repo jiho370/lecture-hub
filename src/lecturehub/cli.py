@@ -25,6 +25,7 @@ _TRACK_CLI_MODULES = [
     "lecturehub.canonical.cli",     # E
     "lecturehub.ui.cli",            # B
     "lecturehub.booking.cli",       # 그스룸 예약(P-019)
+    "lecturehub.mcp.cli",           # AI 앱 연결(D-072)
 ]
 _REGISTERED_MODULES: set[str] = set()
 
