@@ -27,7 +27,7 @@ def register(app: typer.Typer) -> None:
         from .config import ORDER, snippets
 
         found = snippets()
-        state = "켜짐" if settings.ai_link()["enabled"] else "꺼짐 — 앱의 설정 → 'AI 앱 연결'에서 켜고 과목을 고르세요"
+        state = "켜짐" if settings.ai_link()["enabled"] else "꺼짐 — 앱의 설정 → AI → 'AI 앱 연결'에서 켜고 과목을 고르세요"
         typer.echo(f"AI 앱 연결: {state}\n")
         titles = {"codex": "ChatGPT 데스크톱 · Codex (config.toml):",
                   "claude_desktop": "Claude 데스크톱 (claude_desktop_config.json):",

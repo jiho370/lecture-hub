@@ -75,14 +75,16 @@ def _prompt_of(ai, course):
 
 
 # ---------------------------------------------------------------- engine choice and defaults
-def test_NOTICE_CODEX_001_default_engine_is_codex_in_public_and_google_in_full(monkeypatch):
-    monkeypatch.setenv("LECTUREHUB_EDITION", "public")
-    assert cn.default_engine() == "codex" and cn.engine() == "codex"
-    monkeypatch.setenv("LECTUREHUB_EDITION", "full")
-    assert cn.default_engine() == "google" and cn.engine() == "google"  # the owner's app does not change by itself
+def test_NOTICE_CODEX_001_default_engine_is_codex_in_both_editions(monkeypatch):
+    """D-075 (owner 2026-11-25, "GPT를 기본으로, 전부"): ChatGPT (Codex) is the default in the public AND the full
+    edition; a saved choice of google is still honoured in both."""
+    for name in ("public", "full"):
+        monkeypatch.setenv("LECTUREHUB_EDITION", name)
+        assert cn.default_engine() == "codex" and cn.engine() == "codex", name
     assert cn.set_engine("codex") == "codex" and settings.get("class_notices_engine") == "codex"
-    monkeypatch.setenv("LECTUREHUB_EDITION", "public")
-    assert cn.set_engine("google") == "google" and cn.engine() == "google"  # the stored choice wins in both
+    for name in ("public", "full"):
+        monkeypatch.setenv("LECTUREHUB_EDITION", name)
+        assert cn.set_engine("google") == "google" and cn.engine() == "google", name  # the stored choice wins in both
     with pytest.raises(ValueError):
         cn.set_engine("claude")
     settings.save({"class_notices_engine": "something else"})
@@ -509,10 +511,12 @@ WEB = Path(__file__).resolve().parents[1] / "src" / "lecturehub" / "ui" / "web"
 def test_NOTICE_CODEX_UI_card_shows_engine_courses_and_what_is_missing(tmp_path):
     src = (WEB / "app.js").read_text(encoding="utf-8")
     start = src.index("  function noticesSection(N) {")
-    body = src[start:src.index("  /* AI app link (D-072)", start)]
+    helpers = src[src.index("  const SETTINGS_GROUPS = ["):src.index("  /* Class notices (P-035")]  # fold, pickAll (2026-11-25)
+    body = helpers + src[start:src.index("  /* AI app link (D-072)", start)]
     script = tmp_path / "card.js"
     script.write_text("""
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const ic = (n) => `<svg data-i="${n}"></svg>`;
 """ + body + """
 const out = {
   codex: noticesSection({ ok: true, on: true, engine: "codex", readings: 2, characters: 3000, by_engine: { codex: 2 },

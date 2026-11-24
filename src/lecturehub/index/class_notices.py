@@ -15,9 +15,10 @@ What it does, per lecture whose transcripts changed since the last reading:
 
 Who reads it (D-073, 2026-11-24): ``engine()`` is ``google`` (Gemini text, the original path) or ``codex``
 (ChatGPT Edu through the user's own Codex CLI login, ``ai.codex.CodexEngine.run_json``: a read-only sandboxed
-``codex exec`` with an empty temp workspace, as the notes use it). The public edition starts on ``codex``, the full
-edition on ``google``; the user changes it in settings. There is no fallback from one company to the other: with
-``codex`` chosen and Codex missing or logged out nothing is sent and ``status.json`` says what is missing.
+``codex exec`` with an empty temp workspace, as the notes use it). Every edition starts on ``codex`` (D-075; the
+full edition started on ``google`` until 2026-11-25); the user changes it in settings. There is no fallback from one
+company to the other: with ``codex`` chosen and Codex missing or logged out nothing is sent and ``status.json`` says
+what is missing (the settings card, and once per state the app's banner: ``attention``).
 
 What one request carries besides the transcript (``build_prompt``, ``_context``): the course's folder name, the
 lecture's date, today's date, the course's timetable (weekday and times), and from 7 days before the lecture
@@ -277,7 +278,7 @@ class CodexText:
             answer = self.engine.run_json(prompt, json_schema(schema), timeout=self.timeout, stop=self.halt)
         except (FileNotFoundError, PermissionError) as exc:  # the CLI is not there: nothing left this PC
             self.posts -= 1
-            raise NoticeError("Codex(ChatGPT)를 찾지 못했습니다. 설정 → 프로그램에서 설치 안내를 확인하세요.") from exc
+            raise NoticeError("Codex(ChatGPT)를 찾지 못했습니다. 설정 → 연결 → 프로그램에서 설치 안내를 확인하세요.") from exc
         except (RuntimeError, OSError, subprocess.SubprocessError, ValueError) as exc:
             if self.halt.is_set():
                 raise Stopped("녹음이 시작되었거나 앱을 닫아 Codex 요청을 멈췄습니다") from exc
@@ -314,7 +315,7 @@ def codex_missing(*, check_login: bool = False) -> str | None:
 
     exe = CodexEngine().executable()
     if not exe:
-        return ("Codex(ChatGPT)가 이 PC에 없습니다. 설정 → 프로그램의 설치 안내대로 설치한 뒤 "
+        return ("Codex(ChatGPT)가 이 PC에 없습니다. 설정 → 연결 → 프로그램의 설치 안내대로 설치한 뒤 "
                 "명령 창에서 codex login으로 ChatGPT 계정에 로그인하세요.")
     if check_login and tools.codex_signed_in(exe) is False:
         return "Codex에 로그인되어 있지 않습니다. 명령 창에서 codex login으로 ChatGPT 계정에 로그인하세요."
@@ -340,11 +341,45 @@ def set_enabled(on: bool) -> bool:
 
 
 def default_engine() -> str:
-    """The public edition starts on ChatGPT (Codex), the full edition on Google: the owner's app does not change
-    by itself (D-073)."""
-    from lecturehub.core import edition
+    """ChatGPT (Codex) in every edition (D-075, owner 2026-11-25: "GPT를 기본으로, 전부"; the full edition started on
+    Google before). A saved ``class_notices_engine`` of ``google`` is still honoured, and nothing ever falls back
+    from one company to the other (D-073): with Codex missing or a course not allowed nothing is sent and
+    ``attention`` puts that in front of the user once."""
+    return "codex"
 
-    return "codex" if edition.name() == "public" else "google"
+
+ATTENTION_SEEN = "class_notices_attention_seen"  # settings.json: the state the user last marked as seen
+
+
+def attention(root: Path) -> dict:
+    """The banner line for a reading that is on with ChatGPT (Codex) chosen but cannot send everything: courses
+    with new transcripts lack the ``codex_notices`` consent, or Codex is missing or logged out (the last round's
+    ``status.json``). ``key`` names that state; ``show`` is false once the user marked this very state seen, so it
+    is said once per state and not every round. Nothing is decided or sent here."""
+    from lecturehub.core import settings
+
+    name, last = engine(), status(root)
+    if not enabled() or name != "codex" or last.get("engine") != name:
+        return {"show": False}
+    needs = sorted({c for c in last.get("needs_consent") or [] if isinstance(c, str) and c})
+    unavailable = last.get("unavailable")
+    unavailable = unavailable if isinstance(unavailable, str) and unavailable else None
+    if not needs and not unavailable:
+        return {"show": False}
+    state = json.dumps([name, needs, unavailable or ""], ensure_ascii=False)
+    key = hashlib.sha256(state.encode("utf-8")).hexdigest()[:16]
+    return {"show": settings.get(ATTENTION_SEEN) != key, "key": key, "needs_consent": needs, "unavailable": unavailable}
+
+
+def attention_seen(root: Path, key: str) -> bool:
+    """Mark the banner's state as seen (only the state shown now: an older key does not hide a newer state)."""
+    from lecturehub.core import settings
+
+    now = attention(root)
+    if not now.get("key") or now["key"] != str(key or ""):
+        return False
+    settings.save({ATTENTION_SEEN: now["key"]})
+    return True
 
 
 def engine() -> str:

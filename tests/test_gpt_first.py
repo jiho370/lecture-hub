@@ -68,7 +68,7 @@ def test_GPT_SKILL_001_packaged_with_front_matter_and_only_link_tools(name):
     for banned in ("LECTUREHUB_ROOT", "LECTUREHUB_PY", "_lecturehub", "-m lecturehub", "%"):
         assert banned not in text, banned
     # link off or a course not allowed: tell the user where to switch it on; never ask for more
-    assert "설정 → AI 앱 연결" in text and "허용한 범위보다 더 달라고 하지 않는다" in text
+    assert "설정 → AI → AI 앱 연결" in text and "허용한 범위보다 더 달라고 하지 않는다" in text
     # honesty: sources, ASR may be wrong, candidates not confirmed, nothing invented, "not found" said plainly
     for words in ("출처", "자동 음성 인식", "확인 전 후보", "지어내지 않는다", "찾지 못"):
         assert words in text, words

@@ -29,6 +29,7 @@ MINI_TITLE = "수업 녹음 · 미니"  # the small window that shows a notice w
 # closing the window while a recording runs: it goes to the taskbar instead (once per recording)
 CLOSE_WHILE_RECORDING = ("녹음 중입니다", "창을 닫지 않고 작업 표시줄로 내렸습니다. 녹음을 끝낸 뒤에 닫을 수 있습니다.")
 CONSENT_UNCONFIRMED = "동의 확인 창을 거치지 않아 동의를 저장하지 않았습니다. 다시 눌러 주세요."
+PERMISSION_UNCONFIRMED = "확인 창을 거치지 않아 녹음 허락을 바꾸지 않았습니다. 다시 눌러 주세요."
 CONSENT_TOKEN_TTL_S = 300
 CONSENT_TITLES = {"gemini_transcribe": "Google로 녹음을 보낼까요?",
                   "google_live": "Google로 수업 소리를 보낼까요?", "claude_qa": "Anthropic으로 자료 글을 보낼까요?",
@@ -683,6 +684,42 @@ class Api:
     def notices_allow_all(self, courses, token=None):
         return self._allow_many("codex_notices", courses, token, self._backend.notices_allow_many)
 
+    # ---------- every course's recording permission at once (settings › 녹음·전사, user 2026-11-25). Setting all to
+    # 허락함 or 강의계획서 허용 is the user stating that every lecturer allowed recording: one native dialog names the
+    # courses and repeats the warning, and only its one-time token (bound to that state and that list) stores it.
+    # 아직 확인 안 함 / 금지 only narrow what may be recorded and need no dialog.
+    def recording_permission_confirm_many(self, state, courses):
+        from lecturehub.core import recording_permission as permission
+
+        state, names = str(state or ""), self._course_names(courses)
+        if state not in permission.CONFIRM_STATES or not names:
+            return {"ok": False, "error": "알 수 없는 요청입니다."}
+        window = self._main
+        if window is None or not hasattr(window, "create_confirmation_dialog"):
+            return {"ok": False, "error": "확인 창을 띄우지 못했습니다."}
+        title = f"과목 {len(names)}개 · 녹음 허락을 '{permission.STATES[state]}'(으)로"
+        if not window.create_confirmation_dialog(title, permission.bulk_message(state, names)):
+            return {"ok": True, "yes": False}
+        import secrets
+        import time
+
+        token = secrets.token_urlsafe(18)
+        now = time.monotonic()
+        self._consent_tokens = {t: v for t, v in self._consent_tokens.items() if now - v[2] < CONSENT_TOKEN_TTL_S}
+        self._consent_tokens[token] = ("recording_permission:" + state, self._many_key(names), now)
+        return {"ok": True, "yes": True, "token": token}
+
+    def recording_permission_all(self, state, courses, token=None):
+        from lecturehub.core import recording_permission as permission
+
+        state, names = str(state or ""), self._course_names(courses)
+        if state not in permission.STATES or not names:
+            return {"ok": False, "error": "알 수 없는 요청입니다."}
+        if state in permission.CONFIRM_STATES and not self._take_consent_token(
+                token, "recording_permission:" + state, self._many_key(names)):
+            return {"ok": False, "reason": PERMISSION_UNCONFIRMED, "error": PERMISSION_UNCONFIRMED, "needs_confirm": True}
+        return self._backend.recording_permission_many(names, state)
+
     def consent_revoke_many(self, provider, courses):
         """[모두 해제]: take back several stored consents of one of the two per-course cards. No dialog: it only
         narrows what may be handed over."""
@@ -1136,6 +1173,14 @@ class Api:
 
     def notices_seen(self, keys):
         return self._library.notices_seen(list(keys or []))
+
+    def notices_attention(self):
+        """Class notices on with ChatGPT (Codex) but something keeps them from going out (D-075): said once per
+        state in the banner, with a button to the settings group."""
+        return self._library.notices_attention()
+
+    def notices_attention_seen(self, key):
+        return self._library.notices_attention_seen(str(key or ""))
 
     def _announce(self, result):
         """New notices: Windows notification + taskbar flash + the page's banner."""

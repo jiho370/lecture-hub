@@ -26,7 +26,7 @@ from lecturehub.core import settings
 from lecturehub.transcription.consent import ConsentStore, named
 
 PROVIDER = "ai_app_link"
-OFF = ("Lecture Hub의 AI 앱 연결이 꺼져 있습니다. Lecture Hub 앱의 설정 → 'AI 앱 연결'에서 켜고, "
+OFF = ("Lecture Hub의 AI 앱 연결이 꺼져 있습니다. Lecture Hub 앱의 설정 → AI → 'AI 앱 연결'에서 켜고, "
        "보여 줄 과목을 고르세요.")
 NO_ROOT = "Lecture Hub의 학기 폴더가 아직 정해지지 않았습니다. Lecture Hub 앱에서 첫 설정을 마쳐 주세요."
 NO_DATABASE = "Lecture Hub의 수업 목록이 아직 없습니다. Lecture Hub 앱을 한 번 열어 수업 목록을 만들어 주세요."

@@ -78,10 +78,10 @@ def test_rail_button_opens_the_note_collection_and_the_exam_screen_stays_reachab
 
 
 def test_settings_and_first_run_offer_the_folder_layout_and_recording_cleanup():
-    settings = _body("async function openSettings()", "const TT_DAYS")
+    settings = _body("async function openSettings(group)", "const TT_DAYS")
     for call in ("api.folder_layout_get()", "api.folder_layout_set(", "api.audio_cleanup_get()", "api.audio_cleanup_set("):
         assert call in settings, call
-    assert "일 지난 녹음은 휴지통으로 (정리본이 있는 회차만)" in _body("function cleanupRow(", "async function openSettings()")
+    assert "일 지난 녹음은 휴지통으로 (정리본이 있는 회차만)" in _body("function cleanupRow(", "async function openSettings(group)")
     setup = _body("function runSetup()", "function startFailed(")
     assert '"폴더 구성"' in setup and "api.folder_layout_get(st.term" in setup
     assert 'api.setup_apply(st.parent, st.term, rows, st.termStart || "", st.termEnd || "", st.style || "")' in setup

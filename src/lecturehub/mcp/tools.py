@@ -373,7 +373,7 @@ def list_courses(connection: sqlite3.Connection, gate: Gate, arguments: dict) ->
                                 "materials": materials.get(course_id, 0),
                                 "first_date": min(dates) if dates else None, "last_date": max(dates) if dates else None}))
     courses.sort(key=lambda c: c["course"])
-    message = None if courses else "허용한 과목이 없습니다. Lecture Hub 앱의 설정 → 'AI 앱 연결'에서 과목을 고르세요."
+    message = None if courses else "허용한 과목이 없습니다. Lecture Hub 앱의 설정 → AI → 'AI 앱 연결'에서 과목을 고르세요."
     return {"count": len(courses), "courses": courses, **({"message": message} if message else {})}
 
 

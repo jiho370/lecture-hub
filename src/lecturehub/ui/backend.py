@@ -680,6 +680,20 @@ class Backend:
         except (OSError, ValueError) as exc:
             return {"ok": False, "error": str(exc)}
 
+    def recording_permission_many(self, courses: list[str], state: str) -> dict:
+        """settings › 녹음·전사 "모든 과목을 [상태]로": only the courses this screen lists (timetable and 수업 외)."""
+        from lecturehub.core import recording_permission as permission
+
+        known = {c.folder for c in self.courses} | set(self.extras())
+        unknown = [c for c in courses if c not in known]
+        if unknown:
+            return {"ok": False, "error": f"시간표에 없는 과목입니다: {', '.join(unknown[:3])}"}
+        try:
+            rows = permission.set_many(self.root, list(courses), state)
+            return {"ok": True, "changed": len(rows), "courses": rows}
+        except (OSError, ValueError) as exc:
+            return {"ok": False, "error": str(exc)}
+
     def devices(self) -> dict:
         if self.fake_engine:
             return {"mic": [{"name": "FakeSource (synthetic sine)", "default": True}], "loopback": []}

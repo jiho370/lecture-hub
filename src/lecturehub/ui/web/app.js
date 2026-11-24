@@ -451,7 +451,7 @@
       acts = `<button class="ghost" data-live="pause"${s.state === "finishing" ? " disabled" : ""}>${cap.paused ? "이어하기" : "일시중단"}</button><button class="ghost" data-live="stop"${s.state === "finishing" ? " disabled" : ""}>끄기</button>` +
         (s.file ? `<button class="ghost" data-live="file" title="자막 파일이 있는 폴더">파일</button>` : "");
     } else if (!liveReady()) {
-      line = `<i class="dot"></i>실시간 전사는 꺼져 있습니다 — 설정 › 계정 연결에서 Gemini 키를 연결하면 켤 수 있습니다.`;
+      line = `<i class="dot"></i>실시간 전사는 꺼져 있습니다 — 설정 › 연결 › 계정 연결에서 Gemini 키를 연결하면 켤 수 있습니다.`;
       acts = `<button class="ghost" data-live="settings">설정 열기</button>`;
     } else if (cap.error) {
       line = `<i class="dot warn"></i>${esc(cap.error)}`;
@@ -465,7 +465,7 @@
     } else if (recording) {
       line = `<i class="dot wait"></i>실시간 전사를 켜는 중…`;
     } else {
-      line = `<i class="dot"></i>${liveWanted() ? "녹음을 시작하면" : "녹음 중에 [지금 켜기]를 누르면"} 수업에서 하는 말이 여기에 바로 글로 나옵니다(엔진은 설정 › AI 엔진 › 실시간 전사).`;
+      line = `<i class="dot"></i>${liveWanted() ? "녹음을 시작하면" : "녹음 중에 [지금 켜기]를 누르면"} 수업에서 하는 말이 여기에 바로 글로 나옵니다(엔진은 설정 › 녹음·전사 › 실시간 전사 엔진).`;
       acts = `<label class="live-auto"><input type="checkbox" data-live="auto"${liveWanted() ? " checked" : ""}> 녹음과 함께 켜기</label>`;
     }
     const headHtml = `<div class="live-line">${line}</div><div class="live-acts">${acts}</div>`;
@@ -483,7 +483,7 @@
   }
   async function liveAction(el) {
     const act = el.dataset.live;
-    if (act === "settings") openSettings();
+    if (act === "settings") openSettings("connect");
     else if (act === "start") { el.disabled = true; await startLive(false); el.disabled = false; }
     else if (act === "stop") { cap.auto = false; await api.captions_stop(); toast("마지막 조각까지 적고 끕니다"); pollCaptions(); }
     else if (act === "pause") { const r = await api.captions_pause(!cap.paused); if (!r.ok) toast(r.reason); pollCaptions(); }
@@ -937,8 +937,10 @@
   /* schedule notices heard in class (AI reads the whole transcript, user request 2026-10-30): a banner until "확인함" */
   async function loadNotices() {
     if (!api || !api.notices) return;
-    const [r, posts] = await Promise.all([api.notices(), api.etl_board_new ? api.etl_board_new() : null]);
+    const [r, posts, why] = await Promise.all([api.notices(), api.etl_board_new ? api.etl_board_new() : null,
+      api.notices_attention ? api.notices_attention().catch(() => null) : null]);
     if (posts && posts.ok) ui.boardNew = posts.items;
+    ui.noticeWhy = why && why.ok && why.show ? why : null;
     if (r && r.ok) {
       // decided on the calendar already (confirmed or ignored): nothing left to tell
       const done = r.unseen.filter((n) => n.status === "confirmed" || n.status === "cancelled").map((n) => n.key);
@@ -964,8 +966,24 @@
     return `<div class="nb-top"><b>eTL 게시판 새 글 ${list.length}건</b><small>교수·조교가 올린 글 · 하루 한 번 읽음</small><span class="grow"></span>${list.length > 1 ? `<button class="mini" data-bn-all="1">모두 확인함</button>` : ""}</div>${rows}${list.length > 4 ? `<div class="nb-more">외 ${list.length - 4}건</div>` : ""}`;
   }
 
+  /* class notices on with ChatGPT (Codex) but kept from going out (D-075): once per state, until 확인함 or 설정 열기 */
+  function noticeWhyHtml() {
+    const w = ui.noticeWhy;
+    if (!w) return "";
+    const what = (w.needs_consent || []).length
+      ? `ChatGPT(Codex)로 보내려면 과목 허용이 필요합니다: ${esc(w.needs_consent.join(", "))} · 허용하기 전에는 이 과목들의 새 전사를 보내지 않습니다.`
+      : `${esc(w.unavailable)} 그동안 공지를 찾지 않습니다(Google로 바꿔 보내지 않습니다).`;
+    return `<div class="nb-item" data-key="why"><div class="nb-head"><b>${ic("alert")} 수업 중 공지 찾기가 멈춰 있습니다</b></div>
+      <div class="nb-sum">${what}</div>
+      <div class="nb-acts"><button class="mini" data-why-open="1">설정 열기</button><button class="mini" data-why-seen="1">확인함</button></div></div>`;
+  }
+  async function noticeWhyDone() {
+    const w = ui.noticeWhy; ui.noticeWhy = null; renderNotices();
+    if (w) { try { await api.notices_attention_seen(w.key); } catch (err) { /* said again on the next read */ } }
+  }
+
   function renderNotices() {
-    const bar = $("noticeBar"), list = ui.notices || [], board = boardNewHtml();
+    const bar = $("noticeBar"), list = ui.notices || [], board = noticeWhyHtml() + boardNewHtml();
     bar.hidden = !list.length && !board;
     if (!list.length) { bar.innerHTML = board; return; }
     const when = (n) => n.date ? `${dayText(n.date)}${n.date_precision === "approx" ? " 쯤" : ""}` : "날짜 미정";
@@ -984,6 +1002,8 @@
     $("noticeBar").addEventListener("click", async (ev) => {
       const t = ev.target.closest("button"); if (!t) return;
       const posts = ui.boardNew || [];
+      if (t.dataset.whyOpen) { await noticeWhyDone(); openSettings("ai"); return; }
+      if (t.dataset.whySeen) { await noticeWhyDone(); return; }
       if (t.dataset.bnMore) { const o = ui.boardOpen; o.has(t.dataset.bnMore) ? o.delete(t.dataset.bnMore) : o.add(t.dataset.bnMore); renderNotices(); return; }
       if (t.dataset.bnAll) { await api.etl_board_seen(posts.map((p) => p.id)); ui.boardNew = []; renderNotices(); return; }
       if (t.dataset.bnSeen) { await api.etl_board_seen([t.dataset.bnSeen]); ui.boardNew = posts.filter((p) => p.id !== t.dataset.bnSeen); renderNotices(); return; }
@@ -3267,18 +3287,21 @@
       (mode === "set" ? `<label class="dlg-check"><input type="checkbox" data-archive${L.archive_copies ? " checked" : ""}> 녹음 보관용 복사본도 과목별로 두기 (녹음본\\과목\\)</label>` : "");
   }
   // settings: which app this is, where it keeps things, and the problem report file (nothing is sent by the app)
-  function aboutSection(a, report, u) {
-    if (!a || !a.ok) return "";
-    const update = !u || !u.possible ? "" : `<label class="dlg-check"><input type="checkbox" data-update-check${u.on ? " checked" : ""}> 새 버전이 나오면 알려 주기 <small>(하루 한 번 버전 번호만 확인합니다. 보내는 정보는 없고, 설치는 직접 합니다.)</small></label>
+  // settings › 기본 › 알림 · 업데이트: the once-a-day version check (only where the build can check)
+  function updateRow(u) {
+    return !u || !u.possible ? "" : `<label class="dlg-check"><input type="checkbox" data-update-check${u.on ? " checked" : ""}> 새 버전이 나오면 알려 주기 <small>(하루 한 번 버전 번호만 확인합니다. 보내는 정보는 없고, 설치는 직접 합니다.)</small></label>
       ${u.available ? `<div class="ca gap"><b>새 버전 ${esc(u.latest)}이 있습니다.</b> <button data-a="update-open">내려받기 페이지 열기 ${ic("ext")}</button></div>` : ""}`;
+  }
+  function aboutSection(a, report) {
+    if (!a || !a.ok) return `<h5>앱 정보 · 문제 보고</h5><p class="err">${esc((a && a.error) || "앱 정보를 읽지 못했습니다")}</p>`;
     const size = (n) => n == null ? "" : ` · ${n < 1024 ? n + " B" : Math.round(n / 1024) + " KB"}`;
     const plan = report.plan ? `<div class="report-plan"><b>들어가는 것</b><ul>${report.plan.files.map((f) => `<li><code>${esc(f.name)}</code>${size(f.bytes)}<br><small>${esc(f.about)}</small></li>`).join("")}</ul>
       <b>들어가지 않는 것</b><ul>${report.plan.excluded.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : "";
     return `<h5>앱 정보 · 문제 보고</h5>
       <p>Lecture Hub ${esc(a.version)}${a.edition === "public" ? " (공개판)" : ""}${a.installed ? "" : " · 소스에서 실행 중"}. 앱을 지워도 학기 폴더, 설정, 기록은 이 PC에 남습니다.</p>
-      ${update}
       <div class="ca gap"><button data-a="about-open" data-id="semester"${a.folders.semester ? "" : " disabled"}>학기 폴더 열기</button><button data-a="about-open" data-id="settings">설정 폴더 열기</button><button data-a="about-open" data-id="logs">기록 폴더 열기</button>${a.notices.length ? `<button data-a="about-open" data-id="notices">라이선스·고지 보기</button>` : ""}</div>
-      <p>앱이 이상하게 동작하면 문제 보고 파일을 만들어 개발자에게 직접 보내 주세요. 앱이 자동으로 보내는 것은 없습니다. 녹음, 전사, 노트, 키는 들어가지 않고, 경로 속의 사용자 이름과 과목·파일 이름은 가려집니다.</p>
+      <p>앱이 이상하게 동작하면 문제 보고 파일을 만들어 개발자에게 직접 보내 주세요. 앱이 자동으로 보내는 것은 없습니다.</p>
+      ${moreText("report-what", "만들기 전에 들어가는 것과 들어가지 않는 것을 먼저 보여 줍니다. 녹음, 전사, 노트, 키는 들어가지 않고, 경로 속의 사용자 이름과 과목·파일 이름은 가려집니다.")}
       ${plan}<div class="ca gap"><button data-a="report">${report.plan ? "이대로 만들기" : "문제 보고 파일 만들기"}</button><span class="cmsg">${esc(report.msg)}</span></div>`;
   }
 
@@ -3288,6 +3311,105 @@
       `<input type="number" class="ask short" data-cleanup-days min="1" max="365" value="${esc(c.days)}" aria-label="며칠 뒤"${c.enabled ? "" : " disabled"}>` +
       `<span>일 지난 녹음은 휴지통으로 (정리본이 있는 회차만)</span></div>` +
       `<small>영구 삭제가 아니라 휴지통으로 옮깁니다. 휴지통 비우기는 직접 합니다. 앱을 켤 때 한 번 확인합니다.</small>`;
+  }
+
+  /* ---------- settings window (user 2026-11-25): a menu of groups, one group at a time ----------
+     Every section of the settings screen is in exactly one group. The group shown, each group's scroll position and
+     each fold's open state live here for this run of the app: a redraw (load() after most actions) and the next
+     opening come back to the same place. */
+  const SETTINGS_GROUPS = [
+    { id: "basic", label: "기본", icon: "sliders", sections: ["appearance", "timetable", "layout", "alerts"] },
+    { id: "record", label: "녹음·전사", icon: "mic", sections: ["permission", "cleanup", "live"] },
+    { id: "ai", label: "AI", icon: "spark", sections: ["ai_engine", "notices", "ailink"] },
+    { id: "connect", label: "연결", icon: "link", sections: ["keys", "tools", "features"] },
+    { id: "consent", label: "동의", icon: "shield", sections: ["consents"] },
+    { id: "extras", label: "선택 기능", icon: "star", sections: ["labs", "gsr"] },
+    { id: "about", label: "앱 정보", icon: "info", sections: ["about"] },
+  ];
+  const settingsView = { group: "basic", scroll: {}, folds: {}, pick: {} };
+  // where the focus was, as a selector that finds the same control after a redraw (its first data-* attribute)
+  function focusKey(el) {
+    if (!el || !el.attributes || typeof CSS === "undefined" || !CSS.escape) return null;
+    const a = [...el.attributes].find((x) => x.name.startsWith("data-"));
+    if (!a) return null;
+    const id = el.getAttribute("data-id"), to = el.getAttribute("data-to");
+    return `${el.tagName.toLowerCase()}[${a.name}="${CSS.escape(a.value)}"]` + (id && a.name !== "data-id" ? `[data-id="${CSS.escape(id)}"]` : "") +
+      (to ? `[data-to="${CSS.escape(to)}"]` : "");
+  }
+
+  /* one fold pattern for whatever runs long: a <details> whose summary says what is inside (and how many); its open
+     state is kept per key across redraws. Never used for what a user must see before deciding (what a consent sends,
+     warnings, errors, courses that need a permission). */
+  function fold(key, summary, inner, { count = "", open = false, cls = "" } = {}) {
+    const isOpen = key in settingsView.folds ? settingsView.folds[key] : open;
+    return `<details class="fold${cls ? " " + cls : ""}" data-fold="${esc(key)}"${isOpen ? " open" : ""}><summary>${ic("right")}<span>${summary}</span>` +
+      `${count !== "" ? `<span class="fold-n">${esc(count)}</span>` : ""}</summary><div class="fold-body">${inner}</div></details>`;
+  }
+  // a list folds by itself when it is long (with its count); a short one stays open
+  function foldList(key, items, label, { limit = 8, wrap = "" } = {}) {
+    const body = wrap ? `<div class="${wrap}">${items.join("")}</div>` : items.join("");
+    return items.length <= limit ? body : fold(key, label, body, { count: `${items.length}개` });
+  }
+  // a long explanation: the first sentence stays, the rest behind "자세히" (text is already HTML)
+  function moreText(key, text, tag = "small") {
+    const cut = text.search(/\.\s/);
+    if (text.length < 90 || cut < 0 || cut > text.length - 20) return `<${tag}>${text}</${tag}>`;
+    return `<${tag} class="more-head">${text.slice(0, cut + 1)}</${tag}>` + fold(key, "자세히", `<${tag}>${text.slice(cut + 2)}</${tag}>`, { cls: "more" });
+  }
+
+  /* "all at once" for every list where courses are chosen one by one (D-074 and user 2026-11-25). A new per-course
+     list only adds a row here and calls pickAll(): "check" lists get [모두 선택]/[모두 해제] (one native dialog naming
+     every course, the consent still stored per course); "state" lists get "모든 과목을 [상태]로 [적용]". `rows(s)` reads
+     the screen state, so a folded list works the same. */
+  const PICK_ALL = {
+    ailink: { kind: "check", provider: "ai_app_link", rows: (s) => (s.ailink && s.ailink.courses) || [],
+      allow: (names, token) => api.ai_link_allow_all(names, token) },
+    notices: { kind: "check", provider: "codex_notices", rows: (s) => (s.notices && s.notices.courses) || [],
+      allow: (names, token) => api.notices_allow_all(names, token) },
+    permission: { kind: "state", rows: (s) => (s.permissions && s.permissions.courses) || [], states: (s) => (s.permissions && s.permissions.states) || {},
+      confirm: ["allowed", "syllabus"] },  // the user says every lecturer allowed it: asked once in a native dialog
+  };
+  function pickAll(list, s, disabled = false) {
+    const P = PICK_ALL[list], off = disabled ? " disabled" : "";
+    if (P.kind === "check") return `<span class="pick-all"><button class="ghost" data-a="pick-all" data-id="${list}" data-to="on"${off}>모두 선택</button>` +
+      `<button class="ghost" data-a="pick-all" data-id="${list}" data-to="off"${off}>모두 해제</button></span>`;
+    const want = settingsView.pick[list] || "";
+    return `<span class="pick-all"><label>모든 과목을 <select data-pick-state="${list}"${off}><option value=""${want ? "" : " selected"}>상태 고르기</option>` +
+      Object.entries(P.states(s)).map(([k, v]) => `<option value="${esc(k)}"${want === k ? " selected" : ""}>${esc(v)}</option>`).join("") +
+      `</select></label><button class="ghost" data-a="pick-all" data-id="${list}" data-to="state"${off}>적용</button></span>`;
+  }
+  // what [모두 선택]/[모두 해제]/[적용] does; says what happened in a toast and returns true when the screen should reload
+  async function runPickAll(list, to, s) {
+    const P = PICK_ALL[list], rows = P.rows(s);
+    if (P.kind === "state") {
+      const state = settingsView.pick[list] || "", label = P.states(s)[state];
+      if (!label) { toast("모든 과목에 줄 상태를 먼저 고르세요"); return false; }
+      const names = rows.filter((r) => r.state !== state).map((r) => r.course);
+      if (!names.length) { toast(rows.length ? `이미 모든 과목이 '${label}'입니다` : "시간표에 과목을 먼저 추가하세요"); return false; }
+      let token = null;
+      if (P.confirm.includes(state)) {
+        const q = await api.recording_permission_confirm_many(state, names);
+        if (!q.ok) { toast(q.error); return false; }
+        if (!q.yes) return false;
+        token = q.token;
+      }
+      const r = await api.recording_permission_all(state, names, token);
+      toast(r.ok ? `과목 ${names.length}개를 '${label}'(으)로 바꿨습니다` : r.error);
+      return true;
+    }
+    const on = to === "on", names = rows.filter((r) => !!r.allowed !== on).map((r) => r.course);
+    if (!names.length) { toast(on ? "이미 모든 과목을 골랐습니다" : "고른 과목이 없습니다"); return false; }
+    if (on) {
+      const q = await api.consent_confirm_many(P.provider, names);
+      if (!q.ok) { toast(q.error); return false; }
+      if (!q.yes) return false;
+      const r = await P.allow(names, q.token);
+      toast(r.ok ? `과목 ${names.length}개를 허용했습니다` : r.error);
+    } else {
+      const r = await api.consent_revoke_many(P.provider, names);
+      toast(r.ok ? `과목 ${r.revoked}개의 허용을 거뒀습니다 · 다음 요청부터 건네지 않습니다` : r.error);
+    }
+    return true;
   }
 
   /* Class notices (P-035, D-073): the switch, which AI reads (ChatGPT through the user's Codex login, or Google
@@ -3306,11 +3428,12 @@
     let more = "";
     if (engine === "codex") {
       const state = N.unavailable ? `<p class="err">${esc(N.unavailable)}</p>`
-        : !N.codex_found ? `<p class="err">Codex(ChatGPT)가 이 PC에 없습니다. 아래 '프로그램'의 설치 안내대로 설치하고 codex login으로 로그인하세요. 그때까지는 보내지 않습니다.</p>`
+        : !N.codex_found ? `<p class="err">Codex(ChatGPT)가 이 PC에 없습니다. '연결 › 프로그램'의 설치 안내대로 설치하고 codex login으로 로그인하세요. 그때까지는 보내지 않습니다. <button class="ghost" data-a="group" data-id="connect">프로그램 보기</button></p>`
         : N.recording_held ? `<small>녹음 중이라 쉬고 있습니다. 녹음이 끝나면 다음 순회(10분마다)에 이어서 합니다.</small>` : "";
-      const courses = (N.courses || []).map((c) => `<label class="dlg-check"><input type="checkbox" data-notices-course="${esc(c.course)}"${c.allowed ? " checked" : ""}> ${esc(c.course)}</label>`).join("") || "<small>시간표에 과목을 먼저 추가하세요.</small>";
+      const items = (N.courses || []).map((c) => `<label class="dlg-check"><input type="checkbox" data-notices-course="${esc(c.course)}"${c.allowed ? " checked" : ""}> ${esc(c.course)}</label>`);
+      const courses = items.length ? foldList("notices-courses", items, "하나씩 고르기", { wrap: "ailink-courses" }) : "<small>시간표에 과목을 먼저 추가하세요.</small>";
       const needs = (N.needs_consent || []).length ? `<p class="err">허용이 필요한 과목: ${esc(N.needs_consent.join(", "))} · 새 전사가 있지만 허용하지 않아 보내지 않았습니다. 보내려면 아래에서 체크하세요.</p>` : "";
-      more = `${state}${needs}<div class="pick-head"><b>ChatGPT(Codex)로 보낼 과목</b><span class="pick-all"><button class="ghost" data-a="notices-all">모두 선택</button><button class="ghost" data-a="notices-none">모두 해제</button></span></div><div class="ailink-courses">${courses}</div><small>체크할 때 무엇이 가는지 확인 창이 뜹니다. [모두 선택]은 과목 이름을 모두 적은 확인 창 하나로 묻습니다. 체크를 풀면 다음 순회부터 보내지 않습니다.</small>`;
+      more = `${state}${needs}<div class="pick-head"><b>ChatGPT(Codex)로 보낼 과목</b>${items.length ? pickAll("notices", { notices: N }) : ""}</div>${courses}<small>체크할 때 무엇이 가는지 확인 창이 뜹니다. [모두 선택]은 과목 이름을 모두 적은 확인 창 하나로 묻습니다. 체크를 풀면 다음 순회부터 보내지 않습니다.</small>`;
     } else {
       more = `<small>Google 전송 동의는 녹음을 Google로 전사할 때 과목마다 묻습니다.</small>`;
     }
@@ -3322,19 +3445,20 @@
      consent dialog), and what to paste into the AI app. The app never edits another app's settings file. */
   function aiLinkSection(L) {
     if (!L || !L.ok) return `<h5>AI 앱 연결</h5><p class="err">${esc((L && L.error) || "AI 앱 연결 상태를 읽지 못했습니다")}</p>`;
-    const courses = (L.courses || []).map((c) => `<label class="dlg-check"><input type="checkbox" data-ailink-course="${esc(c.course)}"${c.allowed ? " checked" : ""}${L.enabled ? "" : " disabled"}> ${esc(c.course)}</label>`).join("") || "<small>시간표에 과목을 먼저 추가하세요.</small>";
+    const items = (L.courses || []).map((c) => `<label class="dlg-check"><input type="checkbox" data-ailink-course="${esc(c.course)}"${c.allowed ? " checked" : ""}${L.enabled ? "" : " disabled"}> ${esc(c.course)}</label>`);
+    const courses = items.length ? foldList("ailink-courses", items, "하나씩 고르기", { wrap: "ailink-courses" }) : "<small>시간표에 과목을 먼저 추가하세요.</small>";
     const snip = (key, title, hint) => `<div class="ailink-snip"><div class="ca ailink-head"><b>${title}</b><button data-a="ailink-copy" data-id="${key}">${ic("copy")} 복사</button></div>` +
       `<small>${hint}</small><pre class="ailink-code">${esc(L[key])}</pre></div>`;
+    // ChatGPT · Codex first and open (D-073); the other two apps' snippets fold together
     return `<h5>AI 앱 연결</h5><div class="ailink">
       <label class="dlg-check"><input type="checkbox" data-ailink${L.enabled ? " checked" : ""}> ChatGPT(Edu)·Codex, Claude 같은 AI 앱이 고른 과목의 수업 자료를 읽게 하기 (MCP)</label>
-      <small>AI 앱이 이 PC에서 Lecture Hub를 직접 실행해 물어보고, Lecture Hub는 읽기만 합니다. 중간에 인터넷 서버를 거치지 않습니다. 끄면 바로 아무것도 건네지 않습니다.</small>
-      <small>켜 두면 강의자료(PDF·PPTX)의 글을 앱이 뒤에서 미리 뽑아 둡니다. 녹음 중에는 쉬고, 끝나면 이어서 합니다.</small>
-      <div class="pick-head"><b>보여 줄 과목</b><span class="pick-all"><button class="ghost" data-a="ailink-all"${L.enabled ? "" : " disabled"}>모두 선택</button><button class="ghost" data-a="ailink-none"${L.enabled ? "" : " disabled"}>모두 해제</button></span></div><div class="ailink-courses">${courses}</div>
+      ${moreText("ailink-how", "AI 앱이 이 PC에서 Lecture Hub를 직접 실행해 물어보고, Lecture Hub는 읽기만 합니다. 중간에 인터넷 서버를 거치지 않습니다. 끄면 바로 아무것도 건네지 않습니다. 켜 두면 강의자료(PDF·PPTX)의 글을 앱이 뒤에서 미리 뽑아 둡니다. 녹음 중에는 쉬고, 끝나면 이어서 합니다.")}
+      <div class="pick-head"><b>보여 줄 과목</b>${items.length ? pickAll("ailink", { ailink: L }, !L.enabled) : ""}</div>${courses}
       <small>건네는 것: 고른 과목의 전사 글, 정리본, 강의자료 글, 달력 일정, 앱이 받아 둔 eTL 공지. 건네지 않는 것: 녹음 파일(소리), 고르지 않은 과목, 과목 없는 개인 일정, eTL 토큰·API 키. 건넨 글을 AI 앱이 어떻게 보관하고 쓰는지는 그 앱과 계정의 약관을 따릅니다.</small>
       <b>AI 앱에 붙여 넣기</b>
       ${snip("codex", "ChatGPT 데스크톱 · Codex", "Codex 설정 파일(사용자 폴더의 .codex\\config.toml)에 넣으세요.")}
-      ${snip("claude_desktop", "Claude 데스크톱", "Claude 설정 → 개발자 → 설정 편집으로 연 파일에 넣고 Claude를 다시 켜세요. 이미 mcpServers가 있으면 그 안에 lecturehub 부분만 넣으세요.")}
-      ${snip("claude_code", "Claude Code", "터미널에서 한 번 실행하세요.")}
+      ${fold("ailink-snips", "Claude 데스크톱 · Claude Code", snip("claude_desktop", "Claude 데스크톱", "Claude 설정 → 개발자 → 설정 편집으로 연 파일에 넣고 Claude를 다시 켜세요. 이미 mcpServers가 있으면 그 안에 lecturehub 부분만 넣으세요.") +
+        snip("claude_code", "Claude Code", "터미널에서 한 번 실행하세요."), { count: "2개" })}
       <small>확인한 것은 Codex 명령줄 도구와 Claude Code입니다. ChatGPT 데스크톱 앱과 Claude 데스크톱 앱은 직접 해 보지 않았습니다.</small></div>`;
   }
 
@@ -3350,12 +3474,13 @@
     return ok;
   }
 
-  async function openSettings() {
+  /* `group`: open on that menu group (e.g. "ai" from the class-notice banner); without it, the last one shown */
+  async function openSettings(group) {
+    if (SETTINGS_GROUPS.some((g) => g.id === group)) settingsView.group = group;
     const scrim = document.createElement("div");
     scrim.className = "scrim setup";
     document.body.appendChild(scrim); keepFocus(scrim, () => { scrim.remove(); loadEngines(); });
     let busy = "";
-    let consentsOpen = false;  // the stored-consent list is folded until asked for; kept across redraws
     const note = {};  // per connection: the last result line, kept across redraws ({text, tone})
     async function load(login = false) {
       const s = await api.conn_status(login);
@@ -3385,7 +3510,9 @@
     const report = { plan: null, msg: "" };  // problem report: the list of what goes in is shown before it is made
     let last = null;  // the whole screen state: a "checking…" redraw reuses it (conn_status alone lacks the AI/layout parts)
     function draw(s) {
-      const old = scrim.querySelector(".dialog"), keep = old ? [old.scrollTop, scrim.scrollTop] : null;  // a redraw keeps the place
+      const oldPane = scrim.querySelector(".set-pane");  // a redraw keeps the group's place (and where the focus was)
+      if (oldPane && oldPane.dataset && oldPane.dataset.pane) settingsView.scroll[oldPane.dataset.pane] = oldPane.scrollTop;
+      const focusAt = focusKey(document.activeElement);
       const features = s.features.map((f) => { const [cls, txt] = FEATURE_BADGE[f.state]; return `<tr><td>${esc(f.label)}</td><td><span class="pill ${cls}">${txt}</span></td><td>${esc(f.hint)}</td></tr>`; }).join("");
       const keys = s.keys.map((k) => `<div class="conn" data-id="${esc(k.id)}">
         <div class="ct"><b>${esc(k.label)}</b> <span class="pill ${k.connected ? "on" : "off"}">${k.connected ? "연결됨" + (k.source === "env" ? " (환경 변수)" : "") : "연결 안 됨"}</span></div>
@@ -3394,32 +3521,37 @@
         <div class="ca"><button data-a="connect" ${busy ? "disabled" : ""}>${k.connected ? "키 바꾸기" : "연결"}</button>
           ${k.connected ? `<button data-a="test" ${busy ? "disabled" : ""}>테스트</button><button class="ghost" data-a="remove">연결 끊기</button>` : ""}
           <button class="ghost" data-a="help">키 받는 곳 ${ic("ext")}</button><span class="cmsg${note[k.id] ? " " + note[k.id].tone : ""}" id="cm-${esc(k.id)}">${busy === k.id ? "서비스에 확인하는 중… (몇 초)" : note[k.id] ? esc(note[k.id].text) : ""}</span></div></div>`).join("");
-      const tools = s.tools.map((t) => `<tr><td>${esc(t.label)}</td><td>${t.found ? ic("tick") + " 있음" : t.required ? ic("alert") + " 필요" : "– 없음(선택)"}${t.signed_in === true ? " · 로그인됨" : t.signed_in === false ? " · 로그인 필요" : ""}</td>
-        <td>${esc(t.needed_for)}${t.found ? "" : `<br><small>${esc(t.hint)}</small>`}</td><td>${t.help_url && !t.found ? `<button class="ghost" data-a="thelp" data-id="${esc(t.id)}">설치 안내 ${ic("ext")}</button>` : ""}</td></tr>`).join("");
-      scrim.innerHTML = `<div class="dialog wide" role="dialog"><h4>설정 · 연결</h4>
-        <h5>화면</h5><div class="appearance-row"><label>테마 <select data-appearance="theme">${[["system", "시스템"], ["light", "밝게"], ["dark", "어둡게"]].map(([k,v]) => `<option value="${k}"${s.appearance?.theme === k ? " selected" : ""}>${v}</option>`).join("")}</select></label>
-        <label>본문 글자 크기 <select data-appearance="text_size">${[["normal", "보통"], ["large", "크게"], ["larger", "더 크게"]].map(([k,v]) => `<option value="${k}"${s.appearance?.text_size === k ? " selected" : ""}>${v}</option>`).join("")}</select></label></div>
-        <h5>시간표 · 학기</h5><p>과목 순서, 녹음 과목 자동 선택, 수업 알림, 빠진 녹음 찾기가 이 시간표를 따릅니다.</p>
-        <div class="ca"><button data-a="tt">시간표·학기 편집</button><label class="dlg-check"><input type="checkbox" data-reminder${ui.info.class_reminder ? " checked" : ""}> 수업 시간이 되면 녹음할지 묻기</label></div>
-        ${layoutSection(s.layout, "set")}
-        <h5>녹음 자동 정리</h5>${cleanupRow(s.cleanup)}
-        ${s.notices && s.notices.ok ? noticesSection(s.notices) : ""}
-        <h5>AI 엔진</h5><p>전사·자료 글의 정리와 그스룸 지시 해석에 쓸 엔진입니다. 녹음 전사는 별도 Google/Groq 연결을 씁니다.</p>
-        ${[["default", "기본"], ["notes", "정리본·HTML 도우미"], ["gsr_chat", "그스룸 지시 해석"]].map(([key,label]) => `<label class="permission-row">${label}<select data-ai-feature="${key}">${(key === "default" ? [] : [["inherit", "기본값 따름"]]).concat(Object.entries(s.ai.choices)).map(([k,v]) => `<option value="${k}"${(s.ai.settings[key] || (key === "default" ? "codex" : "inherit")) === k ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`).join("")}
-        ${s.ai.env_override ? `<small>환경 변수로 엔진이 고정되어 있습니다.</small>` : ""}
-        ${s.live ? `<label class="permission-row">실시간 전사<select data-live-engine>${Object.entries(s.live.choices).map(([k, v]) => `<option value="${k}"${s.live.engine === k ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label><small>다음에 실시간 전사를 켤 때부터 적용됩니다. Chirp 3은 Google Cloud CLI 로그인과 프로젝트가 필요합니다.</small>` : ""}
-        <h5>기능 상태</h5><table class="tools">${features}</table>
-        <h5>과목별 녹음 허락</h5><p>녹음 허락과 외부 AI 전송 동의는 따로 확인합니다. 허락 상태는 이 학기 폴더에 저장합니다.</p>
-        ${(s.permissions?.courses || []).map((c) => `<label class="permission-row">${esc(c.course)} <select data-permission="${esc(c.course)}">${Object.entries(s.permissions.states).map(([key, label]) => `<option value="${key}"${c.state === key ? " selected" : ""}>${esc(label)}</option>`).join("")}</select></label>`).join("") || "<small>시간표에 과목을 먼저 추가하세요.</small>"}
-        <h5>외부 전송 동의</h5><p>녹음이나 전사·자료 글을 외부 서비스로 보내도 된다고 저장해 둔 동의입니다. 철회하면 다음에 보낼 때 다시 묻습니다. 이미 보낸 내용은 여기서 되돌릴 수 없습니다.</p>
-        <details class="consent-list"${consentsOpen ? " open" : ""}><summary>저장된 동의 ${((s.consents && s.consents.rows) || []).length}건 <small>눌러서 펼치기·접기</small></summary>
-        ${((s.consents && s.consents.rows) || []).map((c) => `<div class="permission-row">${esc(c.label)} · ${c.all_courses ? "이름 있는 모든 과목" : esc(c.course)}${c.granted_at ? ` <small>(${new Date(c.granted_at).toLocaleDateString("ko-KR")} 동의)</small>` : ""} <button class="ghost" data-a="consent-revoke" data-provider="${esc(c.provider)}" data-course="${esc(c.course)}">철회</button></div>`).join("") || "<small>저장된 동의가 없습니다. 보낼 때마다 먼저 묻습니다.</small>"}</details>
-        ${aiLinkSection(s.ailink)}
-        <h5>계정 연결</h5>${keys}
-        <h5>프로그램</h5><table class="tools">${tools}</table>
-        <h5>실험실 (선택 기능)</h5><div class="labs">${Object.entries(s.lab_names).map(([k, name]) => `<label class="dlg-check"><input type="checkbox" data-lab="${esc(k)}"${s.labs[k] ? " checked" : ""}> ${esc(name)}</label>`).join("")}
-          <small>켜면 왼쪽 메뉴에 나타납니다. 필요한 프로그램이 없으면 위 '기능 상태'에 안내가 나옵니다.</small></div>
-        ${s.gsr ? `<h5>그스룸</h5><div class="gsrc"><b>함께 쓰는 사람 (미리 채우기)</b><small>예약 화면의 '함께 쓰는 사람' 칸에 미리 채워집니다. 이 PC 설정 파일에만 저장되고 앱 코드나 기록에는 들어가지 않습니다. 본인이 직접 아는 사람만 넣으세요.</small>
+      const toolRow = (t) => `<tr><td>${esc(t.label)}</td><td>${t.found ? ic("tick") + " 있음" : t.required ? ic("alert") + " 필요" : "없음(선택)"}${t.signed_in === true ? " · 로그인됨" : t.signed_in === false ? " · 로그인 필요" : ""}</td>
+        <td>${esc(t.needed_for)}${t.found ? "" : `<br><small>${esc(t.hint)}</small>`}</td><td>${t.help_url && !t.found ? `<button class="ghost" data-a="thelp" data-id="${esc(t.id)}">설치 안내 ${ic("ext")}</button>` : ""}</td></tr>`;
+      // what is there, what recording needs and Codex (the default AI) stay in view; other optional programs that are missing fold
+      const shown = s.tools.filter((t) => t.found || t.required || t.id === "codex"), rest = s.tools.filter((t) => !shown.includes(t));
+      const consentRows = (s.consents && s.consents.rows) || [];
+      const permissionRows = (s.permissions?.courses || []).map((c) => `<label class="permission-row">${esc(c.course)} <select data-permission="${esc(c.course)}">${Object.entries(s.permissions.states).map(([key, label]) => `<option value="${key}"${c.state === key ? " selected" : ""}>${esc(label)}</option>`).join("")}</select></label>`);
+      const SECTION = {
+        appearance: () => `<h5>화면</h5><div class="appearance-row"><label>테마 <select data-appearance="theme">${[["system", "시스템"], ["light", "밝게"], ["dark", "어둡게"]].map(([k,v]) => `<option value="${k}"${s.appearance?.theme === k ? " selected" : ""}>${v}</option>`).join("")}</select></label>
+          <label>본문 글자 크기 <select data-appearance="text_size">${[["normal", "보통"], ["large", "크게"], ["larger", "더 크게"]].map(([k,v]) => `<option value="${k}"${s.appearance?.text_size === k ? " selected" : ""}>${v}</option>`).join("")}</select></label></div>`,
+        timetable: () => `<h5>시간표 · 학기</h5><p>과목 순서, 녹음 과목 자동 선택, 수업 알림, 빠진 녹음 찾기가 이 시간표를 따릅니다.</p><div class="ca"><button data-a="tt">시간표·학기 편집</button></div>`,
+        layout: () => layoutSection(s.layout, "set"),
+        alerts: () => `<h5>알림 · 업데이트</h5><label class="dlg-check"><input type="checkbox" data-reminder${ui.info.class_reminder ? " checked" : ""}> 수업 시간이 되면 녹음할지 묻기</label>${updateRow(s.update)}`,
+        permission: () => `<h5>과목별 녹음 허락</h5><p>녹음 허락과 외부 AI 전송 동의는 따로 확인합니다. 허락 상태는 이 학기 폴더에 저장합니다.</p>` +
+          (permissionRows.length ? `<div class="pick-head"><b>과목 ${permissionRows.length}개</b>${pickAll("permission", s)}</div>${foldList("permission", permissionRows, "하나씩 고르기")}` : "<small>시간표에 과목을 먼저 추가하세요.</small>"),
+        cleanup: () => `<h5>녹음 자동 정리</h5>${cleanupRow(s.cleanup)}`,
+        live: () => s.live ? `<h5>실시간 전사 엔진</h5><label class="permission-row">실시간 전사<select data-live-engine>${Object.entries(s.live.choices).map(([k, v]) => `<option value="${k}"${s.live.engine === k ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label><small>다음에 실시간 전사를 켤 때부터 적용됩니다. Chirp 3은 Google Cloud CLI 로그인과 프로젝트가 필요합니다.</small>` : "",
+        ai_engine: () => `<h5>AI 엔진</h5><p>전사·자료 글의 정리와 그스룸 지시 해석에 쓸 엔진입니다. 녹음 전사는 별도 Google/Groq 연결을 씁니다.</p>
+          ${[["default", "기본"], ["notes", "정리본·HTML 도우미"], ["gsr_chat", "그스룸 지시 해석"]].map(([key,label]) => `<label class="permission-row">${label}<select data-ai-feature="${key}">${(key === "default" ? [] : [["inherit", "기본값 따름"]]).concat(Object.entries(s.ai.choices)).map(([k,v]) => `<option value="${k}"${(s.ai.settings[key] || (key === "default" ? "codex" : "inherit")) === k ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`).join("")}
+          ${s.ai.env_override ? `<small>환경 변수로 엔진이 고정되어 있습니다.</small>` : ""}`,
+        notices: () => s.notices && s.notices.ok ? noticesSection(s.notices) : `<h5>수업 중 공지 찾기</h5><p class="err">${esc((s.notices && s.notices.error) || "설정을 읽지 못했습니다")}</p>`,
+        ailink: () => aiLinkSection(s.ailink),
+        keys: () => `<h5>계정 연결</h5>${keys}`,
+        tools: () => `<h5>프로그램</h5><table class="tools">${shown.map(toolRow).join("")}</table>` +
+          (rest.length ? fold("tools-optional", "다른 선택 프로그램 · 없어도 녹음과 전사는 됩니다", `<table class="tools">${rest.map(toolRow).join("")}</table>`, { count: `${rest.length}개` }) : ""),
+        features: () => `<h5>기능 상태</h5><table class="tools">${features}</table>`,
+        consents: () => `<h5>외부 전송 동의</h5>${moreText("consents-about", "녹음이나 전사·자료 글을 외부 서비스로 보내도 된다고 저장해 둔 동의입니다. 철회하면 다음에 보낼 때 다시 묻습니다. 이미 보낸 내용은 여기서 되돌릴 수 없습니다.", "p")}` +
+          (consentRows.length ? fold("consents", "저장된 동의", consentRows.map((c) => `<div class="permission-row consent-row"><span>${esc(c.label)} · ${c.all_courses ? "이름 있는 모든 과목" : esc(c.course)}${c.granted_at ? `<small>(${new Date(c.granted_at).toLocaleDateString("ko-KR")} 동의)</small>` : ""}</span><button class="ghost" data-a="consent-revoke" data-provider="${esc(c.provider)}" data-course="${esc(c.course)}">철회</button></div>`).join(""), { count: `${consentRows.length}건`, cls: "consent-list" })
+            : "<small>저장된 동의가 없습니다. 보낼 때마다 먼저 묻습니다.</small>"),
+        labs: () => `<h5>실험실 (선택 기능)</h5><div class="labs">${Object.entries(s.lab_names).map(([k, name]) => `<label class="dlg-check"><input type="checkbox" data-lab="${esc(k)}"${s.labs[k] ? " checked" : ""}> ${esc(name)}</label>`).join("")}
+          <small>켜면 왼쪽 메뉴에 나타납니다. 필요한 프로그램이 없으면 '연결 › 기능 상태'에 안내가 나옵니다.</small></div>`,
+        gsr: () => !s.gsr ? "" : `<h5>그스룸</h5><div class="gsrc"><b>함께 쓰는 사람 (미리 채우기)</b>${moreText("gsr-mates", "예약 화면의 '함께 쓰는 사람' 칸에 미리 채워집니다. 이 PC 설정 파일에만 저장되고 앱 코드나 기록에는 들어가지 않습니다. 본인이 직접 아는 사람만 넣으세요.")}
           ${matesHtml(s.gsr.rows)}<div class="ca"><button data-a="gsrsave">저장</button><span class="cmsg">${esc(s.gsr.msg)}</span></div>
           <b>빈 방 고르는 순서</b><small>여러 방이 비어 있을 때 먼저 잡을 방입니다. 비워 두면 '예약 뒤에도 비는 방 → 방 이름순'으로 고릅니다.</small>
           <div class="gsr-rooms"><label>먼저 볼 층 <select data-g="floor_first">${[["", "상관없음"], ["4", "4층"], ["2", "2층"]].map(([k, v]) => `<option value="${k}"${s.gsr.rooms.floor_first === k ? " selected" : ""}>${v}</option>`).join("")}</select></label>
@@ -3427,11 +3559,20 @@
             <label>가까운 방 번호 <input class="ask short" data-g="center" value="${esc(s.gsr.rooms.center)}" placeholder="416" inputmode="decimal"></label>
             <label class="dlg-check"><input type="checkbox" data-g="even_first"${s.gsr.rooms.even_first ? " checked" : ""}> 짝수 방 먼저</label>
             <label class="dlg-check"><input type="checkbox" data-g="prefer_monitor"${s.gsr.rooms.prefer_monitor ? " checked" : ""}> 모니터 있는 방 먼저</label></div>
-          <div class="ca"><button data-a="gsrrooms">순서 저장</button><span class="cmsg">${esc(s.gsr.rmsg)}</span></div></div>` : ""}
-        ${aboutSection(s.about, report, s.update)}
+          <div class="ca"><button data-a="gsrrooms">순서 저장</button><span class="cmsg">${esc(s.gsr.rmsg)}</span></div></div>`,
+        about: () => aboutSection(s.about, report),
+      };
+      const group = SETTINGS_GROUPS.find((g) => g.id === settingsView.group) || SETTINGS_GROUPS[0];
+      settingsView.group = group.id;
+      const nav = SETTINGS_GROUPS.map((g) => `<button type="button" class="set-tab" data-a="group" data-id="${g.id}"${g.id === group.id ? ' aria-current="page"' : ""}>${ic(g.icon)}<span>${g.label}</span></button>`).join("");
+      scrim.innerHTML = `<div class="dialog wide settings" role="dialog"><div class="set-head"><h4>설정</h4></div>
+        <div class="set-body"><nav class="set-nav" aria-label="설정 메뉴">${nav}</nav>
+        <div class="set-pane" role="region" aria-label="${esc(group.label)}" data-pane="${group.id}">${group.sections.map((id) => SECTION[id]()).join("")}</div></div>
         <div class="acts"><button data-a="refind">프로그램 다시 찾기</button><button class="primary" data-a="done">닫기</button></div></div>`;
-      const dlg = scrim.querySelector(".dialog");
-      if (dlg && keep) { dlg.scrollTop = keep[0]; scrim.scrollTop = keep[1]; }
+      const pane = scrim.querySelector(".set-pane");
+      if (pane) pane.scrollTop = settingsView.scroll[group.id] || 0;
+      const back = focusAt && scrim.querySelector(focusAt);
+      if (back && back.focus) back.focus({ preventScroll: true });
     }
     scrim.addEventListener("change", async (e) => {
       if (e.target.matches("[data-notices]")) {
@@ -3513,8 +3654,15 @@
         toast(r.ok ? (r.enabled ? `Google 전사 ${r.days}일 뒤 녹음을 휴지통으로 보냅니다(정리본이 있는 회차만)` : "녹음 자동 정리를 껐습니다") : r.error);
         await load(); return;
       }
+      if (e.target.matches("[data-pick-state]")) { settingsView.pick[e.target.dataset.pickState] = e.target.value; return; }  // applied by [적용]
       const permission = e.target.closest("[data-permission]");
-      if (permission) { const r = await api.recording_permission(permission.dataset.permission, permission.value); if (!r.ok) { toast(r.error); await load(); } return; }
+      if (permission) {
+        const r = await api.recording_permission(permission.dataset.permission, permission.value);
+        if (!r.ok) { toast(r.error); await load(); return; }
+        const row = ((last && last.permissions && last.permissions.courses) || []).find((c) => c.course === permission.dataset.permission);
+        if (row) row.state = r.state || permission.value;  // the screen state stays true for [적용] and later redraws
+        return;
+      }
       const box = e.target.closest("[data-lab]"); if (!box) return;
       const r = await api.lab_set(box.dataset.lab, box.checked);
       if (r.ok) { ui.info.labs = r.labs; applyLabs(); await load(); } else toast(r.error);
@@ -3525,8 +3673,17 @@
       const g = e.target.closest("[data-g]"); if (g) gsr.rooms[g.dataset.g] = g.type === "checkbox" ? g.checked : g.value;
     });
     scrim.addEventListener("toggle", (e) => {  // toggle does not bubble: listen in the capture phase
-      if (e.target.matches && e.target.matches("details.consent-list")) consentsOpen = e.target.open;
+      if (e.target.matches && e.target.matches("details[data-fold]")) settingsView.folds[e.target.dataset.fold] = e.target.open;
     }, true);
+    scrim.addEventListener("keydown", (e) => {  // the menu: arrow keys move to the next group and show it
+      const tab = e.target.closest && e.target.closest(".set-tab");
+      if (!tab || !["ArrowDown", "ArrowUp", "ArrowRight", "ArrowLeft", "Home", "End"].includes(e.key)) return;
+      e.preventDefault();
+      const ids = SETTINGS_GROUPS.map((g) => g.id), at = ids.indexOf(tab.dataset.id);
+      const next = e.key === "Home" ? 0 : e.key === "End" ? ids.length - 1 : (at + (["ArrowDown", "ArrowRight"].includes(e.key) ? 1 : ids.length - 1)) % ids.length;
+      settingsView.group = ids[next]; draw(last);
+      const now = scrim.querySelector(`.set-tab[data-id="${ids[next]}"]`); if (now) now.focus();
+    });
     scrim.addEventListener("click", async (e) => {
       if (gsr && matesClick(e.target, gsr.rows)) return draw(last);
       const b = e.target.closest("button[data-a]");
@@ -3536,24 +3693,8 @@
       if (a === "done") { scrim.remove(); loadEngines(); return; }
       if (a === "tt") { if (await openTimetable()) await load(); return; }
       if (a === "refind") { await load(true); return; }
-      if (a === "ailink-all" || a === "notices-all" || a === "ailink-none" || a === "notices-none") {
-        // several courses at once: one native dialog names every course, the consent is stored per course
-        const link = a.startsWith("ailink"), attr = link ? "data-ailink-course" : "data-notices-course";
-        const provider = link ? "ai_app_link" : "codex_notices", on = a.endsWith("-all");
-        const names = [...scrim.querySelectorAll(`[${attr}]`)].filter((x) => x.checked !== on).map((x) => x.getAttribute(attr));
-        if (!names.length) { toast(on ? "이미 모든 과목을 골랐습니다" : "고른 과목이 없습니다"); return; }
-        if (on) {
-          const q = await api.consent_confirm_many(provider, names);
-          if (!q.ok) { toast(q.error); return; }
-          if (!q.yes) return;
-          const r = link ? await api.ai_link_allow_all(names, q.token) : await api.notices_allow_all(names, q.token);
-          toast(r.ok ? `과목 ${names.length}개를 허용했습니다` : r.error);
-        } else {
-          const r = await api.consent_revoke_many(provider, names);
-          toast(r.ok ? `과목 ${r.revoked}개의 허용을 거뒀습니다 · 다음 요청부터 건네지 않습니다` : r.error);
-        }
-        await load(); return;
-      }
+      if (a === "group") { settingsView.group = b.dataset.id; draw(last); return; }  // the menu (kept for this run)
+      if (a === "pick-all") { if (await runPickAll(b.dataset.id, b.dataset.to, last || {})) await load(); return; }
       if (a === "ailink-copy") {
         const text = last && last.ailink ? last.ailink[b.dataset.id] : "";
         toast(text && (await copyText(text, scrim)) ? "복사했습니다 · AI 앱의 설정에 붙여 넣으세요" : "복사하지 못했습니다 · 글을 직접 골라 복사하세요");
@@ -3883,7 +4024,7 @@
       bar.querySelector("#trialLeave").onclick = () => runSetup();
     }
     api.update_status(true).then((u) => {  // at most one request a day; says nothing when offline or up to date
-      if (u && u.available) toast(`새 버전 ${u.latest}이 나왔습니다 · 설정 맨 아래 '앱 정보'에서 내려받기 페이지를 열 수 있어요`);
+      if (u && u.available) toast(`새 버전 ${u.latest}이 나왔습니다 · 설정 › 기본 › 알림 · 업데이트에서 내려받기 페이지를 열 수 있어요`);
     }).catch(() => {});
     ui.course = ui.info.course || "";
     ui.courseSource = ui.course ? "timetable_auto" : "unknown";  // D-052: a timetable pre-fill is not a user pick
