@@ -386,7 +386,7 @@
   const store = { get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (err) { return d; } },
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (err) { /* private window: this run only */ } } };
   const liveReady = () => ((ui.info && ui.info.features) || {}).captions?.state === "ready";
-  const liveWanted = () => store.get(LIVE_KEY, true) !== false;
+  const liveWanted = () => store.get(LIVE_KEY, false) === true;  // off until the box is ticked (user 2026-11-24)
   const liveDeclined = (course) => (store.get(LIVE_DECLINED, []) || []).includes(course || "");
   function liveSource() { const m = recMode(); return m.mode === "loopback" ? "pc" : "mic"; }
   /* consent first (the native window stores a course's yes), then start; false when nothing started */
@@ -451,7 +451,7 @@
       acts = `<button class="ghost" data-live="pause"${s.state === "finishing" ? " disabled" : ""}>${cap.paused ? "이어하기" : "일시중단"}</button><button class="ghost" data-live="stop"${s.state === "finishing" ? " disabled" : ""}>끄기</button>` +
         (s.file ? `<button class="ghost" data-live="file" title="자막 파일이 있는 폴더">파일</button>` : "");
     } else if (!liveReady()) {
-      line = `<i class="dot"></i>실시간 전사는 꺼져 있습니다 — 설정 › 계정 연결에서 Gemini 키를 연결하면 녹음과 함께 켜집니다.`;
+      line = `<i class="dot"></i>실시간 전사는 꺼져 있습니다 — 설정 › 계정 연결에서 Gemini 키를 연결하면 켤 수 있습니다.`;
       acts = `<button class="ghost" data-live="settings">설정 열기</button>`;
     } else if (cap.error) {
       line = `<i class="dot warn"></i>${esc(cap.error)}`;
@@ -465,7 +465,7 @@
     } else if (recording) {
       line = `<i class="dot wait"></i>실시간 전사를 켜는 중…`;
     } else {
-      line = `<i class="dot"></i>녹음을 시작하면 수업에서 하는 말이 여기에 바로 글로 나옵니다(엔진은 설정 › AI 엔진 › 실시간 전사).`;
+      line = `<i class="dot"></i>${liveWanted() ? "녹음을 시작하면" : "녹음 중에 [지금 켜기]를 누르면"} 수업에서 하는 말이 여기에 바로 글로 나옵니다(엔진은 설정 › AI 엔진 › 실시간 전사).`;
       acts = `<label class="live-auto"><input type="checkbox" data-live="auto"${liveWanted() ? " checked" : ""}> 녹음과 함께 켜기</label>`;
     }
     const headHtml = `<div class="live-line">${line}</div><div class="live-acts">${acts}</div>`;
