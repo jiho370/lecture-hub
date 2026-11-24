@@ -424,6 +424,7 @@ function miniPage() {  // mini.html: its inline script against a stub page and a
         ai_status: async () => ({ choices: {}, settings: {} }), folder_layout_get: async () => ({}), audio_cleanup_get: async () => ({}),
         live_engine_get: async () => null, about: async () => ({ ok: true, version: "0", folders: {}, notices: [] }),
         consent_list: async () => ({ rows: [] }), update_status: async () => ({ possible: false }),
+        ai_link_status: async () => ({ enabled: false, courses: [], snippets: {} }),
         notices_setting_get: async () => ({ ok: true, on: saved.on, readings: 3, characters: 4200 }),
         notices_setting_set: async (on) => {
           if (redrawWhileSaving) await press("report");  // another redraw lands while the save is on its way
