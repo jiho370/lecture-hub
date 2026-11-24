@@ -103,6 +103,7 @@ class Api:
         self._side_restore = None  # 옆으로 보기: (was maximized, (x, y, w, h)) to go back to
         self._consent_tokens = {}  # one-time tokens from consent_confirm (security review 2026-11-05)
         self._material_proc = None  # the material page-text helper while it runs (AI app link, D-072)
+        self._material_started = 0.0  # time.monotonic() when it was started
         self._material_lock = threading.Lock()
 
     # data
@@ -309,35 +310,79 @@ class Api:
 
     def _material_text_kick(self) -> str:
         """Start the material page-text helper (materials/background.py) when the AI link is on and some material
-        has no text yet. Never while recording, one at a time; files that gave no text are not retried. The MCP
-        process itself never parses files: it only reads what this helper stored."""
-        from lecturehub.core import settings
+        has no text yet. Never while recording (a running helper is stopped), one at a time (the helper's own lock
+        also counts one started before an app restart), files that gave no text are not retried, and a helper
+        running past ``background.TIMEOUT_S`` is ended. The MCP process itself never parses files: it only reads
+        what this helper stored."""
+        import time
 
+        from lecturehub.core import settings
+        from lecturehub.materials import background
+
+        if self._busy():
+            self._material_stop("녹음 중")
+            return "recording"
         if not settings.ai_link()["enabled"] or getattr(self._backend, "needs_setup", False):
             return "off"
-        if self._busy():
-            return "recording"
         with self._material_lock:
-            if self._material_proc is not None and self._material_proc.poll() is None:
-                return "running"
             root = Path(self._backend.root)
+            if self._material_proc is not None and self._material_proc.poll() is None:
+                if time.monotonic() - self._material_started < background.TIMEOUT_S:
+                    return "running"
+                try:  # stuck: its marker stays, so that file is given up on the next run
+                    self._material_proc.kill()
+                    self._material_proc.wait(timeout=10)
+                except (OSError, subprocess.TimeoutExpired):
+                    applog.swallowed("자료 글 준비 도우미 끝내기")
+                applog.LOG.warning("자료 글 준비 도우미가 너무 오래 걸려 끝냄")
+                return "stopped"
+            if background.running(root):  # started before this app was restarted
+                info = background.helper_info(root)
+                started = info.get("started_at")
+                if isinstance(started, (int, float)) and time.time() - started > background.TIMEOUT_S \
+                        and isinstance(info.get("pid"), int):
+                    try:  # the lock is held, so this pid is still that helper
+                        os.kill(info["pid"], 9)
+                        applog.LOG.warning("자료 글 준비 도우미(이전 실행)가 너무 오래 걸려 끝냄")
+                    except OSError:
+                        applog.swallowed("자료 글 준비 도우미 끝내기")
+                    return "stopped"
+                return "running"
             from lecturehub.core import db
             from lecturehub.core.paths import database_path
-            from lecturehub.materials.background import pending
 
             if not database_path(root).is_file():
                 return "nothing"
             from contextlib import closing
 
             with closing(db.connect_readonly(database_path(root))) as connection:
-                if not pending(connection, root):
+                if not background.pending(connection, root):
                     return "nothing"
             from .backend import console_python, spawn
 
             self._material_proc = spawn([console_python(), "-m", "lecturehub.materials.background", "--root", str(root)],
                                         stdout=subprocess.DEVNULL, below_normal=True)
+            self._material_started = time.monotonic()
             applog.LOG.info("자료 글 준비를 뒤에서 시작함(AI 앱 연결)")
             return "started"
+
+    def _material_stop(self, why: str) -> bool:
+        """End the helper this app started (a recording is starting: AGENTS rule 7). Its pages are committed per
+        file, so only the file in progress is lost, and its marker is cleared: that file was not at fault."""
+        with self._material_lock:
+            proc = self._material_proc
+            if proc is None or proc.poll() is not None:
+                return False
+            try:
+                proc.terminate()
+                proc.wait(timeout=10)
+            except (OSError, subprocess.TimeoutExpired):
+                applog.swallowed("자료 글 준비 도우미 멈추기")
+            from lecturehub.materials.background import clear_marker
+
+            clear_marker(Path(self._backend.root))
+            applog.LOG.info("자료 글 준비 도우미를 멈춤(%s)", why)
+            return True
 
     def ai_link_allow(self, course, token=None):
         course = str(course or "")
@@ -423,6 +468,10 @@ class Api:
         return {"course": self._backend.suggest_course()}
 
     def start(self, course, mode="mic", device_name=None, course_source="unknown", with_pc=False):
+        try:  # no material text extraction next to a recording (AGENTS rule 7, review H3)
+            self._material_stop("녹음 시작")
+        except Exception:  # noqa: BLE001 - never keeps a recording from starting
+            applog.swallowed("자료 글 준비 도우미 멈추기")
         return self._backend.start(course, mode, device_name, course_source, bool(with_pc))
 
     def recording_permissions(self):
