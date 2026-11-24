@@ -437,11 +437,11 @@ function miniPage() {  // mini.html: its inline script against a stub page and a
       const env = { document: { createElement: () => scrim, body: { appendChild() {} } }, keepFocus() {}, loadEngines() {}, renderLive() {},
         toast: (m) => toasts.push(m), esc, FEATURE_BADGE: {}, ui: { info: { edition: {} } }, api, matesFrom() {}, matesHtml() { return ""; },
         matesInput() {}, matesClick() {}, matesText() {}, applyAppearance() {}, applyLabs() {}, openTimetable: async () => false,
-        dialog: async () => false, askText: async () => "" };
+        dialog: async () => false, askText: async () => "", ic: (n) => `<svg data-i="${n}"></svg>` };
       const names = Object.keys(env);
       const openSettings = new Function(...names, body + "\n return openSettings;")(...names.map((n) => env[n]));
       const drawn = () => /data-notices checked/.test(scrim.innerHTML);
-      await openSettings();
+      await openSettings("ai");  // the group the card is in (settings menu, 2026-11-25)
       const text = (scrim.innerHTML.match(/<h5>수업 중 공지 찾기<\/h5>[\s\S]*?<\/p>/) || [""])[0];
       scrim.box = { matches: (sel) => sel === "[data-notices]", checked: clickTo, closest: () => null };  // the user clicked: the box flipped
       try { await handlers.change({ target: scrim.box }); } catch (err) { toasts.push("the handler threw: " + err.message); }
@@ -454,6 +454,87 @@ function miniPage() {  // mini.html: its inline script against a stub page and a
     out.fails = await run({ startOn: true, clickTo: false, fails: true });
     out.throws = await run({ startOn: false, clickTo: true, fails: "throws" });
     out.redraw = await run({ startOn: false, clickTo: true, redrawWhileSaving: true });
+  } else if (mode === "groups") {  // the settings menu: groups, redraws, folds, "all at once" (user 2026-11-25)
+    const body = cut(src, "  function layoutSection(L, mode, pick) {", "  /* ---------- timetable and term editor (TT-001)");
+    const many = Number(process.argv[5] ? JSON.parse(fs.readFileSync(process.argv[5], "utf8")).courses : 10);
+    const courses = Array.from({ length: many }, (_, i) => `합성과목 ${i + 1}`);
+    const STATES = { allowed: "허락함", syllabus: "강의계획서 허용", unknown: "아직 확인 안 함", forbidden: "금지" };
+    const perm = Object.fromEntries(courses.map((c) => [c, "unknown"])), calls = [], toasts = [], handlers = {};
+    const scrim = { className: "", innerHTML: "", addEventListener(name, fn) { handlers[name] = fn; }, remove() {}, querySelector: () => null };
+    const press = (a, data = {}) => handlers.click({ target: { closest: (sel) => (sel === "button[data-a]" ? { dataset: { a, ...data }, closest: () => null } : null) } });
+    const change = (target) => handlers.change({ target: { matches: () => false, closest: () => null, dataset: {}, ...target } });
+    const api = {
+      conn_status: async () => ({ ok: true, features: [{ id: "notes", label: "정리본(AI)", state: "ready", hint: "h" }],
+        keys: [{ id: "gemini", label: "Gemini", connected: false, steps: "s", note: "n" }],
+        tools: [{ id: "ffmpeg", label: "ffmpeg", found: true, required: true, needed_for: "x", hint: "h" },
+          { id: "codex", label: "Codex", found: false, required: false, needed_for: "x", hint: "h", help_url: "u" },
+          { id: "gcloud", label: "Google Cloud CLI", found: false, required: false, needed_for: "x", hint: "h" }],
+        labs: { gsr: true }, lab_names: { gsr: "그스룸 예약" } }),
+      recording_permissions: async () => ({ ok: true, states: STATES, courses: courses.map((c) => ({ course: c, state: perm[c] })) }),
+      recording_permission: async (c, s) => { perm[c] = s; return { ok: true, state: s }; },
+      recording_permission_confirm_many: async (state, names) => { calls.push(["confirm_many", state, names.length]); return { ok: true, yes: true, token: "T" }; },
+      recording_permission_all: async (state, names, token) => { calls.push(["all", state, names.length, token]); names.forEach((c) => { perm[c] = state; }); return { ok: true, changed: names.length }; },
+      appearance: async () => ({ theme: "system", text_size: "normal" }),
+      ai_status: async () => ({ choices: { codex: "Codex (ChatGPT)", claude: "Claude Code", off: "사용 안 함" }, settings: {} }),
+      ai_select: async () => ({ ok: true }),
+      folder_layout_get: async () => ({ ok: false, error: "합성" }), audio_cleanup_get: async () => ({ ok: true, enabled: false, days: 7 }),
+      live_engine_get: async () => ({ ok: true, engine: "quick", choices: { quick: "Gemini Live" } }),
+      about: async () => ({ ok: true, version: "0", folders: {}, notices: [] }),
+      consent_list: async () => ({ rows: courses.map((c) => ({ provider: "ai_app_link", course: c, label: "AI 앱 연결" })) }),
+      update_status: async () => ({ possible: true, on: true }),
+      ai_link_status: async () => ({ ok: true, enabled: true, courses: courses.map((c) => ({ course: c, allowed: false })), codex: "A", claude_desktop: "B", claude_code: "C" }),
+      notices_setting_get: async () => ({ ok: true, on: true, engine: "codex", codex_found: true, courses: courses.map((c) => ({ course: c, allowed: false })), needs_consent: [courses[0]] }),
+      consent_confirm_many: async (p, names) => { calls.push(["consent_many", p, names.length]); return { ok: true, yes: true, token: "C" }; },
+      ai_link_allow_all: async (names, t) => { calls.push(["link_all", names.length, t]); return { ok: true }; },
+      notices_allow_all: async (names, t) => { calls.push(["notices_all", names.length, t]); return { ok: true }; },
+      consent_revoke_many: async (p, names) => { calls.push(["revoke_many", p, names.length]); return { ok: true, revoked: names.length }; },
+      gsr_companions_get: async () => ({ ok: true, rows: [] }), gsr_rooms_get: async () => ({ ok: true, rooms: { avoid: [], center: null, floor_first: null } }),
+    };
+    const env = { document: { createElement: () => scrim, body: { appendChild() {} } }, keepFocus() {}, loadEngines() {}, renderLive() {},
+      toast: (m) => toasts.push(m), esc, FEATURE_BADGE: { ready: ["on", "사용 가능"] }, ui: { info: { edition: { name: "full" }, class_reminder: true } }, api,
+      matesFrom: () => [], matesHtml: () => "", matesInput() {}, matesClick() {}, matesText() {}, applyAppearance() {}, applyLabs() {},
+      openTimetable: async () => false, dialog: async () => false, askText: async () => "", ic: (n) => `<svg data-i="${n}"></svg>` };
+    const names = Object.keys(env);
+    const made = new Function(...names, body + "\n return { openSettings, SETTINGS_GROUPS, settingsView };")(...names.map((n) => env[n]));
+    const h5 = () => [...scrim.innerHTML.matchAll(/<h5>([^<]*)<\/h5>/g)].map((m) => m[1]);
+    const pane = () => (scrim.innerHTML.match(/data-pane="([^"]+)"/) || [])[1];
+    await made.openSettings();
+    out.first = pane();
+    out.groups = made.SETTINGS_GROUPS.map((g) => ({ id: g.id, label: g.label, sections: g.sections }));
+    out.titles = {}; out.current = {};
+    for (const g of made.SETTINGS_GROUPS) {
+      await press("group", { id: g.id });
+      out.titles[g.id] = h5();
+      out.current[g.id] = [...scrim.innerHTML.matchAll(/data-id="([^"]+)" aria-current="page"/g)].map((m) => m[1]);
+      out[`html_${g.id}`] = scrim.innerHTML;
+    }
+    // a redraw after an action (load) stays on the group; the next opening comes back to it; a caller can point at one
+    await press("group", { id: "record" });
+    await change({ closest: (sel) => (sel === "[data-ai-feature]" ? { value: "claude", dataset: { aiFeature: "notes" } } : null) });
+    out.after_reload = pane();
+    await made.openSettings(); out.reopened = pane();
+    await made.openSettings("ai"); out.pointed = pane();
+    await made.openSettings("nonsense"); out.unknown_group = pane();
+    // folds: a long list starts folded; its state is kept across redraws (and a toggle elsewhere does not touch it)
+    await press("group", { id: "record" });
+    out.fold_before = /data-fold="permission"( open)?/.exec(scrim.innerHTML);
+    handlers.toggle({ target: { matches: (sel) => sel === "details[data-fold]", dataset: { fold: "permission" }, open: true } });
+    await change({ closest: (sel) => (sel === "[data-ai-feature]" ? { value: "codex", dataset: { aiFeature: "notes" } } : null) });
+    out.fold_after = /data-fold="permission"( open)?/.exec(scrim.innerHTML);
+    // all at once: recording permission (asks only for 허락함 / 강의계획서 허용), the AI link and the notices lists
+    await press("pick-all", { id: "permission", to: "state" });  // nothing chosen yet
+    await change({ matches: (sel) => sel === "[data-pick-state]", dataset: { pickState: "permission" }, value: "allowed" });
+    await press("group", { id: "record" });
+    out.pick_kept = /data-pick-state="permission"[^]*?<option value="allowed" selected>/.test(scrim.innerHTML);
+    await press("pick-all", { id: "permission", to: "state" });
+    out.states_after_allowed = [...new Set(Object.values(perm))];
+    await change({ matches: (sel) => sel === "[data-pick-state]", dataset: { pickState: "permission" }, value: "forbidden" });
+    await press("pick-all", { id: "permission", to: "state" });
+    out.states_after_forbidden = [...new Set(Object.values(perm))];
+    await press("pick-all", { id: "permission", to: "state" });  // already all 금지
+    await press("pick-all", { id: "ailink", to: "on" });
+    await press("pick-all", { id: "notices", to: "off" });  // none allowed: nothing to take back
+    out.calls = calls; out.toasts = toasts;
   } else if (mode === "range") {  // the range card's [끝 지점 조정]: a typed clock time becomes an audio position
     const body = cut(src, "  const wall = (t0, ms) =>", "  /* manual cut of any recording");
     const MIN = 60000, t0 = new Date(2026, 10, 17, 10, 0, 0).getTime();
@@ -725,3 +806,73 @@ def test_start_notices_stay_in_a_dialog_that_nothing_waits_for(tmp_path):
     assert seen["dialogs"][1]["title"] == "디스크 공간이 얼마 남지 않았어요" and seen["dialogs"][1]["cancel"] == ""
     assert seen["opened"] == 1  # [Windows 설정 열기] of the microphone notice
     assert seen["buttons"] == [1, 2]  # cancel "": one button; the usual dialog keeps two
+
+
+# ---------------------------------------------------------------- the settings menu (user 2026-11-25)
+SECTION_TITLES = ["화면", "시간표 · 학기", "폴더 구성", "알림 · 업데이트", "과목별 녹음 허락", "녹음 자동 정리", "실시간 전사 엔진",
+                  "AI 엔진", "수업 중 공지 찾기", "AI 앱 연결", "계정 연결", "프로그램", "기능 상태", "외부 전송 동의",
+                  "실험실 (선택 기능)", "그스룸", "앱 정보 · 문제 보고"]
+
+
+@needs_node
+def test_every_settings_section_is_in_exactly_one_menu_group(tmp_path):
+    """Nothing of the one long page disappeared: each section title the screen had is drawn in exactly one group
+    (full build, 그스룸 on, so every optional section is drawn), and the menu marks only the group shown."""
+    seen = _node(tmp_path, "groups")
+    ids = [s for g in seen["groups"] for s in g["sections"]]
+    assert len(ids) == len(set(ids)) == len(SECTION_TITLES)
+    assert [g["label"] for g in seen["groups"]] == ["기본", "녹음·전사", "AI", "연결", "동의", "선택 기능", "앱 정보"]
+    for title in SECTION_TITLES:
+        where = [g for g, titles in seen["titles"].items() if title in titles]
+        assert len(where) == 1, (title, where)
+    assert sum(len(t) for t in seen["titles"].values()) == len(SECTION_TITLES)
+    assert all(seen["current"][g] == [g] for g in seen["titles"])  # aria-current on the shown group only
+    assert seen["first"] == "basic"
+    assert "앱 정보" in seen["html_basic"]  # the self-check's settings walk waits for this text (menu label)
+
+
+@needs_node
+def test_settings_group_survives_redraws_and_the_next_opening(tmp_path):
+    seen = _node(tmp_path, "groups")
+    assert seen["after_reload"] == "record" and seen["reopened"] == "record"
+    assert seen["pointed"] == "ai" and seen["unknown_group"] == "ai"  # an unknown name keeps the last group
+
+
+@needs_node
+def test_long_lists_fold_with_a_count_and_keep_their_state(tmp_path):
+    seen = _node(tmp_path, "groups")
+    assert seen["fold_before"] == ['data-fold="permission"', None]  # 10 courses: folded at first
+    assert seen["fold_after"] == ['data-fold="permission" open', " open"]  # opened, then a reload: still open
+    assert "하나씩 고르기" in seen["html_record"] and "10개" in seen["html_record"]
+    ai = seen["html_ai"]
+    # the ChatGPT · Codex snippet stays open, the other two apps fold together; what is handed over stays in view
+    assert ai.index("ChatGPT 데스크톱 · Codex") < ai.index('data-fold="ailink-snips"')
+    assert "건네는 것: 고른 과목의 전사 글" in ai and "허용이 필요한 과목: 합성과목 1" in ai
+    assert ai.index("허용이 필요한 과목") < ai.index('data-fold="notices-courses"')
+    assert 'data-fold="consents"' in seen["html_consent"] and "10건" in seen["html_consent"]
+    assert 'data-fold="tools-optional"' in seen["html_connect"]  # Google Cloud CLI (optional, missing)
+    connect = seen["html_connect"]
+    assert connect.index("Codex") < connect.index('data-fold="tools-optional"')  # the default AI's program stays out
+
+
+@needs_node
+def test_short_lists_stay_open(tmp_path):
+    seen = _node(tmp_path, "groups", {"courses": 3})
+    assert 'data-fold="permission"' not in seen["html_record"] and 'data-permission="합성과목 3"' in seen["html_record"]
+    assert 'data-fold="ailink-courses"' not in seen["html_ai"] and 'data-fold="notices-courses"' not in seen["html_ai"]
+
+
+@needs_node
+def test_every_per_course_list_has_an_all_at_once_control(tmp_path):
+    """Recording permission: one native dialog only for 허락함 / 강의계획서 허용 (the user states every lecturer allowed
+    it); 금지 needs none. The AI link and class-notice lists keep [모두 선택]/[모두 해제] through the shared helper."""
+    seen = _node(tmp_path, "groups")
+    assert 'data-pick-state="permission"' in seen["html_record"]
+    for list_ in ("ailink", "notices"):
+        assert f'data-id="{list_}" data-to="on"' in seen["html_ai"] and f'data-id="{list_}" data-to="off"' in seen["html_ai"]
+    assert seen["pick_kept"] is True  # the chosen state survives a redraw
+    assert seen["calls"] == [["confirm_many", "allowed", 10], ["all", "allowed", 10, "T"], ["all", "forbidden", 10, None],
+                             ["consent_many", "ai_app_link", 10], ["link_all", 10, "C"]]
+    assert seen["states_after_allowed"] == ["allowed"] and seen["states_after_forbidden"] == ["forbidden"]
+    assert seen["toasts"][0] == "모든 과목에 줄 상태를 먼저 고르세요"
+    assert "이미 모든 과목이 '금지'입니다" in seen["toasts"] and seen["toasts"][-1] == "고른 과목이 없습니다"

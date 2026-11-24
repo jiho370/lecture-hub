@@ -847,12 +847,57 @@ body:has(.qa-panel.with-deck) .cap-panel{display:none}
 .rail .rb.needs { opacity: .7; }
 .scrim.setup .labs { display: flex; flex-direction: column; gap: 4px; }
 .scrim.setup .labs small { color: var(--sub); }
-/* settings: [모두 선택]/[모두 해제] beside a per-course list, and the folded stored-consent list */
-.scrim.setup .pick-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+/* settings window (user 2026-11-25): the group menu on the left, one group at a time on the right. The window keeps
+   one size whatever the group, so switching does not move anything; only the right side scrolls. */
+.scrim.setup .dialog.wide.settings { width: min(880px, calc(100vw - 32px)); height: min(680px, calc(100vh - 48px)); max-height: none;
+  padding: 0; display: flex; flex-direction: column; overflow: hidden; }
+.settings .set-head { display: flex; align-items: center; gap: 8px; padding: 16px 20px 12px; border-bottom: 1px solid var(--line-2); }
+.settings .set-head h4 { margin: 0; }
+.settings .set-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 176px minmax(0, 1fr); }
+.settings .set-nav { display: flex; flex-direction: column; gap: 4px; padding: 12px 8px; border-right: 1px solid var(--line-2); background: var(--panel-2); overflow: auto; }
+.settings .set-tab { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 8px 12px; border: 0; border-radius: 8px; background: none;
+  color: var(--sub); font: inherit; font-size: 14px; text-align: left; cursor: pointer; transition: background-color .15s var(--ease), color .15s var(--ease); }
+.settings .set-tab:hover { background: var(--chip); color: var(--ink); }
+.settings .set-tab[aria-current] { background: var(--panel); color: var(--ink); font-weight: 600; box-shadow: var(--shadow-sm); }
+.settings .set-tab svg.ic { flex: none; width: 16px; height: 16px; }
+.settings .set-tab span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings .set-pane { min-height: 0; overflow: auto; padding: 4px 24px 24px; scrollbar-gutter: stable; }
+.settings .set-pane > h5:first-child { margin-top: 16px; }
+.settings .set-pane small { color: var(--sub); line-height: 1.5; }
+.settings .consent-row > span { min-width: 0; flex: 1; }
+.settings .consent-row small { margin-left: 4px; }
+.settings .set-pane h5 + p, .settings .set-pane h5 + small { margin-top: 0; }
+.scrim.setup .dialog.settings .acts { margin: 0; padding: 12px 20px; border-top: 1px solid var(--line-2); }
+.settings .err .ghost { margin-left: 4px; font-weight: 400; }
+@media (max-width: 640px) {  /* side view or a narrow window: the menu becomes a row on top */
+  .settings .set-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .settings .set-nav { flex-direction: row; flex-wrap: wrap; border-right: 0; border-bottom: 1px solid var(--line-2); padding: 8px; }
+  .settings .set-tab { min-height: 32px; padding: 4px 8px; font-size: 13px; }
+  .settings .set-pane { padding: 4px 16px 16px; }
+}
+/* settings: "all at once" beside a per-course list ([모두 선택]/[모두 해제], 모든 과목을 [상태]로 [적용]) */
+.scrim.setup .pick-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 .scrim.setup .pick-head b { font-size: 13px; font-weight: 600; }
-.scrim.setup .pick-all { display: flex; gap: 4px; }
-.scrim.setup details.consent-list summary { cursor: pointer; padding: 8px 0; font-size: 13px; font-weight: 600; color: var(--ink); }
-.scrim.setup details.consent-list summary small { font-weight: 400; color: var(--sub); margin-left: 8px; }
+.scrim.setup .pick-all { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.scrim.setup .pick-all label { display: flex; align-items: center; gap: 4px; font-size: 13px; color: var(--sub); }
+.scrim.setup .pick-all button { border: 1px solid var(--line); background: var(--panel-2); border-radius: 8px; padding: 4px 12px; min-height: 30px; font-size: 13px; color: var(--ink); }
+.scrim.setup .pick-all button:hover:not(:disabled) { background: var(--chip); }
+.scrim.setup .pick-all button:disabled, .scrim.setup .pick-all select:disabled { opacity: .5; cursor: default; }
+.scrim.setup .pick-all select { font: inherit; font-size: 13px; color: var(--ink); background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 4px; }
+/* settings: one fold pattern (details + a summary that says what is inside and how many); open state kept per key */
+.scrim.setup details.fold { margin: 4px 0; }
+.scrim.setup details.fold > summary { list-style: none; display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 4px 0; cursor: pointer;
+  font-size: 13px; font-weight: 600; color: var(--ink); border-radius: 4px; }
+.scrim.setup details.fold > summary::-webkit-details-marker { display: none; }
+.scrim.setup details.fold > summary svg.ic { flex: none; width: 14px; height: 14px; color: var(--sub); transition: transform .15s var(--ease); }
+.scrim.setup details.fold[open] > summary svg.ic { transform: rotate(90deg); }
+.scrim.setup details.fold > summary .fold-n { font-weight: 400; color: var(--sub); }
+.scrim.setup details.fold > .fold-body { padding: 0 0 4px 20px; }
+.scrim.setup details.fold.more { margin: 0 0 4px; }
+.scrim.setup details.fold.more > summary { min-height: 24px; padding: 0; font-weight: 400; font-size: 12px; color: var(--accent); }
+.scrim.setup details.fold.more > .fold-body { padding-left: 20px; }
+.scrim.setup details.fold.more > .fold-body small, .scrim.setup small.more-head { display: block; color: var(--sub); }
+.scrim.setup details.fold.more > .fold-body p { margin: 0 0 4px; }
 /* settings: AI app link (D-072) */
 .scrim.setup .ailink { display: flex; flex-direction: column; gap: 4px; }
 .scrim.setup .ailink small { color: var(--sub); }

@@ -214,7 +214,52 @@
     return roomJob("return", "반납", [ids[0]]);
   }
 
+  // ---- settings screen: synthetic answers for the calls the trial recording does not have (kept in this tab only).
+  // window.__DEMO_EXTRA_COURSES (made-up names) widens the course lists, e.g. to show the long-list folds.
+  const PERMISSION_STATES = { allowed: "허락함", syllabus: "강의계획서 허용", unknown: "아직 확인 안 함", forbidden: "금지" };
+  const CONSENT_LABELS = { ai_app_link: "AI 앱 연결 · 내가 연결한 AI 앱", codex_notices: "OpenAI Codex · 수업 중 공지 찾기",
+    codex_note: "OpenAI Codex · 정리본", gemini_transcribe: "Google · 녹음 전사" };
+  const set = {
+    courses: [COURSE].concat(window.__DEMO_EXTRA_COURSES || []),
+    permission: {}, consent: {}, link: false, noticesOn: true, engine: "codex", live: "quick", update: true,
+  };
+  const has = (provider, course) => !!(set.consent[provider] && set.consent[provider][course]);
+  const grant = (provider, courses) => { set.consent[provider] = set.consent[provider] || {}; courses.forEach((c) => { set.consent[provider][c] = Date.now(); }); return { ok: true }; };
+  const revoke = (provider, courses) => { const m = set.consent[provider] || {}; let n = 0; courses.forEach((c) => { if (m[c]) { delete m[c]; n += 1; } }); return { ok: true, revoked: n }; };
+  const DEMO_CONFIRM = "\n\n(웹 체험판은 실제로 저장하거나 보내지 않고, 이 탭에서만 그렇게 보여 줘요.)";
+  const settingsCalls = {
+    recording_permissions: () => ({ ok: true, states: PERMISSION_STATES, courses: set.courses.map((c) => ({ course: c, state: set.permission[c] || "unknown", label: PERMISSION_STATES[set.permission[c] || "unknown"] })) }),
+    recording_permission: (course, state) => { if (state) set.permission[course] = state; return { ok: true, allowed: (set.permission[course] || "unknown") !== "forbidden", state: set.permission[course] || "unknown" }; },
+    recording_permission_confirm_many: (state, names) => ({ ok: true, yes: window.confirm(`아래 과목 ${names.length}개의 녹음 허락을 모두 '${PERMISSION_STATES[state]}'(으)로 바꿉니다.\n${names.map((n) => "· " + n).join("\n")}${DEMO_CONFIRM}`), token: "demo" }),
+    recording_permission_all: (state, names) => { names.forEach((c) => { set.permission[c] = state; }); return { ok: true, changed: names.length }; },
+    consent_list: () => ({ ok: true, rows: [].concat(...Object.entries(set.consent).map(([p, m]) => Object.entries(m).map(([c, at]) => ({ provider: p, course: c, label: CONSENT_LABELS[p] || p, granted_at: at, all_courses: false })))) }),
+    consent_confirm_many: (provider, names) => ({ ok: true, yes: window.confirm(`${CONSENT_LABELS[provider] || provider}\n과목 ${names.length}개:\n${names.map((n) => "· " + n).join("\n")}${DEMO_CONFIRM}`), token: "demo" }),
+    consent_revoke: (provider, course) => revoke(provider, [course]), consent_revoke_many: (provider, names) => revoke(provider, names),
+    ai_link_status: () => ({ ok: true, enabled: set.link, courses: set.courses.map((c) => ({ course: c, allowed: has("ai_app_link", c) })),
+      codex: '[mcp_servers.lecturehub]\ncommand = "C:\\\\Program Files\\\\LectureHub\\\\LectureHubWorker.exe"\nargs = ["-m", "lecturehub.mcp"]',
+      claude_desktop: '{\n  "mcpServers": {\n    "lecturehub": {\n      "command": "C:\\\\Program Files\\\\LectureHub\\\\LectureHubWorker.exe",\n      "args": ["-m", "lecturehub.mcp"]\n    }\n  }\n}',
+      claude_code: 'claude mcp add lecturehub -- "C:\\Program Files\\LectureHub\\LectureHubWorker.exe" -m lecturehub.mcp' }),
+    ai_link_enable: (on) => { set.link = !!on; return { ok: true, enabled: set.link }; },
+    ai_link_allow: (course) => grant("ai_app_link", [course]), ai_link_allow_all: (names) => grant("ai_app_link", names),
+    notices_setting_get: () => noticesSetting(), notices_setting_set: (on) => { set.noticesOn = !!on; return noticesSetting(); },
+    notices_engine_set: (name) => { set.engine = name === "google" ? "google" : "codex"; return noticesSetting(); },
+    notices_allow: (course) => grant("codex_notices", [course]), notices_allow_all: (names) => grant("codex_notices", names),
+    notices_attention: () => ({ ok: true, show: false }), notices_attention_seen: () => ({ ok: true }),
+    live_engine_get: () => ({ ok: true, engine: set.live, choices: { quick: "Gemini Live — 말하자마자 글로(무료 Gemini 키, 소음에 약함)",
+      chirp: "Chirp 3 — 더 정확, 15~25초 늦게 나옴(Google Cloud 로그인, 월 60분 무료 뒤 유료)", both: "둘 다 — 빠른 줄을 먼저 보이고 Chirp 줄로 확정" } }),
+    live_engine_set: (v) => { set.live = v; return { ok: true, engine: v }; },
+    update_status: () => ({ ok: true, possible: true, on: set.update, available: false }), update_set: (on) => { set.update = !!on; return { ok: true }; },
+    about: () => ({ ok: true, version: "1.1.0", edition: "public", installed: true, folders: { semester: "C:\\Users\\me\\Documents\\체험 학기" }, notices: ["LICENSE.txt"] }),
+  };
+  function noticesSetting() {
+    const needs = set.engine === "codex" ? set.courses.filter((c) => !has("codex_notices", c)).slice(0, 2) : [];
+    return { ok: true, on: set.noticesOn, engine: set.engine, engines: { codex: "ChatGPT Edu (Codex)", google: "Google Gemini" }, default_engine: "codex",
+      readings: 2, characters: 41000, by_engine: { codex: 2 }, codex_found: true, unavailable: null, needs_consent: needs, recording_held: false,
+      courses: set.courses.map((c) => ({ course: c, allowed: has("codex_notices", c) })) };
+  }
+
   const LIVE = {
+    ...settingsCalls,
     conn_status: connStatus, conn_connect: connConnect, conn_test: (p) => (conn[p] ? { ok: true } : { ok: false, error: "연결된 키가 없어요" }),
     conn_remove: (p) => { delete conn[p]; return { ok: true }; },
     conn_open_help: (p) => { const k = (CALLS["conn_status[]"].keys || []).find((x) => x.id === p); if (k && k.help_url) window.open(k.help_url, "_blank", "noopener"); return { ok: true }; },
@@ -237,8 +282,7 @@
     captions_status: captions,
     captions_stop: () => { sim.cap = false; return { ok: true }; },
     captions_pause: (flag) => pause(!!flag),
-    recording_permission: () => ({ ok: true, allowed: true }),
-    consent_confirm: () => ({ ok: true, yes: window.confirm("정리본을 만들 때는 이 과목의 전사본 글을 고른 AI(학교 ChatGPT Edu 계정의 Codex)로 보냅니다. 소리는 보내지 않습니다.\n\n(웹 체험판은 실제로 보내지 않고, 미리 만든 결과를 보여 줘요.)"), token: "demo" }),
+    consent_confirm: (provider, course) => (provider !== "codex_note" ? { ok: true, yes: window.confirm(`${course} · ${CONSENT_LABELS[provider] || provider}${DEMO_CONFIRM}`), token: "demo" } : { ok: true, yes: window.confirm("정리본을 만들 때는 이 과목의 전사본 글을 고른 AI(학교 ChatGPT Edu 계정의 Codex)로 보냅니다. 소리는 보내지 않습니다.\n\n(웹 체험판은 실제로 보내지 않고, 미리 만든 결과를 보여 줘요.)"), token: "demo" }),
     make_note: makeNote, note_status: noteStatus,
     search: (q) => search(q),
     probe: () => ({ ok: true }),
