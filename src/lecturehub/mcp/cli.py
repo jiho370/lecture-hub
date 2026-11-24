@@ -1,6 +1,7 @@
 """AI app link CLI (D-072).
 
-    lecturehub mcp serve    the read-only MCP server on stdin/stdout (an AI app starts this; nothing to type)
+    lecturehub mcp serve    the read-only MCP server on stdin/stdout; an alias of ``-m lecturehub.mcp``, which is
+                            what the pasted config runs (lean start, mcp/__main__.py)
     lecturehub mcp config   what to paste into Claude desktop, ChatGPT desktop/Codex and Claude Code
 """
 from __future__ import annotations

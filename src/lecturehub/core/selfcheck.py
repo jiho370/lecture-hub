@@ -217,11 +217,12 @@ def _trial(scratch: Path, holder: dict) -> str:
 
 
 def _ai_link(trial_root: Path | None) -> str:
-    """The AI app link (D-072) as an AI app starts it: the worker with ``-m lecturehub mcp serve`` on the trial
+    """The AI app link (D-072) as an AI app starts it: the worker with ``-m lecturehub.mcp`` on the trial
     semester, initialize → tools/list → one tool call, every stdout line a JSON-RPC reply. The switch and the trial
     course's consent are written to this check's temporary settings and trial folder only."""
     from lecturehub.index import demo
     from lecturehub.mcp.access import PROVIDER
+    from lecturehub.mcp.config import ARGS
     from lecturehub.mcp.tools import DEFINITIONS
     from lecturehub.transcription.consent import NOTICES, ConsentStore
 
@@ -240,7 +241,7 @@ def _ai_link(trial_root: Path | None) -> str:
                 {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "list_courses", "arguments": {}}}]
     data = "".join(json.dumps(m, ensure_ascii=False) + "\n" for m in messages).encode("utf-8")
     env = {**os.environ, "LECTUREHUB_ROOT": str(trial_root)}
-    done = subprocess.run([proc.console_python(), "-m", "lecturehub", "mcp", "serve"], input=data, capture_output=True,
+    done = subprocess.run([proc.console_python(), *ARGS], input=data, capture_output=True,
                           timeout=60, env=env, creationflags=proc.NO_WINDOW, check=False)
     if done.returncode:
         raise RuntimeError(f"연결 프로그램이 {done.returncode}로 끝났습니다: {done.stderr.decode('utf-8', 'replace')[-300:]}")

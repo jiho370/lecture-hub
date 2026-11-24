@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 
 SERVER_NAME = "lecturehub"
-ARGS = ["-m", "lecturehub", "mcp", "serve"]
+ARGS = ["-m", "lecturehub.mcp"]  # mcp/__main__.py: no typer, no other CLI, no network library ("mcp serve" = alias)
 
 
 def command() -> str:
