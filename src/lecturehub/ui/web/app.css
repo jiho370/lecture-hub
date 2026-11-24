@@ -845,6 +845,16 @@ body:has(.qa-panel.with-deck) .cap-panel{display:none}
 .rail .rb.needs { opacity: .7; }
 .scrim.setup .labs { display: flex; flex-direction: column; gap: 4px; }
 .scrim.setup .labs small { color: var(--sub); }
+/* settings: AI app link (D-072) */
+.scrim.setup .ailink { display: flex; flex-direction: column; gap: 4px; }
+.scrim.setup .ailink small { color: var(--sub); }
+.scrim.setup .ailink > b { margin-top: 8px; font-size: 13px; font-weight: 600; }
+.scrim.setup .ailink-courses { display: flex; flex-wrap: wrap; gap: 0 16px; }
+.scrim.setup .ailink-snip { display: flex; flex-direction: column; gap: 4px; margin: 4px 0 8px; }
+.scrim.setup .ailink-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.scrim.setup .ailink-head b { font-size: 13px; font-weight: 600; }
+.ailink-code { margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--line-2); font: 12px/1.6 ui-monospace, "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; word-break: break-all; color: var(--ink); max-height: 160px; overflow: auto; user-select: text; }
+.ailink-copy-area { position: fixed; top: 0; left: 0; width: 4px; height: 4px; opacity: 0; pointer-events: none; }
 
 /* Public booking: room is chosen before the native confirmation sheet. */
 .room-form input{font:inherit;border:1px solid var(--line);border-radius:8px;padding:4px 8px;background:var(--panel);color:var(--ink)}

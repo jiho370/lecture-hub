@@ -33,7 +33,8 @@ CONSENT_TOKEN_TTL_S = 300
 CONSENT_TITLES = {"gemini_transcribe": "Google로 녹음을 보낼까요?",
                   "google_live": "Google로 수업 소리를 보낼까요?", "claude_qa": "Anthropic으로 자료 글을 보낼까요?",
                   "whisper_groq": "Groq로 녹음을 보낼까요?", "mai_playground": "Microsoft로 녹음을 보낼까요?",
-                  "codex_note": "OpenAI Codex로 자료 글을 보낼까요?", "claude_note": "Anthropic으로 자료 글을 보낼까요?"}
+                  "codex_note": "OpenAI Codex로 자료 글을 보낼까요?", "claude_note": "Anthropic으로 자료 글을 보낼까요?",
+                  "ai_app_link": "연결한 AI 앱이 이 과목 자료를 읽게 할까요?"}
 
 
 
@@ -292,6 +293,20 @@ class Api:
 
     def consent_revoke(self, provider, course):
         return self._backend.consent_revoke(str(provider), str(course))
+
+    # AI app link (D-072). Allowing a course stores a consent, so it needs the native dialog's one-time token
+    # (consent_confirm("ai_app_link", course)) like every other provider; taking it back is consent_revoke.
+    def ai_link_status(self):
+        return self._backend.ai_link_status()
+
+    def ai_link_enable(self, on):
+        return self._backend.ai_link_enable(bool(on))
+
+    def ai_link_allow(self, course, token=None):
+        course = str(course or "")
+        if not self._take_consent_token(token, "ai_app_link", course):
+            return {"ok": False, "reason": CONSENT_UNCONFIRMED, "error": CONSENT_UNCONFIRMED, "needs_confirm": True}
+        return self._backend.ai_link_allow(course)
 
     def report_plan(self):
         from lecturehub.core import diagnostics, settings

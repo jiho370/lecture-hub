@@ -873,7 +873,7 @@ class Backend:
     CONSENT_LABELS = {"gemini_transcribe": "Google · 녹음 전사", "whisper_groq": "Groq · 녹음 전사",
                       "google_live": "Google · 실시간 자막", "mai_playground": "Microsoft · MAI 전사",
                       "codex_note": "OpenAI Codex · 정리본", "claude_note": "Anthropic · 정리본",
-                      "claude_qa": "Anthropic · 질의응답 도우미",
+                      "claude_qa": "Anthropic · 질의응답 도우미", "ai_app_link": "AI 앱 연결 · 내가 연결한 AI 앱",
                       # the assignment helper was removed (2026-11-22); an old consent still shows so it can be taken back
                       "claude_assignment": "Anthropic · 과제 도우미(없어진 기능)"}
 
@@ -893,6 +893,43 @@ class Backend:
             return {"ok": False, "error": "저장된 동의가 없습니다."}
         applog.LOG.info("외부 전송 동의 하나를 철회함")
         return {"ok": True, **self.consent_list()}
+
+    # ---------- AI app link (D-072): master switch, per-course allow, what to paste into the AI app
+    def _ai_link_courses(self) -> list[str]:
+        from lecturehub.transcription.consent import named
+
+        return [c for c in dict.fromkeys([c.folder for c in self.courses] + self.extras()) if named(c)]
+
+    def ai_link_status(self) -> dict:
+        from lecturehub.core import settings
+        from lecturehub.mcp import config
+        from lecturehub.mcp.access import PROVIDER
+        from lecturehub.transcription.consent import ConsentStore
+
+        store = ConsentStore(self.root / "_lecturehub" / "consent.json")
+        courses = [{"course": c, "allowed": store.granted(PROVIDER, c)} for c in self._ai_link_courses()]
+        return {"ok": True, "enabled": settings.ai_link()["enabled"], "courses": courses, **config.snippets()}
+
+    def ai_link_enable(self, on: bool) -> dict:
+        from lecturehub.core import settings
+
+        state = settings.set_ai_link(bool(on))
+        applog.LOG.info("AI 앱 연결 %s", "켬" if state["enabled"] else "끔")
+        return {"ok": True, **self.ai_link_status()}
+
+    def ai_link_allow(self, course: str) -> dict:
+        """Store this course's consent. Only through ``Api.ai_link_allow``, which takes the native dialog's token."""
+        from lecturehub.mcp.access import PROVIDER
+        from lecturehub.transcription.consent import NOTICES, ConsentStore
+
+        if self.needs_setup:
+            return {"ok": False, "error": "처음 설정을 먼저 마치세요."}
+        if course not in self._ai_link_courses():
+            return {"ok": False, "error": "시간표나 수업 외 목록에 있는 과목만 허용할 수 있습니다."}
+        ConsentStore(self.root / "_lecturehub" / "consent.json").grant(
+            PROVIDER, course, int(time.time() * 1000), NOTICES[PROVIDER], by="user_app_dialog")
+        applog.LOG.info("AI 앱 연결: 과목 하나를 허용함")
+        return {"ok": True, **self.ai_link_status()}
 
     def captions_check(self, course: str) -> dict:
         from lecturehub.transcription import captions
