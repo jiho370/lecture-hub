@@ -935,6 +935,49 @@ class Backend:
         applog.LOG.info("AI 앱 연결: 과목 하나를 허용함")
         return {"ok": True, **self.ai_link_status()}
 
+    def _grant_many(self, provider: str, courses: list[str]) -> str | None:
+        """Store one consent per listed course (several courses named in one dialog). All or nothing: a name that
+        is not a course of this install stores nothing. Returns the error, or None."""
+        from lecturehub.transcription.consent import NOTICES, ConsentStore
+
+        if self.needs_setup:
+            return "처음 설정을 먼저 마치세요."
+        known = self._ai_link_courses()
+        if not courses or any(course not in known for course in courses):
+            return "시간표나 수업 외 목록에 있는 과목만 허용할 수 있습니다."
+        store = ConsentStore(self.root / "_lecturehub" / "consent.json")
+        now = int(time.time() * 1000)
+        for course in courses:
+            store.grant(provider, course, now, NOTICES[provider], by="user_app_dialog")
+        return None
+
+    def ai_link_allow_many(self, courses: list[str]) -> dict:
+        """Only through ``Api.ai_link_allow_all`` (the token of the dialog that named these courses)."""
+        from lecturehub.mcp.access import PROVIDER
+
+        error = self._grant_many(PROVIDER, list(courses))
+        if error:
+            return {"ok": False, "error": error}
+        applog.LOG.info("AI 앱 연결: 과목 %d개를 허용함", len(courses))
+        return {"ok": True, **self.ai_link_status()}
+
+    def notices_allow_many(self, courses: list[str]) -> dict:
+        """Only through ``Api.notices_allow_all`` (the token of the dialog that named these courses)."""
+        error = self._grant_many(NOTICES_PROVIDER, list(courses))
+        if error:
+            return {"ok": False, "error": error}
+        applog.LOG.info("수업 중 공지 찾기(Codex): 과목 %d개를 허용함", len(courses))
+        return {"ok": True, "courses": self.notices_courses()}
+
+    def consent_revoke_many(self, provider: str, courses: list[str]) -> dict:
+        from lecturehub.transcription.consent import ConsentStore
+
+        store = ConsentStore(self.root / "_lecturehub" / "consent.json")
+        now = int(time.time() * 1000)
+        revoked = sum(1 for course in courses if store.revoke(str(provider), str(course), now))
+        applog.LOG.info("외부 전송 동의 %d개를 철회함", revoked)
+        return {"ok": True, "revoked": revoked, **self.consent_list()}
+
     # ---------- class notices through ChatGPT (Codex), D-073: per-course consent ``codex_notices``
     def notices_courses(self) -> list[dict]:
         """The courses of the timetable and the extra list, and whether each may go to Codex for class notices."""

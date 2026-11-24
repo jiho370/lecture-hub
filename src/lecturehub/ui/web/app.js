@@ -3310,7 +3310,7 @@
         : N.recording_held ? `<small>녹음 중이라 쉬고 있습니다. 녹음이 끝나면 다음 순회(10분마다)에 이어서 합니다.</small>` : "";
       const courses = (N.courses || []).map((c) => `<label class="dlg-check"><input type="checkbox" data-notices-course="${esc(c.course)}"${c.allowed ? " checked" : ""}> ${esc(c.course)}</label>`).join("") || "<small>시간표에 과목을 먼저 추가하세요.</small>";
       const needs = (N.needs_consent || []).length ? `<p class="err">허용이 필요한 과목: ${esc(N.needs_consent.join(", "))} · 새 전사가 있지만 허용하지 않아 보내지 않았습니다. 보내려면 아래에서 체크하세요.</p>` : "";
-      more = `${state}${needs}<b>ChatGPT(Codex)로 보낼 과목</b><div class="ailink-courses">${courses}</div><small>체크할 때 무엇이 가는지 확인 창이 뜹니다. 체크를 풀면 다음 순회부터 보내지 않습니다.</small>`;
+      more = `${state}${needs}<div class="pick-head"><b>ChatGPT(Codex)로 보낼 과목</b><span class="pick-all"><button class="ghost" data-a="notices-all">모두 선택</button><button class="ghost" data-a="notices-none">모두 해제</button></span></div><div class="ailink-courses">${courses}</div><small>체크할 때 무엇이 가는지 확인 창이 뜹니다. [모두 선택]은 과목 이름을 모두 적은 확인 창 하나로 묻습니다. 체크를 풀면 다음 순회부터 보내지 않습니다.</small>`;
     } else {
       more = `<small>Google 전송 동의는 녹음을 Google로 전사할 때 과목마다 묻습니다.</small>`;
     }
@@ -3329,7 +3329,7 @@
       <label class="dlg-check"><input type="checkbox" data-ailink${L.enabled ? " checked" : ""}> ChatGPT(Edu)·Codex, Claude 같은 AI 앱이 고른 과목의 수업 자료를 읽게 하기 (MCP)</label>
       <small>AI 앱이 이 PC에서 Lecture Hub를 직접 실행해 물어보고, Lecture Hub는 읽기만 합니다. 중간에 인터넷 서버를 거치지 않습니다. 끄면 바로 아무것도 건네지 않습니다.</small>
       <small>켜 두면 강의자료(PDF·PPTX)의 글을 앱이 뒤에서 미리 뽑아 둡니다. 녹음 중에는 쉬고, 끝나면 이어서 합니다.</small>
-      <b>보여 줄 과목</b><div class="ailink-courses">${courses}</div>
+      <div class="pick-head"><b>보여 줄 과목</b><span class="pick-all"><button class="ghost" data-a="ailink-all"${L.enabled ? "" : " disabled"}>모두 선택</button><button class="ghost" data-a="ailink-none"${L.enabled ? "" : " disabled"}>모두 해제</button></span></div><div class="ailink-courses">${courses}</div>
       <small>건네는 것: 고른 과목의 전사 글, 정리본, 강의자료 글, 달력 일정, 앱이 받아 둔 eTL 공지. 건네지 않는 것: 녹음 파일(소리), 고르지 않은 과목, 과목 없는 개인 일정, eTL 토큰·API 키. 건넨 글을 AI 앱이 어떻게 보관하고 쓰는지는 그 앱과 계정의 약관을 따릅니다.</small>
       <b>AI 앱에 붙여 넣기</b>
       ${snip("codex", "ChatGPT 데스크톱 · Codex", "Codex 설정 파일(사용자 폴더의 .codex\\config.toml)에 넣으세요.")}
@@ -3355,6 +3355,7 @@
     scrim.className = "scrim setup";
     document.body.appendChild(scrim); keepFocus(scrim, () => { scrim.remove(); loadEngines(); });
     let busy = "";
+    let consentsOpen = false;  // the stored-consent list is folded until asked for; kept across redraws
     const note = {};  // per connection: the last result line, kept across redraws ({text, tone})
     async function load(login = false) {
       const s = await api.conn_status(login);
@@ -3411,7 +3412,8 @@
         <h5>과목별 녹음 허락</h5><p>녹음 허락과 외부 AI 전송 동의는 따로 확인합니다. 허락 상태는 이 학기 폴더에 저장합니다.</p>
         ${(s.permissions?.courses || []).map((c) => `<label class="permission-row">${esc(c.course)} <select data-permission="${esc(c.course)}">${Object.entries(s.permissions.states).map(([key, label]) => `<option value="${key}"${c.state === key ? " selected" : ""}>${esc(label)}</option>`).join("")}</select></label>`).join("") || "<small>시간표에 과목을 먼저 추가하세요.</small>"}
         <h5>외부 전송 동의</h5><p>녹음이나 전사·자료 글을 외부 서비스로 보내도 된다고 저장해 둔 동의입니다. 철회하면 다음에 보낼 때 다시 묻습니다. 이미 보낸 내용은 여기서 되돌릴 수 없습니다.</p>
-        ${((s.consents && s.consents.rows) || []).map((c) => `<div class="permission-row">${esc(c.label)} · ${c.all_courses ? "이름 있는 모든 과목" : esc(c.course)}${c.granted_at ? ` <small>(${new Date(c.granted_at).toLocaleDateString("ko-KR")} 동의)</small>` : ""} <button class="ghost" data-a="consent-revoke" data-provider="${esc(c.provider)}" data-course="${esc(c.course)}">철회</button></div>`).join("") || "<small>저장된 동의가 없습니다. 보낼 때마다 먼저 묻습니다.</small>"}
+        <details class="consent-list"${consentsOpen ? " open" : ""}><summary>저장된 동의 ${((s.consents && s.consents.rows) || []).length}건 <small>눌러서 펼치기·접기</small></summary>
+        ${((s.consents && s.consents.rows) || []).map((c) => `<div class="permission-row">${esc(c.label)} · ${c.all_courses ? "이름 있는 모든 과목" : esc(c.course)}${c.granted_at ? ` <small>(${new Date(c.granted_at).toLocaleDateString("ko-KR")} 동의)</small>` : ""} <button class="ghost" data-a="consent-revoke" data-provider="${esc(c.provider)}" data-course="${esc(c.course)}">철회</button></div>`).join("") || "<small>저장된 동의가 없습니다. 보낼 때마다 먼저 묻습니다.</small>"}</details>
         ${aiLinkSection(s.ailink)}
         <h5>계정 연결</h5>${keys}
         <h5>프로그램</h5><table class="tools">${tools}</table>
@@ -3522,6 +3524,9 @@
       if (matesInput(e, gsr.rows)) return;
       const g = e.target.closest("[data-g]"); if (g) gsr.rooms[g.dataset.g] = g.type === "checkbox" ? g.checked : g.value;
     });
+    scrim.addEventListener("toggle", (e) => {  // toggle does not bubble: listen in the capture phase
+      if (e.target.matches && e.target.matches("details.consent-list")) consentsOpen = e.target.open;
+    }, true);
     scrim.addEventListener("click", async (e) => {
       if (gsr && matesClick(e.target, gsr.rows)) return draw(last);
       const b = e.target.closest("button[data-a]");
@@ -3531,6 +3536,24 @@
       if (a === "done") { scrim.remove(); loadEngines(); return; }
       if (a === "tt") { if (await openTimetable()) await load(); return; }
       if (a === "refind") { await load(true); return; }
+      if (a === "ailink-all" || a === "notices-all" || a === "ailink-none" || a === "notices-none") {
+        // several courses at once: one native dialog names every course, the consent is stored per course
+        const link = a.startsWith("ailink"), attr = link ? "data-ailink-course" : "data-notices-course";
+        const provider = link ? "ai_app_link" : "codex_notices", on = a.endsWith("-all");
+        const names = [...scrim.querySelectorAll(`[${attr}]`)].filter((x) => x.checked !== on).map((x) => x.getAttribute(attr));
+        if (!names.length) { toast(on ? "이미 모든 과목을 골랐습니다" : "고른 과목이 없습니다"); return; }
+        if (on) {
+          const q = await api.consent_confirm_many(provider, names);
+          if (!q.ok) { toast(q.error); return; }
+          if (!q.yes) return;
+          const r = link ? await api.ai_link_allow_all(names, q.token) : await api.notices_allow_all(names, q.token);
+          toast(r.ok ? `과목 ${names.length}개를 허용했습니다` : r.error);
+        } else {
+          const r = await api.consent_revoke_many(provider, names);
+          toast(r.ok ? `과목 ${r.revoked}개의 허용을 거뒀습니다 · 다음 요청부터 건네지 않습니다` : r.error);
+        }
+        await load(); return;
+      }
       if (a === "ailink-copy") {
         const text = last && last.ailink ? last.ailink[b.dataset.id] : "";
         toast(text && (await copyText(text, scrim)) ? "복사했습니다 · AI 앱의 설정에 붙여 넣으세요" : "복사하지 못했습니다 · 글을 직접 골라 복사하세요");

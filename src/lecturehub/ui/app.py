@@ -581,7 +581,7 @@ class Api:
     def consent_confirm(self, provider, course):
         provider, course = str(provider or ""), str(course or "")
         notice = self._consent_notice(provider)
-        if notice is None or not course:
+        if notice is None or not course or "\x00" in course:  # NUL: the key shape of a several-course token
             return {"ok": False, "error": "알 수 없는 동의 요청입니다."}
         window = self._main
         if window is None or not hasattr(window, "create_confirmation_dialog"):
@@ -617,6 +617,79 @@ class Api:
         entry = self._consent_tokens.pop(str(token), None) if token else None
         return bool(entry and entry[0] == provider and entry[1] == (course or "")
                     and time.monotonic() - entry[2] < CONSENT_TOKEN_TTL_S)
+
+    # ---------- several courses in one confirmation ([모두 선택] of the per-course cards, user 2026-11-25).
+    # One native dialog names every course; the consent is still stored per course, for those courses only.
+    # It is not a standing consent: a course added later is asked again. Only the two text-only, per-course
+    # providers whose cards have the button take it; audio providers keep one dialog per course.
+    MANY_PROVIDERS = ("ai_app_link", "codex_notices")
+    MANY_MAX = 200
+
+    @staticmethod
+    def _course_names(courses) -> list[str]:
+        """The distinct course names of a list from the page, in order; [] when it is not a plain list of names."""
+        if not isinstance(courses, (list, tuple)) or not courses or len(courses) > Api.MANY_MAX:
+            return []
+        names = []
+        for course in courses:
+            if not isinstance(course, str) or not course or "\x00" in course:
+                return []
+            if course not in names:
+                names.append(course)
+        return names
+
+    @staticmethod
+    def _many_key(names) -> str:
+        """What a several-course token is bound to. Starts with NUL, so it never equals a course name: the token
+        of a list cannot store one course, another list, or a list with one more course in it."""
+        return "\x00many\x00" + "\x00".join(sorted(names))
+
+    def consent_confirm_many(self, provider, courses):
+        from lecturehub.transcription.consent import named
+
+        provider, names = str(provider or ""), self._course_names(courses)
+        notice = self._consent_notice(provider) if provider in self.MANY_PROVIDERS else None
+        if notice is None or not names or not all(named(name) for name in names):
+            return {"ok": False, "error": "알 수 없는 동의 요청입니다."}
+        window = self._main
+        if window is None or not hasattr(window, "create_confirmation_dialog"):
+            return {"ok": False, "error": "동의 확인 창을 띄우지 못했습니다."}
+        title = CONSENT_TITLES.get(provider, "동의")
+        listed = "\n".join(f"· {name}" for name in names)
+        message = (f"{notice}\n\n과목 {len(names)}개:\n{listed}\n"
+                   "이 제공자와 여기 적힌 과목에만 적용합니다. 나중에 생기는 과목은 그때 다시 묻습니다.")
+        if not window.create_confirmation_dialog(f"과목 {len(names)}개 · {title}", message):
+            return {"ok": True, "yes": False}
+        import secrets
+        import time
+
+        token = secrets.token_urlsafe(18)
+        now = time.monotonic()
+        self._consent_tokens = {t: v for t, v in self._consent_tokens.items() if now - v[2] < CONSENT_TOKEN_TTL_S}
+        self._consent_tokens[token] = (provider, self._many_key(names), now)
+        return {"ok": True, "yes": True, "token": token}
+
+    def _allow_many(self, provider, courses, token, store):
+        names = self._course_names(courses)
+        if not names or not self._take_consent_token(token, provider, self._many_key(names)):
+            return {"ok": False, "reason": CONSENT_UNCONFIRMED, "error": CONSENT_UNCONFIRMED, "needs_confirm": True}
+        return store(names)
+
+    def ai_link_allow_all(self, courses, token=None):
+        """Store the AI app link consent of every listed course: only with the token of the one dialog that named
+        exactly these courses (consent_confirm_many)."""
+        return self._allow_many("ai_app_link", courses, token, self._backend.ai_link_allow_many)
+
+    def notices_allow_all(self, courses, token=None):
+        return self._allow_many("codex_notices", courses, token, self._backend.notices_allow_many)
+
+    def consent_revoke_many(self, provider, courses):
+        """[모두 해제]: take back several stored consents of one of the two per-course cards. No dialog: it only
+        narrows what may be handed over."""
+        names = self._course_names(courses)
+        if str(provider or "") not in self.MANY_PROVIDERS or not names:
+            return {"ok": False, "error": "알 수 없는 요청입니다."}
+        return self._backend.consent_revoke_many(str(provider), names)
 
     def relink(self, media_id, course, day, with_transcripts=False):
         if self._busy():

@@ -847,6 +847,12 @@ body:has(.qa-panel.with-deck) .cap-panel{display:none}
 .rail .rb.needs { opacity: .7; }
 .scrim.setup .labs { display: flex; flex-direction: column; gap: 4px; }
 .scrim.setup .labs small { color: var(--sub); }
+/* settings: [모두 선택]/[모두 해제] beside a per-course list, and the folded stored-consent list */
+.scrim.setup .pick-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.scrim.setup .pick-head b { font-size: 13px; font-weight: 600; }
+.scrim.setup .pick-all { display: flex; gap: 4px; }
+.scrim.setup details.consent-list summary { cursor: pointer; padding: 8px 0; font-size: 13px; font-weight: 600; color: var(--ink); }
+.scrim.setup details.consent-list summary small { font-weight: 400; color: var(--sub); margin-left: 8px; }
 /* settings: AI app link (D-072) */
 .scrim.setup .ailink { display: flex; flex-direction: column; gap: 4px; }
 .scrim.setup .ailink small { color: var(--sub); }
