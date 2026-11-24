@@ -29,6 +29,11 @@ MAX_FILE_BYTES = 200 * 1024 * 1024
 MAX_UNZIPPED_BYTES = 1024 * 1024 * 1024  # .pptx/.ppsx: total size of the zip's entries once unpacked
 MAX_ZIP_ENTRIES = 20_000
 MAX_PAGES = 2_000
+# ``busy()`` (a look at the recordings folder, a few ms) is asked before each file and every few pages, so a
+# recording the app did not stop the helper for (started from the CLI, after a device drop) stops it within
+# a few pages; a single step that cannot be interrupted (hashing a file, opening a PDF, python-pptx loading
+# a deck) still runs to its end.
+PAGES_BETWEEN_CHECKS = 5
 
 
 class TooLarge(ValueError):
@@ -87,7 +92,7 @@ def pdf_pages(path: Path) -> list[str]:
         _run["capped"] = count > MAX_PAGES
         texts = []
         for index in range(min(count, MAX_PAGES)):
-            if index and index % 20 == 0:  # the file itself was asked about just before
+            if index and index % PAGES_BETWEEN_CHECKS == 0:  # the file itself was asked about just before
                 _between_pages()
             texts.append(clean(document.text(index)))
         return texts
@@ -118,7 +123,7 @@ def slide_pages(path: Path) -> list[str]:
         if len(pages) >= MAX_PAGES:
             _run["capped"] = True
             break
-        if pages and len(pages) % 20 == 0:
+        if pages and len(pages) % PAGES_BETWEEN_CHECKS == 0:
             _between_pages()
         parts = []
         for shape in slide.shapes:

@@ -468,11 +468,25 @@ class Api:
         return {"course": self._backend.suggest_course()}
 
     def start(self, course, mode="mic", device_name=None, course_source="unknown", with_pc=False):
-        try:  # no material text extraction next to a recording (AGENTS rule 7, review H3)
-            self._material_stop("녹음 시작")
-        except Exception:  # noqa: BLE001 - never keeps a recording from starting
+        try:
+            return self._backend.start(course, mode, device_name, course_source, bool(with_pc))
+        finally:
+            self._material_stop_later("녹음 시작")
+
+    def _material_stop_later(self, why: str) -> None:
+        """Stop the material text helper from a daemon thread (AGENTS rule 7, review H3) — never on the path that
+        starts a recording, which nothing may delay (D-050): ``_material_stop`` takes a lock and waits for the
+        process. Any failure here stays in the log."""
+        def stop():
+            try:
+                self._material_stop(why)
+            except Exception:  # noqa: BLE001 - the helper also stops itself when it sees the recording
+                applog.swallowed("자료 글 준비 도우미 멈추기")
+
+        try:
+            threading.Thread(target=stop, name="material-stop", daemon=True).start()
+        except Exception:  # noqa: BLE001 - never affects the recording
             applog.swallowed("자료 글 준비 도우미 멈추기")
-        return self._backend.start(course, mode, device_name, course_source, bool(with_pc))
 
     def recording_permissions(self):
         return self._backend.recording_permissions()
@@ -492,7 +506,10 @@ class Api:
         if permission.get("warning") and (
                 not self._main or not self._main.create_confirmation_dialog("녹음 허락 확인", permission["warning"])):
             return {"ok": False, "reason": "녹음 허락을 확인한 뒤 시작하세요."}
-        return self._backend.start_selected()
+        try:
+            return self._backend.start_selected()
+        finally:
+            self._material_stop_later("녹음 시작")
 
     def discard_recording(self):
         return self._backend.discard()

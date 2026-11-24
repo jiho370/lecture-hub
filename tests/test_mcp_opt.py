@@ -510,11 +510,11 @@ def test_REVIEW_H3_a_long_file_stops_between_pages_when_a_recording_starts(tmp_p
     write_slides(pdf, [(f"Slide {i}", ["text"]) for i in range(45)])
     root = _semester(tmp_path, {"long.pdf": pdf.read_bytes()})
     asked = []
-    busy = lambda: asked.append(1) or ("20260907_090000_mic" if len(asked) >= 2 else None)  # before file, page 21
+    busy = lambda: asked.append(1) or ("20260907_090000_mic" if len(asked) >= 3 else None)  # file, page 6, page 11
     with closing(db.connect(root / "_lecturehub" / "lecturehub.sqlite")) as c:
         report = extract(c, root, busy=busy)
         assert c.execute("SELECT count(*) FROM MaterialPage").fetchone()[0] == 0  # nothing half-written
-    assert report.extracted == [] and report.skipped[0]["reason"].startswith("녹음 중") and len(asked) == 2
+    assert report.extracted == [] and report.skipped[0]["reason"].startswith("녹음 중") and len(asked) == 3
 
 
 class _Proc:
@@ -552,11 +552,45 @@ def test_REVIEW_H3_starting_a_recording_stops_the_helper_and_clears_its_marker(t
     background.marker_path(root).parent.mkdir(parents=True, exist_ok=True)
     background.marker_path(root).write_text('{"material_id": "m0"}', encoding="utf-8")
     assert api.start("과목") == {"ok": True}
+    for _ in range(100):  # stopped from a daemon thread, after the recording started
+        if api._material_proc.terminated and not background.marker_path(root).exists():
+            break
+        time.sleep(0.05)
     assert api._material_proc.terminated and not background.marker_path(root).exists()
     api._material_proc = _Proc()  # a recording found by the regular kick stops it too
     settings.set_ai_link(True)
     api._backend.phase = "recording"
     assert api._material_text_kick() == "recording" and api._material_proc.terminated
+
+
+@pytest.mark.parametrize("how", ["blocks", "raises"])
+def test_D050_start_never_waits_for_the_helper_stop(tmp_path, how):
+    """Api.start / start_selected start the backend at once; the helper is stopped off the caller's path."""
+    import threading
+
+    root = _semester(tmp_path, {})
+    api = _api(root)
+    release, entered, started = threading.Event(), threading.Event(), []
+    api._backend.start = lambda *a: started.append(a) or {"ok": True}
+    api._backend.start_selected = lambda: started.append("selected") or {"ok": True}
+    api._backend.selection = {"course": "과목", "course_source": "user_pick"}
+    api._backend.recording_permission = lambda course: {"allowed": True}
+
+    def stop(why):
+        entered.set()
+        if how == "raises":
+            raise RuntimeError("stop failed")
+        release.wait(10)
+
+    api._material_stop = stop
+    try:
+        begun = time.monotonic()
+        assert api.start("과목") == {"ok": True}
+        assert api.start_selected() == {"ok": True}
+        assert time.monotonic() - begun < 1 and len(started) == 2 and started[1] == "selected"
+        assert entered.wait(5)  # the stop did run, in its own thread
+    finally:
+        release.set()
 
 
 def test_REVIEW_H4_one_helper_across_restarts_and_a_stuck_one_is_ended(tmp_path):
