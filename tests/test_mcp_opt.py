@@ -610,3 +610,15 @@ def test_REVIEW_H4_one_helper_across_restarts_and_a_stuck_one_is_ended(tmp_path)
     api._material_proc = _Proc()
     api._material_started = time.monotonic() - background.TIMEOUT_S - 1
     assert api._material_text_kick() == "stopped" and api._material_proc.killed
+
+
+def test_MCP_ARGS_a_limit_out_of_range_is_clamped_and_other_numbers_are_still_refused():
+    from lecturehub.mcp import tools
+
+    assert tools.check_arguments("search", {"query": "가", "limit": 500})["limit"] == 50
+    assert tools.check_arguments("search", {"query": "가", "limit": 0})["limit"] == 1
+    assert tools.check_arguments("list_announcements", {"limit": 10**9})["limit"] == 50
+    with pytest.raises(tools.InvalidArguments):
+        tools.check_arguments("search", {"query": "가", "offset": -1})
+    with pytest.raises(tools.InvalidArguments):
+        tools.check_arguments("search", {"query": "가", "limit": True})

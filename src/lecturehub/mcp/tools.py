@@ -164,7 +164,12 @@ def check_arguments(name: str, arguments) -> dict:
         elif kind == "integer":
             if isinstance(value, bool) or not isinstance(value, int):
                 raise InvalidArguments(f"{key}는 정수여야 합니다")
-            if not rule.get("minimum", -2**63) <= value <= rule.get("maximum", 2**63):
+            low, high = rule.get("minimum", -2**63), rule.get("maximum", 2**63)
+            if key == "limit" and not low <= value <= high:
+                # "limit" is a ceiling the caller asks for: more than the most we give means "as many as allowed"
+                # (an AI app asking for 100 got an error and had to call again, seen with Codex 2026-11-24)
+                arguments = {**arguments, key: min(max(value, low), high)}
+            elif not low <= value <= high:
                 raise InvalidArguments(f"{key}의 범위가 맞지 않습니다")
         elif kind == "boolean" and not isinstance(value, bool):
             raise InvalidArguments(f"{key}는 true/false여야 합니다")
