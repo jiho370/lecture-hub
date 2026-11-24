@@ -3290,6 +3290,34 @@
       `<small>영구 삭제가 아니라 휴지통으로 옮깁니다. 휴지통 비우기는 직접 합니다. 앱을 켤 때 한 번 확인합니다.</small>`;
   }
 
+  /* Class notices (P-035, D-073): the switch, which AI reads (ChatGPT through the user's Codex login, or Google
+     Gemini; never one in place of the other), what goes out, and for Codex the courses allowed one by one (each
+     stored only through the native consent dialog). The words follow index/class_notices.py. */
+  function noticesSection(N) {
+    const engine = N.engine === "codex" ? "codex" : "google";
+    const used = `${Number(N.readings) || 0}회, 약 ${Math.round((Number(N.characters) || 0) / 1000)}천 자`;
+    const split = N.by_engine || {}, parts = [["codex", "ChatGPT"], ["google", "Google"]].filter(([k]) => split[k]).map(([k, v]) => `${v} ${Number(split[k]) || 0}`);
+    const text = engine === "codex"
+      ? `허용한 과목의 전사 글을 과목 이름·수업 날짜, 그 과목 시간표, 수업 7일 전부터의 그 과목 달력 일정 제목·시간표 변경과 함께 이 PC의 Codex로 보냅니다(로그인한 ChatGPT 계정, OpenAI). 과목 없는 일정과 소리는 보내지 않고, 녹음 중에는 보내지 않습니다. 전사가 바뀔 때 한 번 보내고, 실패하면 1시간·4시간 뒤 다시 보냅니다. 같은 전사는 3번까지만 보냅니다. 이번 달 보낸 횟수(실패 포함): ${used}${parts.length ? ` (${parts.join(" · ")})` : ""}.`
+      : `Google 전송에 동의한 과목의 전사 글을 과목 이름·수업 날짜, 그 과목 시간표, 수업 7일 전부터의 달력 일정 제목·시간표 변경(과목 없는 것 포함)과 함께 Gemini로 보냅니다. 전사가 바뀔 때 한 번 보내고, 실패하면 다시 보냅니다(서버가 오류로 답하면 곧바로 다른 모델로, 그 밖에는 1시간·4시간 뒤). 같은 전사는 3번까지만 보냅니다. 이번 달 보낸 횟수(실패 포함, Gemini 키 사용량에 들어감): ${used}.`;
+    const names = N.engines || { codex: "ChatGPT Edu (Codex)", google: "Google Gemini" };
+    const pick = `<label class="permission-row">읽는 AI<select data-notices-engine>${Object.entries(names).map(([k, v]) => `<option value="${esc(k)}"${engine === k ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>` +
+      `<small>고른 곳으로만 보냅니다. 한 곳이 안 될 때 다른 회사로 바꿔 보내지 않습니다.</small>`;
+    let more = "";
+    if (engine === "codex") {
+      const state = N.unavailable ? `<p class="err">${esc(N.unavailable)}</p>`
+        : !N.codex_found ? `<p class="err">Codex(ChatGPT)가 이 PC에 없습니다. 아래 '프로그램'의 설치 안내대로 설치하고 codex login으로 로그인하세요. 그때까지는 보내지 않습니다.</p>`
+        : N.recording_held ? `<small>녹음 중이라 쉬고 있습니다. 녹음이 끝나면 다음 순회(10분마다)에 이어서 합니다.</small>` : "";
+      const courses = (N.courses || []).map((c) => `<label class="dlg-check"><input type="checkbox" data-notices-course="${esc(c.course)}"${c.allowed ? " checked" : ""}> ${esc(c.course)}</label>`).join("") || "<small>시간표에 과목을 먼저 추가하세요.</small>";
+      const needs = (N.needs_consent || []).length ? `<p class="err">허용이 필요한 과목: ${esc(N.needs_consent.join(", "))} · 새 전사가 있지만 허용하지 않아 보내지 않았습니다. 보내려면 아래에서 체크하세요.</p>` : "";
+      more = `${state}${needs}<b>ChatGPT(Codex)로 보낼 과목</b><div class="ailink-courses">${courses}</div><small>체크할 때 무엇이 가는지 확인 창이 뜹니다. 체크를 풀면 다음 순회부터 보내지 않습니다.</small>`;
+    } else {
+      more = `<small>Google 전송 동의는 녹음을 Google로 전사할 때 과목마다 묻습니다.</small>`;
+    }
+    return `<h5>수업 중 공지 찾기</h5><label class="dlg-check"><input type="checkbox" data-notices${N.on ? " checked" : ""}> 전사 글에서 휴강·시험·과제 공지를 찾아 알려 주기</label>
+          <p><small>${text}</small></p>${pick}${more}`;
+  }
+
   /* AI app link (D-072): the master switch, the courses an AI app may read (each one stored only through the native
      consent dialog), and what to paste into the AI app. The app never edits another app's settings file. */
   function aiLinkSection(L) {
@@ -3373,8 +3401,7 @@
         <div class="ca"><button data-a="tt">시간표·학기 편집</button><label class="dlg-check"><input type="checkbox" data-reminder${ui.info.class_reminder ? " checked" : ""}> 수업 시간이 되면 녹음할지 묻기</label></div>
         ${layoutSection(s.layout, "set")}
         <h5>녹음 자동 정리</h5>${cleanupRow(s.cleanup)}
-        ${s.notices && s.notices.ok ? `<h5>수업 중 공지 찾기</h5><label class="dlg-check"><input type="checkbox" data-notices${s.notices.on ? " checked" : ""}> 전사 글에서 휴강·시험·과제 공지를 찾아 알려 주기</label>
-          <p><small>Google 전송에 동의한 과목의 전사 글을 과목 이름·수업 날짜, 그 과목 시간표, 수업 7일 전부터의 달력 일정 제목·시간표 변경(과목 없는 것 포함)과 함께 Gemini로 보냅니다. 전사가 바뀔 때 한 번 보내고, 실패하면 다시 보냅니다(서버가 오류로 답하면 곧바로 다른 모델로, 그 밖에는 1시간·4시간 뒤). 같은 전사는 3번까지만 보냅니다. 이번 달 보낸 횟수(실패 포함, Gemini 키 사용량에 들어감): ${Number(s.notices.readings) || 0}회, 약 ${Math.round((Number(s.notices.characters) || 0) / 1000)}천 자.</small></p>` : ""}
+        ${s.notices && s.notices.ok ? noticesSection(s.notices) : ""}
         <h5>AI 엔진</h5><p>전사·자료 글의 정리와 그스룸 지시 해석에 쓸 엔진입니다. 녹음 전사는 별도 Google/Groq 연결을 씁니다.</p>
         ${[["default", "기본"], ["notes", "정리본·HTML 도우미"], ["gsr_chat", "그스룸 지시 해석"]].map(([key,label]) => `<label class="permission-row">${label}<select data-ai-feature="${key}">${(key === "default" ? [] : [["inherit", "기본값 따름"]]).concat(Object.entries(s.ai.choices)).map(([k,v]) => `<option value="${k}"${(s.ai.settings[key] || (key === "default" ? "codex" : "inherit")) === k ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`).join("")}
         ${s.ai.env_override ? `<small>환경 변수로 엔진이 고정되어 있습니다.</small>` : ""}
@@ -3415,6 +3442,27 @@
         if (box) box.checked = !!(last && last.notices && last.notices.on);
         toast(r.ok ? (r.on ? "수업 중 공지 찾기를 켰습니다" : "수업 중 공지 찾기를 껐습니다 · 이미 보내는 중인 것 말고는 더 보내지 않습니다") : r.error);
         return;
+      }
+      if (e.target.matches("[data-notices-engine]")) {  // nothing is sent by choosing
+        const r = await api.notices_engine_set(e.target.value);
+        toast(r && r.ok ? (r.engine === "codex" ? "수업 중 공지를 ChatGPT(Codex)로 찾습니다 · 보낼 과목을 체크하세요" : "수업 중 공지를 Google Gemini로 찾습니다") : (r && r.error) || "설정을 저장하지 못했습니다");
+        await load(); return;
+      }
+      const noticeCourse = e.target.closest("[data-notices-course]");
+      if (noticeCourse) {
+        const course = noticeCourse.dataset.noticesCourse;
+        let r;
+        if (noticeCourse.checked) {  // stored only with the native dialog's one-time token (like every other consent)
+          const q = await api.consent_confirm("codex_notices", course);
+          if (!q.ok) { toast(q.error); await load(); return; }
+          if (!q.yes) { await load(); return; }
+          r = await api.notices_allow(course, q.token);
+          toast(r.ok ? `${course}: 새 전사를 ChatGPT(Codex)로 보내 공지를 찾습니다` : r.error);
+        } else {
+          r = await api.consent_revoke("codex_notices", course);
+          toast(r.ok ? `${course}: 수업 중 공지 찾기에 더는 보내지 않습니다` : r.error);
+        }
+        await load(); return;
       }
       if (e.target.matches("[data-update-check]")) { await api.update_set(e.target.checked); return; }
       if (e.target.matches("[data-ailink]")) {

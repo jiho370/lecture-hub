@@ -983,10 +983,10 @@ class Library:
 
             notices = self.notices_scan(datetime.now().astimezone().date())
             spoken = {}
-            # The AI reading did not run (no key, an error) or is switched off in settings: the old word rules
-            # still find the plain cases. They work on this PC and send nothing. (Before 2026-11-16 the switch
-            # being off counted as "read", so nothing looked at the transcripts at all.)
-            if not notices.get("ok") or notices.get("disabled"):
+            # The AI reading did not run (no key, an error, Codex missing or logged out) or is switched off in
+            # settings: the old word rules still find the plain cases. They work on this PC and send nothing. (Before
+            # 2026-11-16 the switch being off counted as "read", so nothing looked at the transcripts at all.)
+            if not notices.get("ok") or notices.get("disabled") or notices.get("unavailable"):
                 with self._open() as connection, connection:
                     spoken = calendar_events.scan_transcripts(connection)
             else:
@@ -1004,45 +1004,84 @@ class Library:
             return {"ok": False, "error": str(exc)}
 
     # ---------- schedule notices heard in class, read by AI from the whole transcript (user request 2026-10-30)
-    def notices_scan(self, today: date, force: bool = False, lecture_ids: list | None = None) -> dict:
-        """Read lectures whose transcripts changed (network only, Gemini text). One reading at a time.
+    def notices_scan(self, today: date, force: bool = False, lecture_ids: list | None = None, *,
+                     busy=None, stop=None) -> dict:
+        """Read lectures whose transcripts changed (Gemini text over the network, or the local Codex CLI with the
+        user's ChatGPT login — ``class_notices.engine()``). One reading at a time (``_NOTICE_LOCK``).
+
+        ``busy``: the window's "a recording is running"; a recording session lock under ``_lecturehub\\recordings``
+        counts too (a recording started outside the app). On the Codex path nothing is started while either says
+        so, and a running request is cancelled when one starts or ``stop`` (the app is closing) is set.
 
         ``force`` and ``lecture_ids`` go on to ``class_notices.scan`` (a reading regardless of the switch in
         settings). Nothing in the app passes them: the two callers, the 10-minute loop and ``calendar_refresh``,
         give the date only, and no window method or command reaches them (checked 2026-11-16)."""
-        from lecturehub.index import class_notices
+        from lecturehub.index import class_notices, note_pack
 
         lock = _NOTICE_LOCK
         if not self.path.is_file():
             return {"ok": False, "error": "no library"}
         if not lock.acquire(blocking=False):
             return {"ok": True, "busy": True, "read": 0, "added": []}
+        root = self.root
+
+        def recording() -> bool:
+            return bool(busy and busy()) or note_pack._recording_now(root)
+
         try:
             with self._open() as connection, connection:
                 result = class_notices.scan(connection, self.root, today, force=bool(force),
-                                            lecture_ids=list(lecture_ids) if lecture_ids else None)
+                                            lecture_ids=list(lecture_ids) if lecture_ids else None,
+                                            busy=recording, stop=stop)
             return {"ok": True, **result}
         except Exception as exc:  # noqa: BLE001 - no key, consent file broken, …: shown, never raised
             return {"ok": False, "error": str(exc)}
         finally:
             lock.release()
 
+    @staticmethod
+    def notices_wait(timeout: float) -> bool:
+        """Wait up to ``timeout`` seconds for a running reading to end (the app is closing: a cancelled Codex
+        request needs a moment to end its CLI process tree). True when none is running any more."""
+        if not _NOTICE_LOCK.acquire(timeout=max(0.0, float(timeout))):
+            return False
+        _NOTICE_LOCK.release()
+        return True
+
     @_safe
-    def notices_setting(self, today: date, set_to: bool | None = None) -> dict:
-        """Settings screen: is the background reading on, and how much it sent this month (no database).
+    def notices_setting(self, today: date, set_to: bool | None = None, engine: str | None = None) -> dict:
+        """Settings screen: is the background reading on, which engine reads (``codex``/``google``), how much it
+        sent this month (no database), and the last round's word (``class_notices.status``: what is missing,
+        courses waiting for the ``codex_notices`` consent).
 
         ``readings`` is the number of requests whose body went out this month, answered or not, and
-        ``characters`` what they carried. A count that cannot be read shows as zero and never hides the switch."""
+        ``characters`` what they carried. A count that cannot be read shows as zero and never hides the switch.
+        ``codex_found`` looks for the CLI (cached path lookup, no process is started)."""
         from lecturehub.index import class_notices
 
+        if engine is not None:
+            class_notices.set_engine(str(engine))
         if set_to is not None:
             class_notices.set_enabled(set_to)
         on = class_notices.enabled()
         try:
             use = class_notices.usage(self.root, today)
         except Exception:  # noqa: BLE001 - the switch must stay on screen whatever the count file holds
-            use = {"month": today.isoformat()[:7], "readings": 0, "characters": 0}
-        return {"on": on, **use}
+            use = {"month": today.isoformat()[:7], "readings": 0, "characters": 0, "by_engine": {}}
+        name = class_notices.engine()
+        last = class_notices.status(self.root)
+        try:
+            from lecturehub.ai.codex import CodexEngine
+
+            found = CodexEngine().available()
+        except Exception:  # noqa: BLE001 - shown as not found
+            found = False
+        return {"on": on, **use, "engine": name, "engines": dict(class_notices.ENGINES),
+                "default_engine": class_notices.default_engine(), "codex_found": found,
+                "unavailable": last.get("unavailable") if last.get("engine") == name else None,
+                "needs_consent": [c for c in last.get("needs_consent") or [] if isinstance(c, str)]
+                if last.get("engine") == name == "codex" else [],
+                "recording_held": bool(last.get("recording")) if last.get("engine") == name else False}
 
     @_safe
     def notices(self, today: date) -> dict:

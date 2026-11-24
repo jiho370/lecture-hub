@@ -34,6 +34,7 @@ CONSENT_TITLES = {"gemini_transcribe": "Google로 녹음을 보낼까요?",
                   "google_live": "Google로 수업 소리를 보낼까요?", "claude_qa": "Anthropic으로 자료 글을 보낼까요?",
                   "whisper_groq": "Groq로 녹음을 보낼까요?", "mai_playground": "Microsoft로 녹음을 보낼까요?",
                   "codex_note": "OpenAI Codex로 자료 글을 보낼까요?", "claude_note": "Anthropic으로 자료 글을 보낼까요?",
+                  "codex_notices": "OpenAI Codex로 전사 글을 보내 수업 중 공지를 찾을까요?",
                   "ai_app_link": "연결한 AI 앱이 이 과목 자료를 읽게 할까요?"}
 
 
@@ -105,6 +106,7 @@ class Api:
         self._material_proc = None  # the material page-text helper while it runs (AI app link, D-072)
         self._material_started = 0.0  # time.monotonic() when it was started
         self._material_lock = threading.Lock()
+        self._notice_stop = threading.Event()  # set when the app closes: a running Codex notice request ends
 
     # data
     def init(self):
@@ -180,10 +182,32 @@ class Api:
 
     # reading class notices out of transcripts (index/class_notices.py): a switch and what it has used
     def notices_setting_get(self):
-        return self._library.notices_setting(_now().date())
+        return self._notices_courses(self._library.notices_setting(_now().date()))
 
     def notices_setting_set(self, on):
-        return self._library.notices_setting(_now().date(), set_to=bool(on))
+        return self._notices_courses(self._library.notices_setting(_now().date(), set_to=bool(on)))
+
+    def notices_engine_set(self, name):
+        """ChatGPT (Codex) or Google for the class-notice reading (D-073). Nothing is sent by choosing."""
+        return self._notices_courses(self._library.notices_setting(_now().date(), engine=str(name or "")))
+
+    def _notices_courses(self, result):
+        """The courses and whether each has the ``codex_notices`` consent (the per-course boxes of the card)."""
+        if isinstance(result, dict) and result.get("ok", True) and hasattr(self._backend, "notices_courses"):
+            try:
+                result["courses"] = self._backend.notices_courses()
+            except Exception:  # noqa: BLE001 - the switch stays on screen without the list
+                applog.swallowed("수업 공지 과목 목록")
+                result["courses"] = []
+        return result
+
+    def notices_allow(self, course, token=None):
+        """Store this course's ``codex_notices`` consent: only with the native dialog's one-time token, like every
+        other provider (consent_confirm("codex_notices", course)). Taking it back is consent_revoke."""
+        course = str(course or "")
+        if not self._take_consent_token(token, "codex_notices", course):
+            return {"ok": False, "reason": CONSENT_UNCONFIRMED, "error": CONSENT_UNCONFIRMED, "needs_confirm": True}
+        return self._backend.notices_allow(course)
 
     def class_reminder_set(self, on):
         return self._backend.class_reminder_set(bool(on))
@@ -452,6 +476,7 @@ class Api:
 
     def setup_close(self):
         self._quitting = True
+        self._notice_stop.set()
         for win in (self._mini, self._main):
             try:
                 if win:
@@ -1088,14 +1113,16 @@ class Api:
         return self._library.etl_board_seen(list(ids or []))
 
     def _notice_loop(self, every_seconds=600):
-        """Every 10 minutes: read lectures whose transcripts changed (network only, so it runs while recording),
-        and once a day the eTL course boards (not while recording, AGENTS §2.7)."""
+        """Every 10 minutes: read lectures whose transcripts changed, and once a day the eTL course boards (not while
+        recording, AGENTS §2.7). The Google reading is network only, so it runs while recording; the Codex reading
+        starts a local CLI process, so it is not started while recording and a running one is cancelled when a
+        recording starts or the app closes (``busy``/``stop``, D-073). Recording start never waits for it (D-050)."""
         import time
 
         time.sleep(30)  # after start-up (the calendar refresh reads once too)
         while not self._quitting:
             try:
-                self._announce(self._library.notices_scan(_now().date()))
+                self._announce(self._library.notices_scan(_now().date(), busy=self._busy, stop=self._notice_stop))
             except Exception:  # noqa: BLE001 - tried again next round
                 applog.swallowed("수업 공지 읽기")
             try:
@@ -1438,7 +1465,19 @@ class Api:
             return False
         self._backend.stop_live_helpers()  # P-053: the Q&A helper and captions do not outlive the app
         self._quitting = True
+        self._notice_stop.set()  # a Codex notice request ends its CLI process (main() waits for it briefly)
         return True
+
+    def _end_background_ai(self, timeout: float = 10.0) -> bool:
+        """After the window closed: cancel a running class-notice request and wait briefly until its CLI process
+        tree is ended (``ai.process.execute`` polls the stop every quarter second). True when nothing runs."""
+        self._notice_stop.set()
+        wait = getattr(self._library, "notices_wait", None)
+        try:
+            return bool(wait(timeout)) if callable(wait) else True
+        except Exception:  # noqa: BLE001 - the app is closing anyway
+            applog.swallowed("수업 공지 읽기 끝내기")
+            return False
 
     def _keep_open_while_recording(self) -> None:
         """Minimize the main window and say why, once per recording. Never raises: the close is refused anyway
@@ -1733,6 +1772,7 @@ def main() -> int:
     main_window.events.closing += api._on_main_closing
     main_window.events.closed += api._on_main_closed  # the small window (made on the first notice) goes too
     webview.start(icon=str(ICON) if ICON.exists() else None, private_mode=True)
+    api._end_background_ai()  # a Codex notice request does not outlive the app (D-073)
     return 0
 
 

@@ -872,7 +872,8 @@ class Backend:
     # ---------- stored consents for sending to outside services: list and take back (settings screen)
     CONSENT_LABELS = {"gemini_transcribe": "Google · 녹음 전사", "whisper_groq": "Groq · 녹음 전사",
                       "google_live": "Google · 실시간 자막", "mai_playground": "Microsoft · MAI 전사",
-                      "codex_note": "OpenAI Codex · 정리본", "claude_note": "Anthropic · 정리본",
+                      "codex_note": "OpenAI Codex · 정리본", "codex_notices": "OpenAI Codex · 수업 중 공지 찾기",
+                      "claude_note": "Anthropic · 정리본",
                       "claude_qa": "Anthropic · 질의응답 도우미", "ai_app_link": "AI 앱 연결 · 내가 연결한 AI 앱",
                       # the assignment helper was removed (2026-11-22); an old consent still shows so it can be taken back
                       "claude_assignment": "Anthropic · 과제 도우미(없어진 기능)"}
@@ -930,6 +931,29 @@ class Backend:
             PROVIDER, course, int(time.time() * 1000), NOTICES[PROVIDER], by="user_app_dialog")
         applog.LOG.info("AI 앱 연결: 과목 하나를 허용함")
         return {"ok": True, **self.ai_link_status()}
+
+    # ---------- class notices through ChatGPT (Codex), D-073: per-course consent ``codex_notices``
+    def notices_courses(self) -> list[dict]:
+        """The courses of the timetable and the extra list, and whether each may go to Codex for class notices."""
+        from lecturehub.index.class_notices import CODEX_PROVIDER
+        from lecturehub.transcription.consent import ConsentStore
+
+        store = ConsentStore(self.root / "_lecturehub" / "consent.json")
+        return [{"course": c, "allowed": store.granted(CODEX_PROVIDER, c)} for c in self._ai_link_courses()]
+
+    def notices_allow(self, course: str) -> dict:
+        """Store this course's ``codex_notices`` consent. Only through ``Api.notices_allow`` (native dialog token)."""
+        from lecturehub.index.class_notices import CODEX_PROVIDER
+        from lecturehub.transcription.consent import NOTICES, ConsentStore
+
+        if self.needs_setup:
+            return {"ok": False, "error": "처음 설정을 먼저 마치세요."}
+        if course not in self._ai_link_courses():
+            return {"ok": False, "error": "시간표나 수업 외 목록에 있는 과목만 허용할 수 있습니다."}
+        ConsentStore(self.root / "_lecturehub" / "consent.json").grant(
+            CODEX_PROVIDER, course, int(time.time() * 1000), NOTICES[CODEX_PROVIDER], by="user_app_dialog")
+        applog.LOG.info("수업 중 공지 찾기(Codex): 과목 하나를 허용함")
+        return {"ok": True, "courses": self.notices_courses()}
 
     def captions_check(self, course: str) -> dict:
         from lecturehub.transcription import captions

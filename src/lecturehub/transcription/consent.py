@@ -55,7 +55,15 @@ NOTICES = {
         "개인 계정은 해당 계정의 데이터 설정을 확인하세요. 보관 기간도 작업 공간의 정책을 따릅니다.\n"
         "CLI 로그인 상태만으로는 Edu 작업 공간인지 알 수 없습니다. 계정에서 직접 확인하세요.\n"
         "정책: https://learn.chatgpt.com/docs/pricing"),
-    "claude_note": TEXT_RIGHTS + "이 과목의 전사본·강의자료 글을 Claude Code(Anthropic)로 보내 노트를 만듭니다. HTML 도우미에서는 자료 파일·그림도 읽을 수 있습니다.\n" + CLAUDE_POLICY,
+    "codex_notices": TEXT_RIGHTS + (
+        "이 과목의 전사 글을 과목 이름·수업 날짜, 이 과목의 시간표와 달력 일정(시간표 변경 포함)과 함께 Codex(OpenAI)로 보내 수업 중에 말한 "
+        "일정 공지(휴강·보강·시험·과제 마감 등)를 찾습니다. 과목 없는 일정과 소리는 보내지 않습니다. "
+        "찾은 공지는 달력 후보로만 넣고, 확정은 내가 합니다.\n"
+        "로그인한 ChatGPT 계정과 작업 공간 정책을 따릅니다. ChatGPT Edu는 기본적으로 업무 데이터를 모델 학습에 쓰지 않습니다. "
+        "개인 계정은 해당 계정의 데이터 설정을 확인하세요. 보관 기간도 작업 공간의 정책을 따릅니다.\n"
+        "CLI 로그인 상태만으로는 Edu 작업 공간인지 알 수 없습니다. 계정에서 직접 확인하세요.\n"
+        "정책: https://learn.chatgpt.com/docs/pricing"),
+    "claude_note": TEXT_RIGHTS +"이 과목의 전사본·강의자료 글을 Claude Code(Anthropic)로 보내 노트를 만듭니다. HTML 도우미에서는 자료 파일·그림도 읽을 수 있습니다.\n" + CLAUDE_POLICY,
     "claude_qa": TEXT_RIGHTS + "발표 자료 글과 실시간 자막 글을 Claude Code(Anthropic)로 보내 답할 거리를 받습니다.\n" + CLAUDE_POLICY,
     "ai_app_link": TEXT_RIGHTS + (
         "이 과목의 전사 글, 정리본, 강의자료 글, 달력 일정, 앱이 받아 둔 eTL 공지를 내가 연결한 AI 앱"
