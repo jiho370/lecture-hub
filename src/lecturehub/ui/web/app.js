@@ -3300,6 +3300,7 @@
     return `<h5>AI 앱 연결</h5><div class="ailink">
       <label class="dlg-check"><input type="checkbox" data-ailink${L.enabled ? " checked" : ""}> 쓰던 AI 앱(Claude, ChatGPT 등)이 고른 과목의 수업 자료를 읽게 하기 (MCP)</label>
       <small>AI 앱이 이 PC에서 Lecture Hub를 직접 실행해 물어보고, Lecture Hub는 읽기만 합니다. 중간에 인터넷 서버를 거치지 않습니다. 끄면 바로 아무것도 건네지 않습니다.</small>
+      <small>켜 두면 강의자료(PDF·PPTX)의 글을 앱이 뒤에서 미리 뽑아 둡니다. 녹음 중에는 쉬고, 끝나면 이어서 합니다.</small>
       <b>보여 줄 과목</b><div class="ailink-courses">${courses}</div>
       <small>건네는 것: 고른 과목의 전사 글, 정리본, 강의자료 글, 달력 일정, 앱이 받아 둔 eTL 공지. 건네지 않는 것: 녹음 파일(소리), 고르지 않은 과목, 과목 없는 개인 일정, eTL 토큰·API 키. 건넨 글을 AI 앱이 어떻게 보관하고 쓰는지는 그 앱과 계정의 약관을 따릅니다.</small>
       <b>AI 앱에 붙여 넣기</b>
@@ -3418,7 +3419,7 @@
       if (e.target.matches("[data-update-check]")) { await api.update_set(e.target.checked); return; }
       if (e.target.matches("[data-ailink]")) {
         const r = await api.ai_link_enable(e.target.checked);
-        toast(r.ok ? (r.enabled ? "AI 앱 연결을 켰습니다 · 보여 줄 과목을 고르세요" : "AI 앱 연결을 껐습니다 · AI 앱에 아무것도 건네지 않습니다") : r.error);
+        toast(r.ok ? (r.enabled ? "AI 앱 연결을 켰습니다 · 보여 줄 과목을 고르세요(자료 글은 뒤에서 준비합니다)" : "AI 앱 연결을 껐습니다 · AI 앱에 아무것도 건네지 않습니다") : r.error);
         await load(); return;
       }
       const linkCourse = e.target.closest("[data-ailink-course]");

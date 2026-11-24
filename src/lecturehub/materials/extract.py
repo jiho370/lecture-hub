@@ -14,7 +14,7 @@ from __future__ import annotations
 import hashlib
 import re
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -94,11 +94,12 @@ def page_texts(path: Path, root: Path) -> tuple[list[str], str] | None:
 
 
 def extract(connection: sqlite3.Connection, root: Path, *, busy: Callable[[], str | None] = lambda: None,
-            only_missing: bool = True) -> ExtractReport:
+            only_missing: bool = True, skip: Collection[str] = ()) -> ExtractReport:
     """Fill MaterialPage for materials that have none yet. Commits per material.
 
     ``busy()`` is asked before each file; a recording in progress stops the run
-    (AGENTS rule 7) and what was done so far stays committed.
+    (AGENTS rule 7) and what was done so far stays committed. ``skip``: material ids not to look at
+    (the background run's record of files already tried that gave no text, materials/background.py).
     """
     report = ExtractReport()
     rows = connection.execute(
@@ -106,7 +107,7 @@ def extract(connection: sqlite3.Connection, root: Path, *, busy: Callable[[], st
         "FROM Material m ORDER BY m.rowid").fetchall()
     for material_id, raw_path, sha256, existing in rows:
         path = Path(raw_path)
-        if only_missing and existing:
+        if (only_missing and existing) or material_id in skip:
             continue
         session = busy()
         if session:

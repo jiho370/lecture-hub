@@ -102,6 +102,8 @@ class Api:
         self._close_told = None  # the recording whose "the window stays open" notification was already shown
         self._side_restore = None  # 옆으로 보기: (was maximized, (x, y, w, h)) to go back to
         self._consent_tokens = {}  # one-time tokens from consent_confirm (security review 2026-11-05)
+        self._material_proc = None  # the material page-text helper while it runs (AI app link, D-072)
+        self._material_lock = threading.Lock()
 
     # data
     def init(self):
@@ -300,7 +302,42 @@ class Api:
         return self._backend.ai_link_status()
 
     def ai_link_enable(self, on):
-        return self._backend.ai_link_enable(bool(on))
+        result = self._backend.ai_link_enable(bool(on))
+        if result.get("ok") and result.get("enabled"):
+            threading.Thread(target=self._material_text_kick, daemon=True).start()
+        return result
+
+    def _material_text_kick(self) -> str:
+        """Start the material page-text helper (materials/background.py) when the AI link is on and some material
+        has no text yet. Never while recording, one at a time; files that gave no text are not retried. The MCP
+        process itself never parses files: it only reads what this helper stored."""
+        from lecturehub.core import settings
+
+        if not settings.ai_link()["enabled"] or getattr(self._backend, "needs_setup", False):
+            return "off"
+        if self._busy():
+            return "recording"
+        with self._material_lock:
+            if self._material_proc is not None and self._material_proc.poll() is None:
+                return "running"
+            root = Path(self._backend.root)
+            from lecturehub.core import db
+            from lecturehub.core.paths import database_path
+            from lecturehub.materials.background import pending
+
+            if not database_path(root).is_file():
+                return "nothing"
+            from contextlib import closing
+
+            with closing(db.connect_readonly(database_path(root))) as connection:
+                if not pending(connection, root):
+                    return "nothing"
+            from .backend import console_python, spawn
+
+            self._material_proc = spawn([console_python(), "-m", "lecturehub.materials.background", "--root", str(root)],
+                                        stdout=subprocess.DEVNULL, below_normal=True)
+            applog.LOG.info("자료 글 준비를 뒤에서 시작함(AI 앱 연결)")
+            return "started"
 
     def ai_link_allow(self, course, token=None):
         course = str(course or "")
@@ -1000,6 +1037,10 @@ class Api:
                     self._tell_board(self._library.etl_board_auto())
             except Exception:  # noqa: BLE001 - tried again next round
                 applog.swallowed("게시판 읽기")
+            try:  # AI app link: material text for newly indexed files (no-op when off, recording or nothing new)
+                self._material_text_kick()
+            except Exception:  # noqa: BLE001 - tried again next round
+                applog.swallowed("자료 글 준비")
             time.sleep(every_seconds)
 
     def _clova_loop(self, every_seconds=3600):

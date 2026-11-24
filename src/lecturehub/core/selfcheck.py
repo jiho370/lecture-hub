@@ -20,7 +20,7 @@ from datetime import datetime
 from pathlib import Path
 
 REQUIRED_MODULES = ("webview", "keyring", "keyring.backends.Windows", "pyaudiowpatch", "httpx", "pypdfium2", "PIL",
-                    "numpy", "typer", "truststore")
+                    "numpy", "typer", "truststore", "pptx")  # pptx: material text for the AI app link (D-072)
 FORBIDDEN_MODULES = ("pymupdf", "fitz")  # AGPL: dev-only, must not be in an app that ships
 
 
