@@ -2,7 +2,7 @@
 
     lecturehub mcp serve    the read-only MCP server on stdin/stdout; an alias of ``-m lecturehub.mcp``, which is
                             what the pasted config runs (lean start, mcp/__main__.py)
-    lecturehub mcp config   what to paste into Claude desktop, ChatGPT desktop/Codex and Claude Code
+    lecturehub mcp config   what to paste into ChatGPT desktop/Codex, Claude desktop and Claude Code (in that order)
 """
 from __future__ import annotations
 
@@ -24,16 +24,15 @@ def register(app: typer.Typer) -> None:
         """AI 앱에 붙여 넣을 설정 문구를 보여 줍니다(다른 앱의 설정 파일은 고치지 않음)."""
         from lecturehub.core import settings
 
-        from .config import snippets
+        from .config import ORDER, snippets
 
         found = snippets()
         state = "켜짐" if settings.ai_link()["enabled"] else "꺼짐 — 앱의 설정 → 'AI 앱 연결'에서 켜고 과목을 고르세요"
         typer.echo(f"AI 앱 연결: {state}\n")
-        typer.echo("Claude 데스크톱 (claude_desktop_config.json):")
-        typer.echo(found["claude_desktop"] + "\n")
-        typer.echo("ChatGPT 데스크톱 · Codex (config.toml):")
-        typer.echo(found["codex"] + "\n")
-        typer.echo("Claude Code (명령 한 줄):")
-        typer.echo(found["claude_code"])
+        titles = {"codex": "ChatGPT 데스크톱 · Codex (config.toml):",
+                  "claude_desktop": "Claude 데스크톱 (claude_desktop_config.json):",
+                  "claude_code": "Claude Code (명령 한 줄):"}
+        typer.echo("\n\n".join(f"{titles[key]}\n{found[key]}" for key in ORDER))
+        typer.echo("\n확인한 것은 Codex 명령줄 도구와 Claude Code입니다. ChatGPT·Claude 데스크톱 앱은 직접 해 보지 않았습니다.")
 
     app.add_typer(mcp, name="mcp")
