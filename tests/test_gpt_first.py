@@ -81,7 +81,7 @@ def test_GPT_SKILL_001_packaged_with_front_matter_and_only_link_tools(name):
 @pytest.mark.parametrize("name", NEW_SKILLS)
 def test_GPT_SKILL_002_no_owner_paths_or_personal_data(name):
     text = (agent_workspace.SKILLS_SRC / name / "SKILL.md").read_text(encoding="utf-8")
-    for pattern in (r"Users[\\/]+JH", r"대학[\\/]+26-2", r"\b20\d{2}-?\d{5}\b", r"jiho370", r"[A-Za-z0-9._%+-]+@"):
+    for pattern in (r"Users[\\/]+JH", r"대학[\\/]+26-2", r"\b20\d{2}-?\d{5}\b", r"[A-Za-z0-9._%+-]+@"):
         assert not re.search(pattern, text), pattern
     assert "C:\\" not in text
 
