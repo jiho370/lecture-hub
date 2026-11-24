@@ -1,8 +1,8 @@
 """Independent review of the AI app link (D-072), 2026-11-24: attacks on its promises. Synthetic data only.
 
-Tests marked ``xfail(strict=True)`` reproduce a REAL BUG found in review (product code not changed here): they fail
-today and turn into an XPASS (= suite failure, strict) once the bug is fixed, so the marker must then be removed.
-The other tests pin behaviour that held up under attack.
+Tests that were marked ``xfail(strict=True)`` reproduced a REAL BUG found in review; the bugs are fixed on branch
+mcp-opt and the markers removed (the fix for each is named in docs/DECISIONS.md D-072). The other tests pin
+behaviour that held up under attack. Transcripts now come as one text of "[mm:ss] ..." lines paged by ``next_seq``.
 """
 from __future__ import annotations
 
@@ -51,10 +51,12 @@ def _read_all(lecture_id: str) -> list[str]:
     seen, args = [], {"lecture_id": lecture_id}
     for _ in range(20):
         payload, _, _ = call("get_transcript", args)
-        seen += [s["text"][:2] for s in payload["segments"]]
+        lines = payload.get("text", "").splitlines()
+        assert len(lines) == payload["count"]
+        seen += [line.split("] ", 1)[1][:2] for line in lines]
         if not payload["truncated"]:
             break
-        args = {"lecture_id": lecture_id, "from_ms": payload["next_from_ms"]}
+        args = {"lecture_id": lecture_id, "from_seq": payload["next_seq"]}
     return seen
 
 
@@ -69,9 +71,6 @@ PING = b'{"jsonrpc":"2.0","id":99,"method":"ping"}\n'
 
 
 # ------------------------------------------------------------------ robustness of the stdio loop
-@pytest.mark.xfail(strict=True, raises=UnicodeEncodeError,
-                   reason="BUG: a lone surrogate echoed back (id, method name, argument key) makes "
-                          "json.dumps(..., ensure_ascii=False).encode('utf-8') raise outside any try: the loop dies")
 @pytest.mark.parametrize("line", [
     b'{"jsonrpc":"2.0","id":"\\ud800","method":"ping"}\n',
     b'{"jsonrpc":"2.0","id":1,"method":"x\\udfff"}\n',
@@ -82,8 +81,6 @@ def test_REVIEW_lone_surrogate_never_kills_the_loop(line):
     assert replies[-1]["id"] == 99
 
 
-@pytest.mark.xfail(strict=True, raises=RecursionError,
-                   reason="BUG: json.loads raises RecursionError (not ValueError) on deep nesting; uncaught, loop dies")
 def test_REVIEW_deeply_nested_json_is_a_parse_error_not_a_crash():
     deep = b"[" * 200_000 + b"]" * 200_000 + b"\n"
     replies = _serve([INIT, deep, PING])
@@ -111,17 +108,12 @@ def test_REVIEW_fts_and_like_special_characters_are_literal(library):
 
 
 # ------------------------------------------------------------------ leaks
-@pytest.mark.xfail(strict=True, reason="LEAK: a candidate moved to an allowed course (calendar edit) keeps the "
-                                       "transcript quote of the course it was found in; _evidence drops the "
-                                       "lecture id but still returns the quote")
 def test_REVIEW_candidate_evidence_from_a_course_that_is_not_allowed(library):
     _write(library, "UPDATE CalendarEvent SET course_id = 'ca' WHERE source_ref = 'ref-cb'")
     _, _, raw = call("list_calendar", {"from_date": "2026-10-01", "to_date": "2026-10-31"})
     assert f"{MARKER} 인용" not in raw
 
 
-@pytest.mark.xfail(strict=True, reason="LEAK: a note file kept in the folder of a course that is not allowed, "
-                                       "linked to an allowed lecture, is read and its relative path names that course")
 def test_REVIEW_note_file_in_the_folder_of_a_course_that_is_not_allowed(library):
     path = library / HIDDEN / "정리본" / "비공개 정리.html"
     _write(library, "UPDATE StudyArtifact SET lecture_ids = ? WHERE id = 'fb'", (json.dumps(["a1", "b1"]),))
@@ -130,8 +122,6 @@ def test_REVIEW_note_file_in_the_folder_of_a_course_that_is_not_allowed(library)
     assert HIDDEN not in raw and MARKER not in raw, payload
 
 
-@pytest.mark.xfail(strict=True, reason="LEAK: settings.json unreadable -> settings.load() falls back to "
-                                       "settings.json.bak, which after 'switch off' still says enabled=true")
 def test_REVIEW_broken_settings_after_switching_off_must_mean_off(library):
     settings.set_ai_link(True)
     settings.set_ai_link(False)  # .bak now holds the 'on' file
@@ -186,8 +176,6 @@ def test_REVIEW_malformed_or_synthetic_consent_shows_nothing(library, consent):
 
 
 # ------------------------------------------------------------------ paging honesty
-@pytest.mark.xfail(strict=True, reason="BUG: search next_offset = offset + used counts only returned items; a row "
-                                       "skipped in the page (stale index row) makes the next page repeat an item or never advance")
 def test_REVIEW_search_paging_neither_drops_nor_repeats(library):
     # a stale index row (segment gone) sorts first among the hits
     _write(library, "INSERT INTO SearchIndex(id, source_kind, source_id, position, text) "
@@ -205,8 +193,6 @@ def test_REVIEW_search_paging_neither_drops_nor_repeats(library):
     assert len(seen) == len(set(seen)), seen
 
 
-@pytest.mark.xfail(strict=True, reason="BUG: get_transcript pages by start_ms >= next_from_ms but orders by seq; "
-                                       "segments whose start_ms is not monotonic in seq repeat (or are dropped)")
 def test_REVIEW_transcript_paging_with_non_monotonic_start(library, monkeypatch):
     monkeypatch.setattr(tools, "TEXT_CAP", 25)
     _transcript(library, "a9", (0, 5_000, 3_000, 6_000, 1_000))
@@ -220,8 +206,6 @@ def test_REVIEW_transcript_paging_with_shared_start_ms(library, monkeypatch):
     assert _read_all("a8") == [f"s{i}" for i in range(7)]
 
 
-@pytest.mark.xfail(strict=True, reason="HONESTY: one material page longer than TEXT_CAP is cut with '…' and "
-                                       "truncated stays false; the rest of that page cannot be read")
 def test_REVIEW_one_huge_material_page_says_it_was_cut(library, monkeypatch):
     monkeypatch.setattr(tools, "TEXT_CAP", 50)
     _write(library, "UPDATE MaterialPage SET text = ? WHERE material_id = 'ma' AND page_no = 2", ("나" * 200,))
@@ -229,17 +213,12 @@ def test_REVIEW_one_huge_material_page_says_it_was_cut(library, monkeypatch):
     assert payload["truncated"] or len(payload["pages"][0]["text"]) == 200, payload
 
 
-@pytest.mark.xfail(strict=True, reason="BUG: list_lectures with a first entry bigger than the budget returns no "
-                                       "item and next_offset == offset: the pager never moves on")
 def test_REVIEW_list_lectures_pager_always_moves_on(library, monkeypatch):
     monkeypatch.setattr(tools, "TEXT_CAP", 50)
     payload, _, _ = call("list_lectures", {})
     assert payload["count"] >= 1 or payload.get("next_offset", 0) > 0, payload
 
 
-@pytest.mark.xfail(strict=True, reason="BUG: a file that kills the helper (native crash, OOM, kill) is never written "
-                                       "down, and neither is anything tried before it; every later kick retries it and "
-                                       "files after it are never reached")
 def test_REVIEW_background_helper_crash_is_remembered(tmp_path):
     import hashlib
     import subprocess
@@ -267,12 +246,18 @@ def test_REVIEW_background_helper_crash_is_remembered(tmp_path):
     with closing(db.connect_readonly(root / "_lecturehub" / "lecturehub.sqlite")) as c:
         left = background.pending(c, root)
     assert "m0" not in left, left  # observed: ['m0', 'm1', 'm2'] after every run, material_text.json never written
+    # fixed (H1): the crasher is given up on the second run and the file after it is reached
+    assert left == [], left
+    tried = json.loads(background.state_path(root).read_text(encoding="utf-8"))["materials"]
+    assert tried["m1"]["reason"] == background.CRASHED_REASON and set(tried) == {"m0", "m1", "m2"}
+    assert not background.marker_path(root).exists()
 
 
 def test_REVIEW_floor_clocks(library):
     _transcript(library, "a7", (3_599_999, 3_600_000))
     payload, _, _ = call("get_transcript", {"lecture_id": "a7"})
-    assert payload["segments"][0]["clock"].endswith("59:59"), payload["segments"]
+    assert payload["text"].splitlines()[0].startswith("[59:59] "), payload
+    assert payload["text"].splitlines()[1].startswith("[1:00:00] "), payload
     assert tools._day_clock(59_999) == "00:00" and tools._day_clock(86_399_999) == "23:59"
 
 

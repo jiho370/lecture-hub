@@ -190,7 +190,8 @@ def test_MCP_ACCESS_003_allowed_course_is_shown_with_its_sources(library):
     assert lectures["course_materials"][0]["path"] == f"{ALLOWED}/강의자료/1주차 관수로.pdf"
     found, _, _ = call("search", {"query": "다르시"})
     kinds = {r["kind"] for r in found["results"]}
-    assert kinds == {"transcript", "material"} and "자동 음성 인식" in found["notice"]
+    assert kinds == {"transcript", "material"} and "notice" not in found  # said once, in the tool description
+    assert "자동 음성 인식" in tools.BY_NAME["search"]["description"]
     hit = next(r for r in found["results"] if r["kind"] == "transcript")
     # integer ms, floored clock (62998 ms -> 01:02, never rounded up to 01:03)
     assert hit["lecture_id"] == "a1" and hit["start_ms"] == 62_998 and hit["clock"] == "01:02" and hit["engine"] == "Google"
@@ -198,7 +199,10 @@ def test_MCP_ACCESS_003_allowed_course_is_shown_with_its_sources(library):
     page = next(r for r in found["results"] if r["kind"] == "material")
     assert page["page"] == 2 and page["material_id"] == "ma" and page["lectures"] == [{"lecture_id": "a1", "date": "2026-09-07"}]
     transcript, _, _ = call("get_transcript", {"lecture_id": "a1"})
-    assert [s["clock"] for s in transcript["segments"]] == ["00:00", "01:02", "02:04"] and transcript["engine"] == "Google"
+    assert transcript["text"].splitlines() == ["[00:00] 오늘은 관수로 마찰손실을 봅니다.", "[01:02] 다르시 바이스바흐 식이 중요합니다.",
+                                               "[02:04] 층류에서는 64 나누기 레이놀즈 수."]
+    assert transcript["engine"] == "Google" and transcript["from_ms"] == 999 and transcript["count"] == 3
+    assert transcript["label"] == "1강" and transcript["in_use"] is True and not transcript["truncated"]
     material, _, _ = call("get_material", {"material_id": "ma", "page_from": 2})
     assert [p["page"] for p in material["pages"]] == [2] and material["path"].startswith(ALLOWED + "/")
 
@@ -325,16 +329,29 @@ def test_DB_READONLY_schema_too_new_is_refused_before_reading(tmp_path):
 def test_MCP_ACCESS_011_paging_says_where_to_read_on(library, monkeypatch):
     monkeypatch.setattr(tools, "TEXT_CAP", 20)
     first, _, _ = call("get_transcript", {"lecture_id": "a1"})
-    assert first["truncated"] and first["next_from_ms"] == 62_998 and len(first["segments"]) == 1
-    rest, _, _ = call("get_transcript", {"lecture_id": "a1", "from_ms": first["next_from_ms"]})
-    assert rest["segments"][0]["start_ms"] == 62_998
+    assert first["truncated"] and first["next_seq"] == 1 and first["next_from_ms"] == 62_998 and first["count"] == 1
+    rest, _, _ = call("get_transcript", {"lecture_id": "a1", "from_seq": first["next_seq"]})
+    assert rest["from_ms"] == 62_998 and rest["text"].startswith("[01:02] ")
+    by_time, _, _ = call("get_transcript", {"lecture_id": "a1", "from_ms": first["next_from_ms"]})
+    assert by_time["text"] == rest["text"]
+    monkeypatch.setattr(tools, "MIN_ROOM", 20)  # the whole reply is far over 20 characters: the text gets MIN_ROOM
     note, _, _ = call("get_note", {"lecture_id": "a2"})
-    assert note["truncated"] and note["next_offset"] == 20 and note["kind"] == "정리본 파일"
+    # 20 characters as written in JSON: the line break inside counts two ("\n"), so 19 characters of text fit
+    assert note["truncated"] and note["next_offset"] == len(note["text"]) == 19 and note["kind"] == "정리본 파일"
     more, _, _ = call("get_note", {"lecture_id": "a2", "offset": note["next_offset"]})
-    assert more["offset"] == 20 and not more["truncated"]
+    assert more["offset"] == 19 and more["text"]
+    walked, args = "", {"lecture_id": "a2"}
+    for _ in range(20):
+        piece, _, _ = call("get_note", args)
+        walked += piece["text"]
+        if not piece["truncated"]:
+            break
+        args = {"lecture_id": "a2", "offset": piece["next_offset"]}
+    assert walked == tools.html_text(NOTE_HTML)  # every character exactly once
     assert "alert" not in note["text"] + more["text"] and "color" not in note["text"] + more["text"]
+    monkeypatch.setattr(tools, "MIN_ROOM", 1_000)  # room for one whole short page
     pages, _, _ = call("get_material", {"material_id": "ma"})
-    assert pages["truncated"] and pages["next_page"] == 2
+    assert pages["truncated"] and pages["next_page"] == 2 and "next_page_offset" not in pages
 
 
 def test_MCP_ACCESS_012_note_text_without_tags_and_app_note_blocks(library):
@@ -422,7 +439,7 @@ def test_SEC_009_backend_status_allow_and_revoke(library, monkeypatch):
     fake.CONSENT_LABELS = Backend.CONSENT_LABELS
     status = fake.ai_link_status()
     assert status["enabled"] and status["courses"] == [{"course": ALLOWED, "allowed": True}, {"course": HIDDEN, "allowed": False}]
-    assert status["args"] == ["-m", "lecturehub", "mcp", "serve"] and '"mcpServers"' in status["claude_desktop"]
+    assert status["args"] == ["-m", "lecturehub.mcp"] and '"mcpServers"' in status["claude_desktop"]
     assert status["codex"].startswith("[mcp_servers.lecturehub]") and status["claude_code"].startswith("claude mcp add")
     assert fake.ai_link_allow("미분류")["ok"] is False and fake.ai_link_allow("없는 과목")["ok"] is False
     assert fake.ai_link_allow(HIDDEN)["courses"][1] == {"course": HIDDEN, "allowed": True}
@@ -440,7 +457,7 @@ def test_MCP_CONFIG_snippets_use_the_worker_command_and_parse():
 
     found = config.snippets(r"C:\Program Files\Lecture Hub (합성)\LectureHubWorker.exe")
     desktop = json.loads(found["claude_desktop"])["mcpServers"]["lecturehub"]
-    assert desktop == {"command": found["command"], "args": ["-m", "lecturehub", "mcp", "serve"]}
+    assert desktop == {"command": found["command"], "args": ["-m", "lecturehub.mcp"]}
     assert tomllib.loads(found["codex"])["mcp_servers"]["lecturehub"] == desktop
     assert found["claude_code"] == ('claude mcp add --scope user lecturehub -- '
-                                    '"C:\\Program Files\\Lecture Hub (합성)\\LectureHubWorker.exe" -m lecturehub mcp serve')
+                                    '"C:\\Program Files\\Lecture Hub (합성)\\LectureHubWorker.exe" -m lecturehub.mcp')

@@ -48,6 +48,17 @@ def load() -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def load_strict() -> dict | None:
+    """settings.json exactly as it is, for a reader that must fail closed (the AI app link's process, D-072):
+    ``None`` when it is missing, unreadable, broken or not an object. Never falls back on ``settings.json.bak``
+    (after "switch off" that copy may still say "on") and never writes anything (no ``.corrupt-*`` copy)."""
+    try:
+        data = json.loads(settings_path().read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
 def _recover(path: Path) -> dict:
     from . import applog
 

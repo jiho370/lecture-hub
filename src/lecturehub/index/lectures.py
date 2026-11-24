@@ -127,15 +127,18 @@ def _gone(connection: sqlite3.Connection) -> set[str]:
     return hidden_ids(connection)
 
 
-def lecture_list(connection: sqlite3.Connection) -> list[dict]:
+def lecture_list(connection: sqlite3.Connection, course_id: str | None = None) -> list[dict]:
     """All lectures, newest first, with the n-th lecture of its course and quick status.
 
-    A lecture whose only content was a recording the user threw away (D-058) is left out."""
+    A lecture whose only content was a recording the user threw away (D-058) is left out. ``course_id``: that
+    course's lectures only (the same items as in the full list: numbers count within a course)."""
     rows = connection.execute(
         "SELECT l.id, l.date, l.session_index, l.title, c.id, c.folder_name, "
         "(SELECT count(*) FROM MediaAsset m WHERE m.lecture_id = l.id AND m.is_master = 1), "
         "(SELECT count(*) FROM Transcript t WHERE t.lecture_id = l.id) "
-        "FROM Lecture l JOIN Course c ON c.id = l.course_id ORDER BY l.date, l.session_index, l.id").fetchall()
+        "FROM Lecture l JOIN Course c ON c.id = l.course_id "
+        + ("WHERE c.id = ? " if course_id is not None else "")
+        + "ORDER BY l.date, l.session_index, l.id", (course_id,) if course_id is not None else ()).fetchall()
     gone = _gone(connection)
     only_gone = set()
     if gone:

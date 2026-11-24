@@ -92,8 +92,33 @@ class Server:
         payload, is_error = run_tool(name, arguments)
         count = payload.get("count") if isinstance(payload, dict) else None
         applog.LOG.info("AI 앱 연결: %s · %s건%s", name, count if count is not None else "-", " · 거절/오류" if is_error else "")
-        text = json.dumps(payload, ensure_ascii=False)
+        text = _clean(json.dumps(payload, ensure_ascii=False))
         return _result(request_id, {"content": [{"type": "text", "text": text}], "isError": is_error})
+
+
+def _clean(text: str) -> str:
+    """Text that UTF-8 can carry: a lone surrogate (from a stored text or an echoed argument) becomes "?"
+    (review C1). Same length, so the size cap still holds."""
+    try:
+        text.encode("utf-8")
+        return text
+    except UnicodeEncodeError:
+        return text.encode("utf-8", "replace").decode("utf-8")
+
+
+def encode(reply: dict) -> bytes:
+    """One reply as a line of UTF-8 JSON; never raises (review C1). A lone surrogate in an echoed id or method
+    name is written as a JSON escape; anything else that cannot be written becomes a generic error with id null."""
+    try:
+        return json.dumps(reply, ensure_ascii=False).encode("utf-8") + b"\n"
+    except UnicodeEncodeError:
+        pass
+    except (TypeError, ValueError, RecursionError):
+        return json.dumps(_error(None, INTERNAL_ERROR, "internal error")).encode("ascii") + b"\n"
+    try:
+        return json.dumps(reply, ensure_ascii=True).encode("ascii") + b"\n"
+    except (TypeError, ValueError, RecursionError, UnicodeError):
+        return json.dumps(_error(None, INTERNAL_ERROR, "internal error")).encode("ascii") + b"\n"
 
 
 def run_tool(name: str, arguments: dict) -> tuple[dict, bool]:
@@ -107,6 +132,9 @@ def run_tool(name: str, arguments: dict) -> tuple[dict, bool]:
         if not database.is_file():
             raise access.Refused(access.NO_DATABASE)
         connection = db.connect_readonly(database)
+        # stored text that is not valid UTF-8 (an encoded lone surrogate, a broken import) is read with U+FFFD
+        # instead of failing the whole call (review C1)
+        connection.text_factory = lambda raw: raw.decode("utf-8", "replace")
         try:
             gate = access.open_gate(connection, root)
             return tools.HANDLERS[name](connection, gate, arguments), False
@@ -179,7 +207,7 @@ def serve(stdin: BinaryIO | None = None, stdout: BinaryIO | None = None) -> int:
                 continue
             try:
                 message = json.loads(text.decode("utf-8-sig"))
-            except (UnicodeDecodeError, ValueError):
+            except (UnicodeDecodeError, ValueError, RecursionError, MemoryError):  # deep nesting: review C2
                 reply = _error(None, PARSE_ERROR, "parse error")
             else:
                 try:
@@ -189,7 +217,7 @@ def serve(stdin: BinaryIO | None = None, stdout: BinaryIO | None = None) -> int:
                     request_id = message.get("id") if isinstance(message, dict) else None
                     reply = _error(request_id if _valid_id(request_id) else None, INTERNAL_ERROR, "internal error")
         if reply is not None:
-            channel.write(json.dumps(reply, ensure_ascii=False).encode("utf-8") + b"\n")
+            channel.write(encode(reply))
             channel.flush()
     applog.LOG.info("AI 앱 연결 끝(입력 닫힘)")
     return 0

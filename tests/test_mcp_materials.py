@@ -160,8 +160,9 @@ def test_MCP_SEARCH_transcripts_with_a_recording_are_found_and_hidden_recordings
     assert call("search", {"query": "벤투리미터"})[0]["count"] == 0
     transcript, _, _ = call("get_transcript", {"lecture_id": "a1"})
     assert transcript["engine"] == "Google" and "MAI" not in transcript["available_engines"]
-    assert call("get_transcript", {"lecture_id": "a1", "engine": "MAI"})[0]["count"] == 0
+    hidden_engine, _, _ = call("get_transcript", {"lecture_id": "a1", "engine": "MAI"})
+    assert hidden_engine["count"] == 0 and "관로 유량" not in hidden_engine.get("text", "")
     lectures, _, _ = call("list_lectures", {"course": ALLOWED})
     first = next(x for x in lectures["lectures"] if x["lecture_id"] == "a1")
-    assert first["transcript"]["engine"] == "Google" and first["other_transcripts"] == []
+    assert first["transcript"]["engine"] == "Google" and "other_transcripts" not in first  # empty lists are left out
     assert call("search", {"query": "다르시"})[0]["count"] == 1  # the transcript without media is still found
