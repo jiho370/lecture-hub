@@ -450,6 +450,9 @@ def test_NOTICE_CODEX_SEC_backend_lists_allows_and_revokes(tmp_path):
     for name in ("_ai_link_courses", "notices_courses", "notices_allow", "consent_list", "consent_revoke"):
         setattr(fake, name, getattr(Backend, name).__get__(fake))
     fake.CONSENT_LABELS = Backend.CONSENT_LABELS
+    from lecturehub.ui.backend import NOTICES_PROVIDER
+
+    assert NOTICES_PROVIDER == cn.CODEX_PROVIDER  # the window layer keeps its own copy (no index import, D-050)
     assert fake.notices_courses() == [{"course": COURSE_A, "allowed": False}, {"course": COURSE_B, "allowed": False}]
     assert fake.notices_allow("미분류")["ok"] is False and fake.notices_allow("없는 과목")["ok"] is False
     assert fake.notices_allow(COURSE_B)["courses"][1] == {"course": COURSE_B, "allowed": True}

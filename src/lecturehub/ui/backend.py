@@ -24,6 +24,9 @@ from lecturehub.core.textio import read_text_any
 from lecturehub.recorder.service import BOOKMARK_FILE, DISCARD_FILE, LIVE, PAUSE_FILE, STOP_FILE
 
 WEEKDAYS = "월화수목금토일"
+# class notices through Codex (D-073): = index.class_notices.CODEX_PROVIDER, not imported (this module stays
+# clear of index/ and the database, D-050)
+NOTICES_PROVIDER = "codex_notices"
 CLASS_OVER_GRACE_MIN = 5      # "수업이 끝난 것 같아요": timetable end + 5 minutes…
 CLASS_OVER_QUIET_MIN = 5      # …or this long with almost no sound
 CLASS_OVER_SNOOZE_MIN = 10
@@ -935,15 +938,13 @@ class Backend:
     # ---------- class notices through ChatGPT (Codex), D-073: per-course consent ``codex_notices``
     def notices_courses(self) -> list[dict]:
         """The courses of the timetable and the extra list, and whether each may go to Codex for class notices."""
-        from lecturehub.index.class_notices import CODEX_PROVIDER
         from lecturehub.transcription.consent import ConsentStore
 
         store = ConsentStore(self.root / "_lecturehub" / "consent.json")
-        return [{"course": c, "allowed": store.granted(CODEX_PROVIDER, c)} for c in self._ai_link_courses()]
+        return [{"course": c, "allowed": store.granted(NOTICES_PROVIDER, c)} for c in self._ai_link_courses()]
 
     def notices_allow(self, course: str) -> dict:
         """Store this course's ``codex_notices`` consent. Only through ``Api.notices_allow`` (native dialog token)."""
-        from lecturehub.index.class_notices import CODEX_PROVIDER
         from lecturehub.transcription.consent import NOTICES, ConsentStore
 
         if self.needs_setup:
@@ -951,7 +952,7 @@ class Backend:
         if course not in self._ai_link_courses():
             return {"ok": False, "error": "시간표나 수업 외 목록에 있는 과목만 허용할 수 있습니다."}
         ConsentStore(self.root / "_lecturehub" / "consent.json").grant(
-            CODEX_PROVIDER, course, int(time.time() * 1000), NOTICES[CODEX_PROVIDER], by="user_app_dialog")
+            NOTICES_PROVIDER, course, int(time.time() * 1000), NOTICES[NOTICES_PROVIDER], by="user_app_dialog")
         applog.LOG.info("수업 중 공지 찾기(Codex): 과목 하나를 허용함")
         return {"ok": True, "courses": self.notices_courses()}
 
