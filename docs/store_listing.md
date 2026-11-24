@@ -25,6 +25,7 @@ Partner Center의 "스토어 목록"에 붙여 넣을 글이다. 한국어를 �
 - 정리본: Codex CLI 또는 Claude Code로 전사와 슬라이드를 함께 읽어 강의 노트를 만듭니다. 문장마다 전사의 시각을 근거로 답니다.
 - 체험 학기: 녹음 없이도 만들어 둔 예시 학기로 전체 흐름을 둘러볼 수 있습니다.
 - 내 PC 우선: 녹음과 노트는 사용자가 고른 폴더에만 저장됩니다. 앱 개발자에게 보내는 정보는 없습니다.
+- AI 앱 연결(선택, 기본 꺼짐): 이 PC의 AI 앱(Claude 데스크톱, Claude Code, ChatGPT 데스크톱·Codex)이 내가 허용한 과목의 전사와 정리본을 읽기 전용으로 볼 수 있게 합니다. 소리 파일은 건네지 않습니다.
 
 수업 녹음은 교수님의 허락을 받은 수업에서만 하세요. eTL 과제 연동과 그룹스터디룸 예약 기능은 서울대학교 전용입니다.
 
@@ -36,12 +37,29 @@ Record lectures, turn them into text, and build lecture notes that cite the tran
 - Transcribes with a service you choose (Google Gemini or Groq Whisper), only for courses you consented to.
 - Builds notes with Codex CLI or Claude Code; every statement links to a time in the transcript.
 - Local first: recordings and notes stay in the folder you pick. Nothing is sent to the developer.
+- Optional and off by default: let an AI app on this PC (Claude desktop, Claude Code, ChatGPT desktop/Codex) read the courses you allow, read-only, without an internet server in between.
 
 The interface is in Korean. Some features (eTL, study-room booking) work only at Seoul National University.
 
 ## 스크린샷 (최소 1장, 1366×768 이상)
 
 체험 학기 화면으로 만든다(실제 수업 내용이 보이면 안 됨). `docs/store_screenshots/`에 1920×1080 네 장이 있다: 녹음과 실시간 자막, 근거가 달린 정리본, 회차와 전사, 정리본 전체 화면. 웹 체험판(tools/web_trial)을 그 버전의 화면으로 다시 빌드해 headless Edge로 찍는다. 지금 있는 네 장은 1.0.2 화면이다(2026-11-21: 다듬은 화면, 아이콘, 왼쪽 [미니] 버튼 없음).
+
+## 새로운 기능 (1.1.0)
+
+한국어:
+
+- AI 앱 연결: 쓰던 AI 앱(Claude 데스크톱, Claude Code, ChatGPT 데스크톱·Codex)이 내가 허용한 과목의 전사, 정리본, 강의자료 글, 일정, 공지를 읽기 전용으로 물어볼 수 있습니다. 기본은 꺼져 있고(설정 → AI 앱 연결), 과목마다 허용하며, 소리 파일은 건네지 않습니다.
+- 연결을 켜 두면 강의자료(PDF·PPTX)의 글을 앱이 뒤에서 미리 뽑아 둡니다(녹음 중에는 쉽니다).
+- 확인함: 이미 등록된 같은 파일처럼 규칙으로 정할 수 있는 것은 앱이 먼저 정리하고, [되돌리기]로 다시 꺼낼 수 있습니다. 어느 수업에 연결할지는 추천만 합니다.
+- 그스룸: 시작 시간 목록을 펼쳐 둔 동안 닫히던 문제를 고쳤고, 자동반납은 끝나기 10분 전에 합니다.
+
+English:
+
+- AI app link: an AI app on this PC (Claude desktop, Claude Code, ChatGPT desktop/Codex) can read the transcripts, notes, slide text, schedule and announcements of the courses you allow, read-only. Off by default (Settings → AI app link), allowed course by course, and no audio files are handed over.
+- While the link is on, the app prepares the text of your PDF and PPTX slides in the background (not during a recording).
+- Inbox: the app now sorts out what plain rules can decide, such as a file that is already registered, and you can bring any of it back with Undo. Which lecture a file belongs to is only recommended, never decided for you.
+- Room booking (SNU only): the start-time list no longer closes while it is open, and auto-return now happens 10 minutes before the end.
 
 ## 새로운 기능 (1.0.2, Store에서는 1.0.0 다음 버전)
 
