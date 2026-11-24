@@ -10,7 +10,7 @@
 | 트랙 | 모듈 | 비고 |
 |---|---|---|
 | A 녹음기 | `src/lecturehub/recorder/` | |
-| B 코어·UI | `src/lecturehub/{core,parsers,index,ui,ai,mcp}/`(`mcp`: AI 앱 연결, `lecturehub mcp serve\|config`), `src/lecturehub/cli.py`, `pyproject.toml`의 공통 의존성, `src/lecturehub/core/migrations/` | **DB 스키마 소유** |
+| B 코어·UI | `src/lecturehub/{core,parsers,index,ui,ai,mcp}/`(`mcp`: AI 앱 연결, `-m lecturehub.mcp`·`lecturehub mcp serve\|config`), `src/lecturehub/cli.py`, `pyproject.toml`의 공통 의존성, `src/lecturehub/core/migrations/` | **DB 스키마 소유** |
 | C 전사 | `src/lecturehub/transcription/`, `presets/` | D3부터 Claude 소유(재검토 관문 후) |
 | D 학습 | `src/lecturehub/study/` | |
 | E 통합 | `src/lecturehub/{materials,canonical}/` | |

@@ -10,7 +10,7 @@ src/lecturehub/
   core/           설정(학기 폴더, 선택 기능), 연결(키 테스트), 프로그램 찾기, DB와 마이그레이션
   ui/             창(pywebview) + 화면(ui/web) + 첫 실행 마법사 + 설정 화면
   booking/        그스룸 예약(선택 기능)
-  mcp/            AI 앱 연결: 읽기 전용 로컬 MCP 서버(`lecturehub mcp serve`·`config`). 보이는 범위는 access.py 한 곳에서만 정함
+  mcp/            AI 앱 연결: 읽기 전용 로컬 MCP 서버(`-m lecturehub.mcp`, 별칭 `lecturehub mcp serve`·`config`). 보이는 범위는 access.py 한 곳에서만 정함
   ai/             Engine 프로토콜, Codex·Claude 호출, 기능별 엔진 선택
   agent_skills/   AI 도우미용 스킬(강의 정리본)
   presets/        전사 엔진 설정
@@ -20,7 +20,7 @@ src/lecturehub/
 - **설정**: `%APPDATA%\LectureHub\settings.json`에 폴더·선택 기능·화면·AI 선택을 저장합니다. 과목별 녹음 허락과 제공자 동의는 학기 폴더의 `_lecturehub` JSON 파일이며 DB 스키마와 별개입니다.
 - **자동 노트**: `study/note_job.py`가 동의를 확인하고 전사·자료 글을 선택한 `Engine.run_json`에 넘깁니다. 기본 Codex는 빈 폴더·읽기 전용으로 실행합니다. JSON 형식을 맞춘 뒤 `notes.validate`가 실제 인용 ID·구간·쪽을 검사합니다. 검증 실패 결과는 기존 노트를 대신하지 않습니다.
 - **HTML 도우미**: 패키지 스킬을 `%LOCALAPPDATA%\LectureHub\agent-workspace`의 `.agents/skills`와 `.claude/skills`에 복사합니다. Codex 콘솔은 `$lecture-note <ID>`를 실행하며, 완성 HTML은 사용자 확인이 필요합니다.
-- **AI 앱 연결**: AI 앱이 `lecturehub mcp serve`를 직접 실행해 표준 입출력(JSON-RPC)으로 묻습니다. 네트워크·eTL 토큰·API 키를 쓰지 않고, 수업 목록은 읽기 전용으로 열며(`core/db.connect_readonly`), 호출마다 설정 스위치와 과목별 동의(`ai_app_link`)를 새로 읽어 허용한 과목만 보입니다. 도구는 여덟 개(과목·회차 목록, 검색, 전사, 정리본, 자료 쪽 글, 일정, 공지)이고 모두 읽기 전용입니다. 자료 쪽 글은 켜져 있는 동안 앱이 뒤에서 낮은 우선순위 도우미(`materials/background.py`)로 채웁니다. 앱 기록에는 도구 이름과 건수만 남깁니다.
+- **AI 앱 연결**: AI 앱이 `-m lecturehub.mcp`를 직접 실행해 표준 입출력(JSON-RPC)으로 묻습니다. 이 시작 경로는 다른 명령·HTTP/TLS 라이브러리를 불러오지 않습니다. 네트워크·eTL 토큰·API 키를 쓰지 않고, 수업 목록은 읽기 전용으로 열며(`core/db.connect_readonly`), 호출마다 설정 스위치와 과목별 동의(`ai_app_link`)를 새로 읽어 허용한 과목만 보입니다. 도구는 여덟 개(과목·회차 목록, 검색, 전사, 정리본, 자료 쪽 글, 일정, 공지)이고 모두 읽기 전용이며 그렇게 표시합니다(MCP annotations). 응답 하나는 약 2만 자 이내이고 이어 읽을 위치를 함께 줍니다. 자료 쪽 글은 켜져 있는 동안 앱이 뒤에서 낮은 우선순위 도우미(`materials/background.py`)로 채웁니다. 앱 기록에는 도구 이름과 건수만 남깁니다.
 - **그스룸**: AI 해석과 브라우저 조작을 분리합니다. 모델의 계획은 서비스에서 다시 검사합니다. 공개판은 자동·정기 예약과 3시간 초과 체인을 막고, 방·시각을 매번 확인합니다.
 - **원칙**: 원본 보호 · 시간은 정수 ms · 근거 검사 · 제공자·과목별 전송 동의 · 금지된 과목 녹음·자막 차단.
 
