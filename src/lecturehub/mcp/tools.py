@@ -316,10 +316,13 @@ def search(connection: sqlite3.Connection, gate: Gate, arguments: dict) -> dict:
     if not ids or not query:
         return {"count": 0, "results": [], "truncated": False, "notice": ASR}
     hidden = tuple(sorted(_hidden_media(connection)))
-    course_marks, hidden_marks = ",".join("?" * len(ids)), ",".join("?" * len(hidden)) or "NULL"
+    course_marks = ",".join("?" * len(ids))
+    # thrown-away / joined recordings (D-058) hide their transcripts, as lectures._transcripts does. Only with
+    # something to hide: "NOT IN (NULL)" would be NULL, never true, and hide every transcript that has a recording.
+    unhidden = (f" AND (t.media_id IS NULL OR t.media_id NOT IN ({','.join('?' * len(hidden))}))" if hidden else "")
     scope = (f"((source_kind = 'transcript' AND source_id IN (SELECT t.id FROM Transcript t JOIN Lecture l "
-             f"ON l.id = t.lecture_id WHERE l.course_id IN ({course_marks}) AND (t.media_id IS NULL OR t.media_id NOT IN "
-             f"({hidden_marks})))) OR (source_kind = 'material' AND source_id IN (SELECT id FROM Material "
+             f"ON l.id = t.lecture_id WHERE l.course_id IN ({course_marks}){unhidden})) "
+             f"OR (source_kind = 'material' AND source_id IN (SELECT id FROM Material "
              f"WHERE course_id IN ({course_marks}))))")
     scope_args = (*ids, *hidden, *ids)
     if len(query) < 3:
@@ -556,7 +559,8 @@ def get_material(connection: sqlite3.Connection, gate: Gate, arguments: dict) ->
     if next_page is not None:
         result["next_page"] = next_page
     if not pages:
-        result["message"] = "이 범위에는 뽑아 둔 글이 없습니다(그림만 있는 쪽이거나 아직 글을 뽑지 않은 자료)."
+        result["message"] = ("이 범위에는 뽑아 둔 글이 없습니다. Lecture Hub 앱이 아직 자료 글을 준비하는 중이거나(연결을 켠 뒤 "
+                             "뒤에서 준비하며, 녹음 중에는 쉽니다), 그림·스캔만 있거나 글을 읽을 수 없는 형식의 파일입니다.")
     return result
 
 

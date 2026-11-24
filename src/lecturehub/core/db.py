@@ -115,7 +115,8 @@ def connect_readonly(path: str | Path, *, timeout: float = 2.0) -> sqlite3.Conne
       ``mode=ro``. The reader joins the existing WAL index and sees everything committed, including what is
       still only in the WAL. It never blocks a writer; while it reads, a checkpoint may stop short of the end.
     - otherwise: ``mode=ro&immutable=1``. No WAL content exists to miss; the main file is read without locks and
-      no file is created. A writer starting during a call writes to its new WAL, not the main file, until it
+      no file is created. A ``-wal`` without ``-shm`` (left by a crash) also lands here: the main file alone is
+      read and whatever only that WAL holds is not seen until the app opens the database again. A writer starting during a call writes to its new WAL, not the main file, until it
       checkpoints; a read caught by that is a query error, never a change to the database.
 
     No write PRAGMA (no journal_mode, foreign_keys or functions that write); ``query_only`` refuses writes as a

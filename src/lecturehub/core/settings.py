@@ -173,7 +173,7 @@ def set_ai_link(enabled: bool) -> dict:
     return ai_link()
 
 
-MIN_COMPANIONS = 3 # 그스룸 needs 4 people; the applicant (the signed-in account) is added by the site script
+MIN_COMPANIONS = 3  # 그스룸 needs 4 people; the applicant (the signed-in account) is added by the site script
 
 
 def parse_companions(text: str) -> list[list[str]]:
