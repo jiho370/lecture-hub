@@ -1069,7 +1069,9 @@
     days.forEach((day, i) => {
       const iso = isoOf(day), d = day.getDate(), list = byDay[iso] || [];
       const label = `${d}`;
-      const exceptions = exc[iso] || [], count = exceptions.length + list.length;
+      // a confirmed "휴강" is both a calendar event and a timetable exception: one line, the event (it opens)
+      const exceptions = (exc[iso] || []).filter((x) => !(x.kind === "휴강" && list.some((e) => e.kind === "closure" && e.course === x.course)));
+      const count = exceptions.length + list.length;
       const items = list.map((e) => `<div class="${evClass(e)}" style="--course-rgb:${weekColour(e.course)}" data-ev="${e.id}" title="${esc(e.title + (evMissing(e) ? " — 누락(eTL에서 아직 안 냄)" : "") + (e.note ? " — " + e.note : ""))}">${e.course ? esc(e.course) + " " : ""}${esc(evLabel(e))}</div>`);
       const ex = exceptions.map((e) => `<div class="ex" style="--course-rgb:${weekColour(e.course)}" title="${esc([e.course + " " + e.kind, e.confirmation === "confirmed_by_user" ? "" : "확인 전(추정)", e.note].filter(Boolean).join(" · "))}">${esc(e.course)} ${esc(e.kind)}</div>`);
       html += `<div class="day${iso === r.today ? " today" : ""}${iso < r.today ? " past" : ""}" data-day="${iso}"${dayAttrs(iso, r.today, count)}><span class="n">${label}</span>${[...ex, ...items].slice(0, 3).join("")}${count > 3 ? `<div class="more" title="이 날짜의 일정 모두 보기">+${count - 3}</div>` : ""}</div>`;
