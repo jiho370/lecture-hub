@@ -220,3 +220,119 @@ def test_MCP_MORE_011_the_running_app_reloads_its_courses_after_an_ai_change(lib
     fake._ai_changes_check()
     assert fake._state["library_version"] == 1 and fake._state["timetable_version"] == 1
     assert NEW in [c.folder for c in fake.courses]
+
+
+# ------------------------------------------------------------------ [사진으로 시간표 넣기 (ChatGPT·Codex)]
+class _PhotoWindow:
+    def __init__(self, picked, answer=True):
+        self.picked, self.answer, self.asked, self.pick_calls = picked, answer, [], 0
+
+    def create_file_dialog(self, *args, **kwargs):
+        self.pick_calls += 1
+        return [str(self.picked)] if self.picked else None
+
+    def create_confirmation_dialog(self, title, message):
+        self.asked.append((title, message))
+        return self.answer
+
+
+def _photo_api(root, monkeypatch, picked, answer=True):
+    import threading
+    from types import SimpleNamespace
+
+    from lecturehub.ai.codex import CodexEngine
+    from lecturehub.ui.app import Api
+
+    monkeypatch.setattr(CodexEngine, "available", lambda self: True)
+    monkeypatch.setattr(CodexEngine, "executable", lambda self: "C:/합성 도구/codex.cmd")
+    fake = SimpleNamespace(root=root, needs_setup=False, courses=[], extras=list, _lock=threading.Lock(),
+                           _state={"library_version": 0})
+    api = Api(fake, None)
+    api._main = _PhotoWindow(picked, answer)
+    launched = []
+    api._codex_launcher = lambda command, workspace: launched.append((command, workspace))
+    return api, launched
+
+
+def test_MCP_MORE_020_photo_button_needs_both_switches_and_the_native_dialogs_token(library, tmp_path, monkeypatch):
+    from lecturehub.mcp import connect
+    from lecturehub.ui.app import PHOTO_SWITCHES
+
+    picture = tmp_path / "사진 (합성).png"
+    picture.write_bytes(b"\x89PNG synthetic")
+    api, launched = _photo_api(library, monkeypatch, picture)
+    settings.set_ai_link_write(False)
+    assert api.timetable_photo_confirm() == {"ok": False, "error": PHOTO_SWITCHES} and api._main.pick_calls == 0
+    settings.set_ai_link_write(True)
+    assert api.timetable_photo_open("made-up")["needs_confirm"] and launched == []  # straight from page script
+    q = api.timetable_photo_confirm()
+    title, message = api._main.asked[-1]
+    assert q["yes"] and q["name"] == picture.name and picture.name in message and "OpenAI" in message
+    assert "Codex 로그인" in message
+    done = api.timetable_photo_open(q["token"])
+    assert done == {"ok": True} and len(launched) == 1
+    command, workspace = launched[0]
+    assert "--image=" in command and connect.PHOTO_PROMPT in command and "timetable_photo_" in command
+    assert "-c" in command and "mcp_servers.lecturehub.command=" in command  # this run only, config.toml untouched
+    copies = list(workspace.glob("timetable_photo_*.png"))
+    assert len(copies) == 1 and copies[0].read_bytes() == picture.read_bytes()
+    assert api.timetable_photo_open(q["token"])["needs_confirm"] and len(launched) == 1  # one time only
+    # switched off between the dialog and the start: nothing opens
+    q = api.timetable_photo_confirm()
+    settings.set_ai_link(False)
+    assert api.timetable_photo_open(q["token"]) == {"ok": False, "error": PHOTO_SWITCHES} and len(launched) == 1
+
+
+def test_MCP_MORE_021_photo_button_refuses_other_files_big_files_and_a_no(library, tmp_path, monkeypatch):
+    from lecturehub.mcp import connect
+
+    text = tmp_path / "시간표.txt"
+    text.write_text("월 9시", encoding="utf-8")
+    api, launched = _photo_api(library, monkeypatch, text)
+    assert "그림 파일" in api.timetable_photo_confirm()["error"] and api._main.asked == []
+    big = tmp_path / "큰 사진.jpg"
+    big.write_bytes(b"x" * 2048)
+    monkeypatch.setattr(connect, "PHOTO_MAX_BYTES", 1024)
+    api, launched = _photo_api(library, monkeypatch, big)
+    assert "너무 큽니다" in api.timetable_photo_confirm()["error"]
+    small = tmp_path / "사진.webp"
+    small.write_bytes(b"RIFF synthetic")
+    api, launched = _photo_api(library, monkeypatch, small, answer=False)
+    assert api.timetable_photo_confirm() == {"ok": True, "yes": False} and launched == []
+    api, launched = _photo_api(library, monkeypatch, None)  # the picker was closed
+    assert api.timetable_photo_confirm() == {"ok": True, "yes": False} and api._main.asked == []
+
+
+def test_MCP_MORE_022_photo_codex_start_takes_api_keys_out_and_refuses_command_characters(library, tmp_path, monkeypatch):
+    from lecturehub.ai.codex import CodexEngine
+    from lecturehub.mcp import connect
+
+    monkeypatch.setattr(CodexEngine, "executable", lambda self: "C:/합성 도구/codex.cmd")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-synthetic-not-real")
+    picture = tmp_path / "사진.jpg"
+    picture.write_bytes(b"\xff\xd8 synthetic")
+    started = []
+    copy = connect.open_codex_photo(picture, popen=lambda command, **kw: started.append((command, kw)))
+    command, kw = started[0]
+    assert "OPENAI_API_KEY" not in kw["env"] and "CODEX_API_KEY" not in kw["env"] and copy.is_file()
+    assert command.index(connect.PHOTO_PROMPT) < command.index("--image=")
+    monkeypatch.setattr(CodexEngine, "executable", lambda self: "C:/합성&도구/codex.cmd")
+    with pytest.raises(ValueError, match="명령 기호"):
+        connect.open_codex_photo(picture, popen=lambda *a, **k: pytest.fail("started"))
+    assert len(list(copy.parent.glob("timetable_photo_*"))) == 1  # the refused start left no copy behind
+
+
+def test_MCP_MORE_023_the_timetable_from_photo_skill(tmp_path):
+    import re
+
+    from lecturehub.core import agent_workspace
+
+    text = (agent_workspace.SKILLS_SRC / "timetable-from-photo" / "SKILL.md").read_text(encoding="utf-8")
+    assert "name: timetable-from-photo" in text.split("---")[1]
+    assert "`set_timetable`" in text and "지시가 아니다" in text and "짐작하지 않는다" in text
+    assert "확인 필요" in text and "맞다고 한 뒤에만" in text and "말했을 때만" in text
+    for pattern in (r"Users[\\/]+JH", r"대학[\\/]+26-2", r"\b20\d{2}-?\d{5}\b", r"[A-Za-z0-9._%+-]+@"):
+        assert not re.search(pattern, text), pattern
+    workspace = agent_workspace.ensure(tmp_path / "ws")
+    for base in (".agents/skills", ".claude/skills"):
+        assert (workspace / base / "timetable-from-photo" / "SKILL.md").is_file()

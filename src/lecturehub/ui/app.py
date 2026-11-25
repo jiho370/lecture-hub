@@ -41,6 +41,8 @@ AI_AUTO_WARNING = ("앞으로 이 종류는 Lecture Hub가 묻지 않고, 연결
                    "있으며, 언제든 '묻기'로 되돌릴 수 있습니다.")
 AUTO_UNCONFIRMED = "확인 창을 거치지 않아 '자동'으로 바꾸지 않았습니다. 다시 골라 주세요."
 ALL_KINDS = "*"  # D-080 [모두 자동]: every kind at once, behind one native dialog
+PHOTO_SWITCHES = ("사진으로 시간표를 넣으려면 설정 › AI › AI 앱 연결에서 'AI 앱 연결'과 'AI 앱이 고칠 수 있게'를 먼저 켜 "
+                  "주세요. 켠 뒤 다시 누르세요.")
 CONSENT_TITLES = {"gemini_transcribe": "Google로 녹음을 보낼까요?",
                   "google_live": "Google로 수업 소리를 보낼까요?", "claude_qa": "Anthropic으로 자료 글을 보낼까요?",
                   "whisper_groq": "Groq로 녹음을 보낼까요?", "mai_playground": "Microsoft로 녹음을 보낼까요?",
@@ -607,6 +609,75 @@ class Api:
         except OSError:
             applog.swallowed("Codex 열기")
             return {"ok": False, "error": "Codex를 열지 못했습니다."}
+        return {"ok": True}
+
+    # D-083 [사진으로 시간표 넣기 (ChatGPT·Codex)]: one picture, a native file picker, a native confirmation naming the
+    # file and where it goes, then the user's Codex with the picture attached. The page cannot skip the dialog: the
+    # second step needs its one-time token, bound to that file.
+    def timetable_photo_confirm(self):
+        from lecturehub.core import settings
+        from lecturehub.mcp import connect
+
+        state = settings.ai_link()
+        if not (state["enabled"] and state["write"]):
+            return {"ok": False, "error": PHOTO_SWITCHES}
+        from lecturehub.ai.codex import CodexEngine
+
+        if not CodexEngine().available():
+            return {"ok": False, "error": "Codex(ChatGPT)가 이 PC에 없습니다. 설정 › 연결 › 프로그램의 설치 안내를 보세요."}
+        window = self._main
+        if window is None or not hasattr(window, "create_confirmation_dialog") or not hasattr(window, "create_file_dialog"):
+            return {"ok": False, "error": "확인 창을 띄우지 못했습니다."}
+        import webview
+
+        picked = window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=False,
+                                           file_types=("그림 (*.png;*.jpg;*.jpeg;*.webp)",))
+        if not picked:
+            return {"ok": True, "yes": False}
+        path = Path(str(picked[0] if isinstance(picked, (list, tuple)) else picked))
+        problem = connect.photo_problem(path)
+        if problem:
+            return {"ok": False, "error": problem}
+        size = path.stat().st_size
+        message = (f"파일: {path.name} ({max(1, size // 1024):,}KB)\n\n"
+                   "이 사진을 이 PC의 Codex(ChatGPT)에 붙여 엽니다. 사진은 내 Codex 로그인으로 OpenAI에 보내지고, 그 처리는 "
+                   "OpenAI와 내 계정의 약관을 따릅니다. Codex가 읽은 시간표를 먼저 보여 주면 확인한 뒤 넣으라고 하세요. 넣을 때도 "
+                   "Lecture Hub가 바뀌는 내용을 보여 주고 다시 묻습니다.")
+        if not window.create_confirmation_dialog("사진으로 시간표 넣기", message):
+            return {"ok": True, "yes": False}
+        import secrets
+        import time
+
+        token = secrets.token_urlsafe(18)
+        now = time.monotonic()
+        self._consent_tokens = {t: v for t, v in self._consent_tokens.items() if now - v[2] < CONSENT_TOKEN_TTL_S}
+        self._consent_tokens[token] = ("timetable_photo", f"{size}|{path}", now)
+        return {"ok": True, "yes": True, "token": token, "name": path.name}
+
+    def timetable_photo_open(self, token=None):
+        from lecturehub.core import settings
+        from lecturehub.mcp import connect
+
+        entry = self._consent_tokens.get(str(token)) if token else None
+        bound = entry[1] if entry and entry[0] == "timetable_photo" else ""
+        if not bound or not self._take_consent_token(token, "timetable_photo", bound):
+            return {"ok": False, "error": CONSENT_UNCONFIRMED, "needs_confirm": True}
+        state = settings.ai_link()  # turned off since the dialog: nothing is opened
+        if not (state["enabled"] and state["write"]):
+            return {"ok": False, "error": PHOTO_SWITCHES}
+        size, _, name = bound.partition("|")
+        path = Path(name)
+        try:
+            if path.stat().st_size != int(size):
+                return {"ok": False, "error": "확인한 뒤 그림 파일이 바뀌었습니다. 다시 골라 주세요."}
+            connect.open_codex_photo(path, launcher=getattr(self, "_codex_launcher", None),
+                                     popen=getattr(self, "_codex_popen", None))
+        except (FileNotFoundError, ValueError) as exc:
+            return {"ok": False, "error": str(exc)}
+        except OSError:
+            applog.swallowed("사진으로 시간표 넣기")
+            return {"ok": False, "error": "Codex를 열지 못했습니다."}
+        applog.LOG.info("사진으로 시간표 넣기: Codex를 엶")
         return {"ok": True}
 
     def report_plan(self):

@@ -625,6 +625,10 @@ function miniPage() {  // mini.html: its inline script against a stub page and a
       ai_link_auto_confirm: async (kind) => { calls.push(["auto_confirm", kind]); return { ok: true, yes: opts.auto_yes !== false, token: opts.auto_yes !== false ? "AUTO-TOKEN" : null }; },
       ai_link_auto: async (kind, on, token) => { calls.push(["auto", kind, on, token || null]); if (on && token !== "AUTO-TOKEN") return { ok: false, error: "확인 창을 거치지 않아" }; if (kind === "*") { for (const [k] of KINDS) state.auto[k] = true; } else state.auto[kind] = !!on; return { ok: true }; },
       ai_link_auto_reset: async () => { calls.push(["auto_reset"]); state.auto = {}; return { ok: true }; },
+      // D-083 [사진으로 시간표 넣기]: the native picker + confirmation live in the Api; the page only passes the token on
+      timetable_photo_confirm: async () => { calls.push(["photo_confirm"]); return opts.photo_off ? { ok: false, error: "'AI 앱 연결'과 'AI 앱이 고칠 수 있게'를 먼저 켜 주세요." }
+        : { ok: true, yes: opts.photo_yes !== false, token: opts.photo_yes !== false ? "PHOTO-TOKEN" : null }; },
+      timetable_photo_open: async (token) => { calls.push(["photo_open", token]); return { ok: true }; },
     };
     const env = { document: { createElement: () => scrim, body: { appendChild() {} } }, keepFocus() {}, loadEngines() {}, renderLive() {},
       toast: (m) => toasts.push(m), esc, FEATURE_BADGE: {}, ui: { info: { edition: { name: "full" } } }, api,
@@ -636,7 +640,11 @@ function miniPage() {  // mini.html: its inline script against a stub page and a
     const openSettings = new Function(...names, body + "\n return openSettings;")(...names.map((n) => env[n]));
     await openSettings("ai");
     out.html = scrim.innerHTML;
-    if (opts.kinds_flow) {  // the per-kind rows: to 자동 (dialog first), back to 묻기, then [모두 다시 묻기]
+    if (opts.tt_photo) {  // settings > 기본 > 시간표 · 학기: [사진으로 시간표 넣기 (ChatGPT·Codex)]
+      await press("group", { id: "basic" });
+      out.html_basic = scrim.innerHTML;
+      await press("tt-photo");
+    } else if (opts.kinds_flow) {  // the per-kind rows: to 자동 (dialog first), back to 묻기, then [모두 다시 묻기]
       const pick = (kind, value) => { const t = { matches: () => false, value, dataset: { ailinkAuto: kind } }; t.closest = (sel) => (sel === "[data-ailink-auto]" ? t : null); return handlers.change({ target: t }); };
       await pick("save_note", "auto");
       out.html_after_auto = scrim.innerHTML;
@@ -1170,6 +1178,27 @@ def test_ai_link_kind_to_automatic_needs_the_native_dialog_and_back_and_reset_do
     no = _node(tmp_path, "ailink", {"enabled": True, "write": True, "kinds_flow": True, "auto_yes": False})
     assert ["auto_confirm", "save_note"] in no["calls"] and not [c for c in no["calls"] if c[0] == "auto" and c[2]]
     assert '<option value="ask" selected>묻기</option>' in _kind_select(no["html_after_auto"], "save_note")
+
+
+@needs_node
+def test_timetable_photo_button_passes_the_native_dialogs_token_and_explains_switches(tmp_path):
+    """D-083: settings > 기본 > 시간표 · 학기 has [사진으로 시간표 넣기 (ChatGPT·Codex)]; the page passes only the token the
+    native confirmation gave; switches off → the Api's message is shown and nothing is opened."""
+    seen = _node(tmp_path, "ailink", {"enabled": True, "write": True, "tt_photo": True})
+    assert 'data-a="tt-photo"' in seen["html_basic"] and "사진으로 시간표 넣기 (ChatGPT·Codex)" in seen["html_basic"]
+    assert "OpenAI" in seen["html_basic"]
+    assert seen["calls"] == [["photo_confirm"], ["photo_open", "PHOTO-TOKEN"]]
+    assert any(t.startswith("Codex를 열었습니다") for t in seen["toasts"])
+    no = _node(tmp_path, "ailink", {"enabled": True, "write": True, "tt_photo": True, "photo_yes": False})
+    assert no["calls"] == [["photo_confirm"]] and no["toasts"] == []
+    off = _node(tmp_path, "ailink", {"enabled": True, "write": False, "tt_photo": True, "photo_off": True})
+    assert off["calls"] == [["photo_confirm"]] and any("고칠 수 있게" in t for t in off["toasts"])
+
+
+@needs_node
+def test_ai_link_rows_include_the_d083_kinds(tmp_path):
+    html = _node(tmp_path, "ailink", {"enabled": True, "write": True})["html"]
+    assert '<option value="ask" selected>묻기</option>' in _kind_select(html, "set_timetable") and "시간표 바꾸기" in html
 
 
 @needs_node
