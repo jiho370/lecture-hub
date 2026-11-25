@@ -160,7 +160,7 @@ def test_MCP_WRITE_020_add_goes_straight_in_marked_as_the_ai_apps(library):
     assert payload["status"] == "confirmed" and payload["start"] == "13:00" and payload["place"] == "39동 101호"
     row = rows(library, "SELECT source, source_ref, status, note, course_id FROM CalendarEvent WHERE id = ?",
                (payload["event_id"],))[0]
-    assert row[:3] == ("user", "ai_app:req-1", "confirmed") and row[3] == "장소: 39동 101호\n조별 10분" and row[4] == "ca"
+    assert row[:3] == ("user", "ai_app:ca:req-1", "confirmed")  # the request id counts per course and row[3] == "장소: 39동 101호\n조별 10분" and row[4] == "ca"
     assert rows(library, "SELECT kind, source FROM Evidence WHERE subject_id = ?", (payload["event_id"],)) == [("ai_app_source", "agent")]
     # the same request again, or the same item without a request id: in once
     again, _, _ = call("add_calendar_event", {**ADD, "request_id": "req-1"})
@@ -263,7 +263,7 @@ def test_MCP_WRITE_030_save_note_writes_a_new_sanitized_page_and_never_overwrite
 def test_MCP_WRITE_031_a_file_already_at_the_target_name_is_never_replaced(library, monkeypatch):
     target = library / ALLOWED / "정리본" / "taken_ChatGPT.html"
     target.write_text("사용자 파일", encoding="utf-8")
-    monkeypatch.setattr(writes, "_note_target", lambda c, g, lid: (target, {}))
+    monkeypatch.setattr(writes, "_note_target", lambda c, g, lid, by=None: (target, {}))
     saved, is_error, _ = call("save_note", {"lecture_id": "a1", "content": "본문", "request_id": "n1"})
     assert not is_error and saved["path"].endswith("taken_ChatGPT_2.html")
     assert target.read_text(encoding="utf-8") == "사용자 파일"

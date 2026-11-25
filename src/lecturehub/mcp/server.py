@@ -96,7 +96,8 @@ class Server:
         if not isinstance(name, str) or not (name in tools.HANDLERS or write):
             return _error(request_id, INVALID_PARAMS, "unknown tool")
         if write and not access.write_enabled():  # not listed now: a clear refusal, nothing is read or checked
-            payload, is_error = {"error": access.WRITE_OFF}, True
+            # answered here, nothing opened; the master switch's own message when that one is off
+            payload, is_error = {"error": access.WRITE_OFF if access.enabled() else access.OFF}, True
         elif write and self.burst.full():
             payload, is_error = {"error": writes.TOO_MANY}, True
         else:

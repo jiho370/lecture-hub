@@ -102,16 +102,59 @@ def test_codex_env_overrides_go_into_a_subtable(monkeypatch):
 
 
 def test_a_hand_typed_codex_table_is_replaced_where_it_is(plain):
+    """Only command/args (what [연결] writes itself): replaced in place; the comment block that describes the next
+    table stays with it (integration review)."""
     head = b'model = "gpt-5"\n\n'
-    tail = b'\n[mcp_servers.other]\ncommand = "node"\n'
-    put(codex_file(), head + b'[mcp_servers.lecturehub]\ncommand = "C:\\\\old\\\\python.exe"\nargs = ["-m", "lecturehub.mcp"]\n'
-        b'[mcp_servers.lecturehub.env]\nX = "1"\n' + tail)
+    tail = b'\n# the other server: keep this note\n[mcp_servers.other]\ncommand = "node"\n'
+    put(codex_file(), head + b'[mcp_servers.lecturehub]\ncommand = "C:\\\\old\\\\python.exe"\nargs = ["-m", "lecturehub.mcp"]\n' + tail)
     assert plain.status("codex")["state"] == "elsewhere" and "old" in plain.status("codex")["command"]
     assert plain.connect("codex")["state"] == "connected"
     text = codex_file().read_bytes()
     assert text.startswith(head) and text.endswith(tail) and b"old" not in text
     plain.disconnect("codex")
     assert codex_file().read_bytes() == head + tail
+
+
+@pytest.mark.parametrize("extra", [b'startup_timeout_sec = 30\n', b'[mcp_servers.lecturehub.env]\nX = "1"\n',
+                                   b'default_tools_approval_mode = "prompt"\n'])
+def test_a_hand_typed_table_with_keys_of_its_own_is_refused_and_shown(plain, extra):
+    """Integration review: replacing it dropped startup_timeout_sec / env / the user's approval choice. Now nothing
+    is written and the dialog shows the user's own text."""
+    text = (b'[mcp_servers.lecturehub]\ncommand = "C:\\\\old\\\\python.exe"\nargs = ["-m", "lecturehub.mcp"]\n' + extra
+            + b'\n[mcp_servers.other]\ncommand = "node"\n')
+    put(codex_file(), text)
+    with pytest.raises(connect.ConfigError) as refused:
+        plain.preview("codex")
+    assert refused.value.original and extra.decode().strip().splitlines()[-1] in refused.value.original
+    assert "[mcp_servers.other]" not in refused.value.original and "지금 들어 있는 내용" in str(refused.value)
+    with pytest.raises(connect.ConfigError):
+        plain.connect("codex")
+    assert codex_file().read_bytes() == text
+
+
+def test_disconnect_refuses_when_lecturehub_subtables_sit_outside_the_markers(plain):
+    """Integration review: [연결 해제] left [mcp_servers.lecturehub.*] behind = a server entry without a command."""
+    plain.connect("codex")
+    put(codex_file(), codex_file().read_bytes() + b'\n[mcp_servers.lecturehub.tools.search]\napproval_mode = "approve"\n')
+    before = codex_file().read_bytes()
+    with pytest.raises(connect.ConfigError, match="표시 밖"):
+        plain.disconnect("codex")
+    assert codex_file().read_bytes() == before
+
+
+def test_the_settings_file_as_a_symlink_stays_a_link_and_the_target_is_written(plain, tmp_path):
+    """Integration review: os.replace on the link replaced the link itself with a plain file."""
+    real = tmp_path / "dotfiles" / "codex.toml"
+    real.parent.mkdir()
+    real.write_bytes(b'model = "gpt-5"\n')
+    codex_file().parent.mkdir(parents=True, exist_ok=True)
+    try:
+        codex_file().symlink_to(real)
+    except OSError:
+        pytest.skip("symbolic links are not allowed for this Windows account")
+    assert plain.connect("codex")["state"] == "connected"
+    assert codex_file().is_symlink() and b"[mcp_servers.lecturehub]" in real.read_bytes()
+    assert not list(real.parent.glob("*.lecturehub-part")) and not list(codex_file().parent.glob("*.lecturehub-part"))
 
 
 def test_our_command_typed_by_hand_is_manual_and_stays_on_disconnect(plain):

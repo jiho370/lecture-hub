@@ -100,7 +100,11 @@ def test_ETL_SUB_001_submission_kept_by_whitelist_and_no_grade_or_score_is_store
     assert {k: etl_submissions.state(items[k].get("submission")) for k in items} == {
         "etl:11": "submitted", "etl:12": "submitted", "etl:13": "missing", "etl:14": "open", "etl:15": "excused",
         "etl:21": "open"}
-    assert etl_submissions.state({"workflow_state": "graded"}) == "graded"  # graded without a hand-in time
+    # graded without a hand-in time: not handed in, not folded away, says so (integration review)
+    graded = {"submission": {"workflow_state": "graded"}}
+    assert etl_submissions.state(graded["submission"]) == "graded"
+    assert etl_submissions.summary(graded) == {"state": "graded", "label": "채점됨 · 제출 기록 없음", "done": False,
+                                               "late": False, "submitted_at": None}
 
 
 def _library_with(root):
@@ -147,10 +151,15 @@ def test_ETL_CHECK_001_zero_bytes_and_wrong_extensions_are_named_and_fine_files_
 
 
 # ---------------------------------------------------------------- notifications
-def _write_assignments(root, rows):
+def _write_assignments(root, rows, synced=True):
+    """The stored list as a successful fetch with submission states leaves it (``sync.json`` ok_at +
+    with_submission: etl_news compares only after such a fetch)."""
     path = root / "_lecturehub" / "etl" / "assignments.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    if synced:
+        (path.parent / "sync.json").write_text(json.dumps({"ok_at": NOW.timestamp(), "with_submission": True}),
+                                               encoding="utf-8")
 
 
 def _write_files(root, rows):
