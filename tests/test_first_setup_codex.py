@@ -160,6 +160,21 @@ def test_SETUP_CODEX_011_skipping_everything_ends_like_before(parent):
     assert not (root / "_lecturehub" / "term.json").exists()
 
 
+def test_SETUP_CODEX_013_leaving_the_trial_semester_goes_through_the_same_steps(parent, tmp_path):
+    from lecturehub.ui.backend import Backend
+
+    trial = tmp_path / "체험 학기"
+    (trial / "_lecturehub").mkdir(parents=True)
+    settings.save({"data_root": str(trial), "trial": True})
+    backend = Backend(fake_engine=True)
+    assert not backend.needs_setup  # the trial semester is open; its bar starts the wizard
+    made = backend.setup_prepare(str(parent), "26-2", "basic")
+    assert made["ok"] and not settings.get("trial") and settings.data_root() == parent / "26-2"
+    rows = [{"name": COURSE_A, "slots": [{"day": "수", "start": "09:00", "end": "10:15"}]}]
+    assert backend.setup_apply(str(parent), "26-2", rows, "", "", "basic", made["base"])["ok"]
+    assert timetable.read(parent / "26-2")[0]["name"] == COURSE_A
+
+
 def test_SETUP_CODEX_012_another_folder_than_the_prepared_one_is_refused(parent):
     setup.prepare(str(parent), "26-2", "")
     with pytest.raises(setup.SetupError, match="앞에서 만든 학기 폴더"):

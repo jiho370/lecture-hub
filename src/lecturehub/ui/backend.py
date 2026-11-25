@@ -573,10 +573,11 @@ class Backend:
         return {"ok": True, **setup.info()}
 
     def _setup_allowed(self) -> bool:
-        """The first run, or leaving the trial semester (its bar opens the same wizard)."""
+        """The first run, or leaving the trial semester (its bar opens the same wizard; after setup_prepare the trial
+        flag is gone, the folder the wizard made is what counts)."""
         from lecturehub.core import settings
 
-        return self.needs_setup or bool(settings.get("trial"))
+        return self.needs_setup or self.setup_root is not None or bool(settings.get("trial"))
 
     def setup_apply(self, parent: str, term: str, courses: list, term_start: str = "", term_end: str = "",
                     layout: str = "", base: str | None = None) -> dict:
