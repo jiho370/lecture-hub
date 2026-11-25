@@ -62,7 +62,7 @@ def get_app_status(connection, gate, arguments):
     from lecturehub import __version__
     from lecturehub.ai import engines
     from lecturehub.core import edition, reminder_settings, settings
-    from lecturehub.index import class_notices, etl_submissions, etl_sync, lectures
+    from lecturehub.index import class_notices, etl_submissions, lectures
 
     from . import writes
 
@@ -96,6 +96,7 @@ def get_app_status(connection, gate, arguments):
     now_ms = int(datetime.now().timestamp() * 1000)
     today = sum(1 for r in _visible_changes(gate)
                 if (at := _integer(r.get("at_ms"))) is not None and int(midnight.timestamp() * 1000) <= at <= now_ms)
+    fetched = _stamp(etl_submissions.fetched_at(gate.root))
     base = {"version": __version__, "edition": edition.name(), "allowed_courses": len(gate.courses),
             "ai_link": {"enabled": access.enabled(), "write": access.write_enabled(),
                         "auto": settings.ai_link_auto(saved=saved)},
@@ -105,8 +106,8 @@ def get_app_status(connection, gate, arguments):
                 and last["engine"] in class_notices.ENGINES else None,
                 "at_ms": _integer(last.get("at")), "recording": last.get("recording") is True,
                 "missing": missing}},
-            # Same presence check as the app. No token, host, account or raw eTL status is returned or retained.
-            "etl": {"connected": bool(etl_sync.load_token(saved=saved)), "fetched_at": _stamp(etl_submissions.fetched_at(gate.root))},
+            # The MCP process never reads the eTL token (D-072): only whether the app has fetched the lists, and when.
+            "etl": {"received": fetched is not None, "fetched_at": fetched},
             "reminders": {"deadlines": prefs["deadlines"], "briefing": prefs["briefing"]},
             "ai_changes": {"today": today, "scope": "allowed_courses", "burst": writes.BURST,
                            "burst_seconds": writes.BURST_S, "daily": writes.DAILY}}

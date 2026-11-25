@@ -58,7 +58,7 @@ def test_MCP_INSPECT_001_app_status_whitelists_settings_and_allowed_counts(libra
     assert found["class_notices"]["last_round"] == {"recorded": True, "engine": "codex", "at_ms": 123456,
         "recording": True, "missing": "not_signed_in"}
     assert found["notice_needs_consent"] == [ALLOWED] and found["muted_courses"] == [ALLOWED]
-    assert found["etl"]["connected"] is True and found["etl"]["fetched_at"]
+    assert found["etl"]["received"] is True and found["etl"]["fetched_at"]
     assert found["reminders"] == {"deadlines": False, "briefing": True}
     assert found["ai_changes"] == {"today": 1, "scope": "allowed_courses", "burst": writes.BURST,
                                    "burst_seconds": writes.BURST_S, "daily": writes.DAILY}
@@ -186,13 +186,25 @@ def test_MCP_INSPECT_008_invalid_week_is_rejected(week):
             tools.get_timetable(None, access.Gate(None, {}), {"week_of": week})
 
 
+def test_MCP_INSPECT_013_the_inspector_never_reads_the_etl_token(library, monkeypatch):
+    """D-072 rule 3: the MCP process does not read the eTL token or API keys, not even to say "connected"."""
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("the MCP inspector read the token store")
+
+    monkeypatch.setattr(keyring, "get_password", forbidden)
+    monkeypatch.setattr(etl_sync, "load_token", forbidden)
+    for name in ("get_app_status", "get_timetable", "list_ai_changes"):
+        _found, error, raw = call(name)
+        assert not error and MARKER not in raw, name
+
+
 def test_MCP_INSPECT_009_damaged_optional_files_and_etl_site_mismatch(library):
     for path in ("notices/state.json", "notices/status.json", "notices/inbox.json", "etl/sync.json", "term.json"):
         (library / "_lecturehub" / path).write_text("{broken", encoding="utf-8")
     settings.save({"etl_base": "https://canvas.example.invalid", "ai_engine": "invalid", "etl_token_host": "elsewhere.invalid"})
     keyring.set_password(etl_sync.KEYRING_SERVICE, etl_sync.KEYRING_NAME, MARKER)
     found, error, raw = call("get_app_status")
-    assert not error and MARKER not in raw and found["etl"] == {"connected": False, "fetched_at": None}
+    assert not error and MARKER not in raw and found["etl"] == {"received": False, "fetched_at": None}
     assert found["engines"]["notes"] == "invalid" and not found["class_notices"]["last_round"]["recorded"]
     assert call("get_timetable")[0]["term"] == {}
     assert call("get_lecture_status", {"lecture_id": "a1"})[0]["class_notices"]["was_read"] is False
