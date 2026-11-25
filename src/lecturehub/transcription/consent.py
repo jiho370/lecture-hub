@@ -66,7 +66,8 @@ NOTICES = {
     "codex_etl_notices": (
         "eTL 공지에도 사람 이름 등 개인정보가 있을 수 있습니다. 보낼 권한을 확인하세요.\n"
         "이 과목의 최근 eTL 공지(제목·본문·올린 날짜)를 과목 이름, 오늘 날짜, 이 과목의 시간표와 달력 일정(시간표 변경 포함)과 함께 "
-        "Codex(OpenAI)로 보내 시험·과제 마감·퀴즈·휴강·보강 같은 일정을 찾습니다. 공지마다 한 번 보내고(본문이 고쳐지면 다시), "
+        "Codex(OpenAI)로 보내 시험·과제 마감·퀴즈·휴강·보강 같은 일정을 찾습니다. 공지마다 한 번 보내고(보내다 실패하면 같은 글을 "
+        "최대 3번까지, 제목이나 본문이 고쳐지면 다시 보냅니다), "
         "녹음 중에는 보내지 않습니다. 첨부 파일, 다른 과목, 과목 없는 일정, 소리는 보내지 않습니다. "
         "찾은 일정은 달력 후보로만 넣고, 확정은 내가 합니다. 전사 글을 보내는 '수업 중 공지 찾기' 허용과는 따로입니다.\n"
         "로그인한 ChatGPT 계정과 작업 공간 정책을 따릅니다. ChatGPT Edu는 기본적으로 업무 데이터를 모델 학습에 쓰지 않습니다. "
@@ -82,7 +83,8 @@ NOTICES = {
         "앱에서 이 과목의 허용을 거두면 다음 요청부터 바로 건네지 않습니다. 이미 건넨 글은 되돌릴 수 없습니다."),
 }
 # Providers that never take a standing all-courses consent (D-062 does not apply): each course is allowed by itself.
-PER_COURSE_ONLY = frozenset({"ai_app_link"})
+# The two class-notice readers are text going to OpenAI course by course too (integration review: no "*" via CLI).
+PER_COURSE_ONLY = frozenset({"ai_app_link", "codex_notices", "codex_etl_notices"})
 
 
 def _public() -> bool:

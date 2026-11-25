@@ -933,7 +933,7 @@
     }).join("");
     const soon = r ? r.upcoming.filter((e) => e.d_day >= 0 && e.d_day <= 21) : [];
     const due = soon.map((e) => `<div class="td" data-ev="${e.id}" data-date="${e.date}"><span class="dd${evMissing(e) ? " missing" : e.d_day <= 2 ? " urgent" : ""}">${evMissing(e) ? "누락" : dday(e.d_day)}</span>` +
-      `<span class="what">${e.course ? esc(e.course) + " · " : ""}${esc(e.title)}<small>${mdText(e.date)}${e.start_ms !== null ? " " + hhmm(e.start_ms) : ""} · ${esc(e.kind_label)}${e.by_ai_app ? " · AI 앱이 넣음" : ""}${e.submission && e.submission.late ? ` · <b class="late">늦음</b>` : ""}</small></span></div>`).join("");
+      `<span class="what">${e.course ? esc(e.course) + " · " : ""}${esc(e.title)}<small>${mdText(e.date)}${e.start_ms !== null ? " " + hhmm(e.start_ms) : ""} · ${esc(e.kind_label)}${e.by_ai_app ? " · AI 앱이 넣음" : ""}${e.submission && e.submission.late ? ` · <b class="late">늦음</b>` : ""}${e.submission && e.submission.state === "graded" ? " · " + esc(e.submission.label) : ""}</small></span></div>`).join("");
     // eTL (D-077): missing assignments first in red, handed-in ones folded away, and how old the eTL lists are
     const missing = (r && r.missing || []).slice(0, 5).map(missingRow).join("");
     const done = r && r.submitted || [];
@@ -1371,7 +1371,7 @@
     document.querySelector(".center").classList.toggle("has-html", pages.length > 0);
     $("htmlFrame").hidden = !pages.length; $("noteEmpty").hidden = !!pages.length;
     if (pages.length) {
-      $("htmlSel").innerHTML = pages.map((n, i) => `<option value="${i}">${esc(n.path.split("\\").pop())}${n.by_ai_app ? " · ChatGPT가 씀" : ""}</option>`).join("");
+      $("htmlSel").innerHTML = pages.map((n, i) => `<option value="${i}">${esc(n.path.split("\\").pop())}${n.by_ai_app ? " · " + esc(n.written_by || "AI 앱이 씀") : ""}</option>`).join("");
       $("htmlSel").hidden = pages.length < 2;
       ui.htmlPages = pages;
       const job = ui.noteJob || {}, running = job.state === "running" && job.lecture_id === L.id;
@@ -2409,7 +2409,7 @@
       }
       scrim.querySelector("#calGrid").innerHTML = html;
       const masked = document.body.classList.contains("masked");
-      const up = r.upcoming.map((e) => `<div class="up" data-edit="${e.id}"><span class="dd${evMissing(e) ? " missing" : ""}">${evMissing(e) ? "누락" : dday(e.d_day)}</span><span>${e.course ? esc(e.course) + " · " : ""}${esc(e.title)}<small>${mdText(e.date)}${e.start_ms !== null ? " " + hhmm(e.start_ms) : ""}${e.source === "etl" ? " · eTL" : ""}${e.by_ai_app ? " · AI 앱이 넣음" : ""}${e.note && e.source !== "etl" ? " · " + esc(e.note) : ""}</small></span></div>`).join("") || `<div class="hint">60일 안에 잡힌 일정이 없습니다.</div>`;
+      const up = r.upcoming.map((e) => `<div class="up" data-edit="${e.id}"><span class="dd${evMissing(e) ? " missing" : ""}">${evMissing(e) ? "누락" : dday(e.d_day)}</span><span>${e.course ? esc(e.course) + " · " : ""}${esc(e.title)}<small>${mdText(e.date)}${e.start_ms !== null ? " " + hhmm(e.start_ms) : ""}${e.source === "etl" ? " · eTL" : ""}${e.by_ai_app ? " · AI 앱이 넣음" : ""}${e.submission && e.submission.state === "graded" ? " · " + esc(e.submission.label) : ""}${e.note && e.source !== "etl" ? " · " + esc(e.note) : ""}</small></span></div>`).join("") || `<div class="hint">60일 안에 잡힌 일정이 없습니다.</div>`;
       const cand = r.candidates.map((c) => {
         const ev = c.evidence || {};
         const where = ev.announcement ? ` · eTL 공지 '${esc(ev.title || "")}' ${esc(mdText((ev.posted || "").slice(0, 10)))} · ChatGPT(Codex)가 읽음`
@@ -3548,7 +3548,8 @@
     const apps = (L.apps || []).map(appRow).join("");
     const codexBtn = `<button data-a="ailink-codex"${L.enabled ? "" : " disabled"}>ChatGPT(Codex)로 열기</button>`;
     const changeRow = (c) => `<div class="permission-row consent-row ai-change"><span>${esc(c.summary || c.tool)}<small> · ${esc(c.course || "")} · ${esc((c.at || "").replace("T", " ").slice(0, 16))}${c.undone ? " · 되돌림" : ""}</small></span>` +
-      (c.undoable ? `<button class="ghost" data-a="ai-undo" data-id="${esc(c.id)}">되돌리기</button>` : "") + `</div>`;
+      (c.undoable ? `<span class="ca"><button class="ghost" data-a="ai-undo" data-id="${esc(c.id)}">되돌리기</button>` +
+        `<button class="ghost" data-a="ai-undo-since" data-id="${esc(c.id)}" data-at="${esc((c.at || "").replace("T", " ").slice(0, 16))}" title="이 항목과 그 뒤에 AI 앱이 바꾼 것을 새것부터 모두 되돌립니다">이 시각 이후 모두 되돌리기</button></span>` : "") + `</div>`;
     const changed = (L.changes || []).map(changeRow);
     // ChatGPT · Codex first (D-073); the paste-in texts fold together for other apps
     return `<h5>AI 앱 연결</h5><div class="ailink">
@@ -3839,6 +3840,10 @@
         return;
       }
       if (a === "ai-undo") { const r = await api.ai_change_undo(b.dataset.id); toast(r.ok ? r.message : r.error); await load(); return; }
+      if (a === "ai-undo-since") {  // after a run that went wrong: this item and everything after it, newest first
+        if (!(await dialog({ title: "AI가 바꾼 것 모두 되돌리기", body: `${b.dataset.at || "이 항목"} 이후 AI 앱이 바꾼 것을 새것부터 모두 되돌립니다. 그 뒤에 내가 고친 항목은 건너뜁니다.`, ok: "모두 되돌리기", cancel: "취소" }))) return;
+        const r = await api.ai_change_undo_since(b.dataset.id); toast(r.ok ? r.message : r.error); await load(); return;
+      }
       if (a === "ailink-codex") { const r = await api.ai_link_open_codex(null); toast(r.ok ? "Codex를 열었습니다 · Lecture Hub 도구가 이번 실행에 연결되어 있습니다" : r.error); return; }
       if (a === "ailink-disconnect") { const r = await api.ai_link_disconnect(b.dataset.id); toast(r.ok ? "연결을 뺐습니다 · 그 앱을 다시 시작하세요" : r.error); await load(); return; }
       if (a === "ailink-connect") {

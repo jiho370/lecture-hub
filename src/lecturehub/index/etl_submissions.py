@@ -22,8 +22,10 @@ from pathlib import Path
 
 KST = timezone(timedelta(hours=9))
 FLAGS = ("missing", "late", "excused")
-DONE = ("submitted", "graded", "excused")   # these leave the calendar (kept under "제출함")
-LABELS = {"submitted": "제출함", "graded": "제출함", "excused": "면제", "missing": "누락", "open": "미제출"}
+DONE = ("submitted", "excused")   # these leave the calendar (kept under "제출함")
+# "graded" here is graded WITHOUT any submission record (a paper hand-in, or a 0 entered for nothing handed in): it
+# stays with the unsubmitted ones and says so (integration review: it used to hide as 제출함)
+LABELS = {"submitted": "제출함", "graded": "채점됨 · 제출 기록 없음", "excused": "면제", "missing": "누락", "open": "미제출"}
 MAX_FILES = 20
 
 
@@ -55,10 +57,11 @@ def clean(raw) -> dict | None:
     for item in raw.get("attachments") or []:
         if not isinstance(item, dict):
             continue
-        try:
-            size = max(0, int(item.get("size") or 0))
+        raw_size = item.get("size")
+        try:  # unknown stays unknown (None): only a size eTL states as 0 is a 0-byte file
+            size = max(0, int(raw_size)) if raw_size is not None and not isinstance(raw_size, bool) else None
         except (TypeError, ValueError):
-            size = 0
+            size = None
         files.append({"name": str(item.get("display_name") or item.get("filename") or "")[:200], "size": size})
     if files:
         out["files"] = files[:MAX_FILES]
@@ -66,18 +69,21 @@ def clean(raw) -> dict | None:
 
 
 def state(submission) -> str:
-    """excused | submitted | graded | missing | open, from a ``clean`` submission (None counts as open)."""
+    """excused | missing | submitted | graded | open, from a ``clean`` submission (None counts as open).
+
+    Missing is checked before anything that could look handed in, and "graded" means graded with no submission
+    record (``submitted_at`` empty) — neither may hide an assignment that was not handed in (integration review)."""
     if not isinstance(submission, dict):
         return "open"
     if submission.get("excused") is True:
         return "excused"
+    if submission.get("missing") is True:
+        return "missing"
     workflow = submission.get("workflow_state")
     if submission.get("submitted_at") or workflow in ("submitted", "pending_review"):
         return "submitted"
     if workflow == "graded":
         return "graded"
-    if submission.get("missing") is True:
-        return "missing"
     return "open"
 
 
@@ -109,7 +115,8 @@ def check(item: dict) -> list[str]:
     problems = []
     for entry in files:
         name = str(entry.get("name") or "이름 없는 파일")
-        if int(entry.get("size") or 0) == 0:
+        size = entry.get("size")
+        if isinstance(size, int) and not isinstance(size, bool) and size == 0:  # unknown (None) is not 0 bytes
             problems.append(f"0바이트 파일: {name}")
         if allowed and _ext(name) not in allowed:
             problems.append(f"허용되지 않은 형식({', '.join(allowed)}만 허용): {name}")

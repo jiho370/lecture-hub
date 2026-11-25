@@ -128,14 +128,37 @@ def term_prefix(root: Path) -> str:
     return f"{year}-{found[2]}"
 
 
+_BRACKETS = re.compile(r"\[[^\[\]]{0,80}\]|【[^【】]{0,80}】")
+_PARENS = re.compile(r"\([^()]{0,80}\)|（[^（）]{0,80}）")
+_SECTION_TAIL = re.compile(r"(?:[-_\s]+(?:\d{1,3}|\d{1,3}\s*분반|분반\s*\d{1,3}))$")
+
+
+def _name_key(name: str, parens: bool) -> str:
+    text = _BRACKETS.sub(" ", name)
+    if parens:
+        text = _PARENS.sub(" ", text)
+    text = _SECTION_TAIL.sub("", text.strip())
+    return "".join(text.split()).lower()
+
+
 def match_subject(course_name: str, subjects: dict[str, str]) -> str | None:
-    """The folder of the timetable subject this course name is, or contains (the longest such subject).
-    Other schools' Canvas sites name courses like "[2026-2] 도시계획론-01" or "도시계획론 (Urban Planning)"."""
+    """The folder of the timetable subject this course name IS, for other schools' Canvas sites that name courses like
+    "[2026-2] 도시계획론-01" or "도시계획론 (Urban Planning)": the names are compared without the [term] tag, the
+    section number and spaces (then also without a "(…)" part). Only one subject may fit; a name that merely contains
+    a subject ("응용통계학" for "통계") or fits two subjects stays unmatched, so another course's notices and
+    assignments never land in a folder whose course the user allowed (integration review)."""
     if course_name in subjects:
         return subjects[course_name]
-    squeezed = "".join(course_name.split())
-    inside = [s for s in subjects if len("".join(s.split())) >= 2 and "".join(s.split()) in squeezed]
-    return subjects[max(inside, key=len)] if inside else None
+    for parens in (False, True):
+        key = _name_key(course_name, parens)
+        if len(key) < 2:
+            continue
+        hits = {folder for subject, folder in subjects.items() if _name_key(subject, parens) == key}
+        if len(hits) == 1:
+            return hits.pop()
+        if hits:
+            return None  # two subjects fit: leave it for the user
+    return None
 
 
 def fetch_assignments(root: Path, token: str, fetch: Fetch = _http) -> dict:
@@ -218,6 +241,7 @@ def sync(root: Path, *, force: bool = False, fetch: Fetch = _http, token: str | 
                                    "error_at": now})
         return {"state": "error", "error": error}
     _write(Path(root) / "_lecturehub" / "etl" / "assignments.json", found["items"])
+    # with_submission: this list was asked with include[]=submission (D-077) — etl_news compares only from such a fetch
     _write(_state_path(root), {"ok_at": now, "count": len(found["items"]), "courses": found["courses"],
-                               "unmatched": found["unmatched"]})
+                               "unmatched": found["unmatched"], "with_submission": True})
     return {"state": "synced", "count": len(found["items"]), "unmatched": found["unmatched"]}

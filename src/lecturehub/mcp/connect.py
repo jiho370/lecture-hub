@@ -41,7 +41,17 @@ _ANY_HEADER = re.compile(r"^\s*\[")
 
 
 class ConfigError(Exception):
-    """The file cannot be changed safely; ``str()`` says why, in Korean."""
+    """The file cannot be changed safely; ``str()`` says why, in Korean. ``original``: the user's own text that made
+    it stop (shown in the dialog instead of being replaced), when there is one."""
+
+    def __init__(self, message: str, original: str | None = None) -> None:
+        super().__init__(message)
+        self.original = original
+
+
+HAND_KEYS = frozenset({"command", "args", "env", "default_tools_approval_mode"})
+HAND_TABLE = ("config.toml에 직접 넣은 [mcp_servers.lecturehub] 설정에 Lecture Hub가 넣지 않는 항목(시작 시간 제한·환경 변수 등)이 "
+              "있어 바꾸지 않았습니다. 그 설정을 지우거나 고친 뒤 다시 눌러 주세요. 지금 들어 있는 내용:")
 
 
 def codex_path() -> Path:
@@ -183,6 +193,9 @@ def preview(app: str) -> dict:
     """What [연결] will write: {"path", "text", "digest"} for the confirmation dialog and its one-time token."""
     if supported(app):
         raise ConfigError(supported(app))
+    if app == "codex":
+        current, _ = _read(codex_path())
+        _check_hand_table(current, codex_path())
     text = codex_block() if app == "codex" else f'"{SERVER_NAME}": {claude_value()}'
     path = path_of(app)
     digest = hashlib.sha256(f"{app}\0{path}\0{text}".encode()).hexdigest()
@@ -191,13 +204,31 @@ def preview(app: str) -> dict:
 
 # ------------------------------------------------------------------ writing
 def _write(path: Path, text: str, bom: bool, original: bytes | None) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    backup = path.with_name(path.name + BACKUP_SUFFIX)
-    if original is not None and not backup.exists():
-        shutil.copy2(path, backup)  # once: the file as it was before Lecture Hub first touched it
-    part = path.with_name(path.name + ".lecturehub-part")
-    part.write_bytes((b"\xef\xbb\xbf" if bom else b"") + text.encode("utf-8"))
-    os.replace(part, path)
+    """Atomic: a temporary file of its own name in the same folder, flushed to disk, then put in place. A settings
+    file that is a symbolic link stays a link: the file it points to is the one replaced (integration review)."""
+    import tempfile
+
+    target = Path(os.path.realpath(path)) if path.is_symlink() else path
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        backup = path.with_name(path.name + BACKUP_SUFFIX)
+        if original is not None and not backup.exists():
+            shutil.copy2(target, backup)  # once: the file as it was before Lecture Hub first touched it
+        handle, part = tempfile.mkstemp(prefix=target.name + ".", suffix=".lecturehub-part", dir=target.parent)
+        try:
+            with os.fdopen(handle, "wb") as out:
+                out.write((b"\xef\xbb\xbf" if bom else b"") + text.encode("utf-8"))
+                out.flush()
+                os.fsync(out.fileno())
+            os.replace(part, target)
+        except BaseException:
+            try:
+                os.unlink(part)
+            except OSError:
+                pass
+            raise
+    except OSError as exc:
+        raise ConfigError(f"설정 파일을 쓰지 못해 그대로 두었습니다: {path} ({type(exc).__name__})") from exc
 
 
 def _original(path: Path) -> bytes | None:
@@ -246,25 +277,56 @@ def _codex_strip(text: str) -> tuple[str, int | None]:
     return text[:begin] + text[stop:], begin
 
 
-def _codex_strip_hand_table(text: str) -> tuple[str, int | None]:
-    """Remove a ``[mcp_servers.lecturehub]`` table (and its subtables) the user typed in, as whole lines. Blank lines
-    at the end of it stay (they separate the next table)."""
+def _codex_hand_table(text: str) -> tuple[str, int | None, str]:
+    """(text without, where it was, the removed text) of a ``[mcp_servers.lecturehub]`` table (and its subtables)
+    the user typed in, as whole lines. Blank and comment lines at the end of it stay: they separate, or describe, the
+    next table (integration review: a comment block above the next table was lost)."""
     lines = text.splitlines(keepends=True)
-    out, at, inside, found, blanks = [], None, False, False, []
+    out, removed, tail = [], [], []
+    at, inside, found = None, False, False
     for line in lines:
         if _HEADER.match(line.rstrip("\r\n")):
-            inside, found, blanks = True, True, []
+            removed += tail
+            inside, found, tail = True, True, []
             if at is None:
                 at = sum(len(x) for x in out)
+            removed.append(line)
             continue
         if inside and _ANY_HEADER.match(line):
             inside = False
-            out += blanks
+            out += tail
+            tail = []
         if not inside:
             out.append(line)
+        elif not line.strip() or line.lstrip().startswith("#"):
+            tail.append(line)
         else:
-            blanks = blanks + [line] if not line.strip() else []
-    return ("".join(out), at) if found else (text, None)
+            removed += tail + [line]
+            tail = []
+    out += tail
+    return ("".join(out), at, "".join(removed)) if found else (text, None, "")
+
+
+def _codex_strip_hand_table(text: str) -> tuple[str, int | None]:
+    rest, at, _ = _codex_hand_table(text)
+    return rest, at
+
+
+def _check_hand_table(text: str, path: Path) -> None:
+    """A hand-typed table is replaced only when it holds nothing but what [연결] writes itself (command, args, the
+    same env, the approval mode we set). Anything else — a start-up timeout, other env values, … — would be lost, so
+    nothing is changed and the user sees their own text (integration review)."""
+    if not text.strip() or _marked(text) is not None:
+        return
+    current = (_parse_toml(text, path).get("mcp_servers") or {}).get(SERVER_NAME)
+    if not isinstance(current, dict):
+        return
+    extra = set(current) - HAND_KEYS
+    env_differs = (current.get("env") or None) != (entry().get("env") or None)
+    approval_differs = current.get("default_tools_approval_mode", APPROVAL) != APPROVAL
+    if extra or env_differs or approval_differs:
+        _, _, original = _codex_hand_table(text)
+        raise ConfigError(HAND_TABLE + "\n" + (original.strip() or f"[mcp_servers.{SERVER_NAME}]"), original=original)
 
 
 def connect_codex(program: str | None = None) -> dict:
@@ -272,6 +334,7 @@ def connect_codex(program: str | None = None) -> dict:
     original = _original(path)
     text, bom = _read(path)
     before = _parse_toml(text, path)
+    _check_hand_table(text, path)
     newline = "\r\n" if "\r\n" in text else "\n"
     span = _marked(text)
     rest, at = _codex_strip(text)
@@ -312,6 +375,11 @@ def disconnect_codex() -> dict:
     if at is None:
         return status("codex")  # nothing of ours (a hand-typed entry stays)
     after = _parse_toml(rest, path)
+    if (after.get("mcp_servers") or {}).get(SERVER_NAME) is not None:
+        # a [mcp_servers.lecturehub.…] part typed outside our markers would stay behind as a server without a command
+        # (integration review): leave the file as it is and say what to remove
+        raise ConfigError(f"config.toml에 Lecture Hub 표시 밖에 직접 넣은 [mcp_servers.{SERVER_NAME}.…] 부분이 있어 연결을 해제하지 "
+                          "않았습니다. 그 부분을 먼저 지운 뒤 다시 눌러 주세요(지우지 않으면 Codex가 실행할 명령 없는 설정이 남습니다).")
     if _without(after, "mcp_servers", SERVER_NAME) != _without(before, "mcp_servers", SERVER_NAME):
         raise ConfigError("config.toml을 안전하게 고칠 수 없어 그대로 두었습니다.")
     _write(path, rest, bom, _original(path))
@@ -486,8 +554,17 @@ def codex_args(exe: str, workspace: Path, lecture_id: str | None = None, program
     return args
 
 
-def open_codex(lecture_id: str | None = None, *, launcher=None) -> None:
-    """Open the user's Codex in a new console (as the note button does, ``ai/process.py``)."""
+def codex_env() -> dict[str, str]:
+    """The console's environment: API keys taken out, so Codex uses the user's ChatGPT login."""
+    env = dict(os.environ)
+    env.pop("OPENAI_API_KEY", None)
+    env.pop("CODEX_API_KEY", None)
+    return env
+
+
+def open_codex(lecture_id: str | None = None, *, launcher=None, popen=None) -> None:
+    """Open the user's Codex in a new console (as the note button does, ``ai/process.py``). ``launcher`` replaces the
+    whole start (the app's test hook); ``popen`` only the process call, so the checks and the environment run."""
     import subprocess
 
     from lecturehub.ai.codex import CodexEngine
@@ -504,10 +581,8 @@ def open_codex(lecture_id: str | None = None, *, launcher=None) -> None:
     if launcher:
         launcher(command, workspace)
         return
-    env = dict(os.environ)
-    env.pop("OPENAI_API_KEY", None)
-    env.pop("CODEX_API_KEY", None)
-    subprocess.Popen(command, cwd=workspace, env=env, creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+    (popen or subprocess.Popen)(command, cwd=workspace, env=codex_env(),
+                                creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
 
 
 def connect(app: str) -> dict:

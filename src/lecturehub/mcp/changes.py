@@ -117,6 +117,14 @@ def records(root: Path) -> list[dict]:
     return out
 
 
+def count_since(root: Path, since_ms: int) -> int:
+    """Changes AI apps made from ``since_ms`` on (undone ones count, voided ones do not): the daily cap."""
+    every = records(root)
+    void = {r["void_of"] for r in every if isinstance(r.get("void_of"), str)}
+    return sum(1 for r in every if isinstance(r.get("id"), str) and "tool" in r and r["id"] not in void
+               and isinstance(r.get("at_ms"), int) and r["at_ms"] >= since_ms)
+
+
 def recent(root: Path, limit: int = 30) -> list[dict]:
     """The latest changes, newest first, each with ``undone`` (and when) and ``undoable``."""
     every = records(root)
@@ -125,7 +133,7 @@ def recent(root: Path, limit: int = 30) -> list[dict]:
     changes = [r for r in every if isinstance(r.get("id"), str) and "tool" in r and r["id"] not in void]
     out = []
     for r in reversed(changes[-limit:]):
-        out.append({"id": r["id"], "at": r.get("at"), "tool": r.get("tool"), "course": r.get("course"),
+        out.append({"id": r["id"], "at": r.get("at"), "at_ms": r.get("at_ms"), "tool": r.get("tool"), "course": r.get("course"),
                     "summary": r.get("summary"), "undone": r["id"] in undone, "undone_at": undone.get(r["id"]),
                     "undoable": r["id"] not in undone and isinstance(r.get("undo"), dict)})
     return out
@@ -227,6 +235,31 @@ def undo(root: Path, change_id: str) -> dict:
     return {"ok": True, "message": message}
 
 
+def undo_since(root: Path, change_id: str) -> dict:
+    """"이 시각 이후 AI가 바꾼 것 모두 되돌리기": every change from that one's time on, newest first (so an edit is
+    taken back before the add it edited), each with ``undo``. One that was changed since, already undone or cannot be
+    undone is skipped and counted, never forced. Returns {"ok", "undone", "skipped", "message"}."""
+    every = records(root)
+    start = next((r for r in every if r.get("id") == change_id and "tool" in r), None)
+    if start is None or not isinstance(start.get("at_ms"), int):
+        raise WriteRefused("되돌릴 항목을 찾지 못했습니다.")
+    undone = {r["undo_of"] for r in every if isinstance(r.get("undo_of"), str)}
+    void = {r["void_of"] for r in every if isinstance(r.get("void_of"), str)}
+    since = start["at_ms"]
+    wanted = [r for r in every if isinstance(r.get("id"), str) and "tool" in r and isinstance(r.get("at_ms"), int)
+              and r["at_ms"] >= since and r["id"] not in undone and r["id"] not in void and isinstance(r.get("undo"), dict)]
+    done, skipped = 0, []
+    for record in reversed(wanted):  # the log is in time order: newest first
+        try:
+            undo(root, record["id"])
+            done += 1
+        except WriteRefused as exc:
+            skipped.append({"id": record["id"], "summary": record.get("summary"), "why": str(exc)})
+    message = f"{done}건을 되돌렸습니다." + (f" {len(skipped)}건은 그 뒤에 바뀌었거나 되돌릴 수 없어 그대로 두었습니다."
+                                         if skipped else "")
+    return {"ok": True, "undone": done, "skipped": skipped, "message": message}
+
+
 def _undo_calendar(connection: sqlite3.Connection, info: dict) -> str:
     from lecturehub.index import calendar_events
 
@@ -244,7 +277,8 @@ def _undo_calendar(connection: sqlite3.Connection, info: dict) -> str:
 
 def _undo_note(connection: sqlite3.Connection, root: Path, info: dict, moved: list) -> str:
     """Unlink the note from its lecture and move the page the AI app wrote out of the course folder into
-    ``_lecturehub/ai_link/되돌린 정리본`` (kept, never deleted). A page edited since stays where it is."""
+    ``_lecturehub/ai_link/되돌린 정리본`` (kept, never deleted). A page edited since (by the user, the /lecture-note
+    skill, …) is not undone at all: it stays attached and where it is (integration review)."""
     from lecturehub.core.events import append as event
 
     row = connection.execute("SELECT lecture_ids, path, inputs FROM StudyArtifact WHERE id = ?",
@@ -261,16 +295,15 @@ def _undo_note(connection: sqlite3.Connection, root: Path, info: dict, moved: li
         import hashlib
 
         if hashlib.sha256(page.read_bytes()).hexdigest() != info.get("sha256"):
-            message = "정리본을 회차에서 뗐습니다. 파일은 그 뒤에 고쳐져 있어 그 자리에 두었습니다."
-        else:
-            target_dir = folder(root) / UNDONE_NOTES
-            target_dir.mkdir(parents=True, exist_ok=True)
-            new_path, n = target_dir / page.name, 1
-            while new_path.exists():
-                n += 1
-                new_path = target_dir / f"{page.stem}_{n}{page.suffix}"
-            page.replace(new_path)
-            moved.append((new_path, page))
+            raise WriteRefused(CHANGED_SINCE)  # edited since: stays attached and where it is
+        target_dir = folder(root) / UNDONE_NOTES
+        target_dir.mkdir(parents=True, exist_ok=True)
+        new_path, n = target_dir / page.name, 1
+        while new_path.exists():
+            n += 1
+            new_path = target_dir / f"{page.stem}_{n}{page.suffix}"
+        page.replace(new_path)
+        moved.append((new_path, page))
     else:
         message = "정리본을 회차에서 뗐습니다(파일은 이미 없었습니다)."
     inputs.update(undone_at=_now()[1], undone_from=str(page))

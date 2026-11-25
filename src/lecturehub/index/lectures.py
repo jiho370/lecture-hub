@@ -223,15 +223,22 @@ def lecture_detail(connection: sqlite3.Connection, lecture_id: str) -> dict:
             "ORDER BY m.title", (lecture_id,))]
     notes = []
     # Note files only; evidence-linked notes (kind lecture_note) live in the DB and load via study.notes (S4).
-    for r in connection.execute("SELECT id, path, kind, lecture_ids, created_by FROM StudyArtifact "
+    for r in connection.execute("SELECT id, path, kind, lecture_ids, created_by, inputs FROM StudyArtifact "
                                 "WHERE kind != 'lecture_note'"):
         try:
             ids = json.loads(r[3] or "[]")
         except ValueError:
             ids = []
         if lecture_id in ids:
-            notes.append({"id": r[0], "path": r[1], "kind": r[2], "exists": Path(r[1]).is_file(),
-                          "by_ai_app": r[4] == "ai_app"})  # D-076: saved by an AI app through the AI app link
+            note = {"id": r[0], "path": r[1], "kind": r[2], "exists": Path(r[1]).is_file(),
+                    "by_ai_app": r[4] == "ai_app"}  # D-076: saved by an AI app through the AI app link
+            if note["by_ai_app"]:  # who wrote it, as stored when it was saved (honesty rule §8.14C)
+                try:
+                    written = json.loads(r[5] or "{}").get("written_by")
+                except (ValueError, AttributeError):
+                    written = None
+                note["written_by"] = written if isinstance(written, str) and written else "AI 앱이 씀"
+            notes.append(note)
     detail = {
         "id": row[0], "date": row[1], "weekday": WEEKDAYS[d.weekday()], "session_index": row[2], "title": row[3],
         "lecture_type": row[4], "course_id": row[5], "course": row[6], "course_code": row[7], "n": n,

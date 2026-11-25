@@ -967,6 +967,22 @@ class Backend:
         self._bump_library()
         return {**self.ai_link_status(), **result}
 
+    def ai_change_undo_since(self, change_id: str) -> dict:
+        """"이 시각 이후 모두 되돌리기": every AI change from that item's time on, newest first; what was changed since
+        is skipped and counted (integration review: one click after a prompt-injection run)."""
+        from lecturehub.mcp import changes
+
+        if self.needs_setup:
+            return {"ok": False, "error": "처음 설정을 먼저 마치세요."}
+        try:
+            result = changes.undo_since(self.root, str(change_id))
+        except changes.WriteRefused as exc:
+            return {**self.ai_link_status(), "ok": False, "error": str(exc)}
+        applog.LOG.info("AI 앱 연결: AI가 바꾼 것 %d건을 되돌림(건너뜀 %d건)", result["undone"], len(result["skipped"]))
+        if result["undone"]:
+            self._bump_library()
+        return {**self.ai_link_status(), **result}
+
     def ai_link_disconnect(self, app: str) -> dict:
         """[연결 해제]: takes out exactly what [연결] added (no dialog: it only narrows)."""
         from lecturehub.mcp import connect

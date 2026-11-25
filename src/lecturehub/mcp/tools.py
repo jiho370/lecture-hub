@@ -140,7 +140,8 @@ DEFINITIONS = [
                    "offset": _OFFSET})),
     _tool("list_assignments", "eTL 과제",
           "허용한 과목의 eTL 과제를 마감순으로 돌려줍니다: 제목, 마감(due, 한국 시각), 내 제출 상태(state: submitted 냄 · "
-          "excused 면제 · missing 누락 · open 아직 안 냄), late(늦게 냄), 낸 시각, eTL 주소. 점수·성적은 앱이 받지 않으므로 없습니다. "
+          "excused 면제 · missing 누락 · open 아직 안 냄 · graded_no_submission 채점됐지만 제출 기록 없음), late(늦게 냄), "
+          "낸 시각, eTL 주소. 점수·성적은 앱이 받지 않으므로 없습니다. "
           "앱이 마지막으로 받아 둔 것 기준이며 그 시각(synced_at)을 함께 줍니다. 길면 next_offset으로 이어 읽으세요.",
           _schema({"course": _COURSE,
                    "include_submitted": {"type": "boolean", "description": "낸·면제된 과제도 넣을지(기본 true)"},
@@ -829,8 +830,10 @@ def list_calendar(connection: sqlite3.Connection, gate: Gate, arguments: dict) -
                 "source": "AI 앱" if row.get("by_ai_app") else
                 {"user": "사용자 입력", "etl": "eTL", "transcript": "수업 중 발언"}.get(row["source"], row["source"]),
                 "status": "candidate" if row["status"] == "candidate" else "confirmed",
-                # D-076: only events an AI app added may be changed or cancelled by an AI app
-                "ai_app_can_change": True if row.get("by_ai_app") and row["status"] == "confirmed" else None}
+                # D-076: only events an AI app added, and nobody changed in the app since, may be changed or
+                # cancelled by an AI app (the same test as writes._ai_event)
+                "ai_app_can_change": True if row.get("by_ai_app") and row["status"] == "confirmed"
+                and calendar_events.last_change_by(connection, row["id"]) == "ai_app" else None}
         if row["status"] == "candidate":
             item["evidence"] = _evidence(gate, connection, row.get("evidence"), row["course_id"])
         items.append(item)
@@ -918,13 +921,15 @@ def list_assignments(connection: sqlite3.Connection, gate: Gate, arguments: dict
         found = etl_submissions.summary(row) or {"state": "unknown", "done": False, "late": False}
         if found["done"] and arguments.get("include_submitted") is False:
             continue
-        state = "submitted" if found["state"] == "graded" else found["state"]  # graded is not shown apart: no grades
+        state = found["state"]
+        if state == "graded":  # never a grade: graded counts as handed in only when eTL has a submission time
+            state = "submitted" if found.get("submitted_at") else "graded_no_submission"
         rows.append(compact({"assignment_id": str(row["id"]), "course": row["course"],
                              "title": _cut(str(row.get("title") or ""), SHORT), "due": str(row.get("due") or ""),
                              "state": state, "late": True if found.get("late") else None,
                              "submitted_at": found.get("submitted_at"),
                              "url": _cut(row["url"], 500) if isinstance(row.get("url"), str) else None}))
-    rows.sort(key=lambda r: (r["due"], r["title"], r["assignment_id"]))
+    rows.sort(key=lambda r: (r.get("due") or "", r.get("title") or "", r.get("assignment_id") or ""))  # compact drops ""
     stamp = etl_submissions.fetched_at(gate.root)
     try:
         synced = datetime.fromtimestamp(stamp).astimezone().isoformat(timespec="minutes") if stamp else None

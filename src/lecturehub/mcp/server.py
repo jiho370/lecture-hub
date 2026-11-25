@@ -49,7 +49,8 @@ class Server:
 
     def __init__(self) -> None:
         self.initialized = False
-        self.written_by = "ChatGPT가 씀"  # the label a saved note carries; "Claude가 씀" for a Claude client
+        self.written_by = writes.DEFAULT_AUTHOR  # the label a saved note carries, from the client's name (initialize)
+        self.burst = writes.Burst()  # changes this connection made lately (a cap per server process)
 
     # ---------- protocol
     def handle(self, message) -> dict | None:
@@ -83,9 +84,7 @@ class Server:
         asked = params.get("protocolVersion")
         self.initialized = True
         client = params.get("clientInfo")
-        name = client.get("name") if isinstance(client, dict) else None
-        if isinstance(name, str) and "claude" in name.lower():
-            self.written_by = "Claude가 씀"
+        self.written_by = writes.author_for(client.get("name") if isinstance(client, dict) else None)
         return {"protocolVersion": asked if asked in PROTOCOL_VERSIONS else LATEST,
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": "lecturehub", "title": "Lecture Hub", "version": _version()},
@@ -97,7 +96,9 @@ class Server:
         if not isinstance(name, str) or not (name in tools.HANDLERS or write):
             return _error(request_id, INVALID_PARAMS, "unknown tool")
         if write and not access.write_enabled():  # not listed now: a clear refusal, nothing is read or checked
-            payload, is_error = writes.run(name, {}, self.written_by)
+            payload, is_error = {"error": access.WRITE_OFF}, True
+        elif write and self.burst.full():
+            payload, is_error = {"error": writes.TOO_MANY}, True
         else:
             try:
                 arguments = tools.check_arguments(name, params.get("arguments"),
@@ -105,6 +106,8 @@ class Server:
             except tools.InvalidArguments as exc:
                 return _error(request_id, INVALID_PARAMS, str(exc))
             payload, is_error = writes.run(name, arguments, self.written_by) if write else run_tool(name, arguments)
+            if write and not is_error and isinstance(payload, dict) and payload.get("change_id"):
+                self.burst.note()
         count = payload.get("count") if isinstance(payload, dict) else None
         applog.LOG.info("AI 앱 연결: %s · %s건%s", name, count if count is not None else "-", " · 거절/오류" if is_error else "")
         text = _clean(json.dumps(payload, ensure_ascii=False))

@@ -31,6 +31,12 @@ CLOSE_WHILE_RECORDING = ("녹음 중입니다", "창을 닫지 않고 작업 표
 CONSENT_UNCONFIRMED = "동의 확인 창을 거치지 않아 동의를 저장하지 않았습니다. 다시 눌러 주세요."
 PERMISSION_UNCONFIRMED = "확인 창을 거치지 않아 녹음 허락을 바꾸지 않았습니다. 다시 눌러 주세요."
 CONSENT_TOKEN_TTL_S = 300
+# [Codex에 연결] / [Claude 데스크톱에 연결]: what connecting means once "AI 앱이 고칠 수 있게" is on (integration review)
+AI_WRITES_WARNING = ("주의: 설정 › AI의 'AI 앱이 고칠 수 있게'를 켜 두면, 연결한 AI 앱은 허용한 과목의 일정 넣기·고치기, 후보 확정·무시, "
+                     "정리본 저장을 Lecture Hub가 따로 묻지 않고 바로 합니다. 전사·공지·자료에 숨은 문장이 AI 앱을 속여 바꾸게 할 수도 "
+                     "있습니다. 휴강은 후보로만 들어가고, 10분에 30건·하루 200건까지만 바꾸며, 바뀐 것은 'AI가 바꾼 것'에서 하나씩 또는 "
+                     "어느 시각 이후 모두 되돌릴 수 있습니다.")
+CODEX_APPROVE_NOTE = " Codex도 이 도우미의 도구를 매번 묻지 않고 실행하도록 설정됩니다(default_tools_approval_mode = \"approve\")."
 CONSENT_TITLES = {"gemini_transcribe": "Google로 녹음을 보낼까요?",
                   "google_live": "Google로 수업 소리를 보낼까요?", "claude_qa": "Anthropic으로 자료 글을 보낼까요?",
                   "whisper_groq": "Groq로 녹음을 보낼까요?", "mai_playground": "Microsoft로 녹음을 보낼까요?",
@@ -462,6 +468,9 @@ class Api:
     def ai_change_undo(self, change_id):
         return self._backend.ai_change_undo(str(change_id or ""))
 
+    def ai_change_undo_since(self, change_id):
+        return self._backend.ai_change_undo_since(str(change_id or ""))
+
     def ai_link_disconnect(self, app):
         return self._backend.ai_link_disconnect(str(app or ""))
 
@@ -473,16 +482,20 @@ class Api:
         app = str(app or "")
         if app not in connect.APPS:
             return {"ok": False, "error": "알 수 없는 앱입니다."}
+        window = self._main
         try:
             shown = connect.preview(app)
         except connect.ConfigError as exc:
+            if exc.original and window is not None and hasattr(window, "create_confirmation_dialog"):
+                # the user's own hand-typed entry is shown, not replaced (integration review)
+                window.create_confirmation_dialog("연결하지 않았습니다", str(exc))
             return {"ok": False, "error": str(exc)}
-        window = self._main
         if window is None or not hasattr(window, "create_confirmation_dialog"):
             return {"ok": False, "error": "확인 창을 띄우지 못했습니다."}
         message = (f"{shown['label']} 설정 파일에 Lecture Hub 연결을 넣을까요?\n\n파일: {shown['path']}\n\n넣을 내용:\n{shown['text']}\n"
                    "다른 설정은 건드리지 않고, 처음 고칠 때 원래 파일을 같은 폴더에 .lecturehub-bak으로 남깁니다. "
-                   "[연결 해제]를 누르면 이 부분만 지웁니다. 넣은 뒤 그 앱을 다시 시작하세요.")
+                   "[연결 해제]를 누르면 이 부분만 지웁니다. 넣은 뒤 그 앱을 다시 시작하세요.\n\n" + AI_WRITES_WARNING
+                   + (CODEX_APPROVE_NOTE if app == "codex" else ""))
         if not window.create_confirmation_dialog(f"{shown['label']}에 연결", message):
             return {"ok": True, "yes": False}
         import secrets

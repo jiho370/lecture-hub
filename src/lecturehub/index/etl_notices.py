@@ -18,10 +18,12 @@ Rules, the same as the transcript path unless said otherwise:
   the app closes (``class_notices.Halt`` → ``Stopped``; the announcement is read again next round, no wait).
 - **Once per announcement**: ``notices/etl_state.json`` keeps a fingerprint of each announcement's title and text. An
   announcement is sent when it is new or its text was edited; a failed send is retried like a lecture's (at most
-  ``MAX_SENDS`` requests per text, after 1 h and 4 h), then not again until the text changes. Only announcements
-  posted in the last ``DAYS_BACK`` days are read (turning it on does not send the whole term).
-- **Quotes must be in the announcement as written** (AGENTS §2.8): a finding whose quote is not found in the
-  announcement's lines is dropped. Candidates are never confirmed by themselves (D-052) and are not added when the
+  ``MAX_SENDS`` requests per text, after 1 h and 4 h), then not again until the title or text changes. Only
+  announcements posted in the last ``DAYS_BACK`` days are read (turning it on does not send the whole term), and at
+  most ``PER_ROUND`` per round (the rest follow in the next rounds).
+- **Quotes must be in the announcement as written** (AGENTS §2.8): a finding whose quote (``MIN_QUOTE`` characters
+  or more) is not found in the announcement's lines is dropped, and so is one whose quote or date_text names a
+  "M월 D일" that is not its date. Candidates are never confirmed by themselves (D-052) and are not added when the
   calendar already has that course, kind and day (``class_notices._already``).
 - What one request carries: the course's folder name, the announcement's title, text and posted date, today's date,
   that course's timetable, and that course's calendar entries and timetable exceptions from 7 days before the post
@@ -31,6 +33,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -44,6 +47,27 @@ DAYS_BACK = 28
 TEXT_CHARS = 12_000       # an announcement is rarely over 2,000 characters
 SOURCE_LABEL = "eTL 공지"
 STATE, STATUS = "etl_state.json", "etl_status.json"
+MIN_QUOTE = 10            # characters of a quote, as the prompt asks (10~80자)
+PER_ROUND = 5             # announcements sent in one round (turning it on does not send four weeks at once)
+_MONTH_DAY = re.compile(r"(\d{1,2})\s*월\s*(\d{1,2})\s*일")
+
+
+def _days_named(text: str) -> set[tuple[int, int]]:
+    return {(int(m), int(d)) for m, d in _MONTH_DAY.findall(text or "")}
+
+
+def _date_agrees(notice: dict, quotes: list[dict], day: date | None) -> bool:
+    """A "M월 D일" written in the quoted lines or in date_text must be the finding's date (integration review: the
+    quote check alone did not tie the date to the announcement). Nothing named, nothing to compare."""
+    named = set().union(*(_days_named(q["quote"]) for q in quotes)) | _days_named(str(notice.get("date_text") or ""))
+    if not named:
+        return True
+    return day is not None and (day.month, day.day) in named
+
+
+def _checked_quotes(lines, notice) -> list[dict]:
+    quotes = cn._verify(lines, notice.get("quotes")) if isinstance(notice, dict) else []
+    return [q for q in quotes if len(q["quote"]) >= MIN_QUOTE]
 
 
 def _posted_day(ann: dict, today: date) -> date:
@@ -135,16 +159,19 @@ def _set_status(root: Path, value: dict) -> None:
         pass
 
 
+def _day_of(notice: dict, posted: date) -> tuple[date | None, str]:
+    precision = notice.get("date_precision") if notice.get("date_precision") in ("day", "approx") else "unknown"
+    day = cn._parse_day(notice.get("date"), posted) if precision != "unknown" else None
+    return day, precision if day is not None else "unknown"
+
+
 def _store(connection, root: Path, ann: dict, course_id: str, notice: dict, quotes: list[dict], model: str,
            today: date) -> dict | None:
     """One checked finding → calendar candidate (when it has a day) + banner entry. None when nothing new."""
     kind = notice.get("kind") if notice.get("kind") in cn.KINDS else "other"
     cal_kind, label = cn.KINDS[kind]
     posted = _posted_day(ann, today)
-    precision = notice.get("date_precision") if notice.get("date_precision") in ("day", "approx") else "unknown"
-    day = cn._parse_day(notice.get("date"), posted) if precision != "unknown" else None
-    if day is None:
-        precision = "unknown"
+    day, precision = _day_of(notice, posted)
     summary = " ".join(str(notice.get("summary") or label).split())[:120]
     certainty = notice.get("certainty") if notice.get("certainty") in cn.CERTAINTY else "low"
     tail = day.isoformat() if day else hashlib.sha1(summary.encode()).hexdigest()[:8]
@@ -221,7 +248,7 @@ def scan(connection, root: Path, today: date, *, client=None, consent=None, busy
     state = state if isinstance(state, dict) else {}
     courses = {folder: cid for cid, folder in connection.execute("SELECT id, folder_name FROM Course")}
     added, needs = [], []
-    read = 0
+    read = sent = 0
     unavailable = halted = None
     recording = disabled = dirty = False
     login_checked = client is not None
@@ -252,6 +279,9 @@ def scan(connection, root: Path, today: date, *, client=None, consent=None, busy
         if background and (not cn.enabled() or cn.engine() != "codex"):
             disabled = True
             break
+        if background and sent >= PER_ROUND:  # the rest next round (10 minutes later)
+            result["more"] = True
+            break
         if busy is not None and busy():
             recording = True  # no local CLI process next to a recording (AGENTS §2.7)
             break
@@ -273,6 +303,7 @@ def scan(connection, root: Path, today: date, *, client=None, consent=None, busy
         if not cn._save(state_path, state):
             result["errors"].append({"announcement_id": key, "error": "읽은 기록을 저장할 수 없어 공지를 보내지 않았습니다"})
             break
+        sent += 1
         counted = cn._count_use(root, today, 1, len(prompt), "codex")
         before, answer, failure = cn._posts(client), None, None
         try:
@@ -314,9 +345,9 @@ def scan(connection, root: Path, today: date, *, client=None, consent=None, busy
         fresh = []
         notices = answer.get("notices")
         for notice in notices if isinstance(notices, list) else []:
-            quotes = cn._verify(lines, notice.get("quotes")) if isinstance(notice, dict) else []
-            if not quotes:
-                dropped += 1  # AGENTS §2.8: a finding whose quote is not in the announcement is thrown away
+            quotes = _checked_quotes(lines, notice)
+            if not quotes or not _date_agrees(notice, quotes, _day_of(notice, _posted_day(ann, today))[0]):
+                dropped += 1  # AGENTS §2.8: a finding whose quote (and date) is not in the announcement is thrown away
                 continue
             item = _store(connection, root, ann, course_id, notice, quotes, getattr(client, "model", "?"), today)
             if item:
