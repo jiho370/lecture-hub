@@ -155,6 +155,16 @@ def _showcase(connection, dest: Path, now: datetime, rich: list[dict], notes: li
         mm, ss = map(int, TRANSCRIPT[seq][0].split(":"))
         _quote(connection, eid, {"lecture_id": rich[0]["lecture_id"], "transcript_id": rich[0]["transcript_id"],
                                 "seq": seq, "at_ms": (mm * 60 + ss) * 1000, "quote": TRANSCRIPT[seq][1]}, now)
+    # A term's worth of dated items, so the month calendar is not empty outside this week: midterms five weeks ago,
+    # a presentation and a report in two weeks, finals in the term's last week (the class's own weekday and hour).
+    for course, kind, title, offset_days, start in [
+            ("관개배수공학", "exam", "중간고사", -35, "13:00"), ("토질역학", "exam", "중간고사", -34, "10:00"),
+            (COURSE, "exam", "중간고사", -33, "09:00"),
+            ("관개배수공학", "presentation", "관개 계획 발표", 16, "13:00"), ("토질역학", "report", "투수시험 보고서", 18, None),
+            ("관개배수공학", "exam", "기말고사", 21, "13:00"), ("토질역학", "exam", "기말고사", 22, "10:00"),
+            (COURSE, "exam", "기말고사", 23, "09:00")]:
+        cal.add(connection, kind=kind, title=title, day=str(monday + timedelta(days=offset_days)),
+                course_id=schedule.resolve_course(connection, course), start=start)
     cancel_day = monday + timedelta(days=3)
     closure = cal.add(connection, kind="closure", title="실험실 점검으로 휴강", day=str(cancel_day),
                       course_id=soil_id, source="transcript", status="candidate", source_ref="trial-confirmed")

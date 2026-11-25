@@ -144,5 +144,10 @@ def test_example_timetable_uses_three_hour_blocks(tmp_path):
     now = datetime(2026, 11, 26, 14, 0).astimezone()
     dest = tmp_path / "예시 학기"
     demo.make(dest, now=now)
-    classes = [c for d in Library(dest).week_view(now)["days"] for c in d["classes"]]
+    lib = Library(dest)
+    classes = [c for d in lib.week_view(now)["days"] for c in d["classes"]]
     assert classes and all(c["end_ms"] - c["start_ms"] == 170 * 60 * 1000 for c in classes)
+    # the month calendar is not empty outside this week: midterms behind, a presentation, a report and finals ahead
+    december = lib.calendar(2026, 12, now.date())["events"]
+    assert sum(e["kind"] == "exam" for e in december) == 3 and {"presentation", "report"} <= {e["kind"] for e in december}
+    assert sum(e["kind"] == "exam" for e in lib.calendar(2026, 10, now.date())["events"]) == 3
