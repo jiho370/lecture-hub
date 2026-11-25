@@ -16,6 +16,7 @@ from pathlib import Path
 from .demo_content import COURSE, COURSES, SLIDES, SOIL_TRANSCRIPT, TOPICS, TRANSCRIPT, UNIT_SLIDES, UNIT_TRANSCRIPT
 
 LECTURE_TITLE = "합리식과 도달시간"
+CLASS_LENGTH = timedelta(minutes=170)  # three-hour blocks, 09:00–11:50 (the week grid reads better than 75-minute ones)
 
 
 def default_dest() -> Path:
@@ -162,7 +163,7 @@ def _showcase(connection, dest: Path, now: datetime, rich: list[dict], notes: li
     cal.set_status(connection, closure, "confirmed", "발언을 듣고 날짜 확인")
     schedule.add_exceptions(connection, [cancel_day], course_id=soil_id, kind="휴강", note="실험실 점검 · 수업 중 안내 확인")
     makeup_day = monday + timedelta(days=4)
-    makeup_note = "15:00-16:15 실험실 점검에 따른 보강 · 강의실: 301호"
+    makeup_note = "15:00-17:50 실험실 점검에 따른 보강 · 강의실: 301호"
     exception = schedule.add_exceptions(connection, [makeup_day], course_id=soil_id, kind="보강", note=makeup_note)
     etl = dest / "_lecturehub" / "etl"
     etl.mkdir(parents=True, exist_ok=True)
@@ -204,7 +205,10 @@ def _showcase(connection, dest: Path, now: datetime, rich: list[dict], notes: li
                       start="09:00", note="계산기 · 유출계수·도달시간·IDF 곡선", source_ref="ai_app:trial-quiz", by="ai_app")
     log(changes.entry("add_calendar_event", COURSE, "중간 점검 퀴즈 준비 일정 추가",
                                       {"kind": "calendar", "event_id": exam_id, "after": cal.snapshot(connection, exam_id)}))
-    note_row = connection.execute("SELECT id,path,lecture_ids FROM StudyArtifact WHERE path=?", (notes[0]["html"],)).fetchone()
+    # by lecture, not by the path the note job returned: a temp folder can be spelled two ways (8.3 short name on the
+    # build machine), and then the path never matched (self-check of the built app, 2026-11-26)
+    note_row = connection.execute("SELECT id,path,lecture_ids FROM StudyArtifact WHERE kind='note' AND lecture_ids LIKE ? "
+                                  "ORDER BY rowid DESC", (f'%{rich[0]["lecture_id"]}%',)).fetchone()
     log(changes.entry("save_note", COURSE, "합리식과 도달시간 정리본 저장",
                                       {"kind": "note", "artifact_id": note_row[0], "path": note_row[1],
                                        "lecture_ids": json.loads(note_row[2]), "sha256": hashlib.sha256(Path(note_row[1]).read_bytes()).hexdigest()}))
@@ -252,9 +256,9 @@ def make(dest: Path | None = None, *, now: datetime | None = None) -> dict:
                 return {"root": str(dest), "state": "ready", "course": COURSE}
     dest.mkdir(parents=True, exist_ok=True)
     timetable.write(dest, [
-        {"name": COURSE, "slots": [{"day": d, "start": "09:00", "end": "10:15"} for d in "수금"]},
-        {"name": "토질역학", "slots": [{"day": d, "start": "11:00", "end": "12:15"} for d in "화목"]},
-        {"name": "관개배수공학", "slots": [{"day": d, "start": "13:00", "end": "14:15"} for d in "월수"]},
+        {"name": COURSE, "slots": [{"day": d, "start": "09:00", "end": "11:50"} for d in "수금"]},
+        {"name": "토질역학", "slots": [{"day": d, "start": "10:00", "end": "12:50"} for d in "화목"]},
+        {"name": "관개배수공학", "slots": [{"day": d, "start": "13:00", "end": "15:50"} for d in "월수"]},
     ], now=now)
     monday = (now - timedelta(days=now.weekday())).replace(hour=9, minute=5, second=0, microsecond=0)
     timetable.save_term(dest, str((monday - timedelta(weeks=11)).date()), str((monday + timedelta(weeks=4)).date()))
@@ -271,7 +275,7 @@ def make(dest: Path | None = None, *, now: datetime | None = None) -> dict:
     # Three full transcripts, two evidence-checked notes. All dates derive from the supplied clock.
     def held(start: datetime) -> datetime:
         """The latest class of that weekly slot that is already over at ``now``."""
-        return start if start + timedelta(minutes=75) <= now else start - timedelta(weeks=1)
+        return start if start + CLASS_LENGTH <= now else start - timedelta(weeks=1)
 
     # The second 수문학 lecture is the Wednesday before the first, whichever week the first falls in: early in a
     # week (before Wednesday's class is over) the first moves back a week and used to land on the second's date,
@@ -279,7 +283,7 @@ def make(dest: Path | None = None, *, now: datetime | None = None) -> dict:
     main = held(monday + timedelta(days=2))
     specs = [(COURSE, main, TRANSCRIPT, LECTURE_TITLE),
              (COURSE, main - timedelta(weeks=1), UNIT_TRANSCRIPT, "단위도 유도와 중첩"),
-             ("토질역학", held((monday + timedelta(days=1)).replace(hour=11)), SOIL_TRANSCRIPT, "투수계수와 유효응력")]
+             ("토질역학", held((monday + timedelta(days=1)).replace(hour=10)), SOIL_TRANSCRIPT, "투수계수와 유효응력")]
     with closing(db.connect(database)) as connection:
         extract.extract(connection, dest)
         for course, started, rows, title in specs:
@@ -310,8 +314,8 @@ def make(dest: Path | None = None, *, now: datetime | None = None) -> dict:
                 for slot, day in enumerate(days):
                     lecture_day = (monday - timedelta(weeks=11 - week) + timedelta(days=day)).date()
                     history_start = datetime.combine(lecture_day, monday.time(), tzinfo=now.tzinfo).replace(
-                        hour={COURSE: 9, "토질역학": 11, "관개배수공학": 13}[course])
-                    if history_start + timedelta(minutes=75) > now:
+                        hour={COURSE: 9, "토질역학": 10, "관개배수공학": 13}[course])
+                    if history_start + CLASS_LENGTH > now:
                         continue
                     if course == "토질역학" and lecture_day == (monday + timedelta(days=3)).date():
                         continue

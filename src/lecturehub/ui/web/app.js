@@ -3449,6 +3449,11 @@
         const was = ui.lastPhase; ui.lastPhase = ui.state.phase;
         // a recording started here or from the mini window: live transcription follows (not a re-attached one)
         if (was && !POLL_ACTIVE.includes(was) && ["starting", "recording"].includes(ui.state.phase) && !ui.state.attached) cap.pendingAuto = true;
+        // started from a class reminder or the mini window while the calendar is open: go to the recording screen, as
+        // the record button does. The calendar's narrow column is too small for the live panel (user, 2026-11-26).
+        if (was && !POLL_ACTIVE.includes(was) && ["starting", "recording"].includes(ui.state.phase) && ui.view === "home") {
+          ui.view = "live"; setHtmlSize("pane"); renderCenter();
+        }
         if (was && ["recording", "stopping", "finalizing"].includes(was) && ["done", "idle", "error"].includes(ui.state.phase)
             && ui.courseSource === "user_pick") {
           const r = await api.suggest_course();  // e.g. "AI 외부 강의" picked last night must not label today's class

@@ -565,7 +565,11 @@ body.home-view #r-tr{display:none!important}
 .nb-item.warn-item .nb-head b{color:var(--warn)}
 
 /* second source on its own, next to the record button (user 2026-09-29) */
-.recrow{display:flex;align-items:center;gap:8px}
+.recrow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center;max-width:100%}
+/* a narrow column (the calendar's side panel, a small window): the second button and the tools go to the next row
+   instead of leaving the panel (user 2026-11-26) */
+.toolbar{flex-wrap:wrap;row-gap:4px}
+.recbtn{max-width:100%}
 .rec2{display:flex;align-items:center;gap:6px;height:36px;padding:0 12px;border-radius:999px;background:var(--chip);color:var(--ink);font-size:13px;font-weight:600;white-space:nowrap}
 .rec2[hidden]{display:none}
 .rec2 svg{width:15px;height:15px}

@@ -117,3 +117,32 @@ def test_example_semester_builds_on_any_day_of_the_week(tmp_path, now):
             assert connection.execute("SELECT count(*) FROM StudyArtifact WHERE kind='note'").fetchone()[0] >= 2
             rows = connection.execute("SELECT sha256, count(*) FROM MediaAsset GROUP BY sha256 HAVING count(*) > 1").fetchall()
             assert rows == []
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="the example recordings need ffmpeg")
+def test_example_semester_does_not_look_its_note_up_by_path(tmp_path, monkeypatch):
+    """The built app's self-check failed on the build machine only: its temp folder is spelled with an 8.3 short name,
+    so the path the note job returned never equalled the stored one (2026-11-26). The note is found by its lecture."""
+    from lecturehub.study import note_job
+
+    real = note_job.run
+
+    def other_spelling(*args, **kwargs):
+        result = real(*args, **kwargs)
+        return {**result, "html": "X:\\SHORT~1\\" + str(result.get("html", ""))[3:]}
+
+    monkeypatch.setattr(note_job, "run", other_spelling)
+    made = demo.make(tmp_path / "예시 학기", now=datetime(2026, 11, 26, 14, 0).astimezone())
+    assert made["state"] == "made"
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="the example recordings need ffmpeg")
+def test_example_timetable_uses_three_hour_blocks(tmp_path):
+    """Three-hour classes (09:00–11:50): 75-minute ones left the week grid looking thin (user, 2026-11-26)."""
+    from lecturehub.ui.library import Library
+
+    now = datetime(2026, 11, 26, 14, 0).astimezone()
+    dest = tmp_path / "예시 학기"
+    demo.make(dest, now=now)
+    classes = [c for d in Library(dest).week_view(now)["days"] for c in d["classes"]]
+    assert classes and all(c["end_ms"] - c["start_ms"] == 170 * 60 * 1000 for c in classes)
