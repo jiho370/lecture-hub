@@ -94,8 +94,11 @@ def test_codex_env_overrides_go_into_a_subtable(monkeypatch):
     entry = tomllib.loads(codex_file().read_text(encoding="utf-8"))["mcp_servers"]["lecturehub"]
     assert entry["env"]["LECTUREHUB_ROOT"] == r"C:\합성\학기" and "LECTUREHUB_SETTINGS" in entry["env"]
     assert connect.status("codex")["state"] == "connected"
+    connect.connect("claude_desktop")
+    assert json.loads(claude_file().read_text(encoding="utf-8"))["mcpServers"]["lecturehub"]["env"]["LECTUREHUB_ROOT"] == r"C:\합성\학기"
     monkeypatch.delenv("LECTUREHUB_ROOT")
-    assert connect.status("codex")["state"] == "elsewhere"  # the app now runs without that override
+    for app in ("codex", "claude_desktop"):  # the app now runs without that override
+        assert connect.status(app)["state"] == "elsewhere" and connect.status(app)["why"] == "env"
 
 
 def test_a_hand_typed_codex_table_is_replaced_where_it_is(plain):

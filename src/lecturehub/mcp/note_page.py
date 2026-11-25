@@ -244,7 +244,10 @@ def page(body_text: str, fmt: str, *, title: str, subtitle: str, written_by: str
     from lecturehub.study.note_html import STYLE
 
     body = clean_html(markdown_html(body_text) if fmt == "markdown" else body_text)
-    if not body.strip():
+    same = re.match(r"\s*<h1>(.*?)</h1>", body, re.S)
+    if same and same.group(1).strip() == html.escape(title).strip():  # the text opens with the title: not twice
+        body = body[same.end():]
+    if not re.sub(r"<[^>]*>", "", body).strip():
         raise ValueError("저장할 내용이 없습니다(글이 비어 있거나 허용하지 않는 태그뿐입니다).")
     return ("<!doctype html>\n<html lang=\"ko\"><head><meta charset=\"utf-8\">"
             "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\">"

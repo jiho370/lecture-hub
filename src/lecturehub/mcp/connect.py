@@ -174,8 +174,8 @@ def status(app: str) -> dict:
         return {**out, "state": "off"}
     if not _ours(current):
         return {**out, "state": "elsewhere", "command": str(current.get("command") if isinstance(current, dict) else "")}
-    if app == "codex" and isinstance(current, dict) and current.get("env") != (entry().get("env")):
-        return {**out, "state": "elsewhere", "command": str(current.get("command"))}
+    if (current.get("env") or None) != (entry().get("env") or None):  # same program, another semester/settings file
+        return {**out, "state": "elsewhere", "why": "env", "command": str(current.get("command"))}
     return {**out, "state": "connected" if marked else "manual"}
 
 

@@ -915,7 +915,7 @@
     }).join("");
     const soon = r ? r.upcoming.filter((e) => e.d_day >= 0 && e.d_day <= 21) : [];
     const due = soon.map((e) => `<div class="td" data-ev="${e.id}" data-date="${e.date}"><span class="dd${e.d_day <= 2 ? " urgent" : ""}">${dday(e.d_day)}</span>` +
-      `<span class="what">${e.course ? esc(e.course) + " · " : ""}${esc(e.title)}<small>${mdText(e.date)}${e.start_ms !== null ? " " + hhmm(e.start_ms) : ""} · ${esc(e.kind_label)}</small></span></div>`).join("");
+      `<span class="what">${e.course ? esc(e.course) + " · " : ""}${esc(e.title)}<small>${mdText(e.date)}${e.start_ms !== null ? " " + hhmm(e.start_ms) : ""} · ${esc(e.kind_label)}${e.by_ai_app ? " · AI 앱이 넣음" : ""}</small></span></div>`).join("");
     const holds = side ? side.holds : 0, cands = r ? r.candidates.length : 0;
     const checks = (holds ? `<div class="td" data-inbox="1"><span class="dd">${holds}건</span><span class="what">확인함 — 어느 수업 것인지 골라 줄 녹음·파일</span></div>` : "") +
       (cands ? `<div class="td" data-cands="1"><span class="dd">${cands}건</span><span class="what">달력 후보 — 수업 중 언급·게시판 글의 날짜</span></div>` : "") + etlTodo();
@@ -3467,8 +3467,9 @@
       const [cls, txt] = APP_STATE[x.state] || ["off", x.state], off = L.enabled ? "" : " disabled";
       const acts = x.state === "unsupported" ? "" : x.state === "connected" ? `<button class="ghost" data-a="ailink-disconnect" data-id="${x.app}">연결 해제</button>`
         : x.state === "manual" ? "" : `<button data-a="ailink-connect" data-id="${x.app}"${off || (x.state === "error" ? " disabled" : "")}>${x.state === "elsewhere" ? "다시 연결" : esc(x.label.split(" ·")[0]) + "에 연결"}</button>`;
-      const why = x.message ? `<small>${esc(x.message)}</small>` : x.state === "elsewhere" ? `<small>지금 설정은 다른 프로그램(${esc(x.command || "")})을 가리킵니다. [다시 연결]은 이 부분만 이 앱으로 바꿉니다.</small>` : x.state === "manual" ? `<small>직접 넣은 설정이라 [연결 해제]로 지우지 않습니다.</small>` : "";
-      return `<div class="permission-row ailink-app"><span><b>${esc(x.label)}</b> <span class="pill ${cls}">${txt}</span><br><small class="num">${esc(x.path)}</small>${why}</span><span class="ca">${acts}</span></div>`;
+      const why = x.message ? `<small>${esc(x.message)}</small>` : x.state === "elsewhere" ? (x.why === "env" ? `<small>지금 설정은 다른 학기 폴더나 설정 파일을 가리킵니다. [다시 연결]은 이 부분만 지금 앱에 맞게 바꿉니다.</small>`
+        : `<small>지금 설정은 다른 프로그램(${esc(x.command || "")})을 가리킵니다. [다시 연결]은 이 부분만 이 앱으로 바꿉니다.</small>`) : x.state === "manual" ? `<small>직접 넣은 설정이라 [연결 해제]로 지우지 않습니다.</small>` : "";
+      return `<div class="permission-row ailink-app"><span><b>${esc(x.label)}</b> <span class="pill ${cls}">${txt}</span><br><small class="path">${esc(x.path)}</small>${why}</span><span class="ca">${acts}</span></div>`;
     };
     const apps = (L.apps || []).map(appRow).join("");
     const codexBtn = `<button data-a="ailink-codex"${L.enabled ? "" : " disabled"}>ChatGPT(Codex)로 열기</button>`;
@@ -3485,7 +3486,7 @@
       <small>건네는 것: 고른 과목의 전사 글, 정리본, 강의자료 글, 달력 일정, 앱이 받아 둔 eTL 공지. 건네지 않는 것: 녹음 파일(소리), 고르지 않은 과목, 과목 없는 개인 일정, eTL 토큰·API 키. 건넨 글을 AI 앱이 어떻게 보관하고 쓰는지는 그 앱과 계정의 약관을 따릅니다.</small>
       <b>AI 앱에 연결</b>${apps}
       <small>[연결]은 확인 창에 보이는 Lecture Hub 부분만 그 앱의 설정 파일에 넣습니다(처음 한 번 원래 파일을 .lecturehub-bak으로 남김). 넣은 뒤 그 앱을 다시 시작하세요.</small>
-      <div class="ca">${codexBtn}<small>${L.codex_found === false ? "Codex(ChatGPT)가 이 PC에 없습니다. '연결 › 프로그램'의 설치 안내를 보세요." : "이 PC의 Codex를 열고, 이번 실행에만 Lecture Hub를 연결합니다."}</small></div>
+      <div class="ca ailink-open">${codexBtn}<small>${L.codex_found === false ? "Codex(ChatGPT)가 이 PC에 없습니다. '연결 › 프로그램'의 설치 안내를 보세요." : "이 PC의 Codex를 열고, 이번 실행에만 Lecture Hub를 연결합니다."}</small></div>
       <div class="pick-head"><b>AI가 바꾼 것</b></div>${changed.length ? foldList("ai-changes", changed, "AI가 바꾼 것", { limit: 6 }) : "<small>아직 AI 앱이 바꾼 것이 없습니다.</small>"}
       ${fold("ailink-snips", "다른 AI 앱 · 직접 붙여 넣기", snip("codex", "ChatGPT 데스크톱 · Codex", "Codex 설정 파일(사용자 폴더의 .codex\\config.toml)에 넣으세요.") +
         snip("claude_desktop", "Claude 데스크톱", "Claude 설정 → 개발자 → 설정 편집으로 연 파일에 넣고 Claude를 다시 켜세요. 이미 mcpServers가 있으면 그 안에 lecturehub 부분만 넣으세요.") +

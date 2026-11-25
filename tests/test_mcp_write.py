@@ -290,6 +290,15 @@ def test_MCP_WRITE_033_markdown_is_escaped_and_links_never_leave_the_page():
     assert "&lt;b&gt;x&lt;/b&gt;" in out and "&lt;script&gt;" in out and "<table>" in out and "<blockquote>" in out
 
 
+def test_MCP_WRITE_034_a_text_that_opens_with_the_title_does_not_show_it_twice():
+    made = note_page.page("# 1강 정리\n\n- 핵심", "markdown", title="1강 정리", subtitle="s", written_by="ChatGPT가 씀", change_id="c")
+    assert made.count("<h1>1강 정리</h1>") == 1 and "<li>핵심</li>" in made
+    with pytest.raises(ValueError, match="저장할 내용이 없습니다"):
+        note_page.page("# 1강 정리", "markdown", title="1강 정리", subtitle="s", written_by="w", change_id="c")
+    other = note_page.page("# 다른 제목\n\n본문", "markdown", title="1강 정리", subtitle="s", written_by="w", change_id="c")
+    assert "<h1>다른 제목</h1>" in other and "<h1>1강 정리</h1>" in other
+
+
 # ------------------------------------------------------------------ the app: switch, change list, live refresh
 def _fake_backend(root: Path):
     import threading as _threading
