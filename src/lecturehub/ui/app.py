@@ -449,6 +449,81 @@ class Api:
             return {"ok": False, "reason": CONSENT_UNCONFIRMED, "error": CONSENT_UNCONFIRMED, "needs_confirm": True}
         return self._backend.ai_link_allow(course)
 
+    # ---------- D-076: AI apps that change things on the user's word
+    def ai_link_state(self):
+        """The two switches only (cheap): the lecture screen's [ChatGPT로 열기] is off while the link is off."""
+        from lecturehub.core import settings
+
+        return {"ok": True, **settings.ai_link()}
+
+    def ai_link_write(self, on):
+        return self._backend.ai_link_write(bool(on))
+
+    def ai_change_undo(self, change_id):
+        return self._backend.ai_change_undo(str(change_id or ""))
+
+    def ai_link_disconnect(self, app):
+        return self._backend.ai_link_disconnect(str(app or ""))
+
+    def ai_link_connect_confirm(self, app):
+        """[Codex에 연결] / [Claude 데스크톱에 연결]: a native dialog showing the exact text and file; a yes gives a
+        one-time token bound to that text, so the page cannot write another app's settings without the dialog."""
+        from lecturehub.mcp import connect
+
+        app = str(app or "")
+        if app not in connect.APPS:
+            return {"ok": False, "error": "알 수 없는 앱입니다."}
+        try:
+            shown = connect.preview(app)
+        except connect.ConfigError as exc:
+            return {"ok": False, "error": str(exc)}
+        window = self._main
+        if window is None or not hasattr(window, "create_confirmation_dialog"):
+            return {"ok": False, "error": "확인 창을 띄우지 못했습니다."}
+        message = (f"{shown['label']} 설정 파일에 Lecture Hub 연결을 넣을까요?\n\n파일: {shown['path']}\n\n넣을 내용:\n{shown['text']}\n"
+                   "다른 설정은 건드리지 않고, 처음 고칠 때 원래 파일을 같은 폴더에 .lecturehub-bak으로 남깁니다. "
+                   "[연결 해제]를 누르면 이 부분만 지웁니다. 넣은 뒤 그 앱을 다시 시작하세요.")
+        if not window.create_confirmation_dialog(f"{shown['label']}에 연결", message):
+            return {"ok": True, "yes": False}
+        import secrets
+        import time
+
+        token = secrets.token_urlsafe(18)
+        now = time.monotonic()
+        self._consent_tokens = {t: v for t, v in self._consent_tokens.items() if now - v[2] < CONSENT_TOKEN_TTL_S}
+        self._consent_tokens[token] = (f"app_config:{app}", shown["digest"], now)
+        return {"ok": True, "yes": True, "token": token}
+
+    def ai_link_connect(self, app, token=None):
+        from lecturehub.mcp import connect
+
+        app = str(app or "")
+        try:
+            digest = connect.preview(app)["digest"] if app in connect.APPS else ""
+        except connect.ConfigError as exc:
+            return {"ok": False, "error": str(exc)}
+        if not digest or not self._take_consent_token(token, f"app_config:{app}", digest):
+            return {"ok": False, "error": CONSENT_UNCONFIRMED, "needs_confirm": True}
+        return self._backend.ai_link_connect(app)
+
+    def ai_link_open_codex(self, lecture_id=None):
+        """[ChatGPT(Codex)로 열기]: the user's Codex in a console, with the lecturehub server set for this run only
+        (``-c mcp_servers.lecturehub.*``; ~/.codex/config.toml is not touched). No chat window of our own."""
+        from lecturehub.core import settings
+
+        if not settings.ai_link()["enabled"]:
+            return {"ok": False, "error": "AI 앱 연결이 꺼져 있습니다. 설정 › AI › AI 앱 연결에서 켜 주세요."}
+        try:
+            from lecturehub.mcp import connect
+
+            connect.open_codex(str(lecture_id) if lecture_id else None, launcher=getattr(self, "_codex_launcher", None))
+        except (FileNotFoundError, ValueError) as exc:
+            return {"ok": False, "error": str(exc)}
+        except OSError:
+            applog.swallowed("Codex 열기")
+            return {"ok": False, "error": "Codex를 열지 못했습니다."}
+        return {"ok": True}
+
     def report_plan(self):
         from lecturehub.core import diagnostics, settings
 

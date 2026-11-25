@@ -926,6 +926,9 @@ body:has(.qa-panel.with-deck) .cap-panel{display:none}
 .scrim.setup .ailink-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .scrim.setup .ailink-head b { font-size: 13px; font-weight: 600; }
 .ailink-code { margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--line-2); font: 12px/1.6 ui-monospace, "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; word-break: break-all; color: var(--ink); max-height: 160px; overflow: auto; user-select: text; }
+.scrim.setup .ailink-app > span:first-child { min-width: 0; flex: 1 1 280px; }
+.scrim.setup .ailink-app .path { overflow-wrap: anywhere; }  /* a long settings-file path wraps instead of widening the pane */
+.scrim.setup .ailink-open { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 4px 0; }
 .ailink-copy-area { position: fixed; top: 0; left: 0; width: 4px; height: 4px; opacity: 0; pointer-events: none; }
 
 /* Public booking: room is chosen before the native confirmation sheet. */

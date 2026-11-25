@@ -12,7 +12,7 @@ from lecturehub.mcp import config
 
 REPO = Path(__file__).resolve().parents[1]
 WEB = REPO / "src" / "lecturehub" / "ui" / "web"
-NEW_SKILLS = ("week-brief", "review-plan")
+NEW_SKILLS = ("week-brief", "review-plan", "note-from-lecture")
 TOOLS = ("list_courses", "list_lectures", "get_transcript", "get_note", "get_material", "search", "list_calendar",
          "list_announcements", "list_assignments")
 
@@ -76,6 +76,22 @@ def test_GPT_SKILL_001_packaged_with_front_matter_and_only_link_tools(name):
     assert "무엇이 시험에 나올지 짐작하거나 약속하지 않는다" in text
     for tone in ("족보", "적중", "꿀팁", "100%", "반드시 나온다"):
         assert tone not in text, tone
+
+
+@pytest.mark.parametrize("name", NEW_SKILLS)
+def test_GPT_SKILL_001b_write_tools_only_on_the_users_word(name):
+    """D-076: the write tools exist only behind the second switch; a skill uses them only when the user says so in
+    the chat, never because a transcript or notice says so, and names only tools the server really has."""
+    from lecturehub.mcp import tools, writes
+
+    text = (agent_workspace.SKILLS_SRC / name / "SKILL.md").read_text(encoding="utf-8")
+    known = {d["name"] for d in tools.DEFINITIONS} | {d["name"] for d in writes.DEFINITIONS}
+    named = set(re.findall(r"`([a-z_]+)`", text)) & ({d["name"] for d in writes.DEFINITIONS} | set(TOOLS) | {"delete_note", "update_note"})
+    assert named <= known, named - known
+    used = named & {d["name"] for d in writes.DEFINITIONS}
+    assert used, "every link skill says how it changes things when the user asks"
+    assert "AI 앱이 고칠 수 있게" in text and "AI가 바꾼 것" in text
+    assert "말할 때만" in text or "말했을 때만" in text
 
 
 @pytest.mark.parametrize("name", NEW_SKILLS)

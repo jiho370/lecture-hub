@@ -28,6 +28,9 @@ def _isolated_user_settings(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("LECTUREHUB_AGENT_WORKSPACE", str(path.parent / "agent-workspace"))
     monkeypatch.setenv("LECTUREHUB_LOG_DIR", str(path.parent / "logs"))  # never the real %LOCALAPPDATA% log (core/applog.py)
     monkeypatch.setenv("LECTUREHUB_UPDATE_REPO", "")  # no test asks GitHub for a newer version (core/update.py)
+    # [Codex에 연결] / [Claude 데스크톱에 연결] (D-076): never the user's real config.toml or Claude settings file
+    monkeypatch.setenv("CODEX_HOME", str(path.parent / "codex-home"))
+    monkeypatch.setenv("LECTUREHUB_CLAUDE_DESKTOP_CONFIG", str(path.parent / "claude" / "claude_desktop_config.json"))
     monkeypatch.delenv("LECTUREHUB_ROOT", raising=False)
     monkeypatch.delenv("LECTUREHUB_AI_ENGINE", raising=False)
 

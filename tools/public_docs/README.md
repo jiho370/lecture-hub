@@ -15,7 +15,7 @@ recording timestamp or slide page.)
 | 시험 준비 | 과목별 시험 일정, 수업 중 "시험에 나온다"고 한 말, 기출 파일 모음. |
 | 학교 연동 | eTL(Canvas) 공지·과제·자료를 내 토큰으로 읽기만 합니다. 다른 학교 Canvas도 주소를 넣어 연결합니다. |
 | 수업 중 공지 | 전사가 바뀐 수업을 ChatGPT(이 PC의 Codex CLI, 로그인한 ChatGPT 계정)로 읽어 휴강·시험·과제 마감 공지를 찾고, 달력에 **후보**로 넣습니다. 보낼 과목은 하나씩 허용하고, 설정에서 Google Gemini로 바꾸거나 끌 수 있습니다. 녹음 중에는 시작하지 않습니다. |
-| AI 앱 연결 | 쓰던 AI 앱(ChatGPT 데스크톱·Codex, Claude 데스크톱, Claude Code)이 내가 허용한 과목의 전사·정리본·강의자료 글·일정·공지를 읽기 전용으로 물어볼 수 있습니다. 기본은 꺼져 있고, Lecture Hub와 AI 앱은 이 PC 안에서 주고받으며(중간에 인터넷 서버 없음), 소리 파일은 건네지 않습니다. AI 앱이 받은 글을 어떻게 다루는지는 그 앱의 약관을 따릅니다. 로컬(표준 입출력) 방식의 MCP 서버를 지원하는 AI 앱이면 쓸 수 있을 것으로 보지만, 확인한 것은 Codex 명령줄 도구와 Claude Code입니다. 이 연결을 쓰는 스킬 `week-brief`(이번 주 수업 브리핑)와 `review-plan`(복습 계획)이 `skills/` 폴더에 있습니다. 연결하는 법은 [docs/INSTALL.md](docs/INSTALL.md), 무엇이 건너가는지는 [docs/PRIVACY.md](docs/PRIVACY.md)에 있습니다. |
+| AI 앱 연결 | 쓰던 AI 앱(ChatGPT 데스크톱·Codex, Claude 데스크톱, Claude Code)이 내가 허용한 과목의 전사·정리본·강의자료 글·일정·공지를 물어볼 수 있습니다. Codex는 버튼 한 번으로 연결합니다. 'AI 앱이 고칠 수 있게'를 따로 켜면 AI 앱에 말해서 일정을 넣거나 정리본을 새 판으로 저장할 수 있고, 바뀐 것은 앱의 'AI가 바꾼 것'에서 되돌립니다. 기본은 꺼져 있고, Lecture Hub와 AI 앱은 이 PC 안에서 주고받으며(중간에 인터넷 서버 없음), 소리 파일은 건네지 않습니다. AI 앱이 받은 글을 어떻게 다루는지는 그 앱의 약관을 따릅니다. 로컬(표준 입출력) 방식의 MCP 서버를 지원하는 AI 앱이면 쓸 수 있을 것으로 보지만, 확인한 것은 Codex 명령줄 도구와 Claude Code입니다. 이 연결을 쓰는 스킬 `week-brief`(이번 주 수업 브리핑), `review-plan`(복습 계획), `note-from-lecture`(회차 정리본)가 `skills/` 폴더에 있습니다. 연결하는 법은 [docs/INSTALL.md](docs/INSTALL.md), 무엇이 건너가는지는 [docs/PRIVACY.md](docs/PRIVACY.md)에 있습니다. |
 | 선택 기능 | 실시간 자막은 직접 켭니다. Clova 가져오기·그스룸 예약은 기본 꺼짐입니다(설정 → 선택 기능 → 실험실). 공개판은 자동·정기 예약과 3시간 초과 이어 예약을 막고 예약마다 방·시각을 확인합니다. |
 
 ## 설치와 첫 실행
@@ -33,7 +33,7 @@ Store를 쓸 수 없으면 릴리스 페이지의 설치 프로그램(`LectureHu
 - 지금까지 PC 한 기종에서만 써 보았습니다. 다른 소리 장치에서 되는지는 확인하지 못했습니다.
 - 녹음 중 절전했다 깨어남과 장치를 뺐다 꽂음은 가짜 장치로만 시험했고, 아직 직접 해 보지는 않았습니다.
 - 실시간 자막 중 Chirp(gRPC)는 Windows 인증서 저장소를 따르지 않아, HTTPS를 검사하는 네트워크에서는 실패할 수 있습니다.
-- AI 앱 연결은 합성 체험 학기에서 Codex 명령줄 도구와 Claude Code로 확인했습니다. ChatGPT 데스크톱 앱과 Claude 데스크톱 앱은 직접 해 보지 않았습니다. 스킬 `week-brief`·`review-plan`은 실제 AI 앱에서 끝까지 돌려 보지 않았습니다. ChatGPT 데스크톱은 프로젝트 밖의 대화에서 로컬 MCP 도구가 보이지 않는 문제가 보고되어 있습니다(보고된 문제이며 직접 확인한 것은 아닙니다). ChatGPT·Claude 웹과 휴대폰 앱은 쓸 수 없습니다.
+- AI 앱 연결은 합성 체험 학기에서 Codex 명령줄 도구와 Claude Code로 확인했습니다. ChatGPT 데스크톱 앱과 Claude 데스크톱 앱은 직접 해 보지 않았습니다. 스킬은 실제 AI 앱에서 끝까지 돌려 보지 않았습니다. 일정 넣기와 정리본 저장은 합성 체험 학기에서 Codex 명령줄 도구로 확인했습니다. ChatGPT 데스크톱은 프로젝트 밖의 대화에서 로컬 MCP 도구가 보이지 않는 문제가 보고되어 있습니다(보고된 문제이며 직접 확인한 것은 아닙니다). ChatGPT·Claude 웹과 휴대폰 앱은 쓸 수 없습니다.
 - 앱에 ffmpeg가 들어 있어 따로 설치할 필요는 없습니다. 화면에는 Windows의 Microsoft Edge WebView2 Runtime이 필요합니다. 정리본은 Codex CLI 또는 Claude Code를 따로 설치하고 로그인해야 만들 수 있습니다. 수업 중 공지 찾기도 기본(ChatGPT)으로 쓰려면 Codex CLI 설치와 로그인이 필요합니다. 없으면 보내지 않고 설정 화면에 그렇게 나옵니다. 그 밖의 선택 프로그램은 [docs/INSTALL.md](docs/INSTALL.md)에 있습니다.
 
 ## Codex와 ChatGPT Edu

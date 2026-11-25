@@ -174,13 +174,26 @@ def set_lab(name: str, on: bool) -> dict[str, bool]:
 
 # ---------- AI app link (D-072): the master switch of the read-only MCP server (lecturehub.mcp). Off on a new install.
 def ai_link() -> dict:
-    """{"enabled"}. Read on every tool call of the MCP process, so turning it off applies at once."""
+    """{"enabled", "write"}. Read on every tool call of the MCP process, so turning either off applies at once.
+    ``write`` (D-076, "AI 앱이 고칠 수 있게") lets the AI app add/change calendar items and save new notes; it counts
+    only while ``enabled`` is on too (the MCP process reads both strictly, ``mcp/access.py``)."""
     saved = load().get("ai_link")
-    return {"enabled": isinstance(saved, dict) and saved.get("enabled") is True}
+    saved = saved if isinstance(saved, dict) else {}
+    return {"enabled": saved.get("enabled") is True, "write": saved.get("write") is True}
 
 
 def set_ai_link(enabled: bool) -> dict:
-    save({"ai_link": {"enabled": bool(enabled)}})
+    """The master switch; the write switch keeps its value (it applies again when the link is turned back on)."""
+    saved = load().get("ai_link")
+    saved = saved if isinstance(saved, dict) else {}
+    save({"ai_link": {**saved, "enabled": bool(enabled)}})
+    return ai_link()
+
+
+def set_ai_link_write(write: bool) -> dict:
+    saved = load().get("ai_link")
+    saved = saved if isinstance(saved, dict) else {}
+    save({"ai_link": {**saved, "write": bool(write)}})
     return ai_link()
 
 
