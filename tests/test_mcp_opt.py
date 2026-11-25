@@ -111,7 +111,7 @@ def test_MCP_LEAN_001_the_serve_path_imports_no_network_tls_cli_or_heavy_library
     calls = [("list_courses", {}), ("list_lectures", {"course": ALLOWED}), ("search", {"query": "마찰손실"}),
              ("search", {"query": "유량"}), ("get_transcript", {"lecture_id": "a3"}), ("get_note", {"lecture_id": "a2"}),
              ("get_material", {"material_id": "mz"}), ("list_calendar", {"from_date": "2026-01-01", "to_date": "2027-12-31"}),
-             ("list_announcements", {})]
+             ("list_announcements", {}), ("list_assignments", {})]
     messages = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
                 {"jsonrpc": "2.0", "method": "notifications/initialized"}, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}]
     messages += [{"jsonrpc": "2.0", "id": 10 + i, "method": "tools/call", "params": {"name": n, "arguments": a}}
@@ -173,7 +173,7 @@ def test_MCP_PROTO_012_every_tool_has_a_korean_title_and_read_only_annotations()
     srv = server.Server()
     srv.handle({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}})
     listed = srv.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]
-    assert len(listed) == 8
+    assert len(listed) == 9
     for tool in listed:
         assert tool["title"] and len(tool["title"]) <= 12 and any("\uac00" <= ch <= "\ud7a3" for ch in tool["title"])
         assert tool["annotations"] == {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True,
@@ -192,7 +192,7 @@ def test_MCP_CAP_001_the_whole_reply_text_of_every_tool_stays_within_the_cap(lib
              ("get_note", {"lecture_id": "a2"}), ("get_note", {"lecture_id": "a2", "offset": 5_000}),
              ("get_material", {"material_id": "mz"}), ("get_material", {"material_id": "mz", "page_from": 12}),
              ("list_calendar", {"from_date": "2026-01-01", "to_date": "2027-12-31"}),
-             ("list_announcements", {"limit": 50})]
+             ("list_announcements", {"limit": 50}), ("list_assignments", {})]
     for name, arguments in cases:
         text = raw_text(name, arguments)
         payload = json.loads(text)

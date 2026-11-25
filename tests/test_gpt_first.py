@@ -14,7 +14,7 @@ REPO = Path(__file__).resolve().parents[1]
 WEB = REPO / "src" / "lecturehub" / "ui" / "web"
 NEW_SKILLS = ("week-brief", "review-plan")
 TOOLS = ("list_courses", "list_lectures", "get_transcript", "get_note", "get_material", "search", "list_calendar",
-         "list_announcements")
+         "list_announcements", "list_assignments")
 
 
 # ---------------------------------------------------------------- AI app link: ChatGPT · Codex first

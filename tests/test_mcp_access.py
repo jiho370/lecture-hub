@@ -99,6 +99,16 @@ def build_library(root: Path) -> Path:
         {"id": "etl:3", "course": "", "title": f"{MARKER} 과목 없음", "posted": "2026-09-12T09:00", "text": MARKER},
     ], ensure_ascii=False), encoding="utf-8")
     (etl / "files.json").write_text(json.dumps({"at": 1_789_000_000, "files": []}), encoding="utf-8")
+    (etl / "assignments.json").write_text(json.dumps([  # D-077: as etl_sync writes it (no score or grade is ever kept)
+        {"id": "etl:31", "course": ALLOWED, "title": "보고서 1(합성)", "due": "2026-10-02T23:59", "url": "https://example.invalid/as/31",
+         "submission": {"workflow_state": "submitted", "submitted_at": "2026-10-02T21:10", "missing": False, "late": False,
+                        "excused": False}},
+        {"id": "etl:32", "course": ALLOWED, "title": "보고서 2(합성)", "due": "2026-10-09T23:59",
+         "submission": {"workflow_state": "unsubmitted", "missing": True, "late": False, "excused": False}},
+        {"id": "etl:33", "course": HIDDEN, "title": f"{MARKER} 과제", "due": "2026-10-03T23:59", "url": f"https://x.invalid/{MARKER}"},
+        {"id": "etl:34", "course": "", "title": f"{MARKER} 과목 없는 과제", "due": "2026-10-04T23:59"},
+    ], ensure_ascii=False), encoding="utf-8")
+    (etl / "sync.json").write_text(json.dumps({"ok_at": 1_789_000_000, "count": 4}), encoding="utf-8")
     consent = {"ai_app_link": {ALLOWED: {"granted_at": 1, "granted_by": "user_app_dialog", "notice": "n", "authority": CONFIRMED},
                                "*": {"granted_at": 1, "granted_by": "user", "notice": "n", "authority": CONFIRMED},
                                "미분류": {"granted_at": 1, "granted_by": "user", "notice": "n", "authority": CONFIRMED}},
@@ -152,6 +162,9 @@ MATRIX = [
     ("list_calendar", {"include_candidates": True, "from_date": "2026-10-01", "to_date": "2026-10-31"}),
     ("list_announcements", {}), ("list_announcements", {"course": HIDDEN}), ("list_announcements", {"limit": 50}),
     ("list_announcements", {"course": ""}),
+    ("list_assignments", {}), ("list_assignments", {"course": HIDDEN}), ("list_assignments", {"course": ALLOWED}),
+    ("list_assignments", {"course": ""}), ("list_assignments", {"include_submitted": False}),
+    ("list_assignments", {"course": "미분류"}), ("list_assignments", {"offset": 1}),
 ]
 DRIVE = re.compile(r"(?<![A-Za-z])[A-Za-z]:[\\/]")
 
@@ -171,6 +184,7 @@ def test_MCP_ACCESS_002_not_allowed_answers_exactly_like_not_there(library):
              ("list_lectures", {"course": HIDDEN}, {"course": "없는 과목"}),
              ("list_calendar", {"course": HIDDEN}, {"course": "없는 과목"}),
              ("list_announcements", {"course": HIDDEN}, {"course": "없는 과목"}),
+             ("list_assignments", {"course": HIDDEN}, {"course": "없는 과목"}),
              ("search", {"query": "관수로", "course": HIDDEN}, {"query": "관수로", "course": "없는 과목"}),
              ("get_note", {"lecture_id": "a1", "note_id": "nb"}, {"lecture_id": "a1", "note_id": "none"})]
     for name, hidden_args, missing_args in pairs:
@@ -222,6 +236,24 @@ def test_MCP_ACCESS_004_items_without_a_course_are_never_returned(library):
     assert {x["course"] for x in lectures["lectures"]} == {ALLOWED}
 
 
+def test_MCP_ASSIGN_001_list_assignments_shows_the_allowed_course_with_state_and_no_grade(library):
+    """D-077: title, due, my submission state and the link; a course that is not allowed behaves as missing."""
+    found, error, raw = call("list_assignments")
+    assert not error and found["total"] == 2 and found["synced_at"]
+    assert [(a["assignment_id"], a["state"]) for a in found["assignments"]] == [("etl:31", "submitted"), ("etl:32", "missing")]
+    first = found["assignments"][0]
+    assert first == {"assignment_id": "etl:31", "course": ALLOWED, "title": "보고서 1(합성)", "due": "2026-10-02T23:59",
+                     "state": "submitted", "submitted_at": "2026-10-02T21:10", "url": "https://example.invalid/as/31"}
+    for word in ("score", "grade", "points"):
+        assert word not in raw
+    still, _, _ = call("list_assignments", {"include_submitted": False})
+    assert [a["assignment_id"] for a in still["assignments"]] == ["etl:32"]
+    assert "list_assignments" in tools.BY_NAME and tools.BY_NAME["list_assignments"]["annotations"]["readOnlyHint"]
+    (library / "_lecturehub" / "etl" / "assignments.json").unlink()
+    empty, error, _ = call("list_assignments")
+    assert not error and empty["total"] == 0 and "eTL" in empty["message"]
+
+
 def test_MCP_ACCESS_005_master_switch_off_refuses_every_tool_but_lists_them(library):
     settings.set_ai_link(False)
     for name in tools.HANDLERS:
@@ -231,7 +263,7 @@ def test_MCP_ACCESS_005_master_switch_off_refuses_every_tool_but_lists_them(libr
         assert error and payload == {"error": access.OFF}, name
     srv = server.Server()
     srv.handle({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}})
-    assert len(srv.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]) == 8
+    assert len(srv.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]) == 9
 
 
 def test_MCP_ACCESS_006_revoking_a_course_applies_to_the_very_next_call(library):
