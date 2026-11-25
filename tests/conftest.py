@@ -36,6 +36,16 @@ def _isolated_user_settings(tmp_path_factory, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_confirmation_dialog(monkeypatch):
+    """D-080: no test ever shows the AI app link's native confirmation dialog. Unanswered here means "the dialog
+    could not be shown" (nothing changes); a test that needs an answer replaces ``approve.dialog`` itself. Child
+    processes do not get this: their tests set the kinds to automatic in settings instead."""
+    from lecturehub.mcp import approve
+
+    monkeypatch.setattr(approve, "dialog", lambda *args, **kwargs: approve.FAILED)
+
+
+@pytest.fixture(autouse=True)
 def _isolated_credentials(monkeypatch):
     """No test reads or writes the user's real credential store or inherited API keys."""
     import keyring

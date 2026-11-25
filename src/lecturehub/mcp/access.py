@@ -3,8 +3,9 @@
 A course is visible only when BOTH hold, read again for each call so that turning either off applies at once:
 - the master switch ``ai_link.enabled`` in settings.json, read strictly (``core.settings.load_strict``): a
   missing, unreadable or broken settings file means "off". The app's own reader falls back on
-  ``settings.json.bak``, which after "switch off" may still say "on"; this process never does, and never writes
-  (review 2026-11-24, L3). Off on a new install.
+  ``settings.json.bak``, which after "switch off" may still say "on"; this process never does (review 2026-11-24,
+  L3). Off on a new install. The one thing this process ever writes there is the user's own press of
+  [이 종류는 앞으로 자동] in its confirmation dialog (D-080, ``settings.save_ai_link_auto_strict``).
 - a per-course consent for provider ``ai_app_link`` in ``<root>/_lecturehub/consent.json``, stored by the app's
   native confirmation dialog only (``ui/app.py`` ``ai_link_allow``). There is no standing all-courses consent for
   this provider (``consent.PER_COURSE_ONLY``).
@@ -70,6 +71,14 @@ def write_enabled() -> bool:
     """D-076: the second switch ``ai_link.write``, read strictly like the master switch, and only with it on."""
     saved = _settings().get("ai_link")
     return isinstance(saved, dict) and saved.get("enabled") is True and saved.get("write") is True
+
+
+def auto(kind: str) -> bool:
+    """D-080: True only when the user set this kind of change to automatic (``ai_link.auto``), read strictly; a
+    missing, broken or odd entry means "ask first"."""
+    saved = _settings().get("ai_link")
+    table = saved.get("auto") if isinstance(saved, dict) else None
+    return isinstance(table, dict) and table.get(kind) is True
 
 
 def data_root() -> Path:

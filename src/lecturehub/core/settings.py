@@ -197,6 +197,86 @@ def set_ai_link_write(write: bool) -> dict:
     return ai_link()
 
 
+# D-080: per kind of change (= write tool of the AI app link), whether Lecture Hub still asks on screen (false, the
+# default) or lets it apply at once (true). ``ai_link.auto`` = {kind: true}; read strictly by the MCP process.
+AI_AUTO_KINDS = ("add_calendar_event", "update_calendar_event", "delete_calendar_event", "resolve_candidate", "save_note")
+
+
+def _auto_table(saved) -> dict[str, bool]:
+    table = saved.get("auto") if isinstance(saved, dict) else None
+    table = table if isinstance(table, dict) else {}
+    return {kind: table.get(kind) is True for kind in AI_AUTO_KINDS}
+
+
+def ai_link_auto() -> dict[str, bool]:
+    return _auto_table(load().get("ai_link"))
+
+
+def set_ai_link_auto(kind: str, on: bool) -> dict[str, bool]:
+    """The app's settings rows. Turning a kind to automatic needs the native dialog's token (``ui/app.py``)."""
+    if kind not in AI_AUTO_KINDS:
+        raise KeyError(kind)
+    saved = load().get("ai_link")
+    saved = saved if isinstance(saved, dict) else {}
+    table = _auto_table(saved)
+    table[kind] = bool(on)
+    save({"ai_link": {**saved, "auto": {k: True for k, v in table.items() if v}}})
+    return ai_link_auto()
+
+
+def reset_ai_link_auto() -> dict[str, bool]:
+    """[모두 다시 묻기]."""
+    saved = load().get("ai_link")
+    saved = saved if isinstance(saved, dict) else {}
+    save({"ai_link": {**saved, "auto": {}}})
+    return ai_link_auto()
+
+
+def save_ai_link_auto_strict(kind: str) -> bool:
+    """[이 종류는 앞으로 자동] pressed in the MCP process's dialog: mark ``kind`` automatic, reading the file strictly
+    (a missing or broken file, or a switch turned off meanwhile, writes nothing and returns False) and replacing it
+    atomically through a temporary file of its own name. The previous file is kept as ``settings.json.bak`` as
+    ``save`` does."""
+    import tempfile
+
+    if kind not in AI_AUTO_KINDS:
+        return False
+    data = load_strict()
+    saved = data.get("ai_link") if data is not None else None
+    if not isinstance(saved, dict) or saved.get("enabled") is not True or saved.get("write") is not True:
+        return False
+    table = _auto_table(saved)
+    table[kind] = True
+    data["ai_link"] = {**saved, "auto": {k: True for k, v in table.items() if v}}
+    path = settings_path()
+    try:
+        previous = path.read_bytes()
+        handle, part = tempfile.mkstemp(prefix=path.name + ".", suffix=".part", dir=path.parent)
+        try:
+            with os.fdopen(handle, "w", encoding="utf-8") as out:
+                out.write(json.dumps(data, ensure_ascii=False, indent=2))
+                out.flush()
+                os.fsync(out.fileno())
+            path.with_name(path.name + ".bak").write_bytes(previous)
+            for attempt in range(5):  # the app may be reading the file this very moment (Windows sharing)
+                try:
+                    os.replace(part, path)
+                    break
+                except PermissionError:
+                    if attempt == 4:
+                        raise
+                    time.sleep(0.05)
+        except BaseException:
+            try:
+                os.unlink(part)
+            except OSError:
+                pass
+            raise
+    except OSError:
+        return False
+    return True
+
+
 MIN_COMPANIONS = 3  # 그스룸 needs 4 people; the applicant (the signed-in account) is added by the site script
 
 
