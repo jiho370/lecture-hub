@@ -37,17 +37,18 @@
     save_memo setup_apply setup_close setup_pick_folder short_answer side_view start_companion startup_settings
     stop_companion transcript_save transcription_check transcription_start trial_start update_open`.split(/\s+/));
   const SPEED = 20;  // one second here = 20 seconds of lecture
-  const APP_ONLY = { ok: false, error: "체험판에서는 이 작업을 안내로 보여 드려요 · 설치한 앱에서 사용할 수 있어요" };
+  const APP_ONLY = { ok: true, message: "설치한 앱에서는 여기서 이 작업을 진행합니다." };
   const clone = (v) => JSON.parse(JSON.stringify(v));
   const key = (name, args) => name + JSON.stringify(args);
   const byName = {};
   for (const k of Object.keys(CALLS).filter((k) => k.includes("["))) { const n = k.slice(0, k.indexOf("[")); if (!(n in byName)) byName[n] = CALLS[k]; }
 
   // ---- the trial lecture, its note, its transcript
-  const lectureKey = Object.keys(CALLS).find((k) => k.startsWith("lecture["));
+  const lectureKey = Object.keys(CALLS).find((k) => k.startsWith("lecture[") && CALLS[k].lecture?.course === "수문학" && CALLS[k].lecture?.segments?.some(s => s.text.includes("합리식은")));
   const LECTURE = lectureKey ? CALLS[lectureKey].lecture : null;
   const LECTURE_ID = LECTURE && LECTURE.id;
   const NOTES = LECTURE ? clone(LECTURE.notes || []) : [];
+  Object.keys(CALLS).filter(k => k.startsWith("lecture[")).forEach(k => (CALLS[k].lecture?.notes || []).forEach(n => { if(n.exists && !n.url) n.url = "demo:note:" + n.path; }));
   NOTES.forEach((n) => { if (n.exists && !n.url) n.url = "demo:note"; });  // recorded without the local media server
   const SEGMENTS = (LECTURE && LECTURE.segments || []).map((s) => ({ ms: s.start_ms, text: s.text }));
   const LAST_MS = SEGMENTS.length ? SEGMENTS[SEGMENTS.length - 1].ms + 25000 : 600000;
@@ -77,6 +78,7 @@
   }
   function state() {
     const base = clone(CALLS["state[]"] || { phase: "idle" });
+    base.probe = { running: false, verdict: "ok", peak: -18, remaining_ms: 0 };
     if (sim.phase === "idle") return base;
     const ms = elapsed();
     if (sim.phase === "recording" && ms >= LAST_MS) stop();  // the synthetic class is over
@@ -84,14 +86,14 @@
     if (sim.phase === "starting" || sim.phase === "recording") {
       if (sim.phase === "starting" && now() - sim.t0 > 900) sim.phase = "recording";
       return { ...base, phase: sim.phase, status: { course, elapsed_ms: ms, rms: sim.pausedAt ? null : -32 + Math.sin(now() / 170) * 7 + Math.random() * 4,
-        device: "데모 마이크", mode: "mic", paused: !!sim.pausedAt, dropped_samples: 0 } };
+        device: "기본 마이크", mode: "mic", paused: !!sim.pausedAt, dropped_samples: 0 } };
     }
     const since = now() - sim.stoppedAt;
     if (since < 900) return { ...base, phase: "stopping" };
     if (since < 2200) return { ...base, phase: "finalizing", summary: { total_ms: sim.total } };
-    return { ...base, phase: "done", summary: { total_ms: sim.total, dropped_samples: 0, session_dir: "?? ??/_lecturehub/recordings/demo", master: "demo.mp3" },
+    return { ...base, phase: "done", summary: { total_ms: sim.total, dropped_samples: 0, session_dir: "예시 학기/_lecturehub/recordings/수문학", master: "master.m4a" },
       link: { state: "linked", media_id: "demo-media", lecture_id: LECTURE_ID, confidence: "high", reason: "시간표의 수업 시간과 맞음" },
-      transcription: { state: "done", label: "완료 · Google (체험판은 미리 만든 전사)" } };
+      transcription: { state: "done", label: "완료 · Google (미리 만든 전사)" } };
   }
   function start() { Object.assign(sim, { phase: "starting", t0: now(), pausedAt: 0, pausedMs: 0 }); return { ok: true }; }
   function stop() {
@@ -113,7 +115,7 @@
       interim: next ? next.text.slice(0, Math.max(4, Math.round(next.text.length * (ms - next.ms) / 4000))) : "" };
   }
 
-  // ---- note making playback: the real result (with one invented sentence caught) appears after a few seconds
+  // ---- note making playback: the evidence-checked result appears after a few seconds
   function makeNote() {
     sim.job = { state: "running", lecture_id: LECTURE_ID, at: now() };
     return { ok: true };
@@ -123,9 +125,9 @@
     if (!j) return { state: "idle" };
     if (now() - j.at < 6000) return { state: "running", lecture_id: j.lecture_id };
     sim.noteMade = true; persist();
-    const res = { state: "done", lecture_id: j.lecture_id, html: NOTES[0] && NOTES[0].path, rejected: 1, blocks: 8 };
+    const res = { state: "done", lecture_id: j.lecture_id, html: NOTES[0] && NOTES[0].path, rejected: 0, blocks: 8 };
     sim.job = null;
-    setTimeout(() => toastOnce("근거 검사: 전사에 없는 말이 든 문장 1개를 빼고 저장했어요 (체험용으로 일부러 넣은 문장)"), 600);
+    setTimeout(() => toastOnce("정리본을 저장했습니다. 각주에서 전사 시각과 자료 쪽을 확인할 수 있습니다."), 600);
     return res;
   }
   function toastOnce(text) {
@@ -140,7 +142,7 @@
     return new Promise((resolve) => {
       const scrim = document.createElement("div");
       scrim.className = "demo-confirm";
-      scrim.innerHTML = '<section role="dialog" aria-modal="true" aria-label="체험판 안내"><h3>체험판 안내</h3><p></p><div><button data-no>취소</button><button data-yes>확인</button></div></section>';
+      scrim.innerHTML = '<section role="dialog" aria-modal="true" aria-label="안내 안내"><h3>안내 안내</h3><p></p><div><button data-no>취소</button><button data-yes>확인</button></div></section>';
       scrim.querySelector("p").textContent = message;
       const done = (yes) => { scrim.remove(); resolve(yes); };
       scrim.querySelector("[data-no]").onclick = () => done(false);
@@ -150,11 +152,25 @@
       scrim.querySelector("[data-no]").focus();
     });
   }
-  const explain = (text) => { const message = `체험판에서는 ${text}`; toastOnce(message); return { ok: false, error: message, reason: message }; };
-  window.open = () => { explain("외부 창을 열지 않아요. 설치한 앱에서 연결한 프로그램이나 도움말을 엽니다."); return null; };
+  const explain = (text) => { const message = text; toastOnce(message); return { ok: true, message }; };
+  const APP_ACTION_TEXT = {
+    open_material: "설치한 앱에서는 연결된 강의자료를 기본 PDF·문서 프로그램으로 엽니다.",
+    open_folder: "설치한 앱에서는 이 과목 폴더를 탐색기로 엽니다.",
+    open_path: "설치한 앱에서는 이 파일을 기본 프로그램으로 엽니다.",
+    transcript_save: "설치한 앱에서는 전사본을 텍스트 파일로 저장합니다.",
+    transcription_start: "설치한 앱에서는 과목별 전송 동의를 확인하고 남은 무료 한도 안에서 녹음을 전사합니다.",
+    material_preview: "설치한 앱에서는 강의자료의 해당 쪽을 미리 봅니다.",
+    import_pick: "설치한 앱에서는 가져올 녹음·전사·자료 파일을 고릅니다.",
+    setup_pick_folder: "설치한 앱에서는 내 학기 폴더를 고릅니다.",
+    trial_start: "설치한 앱에서는 예시 학기를 만들어 엽니다.",
+    about_open: "설치한 앱에서는 사용 안내와 설치 페이지를 엽니다.",
+    report_make: "설치한 앱에서는 포함할 항목을 확인한 뒤 문제 보고 파일을 만듭니다.",
+    quit_app: "설치한 앱에서는 Lecture Hub를 종료합니다.",
+  };
+  window.open = () => { explain("설치한 앱에서는 연결한 프로그램이나 도움말을 엽니다."); return null; };
   document.addEventListener("click", (e) => {
     const a = e.target.closest("a[href]");
-    if (a && !a.getAttribute("href").startsWith("#")) { e.preventDefault(); explain("외부 링크나 파일을 열지 않아요. 설치한 앱에서는 원문을 엽니다."); }
+    if (a && !a.getAttribute("href").startsWith("#")) { e.preventDefault(); explain("설치한 앱에서는 해당 링크나 파일의 원문을 엽니다."); }
   }, true);
 
   // ---- search over the recorded rows
@@ -169,31 +185,29 @@
   }
 
   // ---- key connection: kept in this tab only (never stored, never sent); all keys start disconnected
-  const conn = {};  // provider -> true
+  const conn = { gemini: true, groq: true, etl: true };  // explicit scenario presence, no stored keys
   function connStatus() {
     const v = clone(CALLS["conn_status[]"] || { ok: true, keys: [] });
     (v.keys || []).forEach((k) => { k.connected = !!conn[k.id]; k.source = conn[k.id] ? "keyring" : null; });
     return v;
   }
   function connConnect(provider, key) {
-    if (String(key || "").trim().length < 8) return { ok: false, error: "키가 너무 짧아요 (체험판: 아무 글자 8자 이상이면 연결된 것으로 보여 줘요)" };
     conn[provider] = true;
-    return { ok: true };
+    return explain("설치한 앱에서는 키를 제공자에 확인한 뒤 이 PC에 저장합니다.");
   }
 
   // ---- eTL: connected after a token is "connected" above; [지금 가져오기] fills synthetic notices, deadlines, files
   const etl = { synced: 0 };
   const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   const day = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return d; };
-  const COURSE = (LECTURE && LECTURE.course) || "유체역학 체험";
+  const COURSE = (LECTURE && LECTURE.course) || "수문학";
   function etlBoard() {
     return clone(CALLS["etl_board[]"] || { ok: true, announcements: [], files: [], have: 0, total: 0, closed: [] });
 
   }
   function etlSync() {
     etl.synced = Date.now();
-    toastOnce("체험판에서는 합성 eTL 목록을 다시 보여 드려요. 로그인하거나 서버에 연결하지 않아요.");
-    return { ok: true, count: 3, added: 0, updated: 0, board: { announcements: 1, files: 0 } };
+    return explain("설치한 앱에서는 eTL의 새 과제·공지·강의자료 목록을 가져옵니다.");
   }
   const extraEvents = [];
   const changedEvents = {};
@@ -216,6 +230,8 @@
   }
   function dayDiff(a, b) { const utc = (s) => Date.UTC(...s.split("-").map((n, i) => +n - (i === 1 ? 1 : 0))); return Math.floor((utc(a) - utc(b)) / 86400000); }
   const link = clone(CALLS["ai_link_status[]"]);
+  const codexApp = link.apps.find(a => a.app === "codex"); if(codexApp) codexApp.state = "connected";
+  link.codex_found = true;
   const reminders = clone(CALLS["reminders_get[]"]);
   const stay = clone(CALLS["stay_get[]"]);
   const table = clone(CALLS["timetable_get[]"]);
@@ -229,7 +245,7 @@
       c.undoable = false; c.undone = true; n++;
       for (const event of (byName.calendar.upcoming || [])) if (c.summary === `${event.title} 일정 추가`) changedEvents[event.id] = { status: "cancelled" };
     }
-    return { ok: true, message: `체험판에서는 이 탭의 변경 ${n}건을 되돌렸어요.` };
+    return { ok: true, message: `이 탭의 변경 ${n}건을 되돌렸어요.` };
   }
   function weekView(offset = 0) {
     if (CALLS[key("week_view", [offset])]) {
@@ -295,7 +311,7 @@
       if (b) room.past.unshift({ ...b, active: false, tone: "done", status_name: "반납함", can_cancel: false });
       result = { ok: true, room: b && b.seat };
     }
-    room.log.unshift({ ts: now, kind: j.action === "list" ? "list" : j.action, room: result.room || "", ok: true, by: "app", detail: "체험판" });
+    room.log.unshift({ ts: now, kind: j.action === "list" ? "list" : j.action, room: result.room || "", ok: true, by: "app", detail: "안내" });
     room.updated_at = now;
     room.job = { state: "done", action: j.action, result };
   }
@@ -332,7 +348,8 @@
   const has = (provider, course) => !!(set.consent[provider] && set.consent[provider][course]);
   const grant = (provider, courses) => { set.consent[provider] = set.consent[provider] || {}; courses.forEach((c) => { set.consent[provider][c] = Date.now(); }); return { ok: true }; };
   const revoke = (provider, courses) => { const m = set.consent[provider] || {}; let n = 0; courses.forEach((c) => { if (m[c]) { delete m[c]; n += 1; } }); return { ok: true, revoked: n }; };
-  const DEMO_CONFIRM = "\n\n(웹 체험판은 실제로 저장하거나 보내지 않고, 이 탭에서만 그렇게 보여 줘요.)";
+  for (const c of set.courses) for (const provider of ["ai_app_link", "codex_notices", "codex_etl_notices"]) grant(provider, [c]);
+  const DEMO_CONFIRM = "\n\n이 페이지의 변경은 이 탭에만 반영됩니다.";
   const settingsCalls = {
     recording_permissions: () => ({ ok: true, states: PERMISSION_STATES, courses: set.courses.map((c) => ({ course: c, state: set.permission[c] || "unknown", label: PERMISSION_STATES[set.permission[c] || "unknown"] })) }),
     recording_permission: (course, state) => { if (state) set.permission[course] = state; return { ok: true, allowed: (set.permission[course] || "unknown") !== "forbidden", state: set.permission[course] || "unknown" }; },
@@ -371,18 +388,18 @@
     ai_link_state: () => ({ ok: true, enabled: set.link, write: link.write }),
     ai_link_write: (on) => { link.write = !!on; return aiLinkStatus(); },
     ai_link_enable: (on) => { set.link = !!on; return aiLinkStatus(); },
-    ai_link_auto_confirm: async (kind) => ({ ok: true, yes: await demoConfirm(`${kind === "*" ? "모든 종류" : (link.auto.find((k) => k.kind === kind) || {}).label}를 자동으로 바꿀까요?\n실제 앱에서는 이후 이 종류의 변경을 묻지 않고 적용합니다. 시간표에서 과목을 빼는 요청은 늘 묻습니다.\n체험판에서는 이 탭에서만 바뀝니다.`), token: "demo" }),
+    ai_link_auto_confirm: async (kind) => ({ ok: true, yes: await demoConfirm(`${kind === "*" ? "모든 종류" : (link.auto.find((k) => k.kind === kind) || {}).label}를 자동으로 바꿀까요?\n실제 앱에서는 이후 이 종류의 변경을 묻지 않고 적용합니다. 시간표에서 과목을 빼는 요청은 늘 묻습니다.\n이 탭에서만 바뀝니다.`), token: "demo" }),
     ai_link_auto: (kind, on) => { link.auto.forEach((k) => { if (kind === "*" || k.kind === kind) k.auto = !!on; }); return aiLinkStatus(); },
     ai_link_auto_reset: () => { link.auto.forEach((k) => { k.auto = false; }); return aiLinkStatus(); },
-    ai_link_connect_confirm: async (app) => ({ ok: true, yes: await demoConfirm(`실제 앱에서는 ${app === "codex" ? "Codex의 config.toml" : "Claude 데스크톱의 설정 파일"}에 Lecture Hub 연결 설정을 씁니다. 기존 설정은 백업하고 연결 해제로 되돌릴 수 있습니다.\n체험판에서는 파일을 쓰거나 프로그램을 실행하지 않고 연결된 모습만 보여 드려요.`), token: "demo" }),
+    ai_link_connect_confirm: async (app) => ({ ok: true, yes: await demoConfirm(`실제 앱에서는 ${app === "codex" ? "Codex의 config.toml" : "Claude 데스크톱의 설정 파일"}에 Lecture Hub 연결 설정을 씁니다. 기존 설정은 백업하고 연결 해제로 되돌릴 수 있습니다.\n파일을 쓰거나 프로그램을 실행하지 않고 연결된 모습만 보여 드려요.`), token: "demo" }),
     ai_link_connect: (app) => { const row = link.apps.find((a) => a.app === app); if (row) row.state = "connected"; return { ok: true }; },
     ai_link_disconnect: (app) => { const row = link.apps.find((a) => a.app === app); if (row) row.state = "off"; return { ok: true }; },
-    ai_link_open_codex: () => explain("Codex를 실행하지 않아요. 실제 앱은 이 회차와 Lecture Hub 도구가 연결된 Codex를 엽니다."),
+    ai_link_open_codex: () => explain("설치한 앱에서는 이 회차와 Lecture Hub 도구가 연결된 Codex를 엽니다."),
     ai_change_undo: (id) => undoChange(id), ai_change_undo_since: (id) => undoChange(id, true),
-    timetable_photo_confirm: async () => ({ ok: true, yes: await demoConfirm("실제 앱에서는 시간표 사진을 고르고 전송을 확인한 뒤 내 Codex(ChatGPT)로 엽니다. AI가 읽은 표를 먼저 확인하고 시간표에 넣습니다.\n체험판에서는 파일을 고르거나 전송하지 않으며, 사진은 브라우저 밖으로 나가지 않아요."), token: "demo" }),
-    timetable_photo_open: () => explain("사진 전송과 Codex 실행을 안내로 대신해요. 설치한 앱에서 사용할 수 있어요."),
+    timetable_photo_confirm: async () => ({ ok: true, yes: await demoConfirm("실제 앱에서는 시간표 사진을 고르고 전송을 확인한 뒤 내 Codex(ChatGPT)로 엽니다. AI가 읽은 표를 먼저 확인하고 시간표에 넣습니다.\n파일을 고르거나 전송하지 않으며, 사진은 브라우저 밖으로 나가지 않아요."), token: "demo" }),
+    timetable_photo_open: () => explain("설치한 앱에서는 시간표 사진을 Codex로 보내 읽은 표를 확인합니다."),
     timetable_get: () => clone(table),
-    timetable_save: () => explain("시간표 저장을 안내로 대신해요. 설치한 앱에서는 이전 시간표를 백업하고 새 시간표를 적용합니다."),
+    timetable_save: () => explain("설치한 앱에서는 이전 시간표를 백업하고 새 시간표를 적용합니다."),
     reminders_get: () => clone(reminders),
     reminders_set: (changes) => { Object.assign(reminders, changes); reminders.courses.forEach((c) => { c.muted = reminders.muted_courses.includes(c.course); }); return clone(reminders); },
     stay_get: () => clone(stay),
@@ -396,10 +413,11 @@
     appearance: (theme, size) => { const v = CALLS["appearance[]"]; if (theme) v.theme = theme; if (size) v.text_size = size; return clone(v); },
     conn_status: connStatus, conn_connect: connConnect, conn_test: (p) => (conn[p] ? { ok: true } : { ok: false, error: "연결된 키가 없어요" }),
     conn_remove: (p) => { delete conn[p]; return { ok: true }; },
-    conn_open_help: () => explain("설치 안내 링크를 열지 않아요. 실제 앱에서 제공자의 안내를 볼 수 있어요."),
+    conn_open_help: () => explain("설치한 앱에서는 제공자의 연결 안내를 엽니다."),
     etl_status: () => ({ ...clone(CALLS["etl_status[]"]), ok: true, connected: true }),
     etl_board: etlBoard, etl_sync: etlSync,
-    etl_file_take: () => ({ ok: false, error: "체험판은 파일을 내려받지 않아요 · 앱에서는 과목 폴더의 '강의자료'로 받아요" }),
+    etl_file_take: () => explain("설치한 앱에서는 과목 폴더의 강의자료로 받습니다."),
+    etl_file_take_all: () => explain("설치한 앱에서는 새 eTL 자료를 과목 폴더에 받고, 같은 이름의 파일이 있으면 먼저 확인합니다."),
     etl_file_keep: () => ({ ok: true }),
     calendar, calendar_add: (v) => { const id = `me-${extraEvents.length + 1}`; extraEvents.push({ ...v, id, source: "user", status: "confirmed", date_precision: "day", course: ((byName.calendar.courses || []).find((c) => c.id === v.course_id) || {}).folder,
       kind_label: { exam: "시험", quiz: "퀴즈", assignment: "과제", personal: "개인", other: "기타" }[v.kind] || v.kind,
@@ -415,15 +433,17 @@
     room_cancel: (ids) => roomJob("cancel", "예약 취소", [ids]), room_return: (id) => roomJob("return", "반납", [id]),
     room_stop: () => { room.job = { state: "stopped", action: room.job.action }; return { ok: true }; },
     room_chat: roomChat, room_chat_confirm: roomChatConfirm, room_rules: () => ({ ok: true }),
-    gsr_rooms_set: () => ({ ok: true }), lab_set: () => explain("선택 기능 켜기를 안내로 대신해요. 설치한 앱에서 그스룸·가져오기를 설정할 수 있어요."), gsr_companions_set: () => ({ ok: true }),
-    clova_sync: () => ({ ok: true, result: { message: "체험판: Clova Note에서 새 녹음 1개를 찾은 것처럼 보여 줘요 (앱에서는 Aside 브라우저로 내려받아요)" } }),
+    gsr_rooms_set: () => ({ ok: true }),
+    lab_set: () => { explain("설치한 앱에서는 필요한 선택 기능을 켤 수 있습니다."); return { ok: true, labs: { ...(CALLS["init[]"].labs || {}), gsr: false } }; },
+    gsr_companions_set: () => ({ ok: true }),
+    clova_sync: () => explain("설치한 앱에서는 Aside 브라우저로 Clova Note의 녹음을 가져옵니다."),
     state, start, stop, pause: (flag) => pause(!!flag),
     captions_check: () => ({ ok: true, needs_consent: false, once_only: false }),
     captions_start: () => { sim.cap = true; return { ok: true }; },
     captions_status: captions,
     captions_stop: () => { sim.cap = false; return { ok: true }; },
     captions_pause: (flag) => pause(!!flag),
-    consent_confirm: async (provider, course) => (provider !== "codex_note" ? { ok: true, yes: await demoConfirm(`${course} · ${CONSENT_LABELS[provider] || provider}${DEMO_CONFIRM}`), token: "demo" } : { ok: true, yes: await demoConfirm("정리본을 만들 때는 이 과목의 전사본 글을 고른 AI(학교 ChatGPT Edu 계정의 Codex)로 보냅니다. 소리는 보내지 않습니다.\n\n(웹 체험판은 실제로 보내지 않고, 미리 만든 결과를 보여 줘요.)"), token: "demo" }),
+    consent_confirm: async (provider, course) => (provider !== "codex_note" ? { ok: true, yes: await demoConfirm(`${course} · ${CONSENT_LABELS[provider] || provider}${DEMO_CONFIRM}`), token: "demo" } : { ok: true, yes: await demoConfirm("설치한 앱에서는 이 과목의 전사 글을 내 ChatGPT(Edu) 계정의 Codex로 보내 정리본을 만듭니다. 소리는 보내지 않습니다."), token: "demo" }),
     make_note: makeNote, note_status: noteStatus,
     search: (q) => search(q),
     probe: () => ({ ok: true }),
@@ -446,7 +466,7 @@
     if (exact !== undefined) return withNotes(exact);
     if (name in byName) return withNotes(byName[name]);
     if (!APP_ONLY_CALLS.has(name)) window.__demoUnanswered.push([name, args]);
-    return explain("이 작업을 안내로 보여 드려요. 설치한 앱에서 사용할 수 있어요.");
+    return explain(APP_ACTION_TEXT[name] || "설치한 앱에서는 여기서 선택한 수업 자료와 설정에 작업을 적용합니다.");
   }
   window.pywebview = { api: new Proxy({}, { get(_, name) {
     if (typeof name !== "string" || name === "then") return undefined;
@@ -462,11 +482,11 @@
   document.addEventListener("DOMContentLoaded", () => {
     const bar = document.createElement("div");
     bar.className = "trial-bar";
-    bar.innerHTML = "<span><b>웹 체험판 · 1.1.0</b> 합성 학기로 일정·전사·정리본·AI 설정을 눌러 보세요. 외부 전송과 PC 변경은 없습니다.</span><button id=\"demoReset\">처음부터</button>";
-    document.body.prepend(bar);
+    bar.innerHTML = "<span>Lecture Hub 1.1.0 · 예시 학기 · 앱을 보여 주려고 만든 데이터 · 설치: Microsoft Store</span><button id=\"demoReset\">처음부터</button>";
+    if (new URLSearchParams(location.search).get("bare") !== "1") document.body.prepend(bar);
     bar.querySelector("#demoReset").onclick = () => { try { sessionStorage.clear(); localStorage.clear(); } catch (e) { /* */ } location.reload(); };
     const css = document.createElement("style");
-    css.textContent = ".trial-bar>span{flex:1;min-width:0}.demo-confirm{position:fixed;inset:0;z-index:20000;background:#0008;display:grid;place-items:center;padding:20px}.demo-confirm section{background:var(--bg,#fff);color:var(--ink,#222);border-radius:16px;padding:24px;max-width:540px;box-shadow:0 16px 60px #0005}.demo-confirm p{white-space:pre-line;line-height:1.7}.demo-confirm section>div{display:flex;gap:12px;justify-content:flex-end}.demo-note{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);z-index:9999;max-width:min(560px,92vw);padding:12px 16px;border-radius:12px;background:var(--accent);color:#fff;font-size:14px;box-shadow:0 8px 28px rgba(0,0,0,.18)}";
+    css.textContent = ".trial-bar{font-size:11px!important;padding:3px 12px!important;min-height:24px!important}.trial-bar>span{flex:1;min-width:0}.demo-confirm{position:fixed;inset:0;z-index:20000;background:#0008;display:grid;place-items:center;padding:20px}.demo-confirm section{background:var(--bg,#fff);color:var(--ink,#222);border-radius:16px;padding:24px;max-width:540px;box-shadow:0 16px 60px #0005}.demo-confirm p{white-space:pre-line;line-height:1.7}.demo-confirm section>div{display:flex;gap:12px;justify-content:flex-end}.demo-note{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);z-index:9999;max-width:min(560px,92vw);padding:12px 16px;border-radius:12px;background:var(--accent);color:#fff;font-size:14px;box-shadow:0 8px 28px rgba(0,0,0,.18)}";
     document.head.appendChild(css);
   });
 })();

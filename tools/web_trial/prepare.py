@@ -22,7 +22,7 @@ from lecturehub.core import settings  # noqa: E402
 from lecturehub.ui.library import Library  # noqa: E402
 
 assert Library.make_trial()["ok"]
-settings.save({"ai_link": {"enabled": True, "write": True, "auto": {"save_note": True}},
-               "reminders": {"deadlines": True, "briefing": True, "muted_courses": []}})
+settings.save({"labs": {"gsr": False}, "ai_link": {"enabled": True, "write": True, "auto": {"save_note": True}},
+               "reminders": {"deadlines": True, "briefing": True, "muted_courses": ["관개배수공학"]}})
 (work / "scratch-root.txt").write_text(str(scratch), encoding="utf-8")
 print(json.dumps({"scratch": str(scratch)}, ensure_ascii=False))

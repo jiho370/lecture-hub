@@ -1,5 +1,6 @@
 """Build the PUBLIC UI with offline playback, sanitized recordings and a fail-closed leak check."""
 import json
+import base64
 import os
 import re
 import shutil
@@ -17,6 +18,7 @@ SECRET = re.compile(r"(?:sk-(?:proj-)?[\w-]{16,}|gh[pousr]_[\w]{20,}|github_pat_
 def build(web: Path, work: Path):
     calls = json.loads((work / "calls.json").read_text(encoding="utf-8-sig"))
     calls.update(json.loads((work / "calls2.json").read_text(encoding="utf-8-sig")))
+    audio = base64.b64decode(calls["__meta"].pop("audio_base64"))
     calls["__meta"]["recorded_epoch_ms"] = int(datetime.fromisoformat(calls["__meta"]["recorded_at"]).timestamp() * 1000)
     # Replace the synthetic semester prefix first, preserving relative file identities used as bridge arguments.
     root = calls["init[]"]["out_dir"].rsplit("_lecturehub", 1)[0].rstrip("\\/")
@@ -24,8 +26,10 @@ def build(web: Path, work: Path):
     def clean(value):
         if isinstance(value, str):
             if root:
-                value = value.replace(root, "체험 학기").replace(root.replace("\\", "/"), "체험 학기")
-            value = re.sub(r"(?<![A-Za-z])[A-Za-z]:[\\/]+[^\n\r\"<>|]*", "체험 환경/파일", value)
+                value = value.replace(root, "예시 학기").replace(root.replace("\\", "/"), "예시 학기")
+            # Older example directories can also occur as a basename in layout previews.
+            value = value.replace("체험 학기", "예시 학기")
+            value = re.sub(r"(?<![A-Za-z])[A-Za-z]:[\\/]+[^\n\r\"<>|]*", "앱/파일", value)
             value = EMAIL.sub("문의 주소", value)
             value = re.sub(r"(\d{4}-\d\d-\d\dT\d\d:\d\d[^\s\"]*)\+09:00", r"\1", value)
             return value
@@ -41,6 +45,7 @@ def build(web: Path, work: Path):
     if dist.exists():
         shutil.rmtree(dist)
     dist.mkdir(parents=True)
+    (dist / "example-audio.m4a").write_bytes(audio)
     for name in ("app.js", "app.css", "german.js"):
         if (web / name).is_file():
             shutil.copy2(web / name, dist / name)
@@ -71,6 +76,8 @@ def build(web: Path, work: Path):
                 raise ValueError(f"{label} leak in {path.name}; build rejected")
         if username and re.search(r"(?<![\w])" + re.escape(username) + r"(?![\w])", text, re.I):
             raise ValueError(f"builder username leak in {path.name}; build rejected")
+        if "체험" in text:
+            raise ValueError(f"Retired wording in {path.name}; build rejected")
         path.write_text(text, encoding="utf-8")
     print(f"dist: {dist} ({sum(p.stat().st_size for p in dist.rglob('*') if p.is_file()):,} bytes); leak check passed")
 

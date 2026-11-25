@@ -33,7 +33,9 @@ def isolate():
     patch("lecturehub.core.connections._stored", return_value=None).start()
     patch("lecturehub.core.connections._from_env", return_value=None).start()
     patch("lecturehub.index.etl_sync.load_token", return_value=None).start()
-    patch("lecturehub.core.tools.codex_signed_in", return_value=None).start()
+    # Presence is a scenario state. Never inspect a credential or invoke a logged-in CLI.
+    patch("lecturehub.core.tools.codex_signed_in", return_value=True).start()
+    patch("lecturehub.ui.backend.Backend.engine_status", return_value={"google": "ok", "whisper": "ok", "mai": "off"}).start()
     patch("lecturehub.core.startup.status", return_value={"ok": True, "store": False,
                                                         "enabled": False, "possible": True}).start()
     return scratch
