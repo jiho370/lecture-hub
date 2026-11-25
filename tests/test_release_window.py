@@ -1330,14 +1330,17 @@ def test_UI_WEEK_005_full_month_weeks_items_candidates_and_stale_response(tmp_pa
     """D-081 / UI-WEEK-005: four, five and six complete weeks, compact items and existing day targets."""
     view = {"ok": True, "today": "2026-11-25", "exceptions": [], "candidates": [{"id": "candidate"}],
             "events": [{"id": f"synthetic-{n}", "course": "합성과목 가", "date": "2026-11-25", "kind": "quiz",
-                        "title": f"합성 일정 {n}", "kind_label": "퀴즈"} for n in range(3)]}
+                        "title": f"합성 일정 {n}", "kind_label": "퀴즈"} for n in range(5)]}
     seen = _node(tmp_path, "homemonth", view)
     for key, days, minimum in (("2026-11", 30, "336px"), ("2027-2", 28, "272px"), ("2026-4", 30, "304px")):
         assert seen[key]["html"].count('class="day') == days
         assert seen[key]["min"] == minimum
     html = seen["2026-11"]["html"]
     assert 'data-day="2026-11-30"' in html and 'data-ev="synthetic-0"' in html
-    assert '일정 3개' in html and '>+2</div>' in html and 'data-ev="synthetic-1"' not in html
+    # the month has the whole column now (week / month switch, user 2026-11-26): three lines a day, then "+N"
+    assert '일정 5개' in html and '>+2</div>' in html
+    assert all(f'data-ev="synthetic-{n}"' in html for n in range(3)) and 'data-ev="synthetic-3"' not in html
+    assert html.count("<div") == html.count("</div>")  # entries are joined as elements, never cut mid-tag
     assert seen["candidates"] == "확인할 일정 후보 1건"
     assert seen["final_title"] == "2027년 2월" and seen["candidates_hidden"] and "합성 오류" in seen["error"]
     assert seen["calls"] == [[2026,11],[2027,2],[2026,4]]
