@@ -173,7 +173,7 @@ def test_MCP_PROTO_012_every_tool_has_a_korean_title_and_read_only_annotations()
     srv = server.Server()
     srv.handle({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}})
     listed = srv.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]
-    assert len(listed) == 9
+    assert len(listed) == 13
     for tool in listed:
         assert tool["title"] and len(tool["title"]) <= 12 and any("\uac00" <= ch <= "\ud7a3" for ch in tool["title"])
         assert tool["annotations"] == {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True,

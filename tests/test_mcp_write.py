@@ -682,7 +682,7 @@ def test_MCP_WRITE_079_a_write_with_the_switch_off_is_answered_without_opening_a
     from lecturehub.mcp import tools
 
     listed = {t["name"] for t in _server().handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]}
-    assert len(tools.DEFINITIONS) == 9 and "list_assignments" in listed and WRITE_TOOLS <= listed
+    assert len(tools.DEFINITIONS) == 13 and "list_assignments" in listed and WRITE_TOOLS <= listed
     settings.set_ai_link_write(False)
     monkeypatch.setattr(writes, "run", lambda *a, **k: pytest.fail("writes.run was called"))
     monkeypatch.setattr(db, "connect_readonly", lambda *a, **k: pytest.fail("the database was opened"))

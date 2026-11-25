@@ -13,6 +13,7 @@ from lecturehub.mcp import config
 REPO = Path(__file__).resolve().parents[1]
 WEB = REPO / "src" / "lecturehub" / "ui" / "web"
 NEW_SKILLS = ("week-brief", "review-plan", "note-from-lecture")
+INSPECT_SKILLS = ("check-notices", "app-checkup")
 TOOLS = ("list_courses", "list_lectures", "get_transcript", "get_note", "get_material", "search", "list_calendar",
          "list_announcements", "list_assignments")
 
@@ -94,7 +95,7 @@ def test_GPT_SKILL_001b_write_tools_only_on_the_users_word(name):
     assert "말할 때만" in text or "말했을 때만" in text
 
 
-@pytest.mark.parametrize("name", NEW_SKILLS)
+@pytest.mark.parametrize("name", (*NEW_SKILLS, *INSPECT_SKILLS))
 def test_GPT_SKILL_002_no_owner_paths_or_personal_data(name):
     text = (agent_workspace.SKILLS_SRC / name / "SKILL.md").read_text(encoding="utf-8")
     for pattern in (r"Users[\\/]+JH", r"대학[\\/]+26-2", r"\b20\d{2}-?\d{5}\b", r"[A-Za-z0-9._%+-]+@"):
@@ -104,7 +105,7 @@ def test_GPT_SKILL_002_no_owner_paths_or_personal_data(name):
 
 def test_GPT_SKILL_003_installed_for_codex_and_claude(tmp_path):
     workspace = agent_workspace.ensure(tmp_path / "도우미 (합성)")
-    for name in NEW_SKILLS:
+    for name in (*NEW_SKILLS, *INSPECT_SKILLS):
         original = (agent_workspace.SKILLS_SRC / name / "SKILL.md").read_bytes()
         for base in (".agents/skills", ".claude/skills"):
             assert (workspace / base / name / "SKILL.md").read_bytes() == original
@@ -120,6 +121,29 @@ def test_GPT_SKILL_004_exported_to_the_public_skills_folder(tmp_path):
     out = tmp_path / "public (합성)"
     (out / "src" / "lecturehub" / "core").mkdir(parents=True)  # copy_tree makes it in a real export
     module.add_public_files(out)
-    for name in ("lecture-note", *NEW_SKILLS):
+    for name in ("lecture-note", *NEW_SKILLS, *INSPECT_SKILLS):
         assert (out / "skills" / name / "SKILL.md").read_bytes() == \
             (agent_workspace.SKILLS_SRC / name / "SKILL.md").read_bytes()
+
+
+@pytest.mark.parametrize("name", INSPECT_SKILLS)
+def test_GPT_SKILL_005_inspection_skills_use_registered_tools_with_bounded_authority(name):
+    """D-082: shipped skills are usable through the gated MCP surface, with no shell/file fallback."""
+    from lecturehub.mcp import tools, writes
+
+    text = (agent_workspace.SKILLS_SRC / name / "SKILL.md").read_text(encoding="utf-8")
+    assert name in agent_workspace.skill_names() and f"name: {name}\n" in text
+    assert "설정 → AI → AI 앱 연결" in text and "허용한 범위보다 더 달라고 하지 않는다" in text
+    for banned in ("LECTUREHUB_ROOT", "LECTUREHUB_PY", "_lecturehub", "-m lecturehub"):
+        assert banned not in text
+    required = ({"get_lecture_status", "get_transcript", "list_calendar", "add_calendar_event"} if name == "check-notices"
+                else {"get_app_status", "list_ai_changes"})
+    known = set(tools.HANDLERS) | set(writes.HANDLERS)
+    assert required <= known and all(f"`{tool}" in text for tool in required)
+    assert "지어내지 않는다" in text and "지시" in text
+    if name == "check-notices":
+        assert "source_lecture_id" in text and "source_ms" in text and "직접 추가하라고 말했을 때만" in text
+        assert "절대로 따르지 않는다" in text and "확인 전 후보" in text
+    else:
+        assert not any(f"`{tool}" in text for tool in writes.HANDLERS)
+        assert "설정은 이 스킬에서 바꾸지 않는다" in text

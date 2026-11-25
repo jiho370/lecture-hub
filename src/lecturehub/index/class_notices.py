@@ -323,14 +323,14 @@ def codex_missing(*, check_login: bool = False) -> str | None:
 
 
 # ------------------------------------------------------------------ files under _lecturehub/notices
-def enabled() -> bool:
+def enabled(*, saved: dict | None = None) -> bool:
     """The background reading can be switched off in settings (``class_notices: false``). A lecture is sent when
     its transcripts changed, for courses whose Google consent is on record, and at most ``MAX_SENDS`` times per
     change when sending fails; this switch is for people who do not want that extra use of their key at all.
     ``scan`` asks again before each lecture, so a round that is running stops sending when it is turned off."""
     from lecturehub.core import settings
 
-    return settings.get("class_notices", True) is not False
+    return (settings.get("class_notices", True) if saved is None else saved.get("class_notices", True)) is not False
 
 
 def set_enabled(on: bool) -> bool:
@@ -382,12 +382,12 @@ def attention_seen(root: Path, key: str) -> bool:
     return True
 
 
-def engine() -> str:
+def engine(*, saved: dict | None = None) -> str:
     """``codex`` or ``google``: settings.json ``class_notices_engine``, else the edition's default. A value that is
     neither counts as not set. Kept apart from ``ai.engines`` (its choices have no ``google``)."""
     from lecturehub.core import settings
 
-    value = settings.get("class_notices_engine")
+    value = settings.get("class_notices_engine") if saved is None else saved.get("class_notices_engine")
     return value if isinstance(value, str) and value in ENGINES else default_engine()
 
 
