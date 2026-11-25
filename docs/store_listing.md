@@ -51,6 +51,7 @@ The interface is in Korean. Some features (eTL, study-room booking) work only at
 
 한국어:
 
+- 놓치지 않게: 앱이 켜져 있을 때 미제출 과제 마감을 24시간·3시간 전에, 시험·퀴즈를 전날 21시와 시작 1시간 전에 알려 줍니다(시각 미정이면 당일 8시). 오전 7시 이후 하루 한 번 오늘 수업·마감·시험을 알려 주고, 홈의 '오늘' 카드에서 수업·24시간 안 마감·7일 안 시험을 봅니다. 종류별 스위치와 과목별 '알림 끄기'(모두 선택·해제)를 지원합니다. 모두 이 PC에서만 계산하고 밖으로 보내지 않습니다.
 - AI 앱 연결: 쓰던 AI 앱(ChatGPT 데스크톱·Codex, Claude 데스크톱, Claude Code)이 내가 허용한 과목의 전사, 정리본, 강의자료 글, 일정, 공지를 물어볼 수 있습니다. 기본은 꺼져 있고(설정 → AI → AI 앱 연결), 과목마다 허용하며, 소리 파일은 건네지 않습니다. [Codex에 연결] 버튼 한 번으로 연결하고(확인 창에서 넣을 내용을 보여 줌), [ChatGPT(Codex)로 열기]로 바로 열 수 있습니다. 확인한 것은 Codex 명령줄 도구와 Claude Code입니다.
 - AI 앱이 고칠 수 있게(기본 꺼짐): 켜면 AI 앱에 말해서 일정을 넣고, AI 앱이 넣은 일정만 고치거나 취소하고, 후보를 확정하고, 정리본을 새 판으로 저장합니다. 기존 정리본과 eTL 일정은 건드리지 않고, 바뀐 것은 "AI가 바꾼 것"에서 되돌립니다.
 - AI 앱용 스킬: 이번 주 수업 브리핑(week-brief), 복습 계획(review-plan), 회차 정리본(note-from-lecture). 줄마다 출처(과목, 날짜, 녹음 시각이나 자료 쪽)를 붙입니다.
@@ -61,6 +62,7 @@ The interface is in Korean. Some features (eTL, study-room booking) work only at
 
 English:
 
+- Stay on top of deadlines: while the app is open, get reminders 24 and 3 hours before unsubmitted assignment deadlines, and at 21:00 the evening before an exam or quiz and 1 hour before it starts (08:00 that day when no start time is known). A daily briefing after 07:00 and a Today card show classes, deadlines within 24 hours and exams within 7 days. Turn reminders off by type or mute individual courses, with select-all controls. Everything is computed locally; nothing is sent outside this PC.
 - AI app link: an AI app on this PC (ChatGPT desktop/Codex, Claude desktop, Claude Code) can read the transcripts, notes, slide text, schedule and announcements of the courses you allow. Off by default (Settings → AI app link), allowed course by course, and no audio files are handed over. Connect Codex with one button (a confirmation shows exactly what is added), or open Codex with the link for one run. Checked with the Codex CLI and Claude Code.
 - Let AI apps make changes (off by default): ask your AI app to add an event, change or cancel the events it added, confirm a candidate, or save a lecture note as a new version. Existing notes and eTL events are never touched, and every change can be undone in the app.
 - Skills for AI apps: a weekly class brief (week-brief), a review plan (review-plan) and a lecture note (note-from-lecture). Every line names its source (course, date, recording time or slide page).
