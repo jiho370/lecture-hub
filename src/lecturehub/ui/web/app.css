@@ -1282,3 +1282,9 @@ body.home-view .todo{display:none}
 .home-month .day{overflow:hidden;gap:1px}
 .home-month .day .ev,.home-month .day .ex{flex:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11px;line-height:15px;padding:0 3px;border-radius:3px}
 .home-checks{justify-self:stretch}
+
+/* D-086: first-run wizard, the timetable step's other ways (Codex) and the line shown while Codex works */
+.scrim.setup .setup-ways { margin: 8px 0 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.scrim.setup .setup-ways p { margin: 0 0 6px; }
+.scrim.setup .setup-ways .row { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+.scrim.setup .setup-wait { padding: 8px 10px; border-radius: 6px; background: var(--accent-soft); }

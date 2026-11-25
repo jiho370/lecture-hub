@@ -716,6 +716,108 @@ class Api:
         applog.LOG.info("사진으로 시간표 넣기: Codex를 엶")
         return {"ok": True}
 
+    # ---------- D-086: the first-run wizard's step "ChatGPT(Codex) 연결". One native dialog names the three things one
+    # button turns on (the Codex config entry, the AI app link, the write switch); a yes gives a one-time token bound
+    # to the config text it showed, so page script cannot turn any of them on. No course is allowed here.
+    def setup_codex_state(self, check_login=False):
+        """Codex found / signed in (as settings › 연결 shows it), its config entry and the two switches."""
+        from lecturehub.core import settings, tools
+        from lecturehub.mcp import connect
+
+        row = tools.status(check_login=bool(check_login)).get("codex") or {}
+        tool = {k: row.get(k) for k in ("label", "found", "signed_in", "hint", "help_url")}
+        return {"ok": True, "tool": tool, "config": connect.status("codex"), **settings.ai_link(),
+                "folder": bool(getattr(self._backend, "setup_root", None))}
+
+    def _setup_connect_message(self, shown: dict) -> str:
+        from lecturehub.core import settings
+        from lecturehub.mcp import connect
+
+        try:  # the program the AI app will start, in plain form
+            started = connect.entry()
+            program = " ".join([str(started.get("command") or ""), *map(str, started.get("args") or [])]).strip()
+        except Exception:  # noqa: BLE001 - the line is only shown, the write itself checks again
+            program = ""
+        auto = [kind for kind, on in settings.ai_link_auto().items() if on]
+        asks = ("바꿀 때마다 Lecture Hub가 화면에 바뀌는 내용을 보여 주고 묻습니다. 지금 모든 종류가 '묻기'입니다."
+                if not auto else f"'묻기'인 종류는 바꿀 때마다 Lecture Hub가 화면에 묻습니다. 이미 '자동'으로 둔 종류 {len(auto)}개는 "
+                                 "묻지 않습니다.")
+        return ("이 PC의 Codex(ChatGPT)에 Lecture Hub를 연결합니다. 다음 세 가지를 켭니다.\n\n"
+                f"1. Codex 설정 파일에 Lecture Hub 항목 넣기\n   파일: {shown['path']}\n"
+                + (f"   실행할 프로그램: {program}\n" if program else "")
+                + "   원래 파일은 .lecturehub-bak으로 남습니다.\n"
+                "2. AI 앱 연결: 켬\n3. AI 앱이 고칠 수 있게: 켬\n\n"
+                f"Codex가 시간표·일정·알림 설정을 바꾸려 하면 {asks} Codex 자체의 확인 대신 이 창이 묻습니다. "
+                "자료에 숨은 문장에 AI가 속을 수 있으니 직접 부탁한 변경만 허용하세요.\n"
+                "과목 자료를 AI 앱이 읽게 하는 허용은 켜지 않습니다. 과목마다 설정 › AI › AI 앱 연결에서 따로 허용합니다.\n\n"
+                "끄려면 설정 › AI › AI 앱 연결에서 스위치를 끄거나 [연결 해제]를 누르세요.")
+
+    def ai_link_setup_confirm(self):
+        from lecturehub.mcp import connect
+
+        window = self._main
+        try:
+            shown = connect.preview("codex")
+        except connect.ConfigError as exc:
+            if exc.original and window is not None and hasattr(window, "create_confirmation_dialog"):
+                window.create_confirmation_dialog("연결하지 않았습니다", str(exc))
+            return {"ok": False, "error": str(exc)}
+        if window is None or not hasattr(window, "create_confirmation_dialog"):
+            return {"ok": False, "error": "확인 창을 띄우지 못했습니다."}
+        if not window.create_confirmation_dialog("Codex에 연결 (처음 설정)", self._setup_connect_message(shown)):
+            return {"ok": True, "yes": False}
+        import secrets
+        import time
+
+        token = secrets.token_urlsafe(18)
+        now = time.monotonic()
+        self._consent_tokens = {t: v for t, v in self._consent_tokens.items() if now - v[2] < CONSENT_TOKEN_TTL_S}
+        self._consent_tokens[token] = ("ai_link_setup", shown["digest"], now)
+        return {"ok": True, "yes": True, "token": token}
+
+    def ai_link_setup_connect(self, token=None):
+        """After the dialog: the config entry first; only when it is written are the two switches turned on."""
+        from lecturehub.core import settings
+        from lecturehub.mcp import connect
+
+        try:
+            digest = connect.preview("codex")["digest"]
+        except connect.ConfigError as exc:
+            return {"ok": False, "error": str(exc)}
+        if not self._take_consent_token(token, "ai_link_setup", digest):
+            return {"ok": False, "error": CONSENT_UNCONFIRMED, "needs_confirm": True}
+        try:
+            state = connect.connect_codex()
+        except connect.ConfigError as exc:
+            return {"ok": False, "error": str(exc)}
+        settings.set_ai_link(True)
+        switches = settings.set_ai_link_write(True)
+        applog.LOG.info("AI 앱 연결: 처음 설정에서 Codex 설정에 넣고 연결·고치기를 켬")
+        return {"ok": True, "config": state, **switches}
+
+    def setup_codex_open(self):
+        """[Codex로 처음 설정하기]: the user's Codex with the first-setup skill (D-086). Nothing is sent until the user
+        answers in that window; the timetable lands through set_timetable and its own confirmation dialog."""
+        from lecturehub.core import settings
+
+        state = settings.ai_link()
+        if not (state["enabled"] and state["write"]):
+            return {"ok": False, "error": "먼저 [Codex에 연결]을 누르세요. 연결하면 이 버튼을 쓸 수 있습니다."}
+        if getattr(self._backend, "setup_root", None) is None and getattr(self._backend, "needs_setup", False):
+            return {"ok": False, "error": "학기 폴더를 먼저 만들어야 합니다."}
+        try:
+            from lecturehub.mcp import connect
+
+            connect.open_codex_setup(launcher=getattr(self, "_codex_launcher", None),
+                                     popen=getattr(self, "_codex_popen", None))
+        except (FileNotFoundError, ValueError) as exc:
+            return {"ok": False, "error": str(exc)}
+        except OSError:
+            applog.swallowed("Codex로 처음 설정하기")
+            return {"ok": False, "error": "Codex를 열지 못했습니다."}
+        applog.LOG.info("Codex로 처음 설정하기: Codex를 엶")
+        return {"ok": True}
+
     def report_plan(self):
         from lecturehub.core import diagnostics, settings
 
@@ -772,9 +874,15 @@ class Api:
 
         return {"ok": True, "path": path, "notes": setup.folder_notes(path)}
 
-    def setup_apply(self, parent, term, courses, term_start="", term_end="", layout=""):
+    def setup_apply(self, parent, term, courses, term_start="", term_end="", layout="", base=""):
         return self._backend.setup_apply(parent, term, courses, str(term_start or ""), str(term_end or ""),
-                                         str(layout or ""))
+                                         str(layout or ""), str(base or "") or None)
+
+    def setup_prepare(self, parent, term, layout=""):
+        return self._backend.setup_prepare(str(parent or ""), str(term or ""), str(layout or ""))
+
+    def setup_timetable(self):
+        return self._backend.setup_timetable()
 
     def setup_close(self):
         self._quitting = True
