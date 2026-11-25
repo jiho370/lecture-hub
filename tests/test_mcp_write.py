@@ -575,7 +575,7 @@ def test_MCP_WRITE_074_writes_are_capped_per_process_and_per_day(library, monkey
     """Finding 3: Codex runs the tools without asking; a planted instruction must not rewrite a semester."""
     srv = _server()
     srv.burst = writes.Burst(limit=3)
-    refused, is_error, _ = call("delete_calendar_event", {"event_id": "없는일정"}, srv)
+    _, is_error, _ = call("delete_calendar_event", {"event_id": "없는일정"}, srv)
     assert is_error  # a refused call does not count
     for n in range(3):
         payload, is_error, _ = call("add_calendar_event", {**ADD, "title": f"발표 {n}"}, srv)
@@ -583,7 +583,7 @@ def test_MCP_WRITE_074_writes_are_capped_per_process_and_per_day(library, monkey
     before = dump(library)
     payload, is_error, _ = call("add_calendar_event", {**ADD, "title": "넷째"}, srv)
     assert is_error and payload == {"error": writes.TOO_MANY} and dump(library) == before
-    listed, is_error, _ = call("list_courses", None, srv)
+    _, is_error, _ = call("list_courses", None, srv)
     assert not is_error  # reads go on
     clock = [0.0]
     burst = writes.Burst(limit=2, window_s=600, clock=lambda: clock[0])
@@ -615,7 +615,7 @@ def test_MCP_WRITE_075_undo_everything_from_a_time_on_newest_first_skipping_what
     result = app.ai_change_undo_since(start["change_id"])
     assert result["ok"] and result["undone"] == 3 and [s["id"] for s in result["skipped"]] == [kept["change_id"]]
     assert "1건은" in result["message"] and app._state["library_version"] == 1
-    status = lambda eid: rows(library, "SELECT status, title FROM CalendarEvent WHERE id = ?", (eid,))[0]  # noqa: E731
+    status = lambda eid: rows(library, "SELECT status, title FROM CalendarEvent WHERE id = ?", (eid,))[0]
     assert status(start["event_id"]) == ("cancelled", "기점")  # the edit went back before the add it edited
     assert status(kept["event_id"]) == ("confirmed", "사용자가 고칠 것")  # changed since: left alone
     assert status(early["event_id"]) == ("confirmed", "먼저 넣은 것")  # before that time: untouched
@@ -666,7 +666,7 @@ def test_MCP_WRITE_078_list_calendar_does_not_offer_what_the_user_edited(library
     from lecturehub.index import calendar_events
 
     added, _, _ = call("add_calendar_event", ADD)
-    item = lambda: call("list_calendar", {"from_date": "2026-12-01", "to_date": "2026-12-31"})[0]["events"][0]  # noqa: E731
+    item = lambda: call("list_calendar", {"from_date": "2026-12-01", "to_date": "2026-12-31"})[0]["events"][0]
     assert item()["ai_app_can_change"] is True
     with closing(db.connect(library / "_lecturehub" / "lecturehub.sqlite")) as c, c:
         calendar_events.update(c, added["event_id"], title="내가 고친 발표")

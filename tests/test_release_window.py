@@ -570,7 +570,7 @@ function miniPage() {  // mini.html: its inline script against a stub page and a
   } else if (mode === "ailink") {  // settings > AI > AI 앱 연결: second switch, [연결]/[연결 해제], Codex button, undo (D-076)
     const body = cut(src, "  function layoutSection(L, mode, pick) {", "  /* ---------- timetable and term editor (TT-001)");
     const opts = JSON.parse(fs.readFileSync(process.argv[5], "utf8"));
-    const calls = [], toasts = [], handlers = {};
+    const calls = [], toasts = [], handlers = {}, dialogs = [];
     const scrim = { className: "", innerHTML: "", addEventListener(name, fn) { handlers[name] = fn; }, remove() {}, querySelector: () => null };
     const press = (a, data = {}) => handlers.click({ target: { closest: (sel) => (sel === "button[data-a]" ? { dataset: { a, ...data }, closest: () => null } : null) } });
     const state = { enabled: opts.enabled, write: false };
@@ -589,6 +589,7 @@ function miniPage() {  // mini.html: its inline script against a stub page and a
           { id: "c0", tool: "save_note", course: "합성과목", summary: "정리본 저장", at: "2026-11-24T09:00:00", undoable: false, undone: true }] }),
       ai_link_write: async (on) => { calls.push(["write", on]); state.write = !!on; return { ok: true, enabled: state.enabled, write: state.write }; },
       ai_change_undo: async (id) => { calls.push(["undo", id]); return { ok: true, message: "되돌렸습니다" }; },
+      ai_change_undo_since: async (id) => { calls.push(["undo_since", id]); return { ok: true, message: "2건을 되돌렸습니다." }; },
       ai_link_open_codex: async (id) => { calls.push(["codex", id]); return opts.codex_found === false ? { ok: false, error: "Codex(codex.cmd)를 찾지 못했습니다." } : { ok: true }; },
       ai_link_connect_confirm: async (app) => { calls.push(["confirm", app]); return { ok: true, yes: opts.say_yes !== false, token: opts.say_yes !== false ? "TOKEN" : null }; },
       ai_link_connect: async (app, token) => { calls.push(["connect", app, token]); return { ok: true }; },
@@ -597,7 +598,9 @@ function miniPage() {  // mini.html: its inline script against a stub page and a
     const env = { document: { createElement: () => scrim, body: { appendChild() {} } }, keepFocus() {}, loadEngines() {}, renderLive() {},
       toast: (m) => toasts.push(m), esc, FEATURE_BADGE: {}, ui: { info: { edition: { name: "full" } } }, api,
       matesFrom: () => [], matesHtml: () => "", matesInput() {}, matesClick() {}, matesText() {}, applyAppearance() {}, applyLabs() {},
-      openTimetable: async () => false, dialog: async () => false, askText: async () => "", ic: (n) => `<svg data-i="${n}"></svg>` };
+      openTimetable: async () => false, askText: async () => "", ic: (n) => `<svg data-i="${n}"></svg>`,
+      // only the undo-all dialog is answered yes (integration review: "이 시각 이후 모두 되돌리기")
+      dialog: async (o) => { dialogs.push(o && o.title); return !!(o && o.title === "AI가 바꾼 것 모두 되돌리기"); } };
     const names = Object.keys(env);
     const openSettings = new Function(...names, body + "\n return openSettings;")(...names.map((n) => env[n]));
     await openSettings("ai");
@@ -609,9 +612,10 @@ function miniPage() {  // mini.html: its inline script against a stub page and a
       await press("ailink-disconnect", { id: "claude_desktop" });
       await press("ailink-codex");
       await press("ai-undo", { id: "c1" });
+      await press("ai-undo-since", { id: "c1", at: "2026-11-25 10:00" });
     }
     out.ui_ailink = env.ui.aiLink || null;
-    out.calls = calls; out.toasts = toasts;
+    out.calls = calls; out.toasts = toasts; out.dialogs = dialogs;
   } else if (mode === "range") {  // the range card's [끝 지점 조정]: a typed clock time becomes an audio position
     const body = cut(src, "  const wall = (t0, ms) =>", "  /* manual cut of any recording");
     const MIN = 60000, t0 = new Date(2026, 10, 17, 10, 0, 0).getTime();
@@ -1028,8 +1032,10 @@ def test_ai_link_on_write_switch_connect_disconnect_codex_and_undo(tmp_path):
     assert " disabled" not in _buttons(html, "ailink-codex")[0]
     # the change list: undo only where it can still be undone
     assert html.count('data-a="ai-undo"') == 1 and "일정 넣음: 합성 시험" in html and "되돌림" in html
+    assert html.count('data-a="ai-undo-since"') == 1 and 'data-at="2026-11-25 10:00"' in html
     assert seen["calls"] == [["write", True], ["confirm", "codex"], ["connect", "codex", "TOKEN"],
-                             ["disconnect", "claude_desktop"], ["codex", None], ["undo", "c1"]]
+                             ["disconnect", "claude_desktop"], ["codex", None], ["undo", "c1"], ["undo_since", "c1"]]
+    assert seen["dialogs"] == ["AI가 바꾼 것 모두 되돌리기"] and "2건을 되돌렸습니다." in seen["toasts"]
     assert seen["ui_ailink"] == {"enabled": True, "write": True}
     assert "연결했습니다 · 그 앱을 다시 시작하세요" in seen["toasts"] and "되돌렸습니다" in seen["toasts"]
 
