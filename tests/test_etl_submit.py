@@ -454,7 +454,7 @@ def test_ETL_SUB_003_missing_wins_and_graded_without_a_hand_in_stays_on_the_cale
     upcoming = {r["title"]: r for r in view["upcoming"]}
     assert upcoming["채점만 된 과제"]["submission"]["label"] == "채점됨 · 제출 기록 없음"
     assert view["missing"] == [] and view["submitted"] == []  # due passed before today: no longer told (user 11/25)
-    on_the_day = Library(root).calendar(2026, 11, date(2026, 11, 19))  # 2026-11-18T14:59:59Z is 11/19 in Korea
+    on_the_day = Library(root).calendar(2026, 11, date(2026, 11, 18))  # 2026-11-18T14:59:59Z is 11/18 23:59 in Korea
     assert [m["title"] for m in on_the_day["missing"]] == ["누락 채점 과제"] and on_the_day["submitted"] == []
 
 
