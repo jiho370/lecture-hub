@@ -831,3 +831,7 @@ FINGERPRINTS = {"set_timetable": fingerprint_timetable, "add_schedule_change": f
 ALWAYS_ASK = {"set_timetable": _always_ask_timetable}
 UNDO = {"timetable": undo_timetable, "schedule_change": undo_change, "settings": undo_reminders,
         "rescan": undo_rescan}
+
+from . import writes as _writes  # noqa: E402 - at the end: both import orders work (see writes.register)
+
+_writes.register(DEFINITIONS, HANDLERS, PREPARE, FINGERPRINTS, ALWAYS_ASK)

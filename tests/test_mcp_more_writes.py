@@ -921,3 +921,15 @@ def test_MCP_MORE_073_review_M4_texts_promise_a_dialog_only_when_not_automatic(l
         docs = root / "docs"
     for name in ("PRIVACY.md", "INSTALL.md"):
         assert "자동으로 두지 않았다면" in (docs / name).read_text(encoding="utf-8"), name
+
+@pytest.mark.parametrize("first", ["lecturehub.mcp.more_writes", "lecturehub.mcp.writes", "lecturehub.mcp.changes"])
+def test_MCP_MORE_080_each_module_can_be_imported_first(first):
+    """The built app's self-check imports every module by itself; more_writes first used to fail (circular import)."""
+    import subprocess
+    import sys
+
+    code = (f"import {first}; from lecturehub.mcp import writes; "
+            "assert {'set_timetable', 'add_schedule_change', 'set_reminder_settings', 'request_notice_rescan', "
+            "'save_note'} <= set(writes.HANDLERS) and len(writes.DEFINITIONS) == len(writes.BY_NAME) == 9")
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr[-500:]

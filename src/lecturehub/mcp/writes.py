@@ -764,11 +764,18 @@ def run(name: str, arguments: dict, written_by: str = DEFAULT_AUTHOR) -> tuple[d
 
 
 # ------------------------------------------------------------------ D-083: the kinds of more_writes.py
-from . import more_writes as _more  # noqa: E402 - it imports the helpers above
+def register(definitions, handlers, prepare, fingerprints, always_ask) -> None:
+    """more_writes.py calls this at its own end, so it works whichever of the two modules is imported first (the
+    built app's self-check imports every module by itself: reading ``more_writes.DEFINITIONS`` from here failed
+    with a half-initialised module when more_writes came first)."""
+    for tool in definitions:
+        if tool["name"] not in BY_NAME:
+            DEFINITIONS.append(tool)
+            BY_NAME[tool["name"]] = tool
+    HANDLERS.update(handlers)
+    PREPARE.update(prepare)
+    FINGERPRINTS.update(fingerprints)
+    ALWAYS_ASK.update(always_ask)
 
-DEFINITIONS.extend(_more.DEFINITIONS)
-BY_NAME.update({tool["name"]: tool for tool in _more.DEFINITIONS})
-HANDLERS.update(_more.HANDLERS)
-PREPARE.update(_more.PREPARE)
-FINGERPRINTS.update(_more.FINGERPRINTS)
-ALWAYS_ASK.update(_more.ALWAYS_ASK)
+
+from . import more_writes as _more  # noqa: E402, F401 - loads it; it registers its kinds through register()
