@@ -90,6 +90,8 @@ def test_trial_110_showcase_has_quotes_submissions_week_and_real_undo(tmp_path):
     with closing(db.connect(dest / "_lecturehub" / "lecturehub.sqlite")) as c:
         assert {r[0] for r in c.execute("SELECT folder_name FROM Course")} == set(demo.COURSES)
         assert c.execute("SELECT count(*) FROM Lecture").fetchone()[0] >= 60
+        assert c.execute("SELECT count(*) FROM Lecture l JOIN Course c ON l.course_id=c.id "
+                         "WHERE c.folder_name='토질역학' AND l.date='2026-11-26'").fetchone()[0] == 0
         assert all(20 <= r[0] <= 40 for r in c.execute("SELECT count(*) FROM TranscriptSegment GROUP BY transcript_id"))
         assert c.execute("SELECT count(*) FROM MaterialPage WHERE length(text)>0").fetchone()[0] >= 10
         text = " ".join(r[0] for r in c.execute("SELECT text FROM TranscriptSegment UNION ALL SELECT text FROM MaterialPage"))

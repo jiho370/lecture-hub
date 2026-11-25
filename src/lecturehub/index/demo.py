@@ -90,8 +90,13 @@ def _answer(prompt_text: str, schema: dict) -> dict:
         ]
     blocks = []
     for i, (heading, text, seq, page) in enumerate(sections):
+        citations = refs(seq, page)
+        if not unit and i == 1:
+            citations.append({"t": tid, "s": 11})  # rainfall duration = time of concentration
+        if not unit and i == 3:
+            citations += [{"t": tid, "s": 17}, {"t": tid, "s": 20}]  # assignment condition and quiz scope
         blocks += [{"key": f"h{i}", "kind": "heading", "text": heading},
-                   {"key": f"p{i}", "kind": "paragraph", "text": text, "cites": refs(seq, page)}]
+                   {"key": f"p{i}", "kind": "paragraph", "text": text, "cites": citations}]
     return {"model": "codex", "blocks": blocks}
 
 
@@ -270,7 +275,7 @@ def make(dest: Path | None = None, *, now: datetime | None = None) -> dict:
     with closing(db.connect(database)) as connection:
         extract.extract(connection, dest)
         for course, started, rows, title in specs:
-            if started > now:
+            if started + timedelta(minutes=75) > now:
                 started -= timedelta(weeks=1)
             rows = list(rows)
             if course == "토질역학":
@@ -298,14 +303,18 @@ def make(dest: Path | None = None, *, now: datetime | None = None) -> dict:
             for week in range(12):
                 for slot, day in enumerate(days):
                     lecture_day = (monday - timedelta(weeks=11 - week) + timedelta(days=day)).date()
-                    if lecture_day > now.date():
+                    history_start = datetime.combine(lecture_day, monday.time(), tzinfo=now.tzinfo).replace(
+                        hour={COURSE: 9, "토질역학": 11, "관개배수공학": 13}[course])
+                    if history_start + timedelta(minutes=75) > now:
+                        continue
+                    if course == "토질역학" and lecture_day == (monday + timedelta(days=3)).date():
                         continue
                     if not connection.execute("SELECT 1 FROM Lecture WHERE course_id=? AND date=?", (cid, str(lecture_day))).fetchone():
                         connection.execute("INSERT INTO Lecture(id,course_id,date,session_index,title,lecture_type) VALUES (?,?,?,?,?,?)",
                                            (new_ulid(), cid, str(lecture_day), 1, TOPICS[course][min(week, 11)], "실습·대화" if slot else "교수단독"))
                         if week or slot:  # three early classes intentionally have no recording
                             lid = connection.execute("SELECT id FROM Lecture WHERE course_id=? AND date=?", (cid, str(lecture_day))).fetchone()[0]
-                            _recording(connection, dest, datetime.combine(lecture_day, monday.time(), tzinfo=now.tzinfo), course, lid)
+                            _recording(connection, dest, history_start, course, lid)
         # Generate after the whole history exists, so note titles agree with the sidebar's term-wide numbering.
         for r in rich[:2]:
             notes.append(note_job.run(connection, dest, r["lecture_id"], executor=_answer, executor_label="app"))
