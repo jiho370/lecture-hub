@@ -84,7 +84,7 @@ def test_settings_and_first_run_offer_the_folder_layout_and_recording_cleanup():
     assert "일 지난 녹음은 휴지통으로 (정리본이 있는 회차만)" in _body("function cleanupRow(", "async function openSettings(group)")
     setup = _body("function runSetup()", "function startFailed(")
     assert '"폴더 구성"' in setup and "api.folder_layout_get(st.term" in setup
-    assert 'api.setup_apply(st.parent, st.term, rows, st.termStart || "", st.termEnd || "", st.style || "")' in setup
+    assert 'api.setup_apply(st.parent, st.term, rows, st.termStart || "", st.termEnd || "", st.style || "", st.base || "")' in setup
 
 
 def test_hold_screen_asks_one_question_at_a_time_with_the_plain_reason():

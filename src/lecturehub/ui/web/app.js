@@ -4228,14 +4228,55 @@
 
   function runSetup() {
     return new Promise((resolve) => {
-      const st = { step: 0, parent: "", term: "", courses: [{ name: "", slots: [{ day: "월", start: "09:00", end: "10:15" }] }], tools: {}, busy: false, error: "" };
+      const st = { step: 0, parent: "", term: "", courses: [{ name: "", slots: [{ day: "월", start: "09:00", end: "10:15" }] }], tools: {}, busy: false, error: "",
+        prepared: "", codex: null, codexMsg: "", wait: "", base: "", arrived: null, timer: null };
       const scrim = document.createElement("div");
       scrim.className = "scrim setup";
       document.body.appendChild(scrim); keepFocus(scrim);  // no Esc: the first-run notices must be confirmed
-      api.setup_info().then((info) => { st.parent = info.parent; st.parentNotes = info.parent_notes || []; st.term = info.term; st.tools = info.tools || {}; st.trialOffer = info.needs_setup || info.trial; draw(); });
+      api.setup_info().then((info) => {
+        st.parent = info.parent; st.parentNotes = info.parent_notes || []; st.term = info.term; st.tools = info.tools || {}; st.trialOffer = info.needs_setup || info.trial;
+        const p = info.prepared;  // D-086: the folder was made earlier and the app was closed half-way: go on from there
+        if (p && p.root) { st.prepared = p.root; st.parent = p.parent || st.parent; st.term = p.term || st.term; st.style = p.layout || ""; }
+        draw();
+      });
       const days = ["월", "화", "수", "목", "금", "토", "일"];
-      const steps = ["안내", "폴더", "시간표", "폴더 구성", "도구"];
+      // D-086: "ChatGPT(Codex) 연결" comes after the folder exists (setup_prepare at the end of 폴더 구성) and before the
+      // timetable; ORDER is the order shown, the numbers stay what each step's code checks
+      const steps = ["안내", "폴더", "시간표", "폴더 구성", "도구", "ChatGPT(Codex) 연결"];
+      const ORDER = [0, 1, 3, 5, 2, 4];
+      const linked = () => !!(st.codex && st.codex.config && st.codex.config.state === "connected" && st.codex.enabled && st.codex.write);
+      function codexBody() {
+        const c = st.codex, t = (c && c.tool) || {};
+        const where = st.prepared ? `<p class="hint">학기 폴더를 만들었습니다: <b>${esc(st.prepared)}</b></p>` : "";
+        if (!c) return `<p>Lecture Hub를 이 PC의 Codex(ChatGPT)에 연결하는 단계입니다.</p>${where}<p class="hint">Codex를 찾는 중…</p>`;
+        const login = t.signed_in === true ? " · 로그인됨" : t.signed_in === false ? " · 로그인 필요" : st.codexChecking ? " · 로그인 확인 중…" : "";
+        const lack = !t.found
+          ? `<p class="hint warn">${ic("alert")} Codex가 이 PC에 없습니다. ${esc(t.hint || "")} 설치한 뒤 [프로그램 다시 찾기]를 누르세요.</p>`
+          : t.signed_in === false ? `<p class="hint warn">${ic("alert")} Codex에 로그인하지 않았습니다. 명령 창에서 codex login으로 학교 ChatGPT 계정에 로그인한 뒤 [프로그램 다시 찾기]를 누르세요.</p>` : "";
+        const done = linked() ? `<p class="ok-line">${ic("tick")} 연결했습니다. 다음 단계에서 시간표 사진을 Codex로 넣거나, Codex가 묻는 대로 처음 설정을 할 수 있습니다. 열려 있던 Codex 창이 있으면 닫고 다시 여세요.</p>` : "";
+        return `<p>Lecture Hub를 이 PC의 Codex(ChatGPT)에 연결하면, Codex 창에서 "이 사진으로 시간표 넣어 줘"처럼 부탁해 시간표와 일정을 넣을 수 있습니다. 연결하지 않아도 앱은 그대로 쓸 수 있습니다.</p>${where}
+          <table class="tools"><tr><td>${esc(t.label || "Codex (ChatGPT 계정)")}</td><td>${t.found ? ic("tick") + " 있음" : "없음"}${login}</td></tr></table>${lack}${done}
+          <div class="row"><button class="primary" data-act="codex-connect"${t.found && !linked() && !st.busy ? "" : " disabled"}>Codex에 연결</button>
+            <button data-act="codex-refind"${st.busy ? " disabled" : ""}>프로그램 다시 찾기</button>${!t.found && t.help_url ? `<button class="ghost" data-act="codex-help">설치 안내 ${ic("ext")}</button>` : ""}</div>
+          ${st.codexMsg ? `<p class="hint">${esc(st.codexMsg)}</p>` : ""}
+          <p class="hint">[Codex에 연결]은 확인 창에 적힌 세 가지를 켭니다: Codex 설정 파일의 Lecture Hub 항목, 'AI 앱 연결', 'AI 앱이 고칠 수 있게'. Codex가 무언가 바꾸려 하면 바꿀 때마다 Lecture Hub가 화면에 묻습니다. 과목 자료를 읽게 하는 허용은 켜지 않습니다. 나중에 설정 › AI › AI 앱 연결에서 끌 수 있습니다.</p>
+          <p class="hint">[건너뛰기]를 누르면 아무것도 켜지 않고 다음으로 넘어갑니다.</p>`;
+      }
+      function waysBody() {  // the timetable step: type it, or let Codex put it in (D-083 picture, D-086 first-setup skill)
+        const on = linked() || !!(st.codex && st.codex.enabled && st.codex.write);
+        const off = on && st.prepared ? "" : " disabled";
+        const waiting = st.wait ? `<p class="setup-wait">${st.wait === "photo"
+            ? "Codex 창이 열렸습니다. Codex 창에서 읽은 시간표를 확인하면 Lecture Hub가 한 번 더 묻습니다. 허용하면 시간표가 여기에 나타납니다."
+            : "Codex 창이 열렸습니다. Codex가 묻는 말에 답하세요. Codex가 표를 보여 주고 확인을 받은 뒤 넣으면 Lecture Hub가 한 번 더 묻습니다. 허용하면 시간표가 여기에 나타납니다."}
+            기다리지 않고 아래에 직접 적어도 됩니다. <button class="ghost" data-act="wait-stop">기다리지 않기</button></p>` : "";
+        const came = st.arrived ? `<p class="ok-line">${ic("tick")} Codex가 넣은 시간표가 들어왔습니다(${st.arrived.count}과목). 아래에서 확인하고 고치거나 [다음]을 누르세요.${st.arrived.kept ? ` 직접 적은 과목 ${st.arrived.kept}개는 아래에 그대로 두었습니다.` : ""}</p>` : "";
+        return `<div class="setup-ways"><p><b>시간표를 넣는 방법</b> · 아래에 직접 적거나, Codex에 맡깁니다.</p>
+          <div class="row"><button data-act="tt-photo-setup"${off}>사진으로 넣기 (ChatGPT·Codex)</button><button data-act="codex-first"${off}>Codex로 처음 설정하기</button></div>
+          <p class="hint">${on && st.prepared ? "사진으로 넣기: 사진 한 장을 이 PC의 Codex에 붙여 엽니다. 사진은 확인 창을 거친 뒤 내 Codex 로그인으로 OpenAI에 보내집니다. Codex로 처음 설정하기: Codex 창에서 과목과 시간, 개강일과 종강일, 받을 알림을 하나씩 묻고 확인을 받은 뒤 넣습니다."
+            : "Codex에 맡기려면 앞 단계에서 [Codex에 연결]을 누르세요. 아래에 직접 적어도 됩니다."}</p>${waiting}${came}</div>`;
+      }
       function body() {
+        if (st.step === 5) return codexBody();
         if (st.step === 0) return `<p><b>Lecture Hub</b>는 수업 녹음을 글로 옮기고(전사) 슬라이드·달력과 묶어 복습을 돕는 앱입니다. 녹음은 내가 버튼을 눌렀을 때만 시작합니다.</p><p>처음 한 번만 아래 약속을 확인합니다. 모두 확인해야 시작할 수 있어요.</p>` +
           SETUP_NOTES.map((t, i) => `<label class="dlg-check"><input type="checkbox" data-note="${i}"> ${esc(t)}</label>`).join("");
         if (st.step === 1) return `<p>녹음, 전사, 정리본이 모이는 폴더입니다. 주 작업은 <b>_lecturehub</b>에 저장합니다. 녹음 보관용 복사본과 과목 정리본도 해당 학기 폴더에 추가할 수 있습니다.</p>
@@ -4246,6 +4287,7 @@
           ${st.trialOffer ? `<div class="trial-offer"><p><b>먼저 둘러보고 싶다면</b> — 합성 강의 1개(짧은 녹음·전사·슬라이드)와 그 정리본이 든 <b>체험 학기</b>를 앱 폴더에 만들어 엽니다. 실제 수업 자료는 쓰지 않고, 나중에 설정에서 내 학기 폴더를 정하면 빠져나옵니다.</p>
             <button data-act="trial"${st.busy ? " disabled" : ""}>${st.busy ? "체험 학기 만드는 중…" : "체험 학기로 둘러보기"}</button></div>` : ""}`;
         if (st.step === 2) return `<p>수강 과목과 시간을 적으면 수업 시간에 맞춰 과목이 골라지고 녹음할지 물어봐요. 나중에 설정의 '시간표·학기 편집'에서 고칠 수 있고, 지금은 비워 둬도 됩니다.</p>
+          ${waysBody()}
           <div class="row"><label>개강일(선택) <input type="date" id="su-start" class="ask" value="${esc(st.termStart || "")}"></label>
             <label>종강일(선택) <input type="date" id="su-end" class="ask" value="${esc(st.termEnd || "")}"></label></div>
           <div class="courses">${st.courses.map((c, i) => `<div class="crs" data-i="${i}">
@@ -4268,11 +4310,61 @@
           <details class="opt-tools"><summary>선택 프로그램 보기 — 없어도 녹음과 전사는 됩니다</summary><table class="tools">${all.filter((t) => !t.required).map(row).join("")}</table></details>`;
       }
       function draw() {
-        const last = st.step === steps.length - 1;
-        scrim.innerHTML = `<div class="dialog wide" role="dialog"><h4>처음 설정 · ${st.step + 1}/${steps.length} ${esc(steps[st.step])}</h4>${body()}
+        const at = ORDER.indexOf(st.step), last = at === ORDER.length - 1;
+        // once the folder is made the steps before it are behind: no way back to the folder or the Codex step's start
+        const back = at > 0 && st.step !== 5 && !(st.prepared && [1, 3].includes(st.step));
+        const label = last ? "설정 저장" : st.step === 5 && !linked() ? "건너뛰기" : "다음";
+        scrim.innerHTML = `<div class="dialog wide" role="dialog"><h4>처음 설정 · ${at + 1}/${ORDER.length} ${esc(steps[st.step])}</h4>${body()}
           ${st.error ? `<p class="err">${esc(st.error)}</p>` : ""}
-          <div class="acts">${st.step ? `<button data-act="back">이전</button>` : ""}<button class="primary" data-act="next"${st.busy ? " disabled" : ""}>${last ? "설정 저장" : "다음"}</button></div></div>`;
+          <div class="acts">${back ? `<button data-act="back">이전</button>` : ""}<button class="primary" data-act="next"${st.busy ? " disabled" : ""}>${label}</button></div></div>`;
         if (st.step === 0) scrim.querySelector('[data-act="next"]').disabled = true;
+      }
+      async function loadCodex(login) {  // what settings › 연결 shows for Codex: found, signed in; and the connection
+        st.codexChecking = !!login;
+        const r = await api.setup_codex_state(!!login);
+        st.codexChecking = false;
+        if (r && r.ok) {  // a quick read keeps the login result of the last check
+          const before = st.codex && st.codex.tool;
+          if (!login && before && r.tool && r.tool.signed_in == null) r.tool.signed_in = before.signed_in;
+          st.codex = r;
+        }
+        if (st.step === 5 || st.step === 2) draw();
+      }
+      function asRows(courses) { return (courses || []).map((c) => ({ name: c.name, slots: (c.slots || []).map((s) => ({ ...s })) })); }
+      function takeTimetable(r, arrived) {  // the file's content into the editor; typed courses not in it stay below
+        const names = new Set((r.courses || []).map((c) => c.name));
+        const kept = st.courses.filter((c) => c.name && !names.has(c.name));
+        const rows = asRows(r.courses).concat(kept);
+        st.courses = rows.length ? rows : [{ name: "", slots: [{ day: "월", start: "09:00", end: "10:15" }] }];
+        if (r.term && r.term.start) { st.termStart = r.term.start; st.termEnd = r.term.end; }
+        st.base = r.base || "";
+        if (arrived) { st.arrived = { count: (r.courses || []).length, kept: kept.length }; st.wait = ""; }
+      }
+      async function watchTimetable() {  // while the timetable step is open: did an AI app put a timetable in?
+        if (st.step !== 2 || !st.prepared || st.busy) return;
+        const r = await api.setup_timetable();
+        if (!r || !r.ok || st.step !== 2 || r.base === st.base) return;
+        readStep();  // what was typed so far is kept
+        takeTimetable(r, true);
+        draw();
+      }
+      function stopWatch() { if (st.timer) { clearInterval(st.timer); st.timer = null; } }
+      async function enter(step) {  // go to a step: start or stop what it needs
+        stopWatch();
+        st.step = step;
+        if (step === 3) loadLayout();
+        if (step === 5) { st.codex = null; draw(); await loadCodex(false); loadCodex(true); return; }
+        if (step === 2 && st.prepared) {
+          if (!st.codex) loadCodex(false);
+          const r = await api.setup_timetable();
+          if (r && r.ok) {
+            if (st.base && r.base !== st.base) takeTimetable(r, true);  // it arrived while another step was open
+            else if (!st.base && (r.courses || []).length) takeTimetable(r, false);  // e.g. the wizard was reopened
+            else st.base = r.base || "";
+          }
+          st.timer = setInterval(watchTimetable, 2000);  // never blocks: [다음] and typing work while it watches
+        }
+        draw();
       }
       function readStep() {
         if (st.step === 1) { const t = scrim.querySelector("#su-term"); if (t) st.term = t.value.trim(); }
@@ -4294,9 +4386,13 @@
       async function finish() {
         st.busy = true; st.error = ""; draw();
         const rows = st.courses.filter((c) => c.name);
-        const res = await api.setup_apply(st.parent, st.term, rows, st.termStart || "", st.termEnd || "", st.style || "");
+        const res = await api.setup_apply(st.parent, st.term, rows, st.termStart || "", st.termEnd || "", st.style || "", st.base || "");
         st.busy = false;
+        if (res && res.changed) {  // an AI app changed the timetable since it was shown: show the new one, save nothing
+          takeTimetable(res, false); st.arrived = null; await enter(2); st.error = res.error; draw(); return;
+        }
         if (!res.ok) { st.error = res.error || "저장하지 못했습니다."; draw(); return; }
+        stopWatch();
         scrim.innerHTML = `<div class="dialog wide" role="dialog"><h4>설정을 저장했어요</h4><p>앱을 다시 켜면 바로 쓸 수 있습니다. 지금은 앱을 닫습니다.</p>
           ${(res.extra || []).length ? `<p>수업 시간을 넣지 않은 과목(${esc(res.extra.join(", "))})은 '수업 외'로 넣었습니다. 녹음할 때 과목 목록에서 고를 수 있고, 시간은 나중에 설정의 시간표에서 넣을 수 있습니다.</p>` : ""}
           ${(res.skipped || []).length ? `<p>넣지 못한 과목: ${esc(res.skipped.map((x) => `${x.name} (${x.why})`).join(", "))}</p>` : ""}
@@ -4324,16 +4420,52 @@
             <div class="acts"><button class="primary" data-act="close">앱 닫기</button></div></div>`;
           return;
         }
+        // D-086: the Codex step and the timetable step's two other ways
+        if (act === "codex-refind") { await loadCodex(true); return; }
+        if (act === "codex-help") { const r = await api.conn_open_help("codex"); if (r && !r.ok) { st.codexMsg = r.error; draw(); } return; }
+        if (act === "codex-connect") {  // one native dialog lists the three things; its token is passed on as it is
+          st.codexMsg = "";
+          const q = await api.ai_link_setup_confirm();
+          if (!q || !q.ok) { st.codexMsg = (q && q.error) || "연결하지 못했습니다."; draw(); return; }
+          if (!q.yes) return;
+          const r = await api.ai_link_setup_connect(q.token);
+          st.codexMsg = r && r.ok ? "" : (r && r.error) || "연결하지 못했습니다.";
+          await loadCodex(false); return;
+        }
+        if (act === "tt-photo-setup") {  // D-083's flow: native file picker + native confirmation, then Codex with the picture
+          st.error = "";
+          const q = await api.timetable_photo_confirm();
+          if (!q || !q.ok) { st.error = (q && q.error) || "사진을 열지 못했습니다."; draw(); return; }
+          if (!q.yes) return;
+          const r = await api.timetable_photo_open(q.token);
+          if (r && r.ok) { st.wait = "photo"; st.arrived = null; } else st.error = (r && r.error) || "Codex를 열지 못했습니다.";
+          draw(); return;
+        }
+        if (act === "codex-first") {
+          st.error = "";
+          const r = await api.setup_codex_open();
+          if (r && r.ok) { st.wait = "codex"; st.arrived = null; } else st.error = (r && r.error) || "Codex를 열지 못했습니다.";
+          draw(); return;
+        }
+        if (act === "wait-stop") { st.wait = ""; draw(); return; }  // the timetable is still taken when it comes
         if (act === "add") st.courses.push({ name: "", slots: [{ day: "월", start: "09:00", end: "10:15" }] });
         else if (act === "slot") st.courses[i].slots.push({ day: "수", start: "09:00", end: "10:15" });
         else if (act === "del") st.courses.splice(i, 1);
-        else if (act === "back") st.step -= 1;
+        else if (act === "back") { st.error = ""; await enter(ORDER[Math.max(0, ORDER.indexOf(st.step) - 1)]); return; }
         else if (act === "next") {
           if (st.step === 1 && (!st.parent || !st.term)) { st.error = "폴더와 학기 이름을 정해 주세요."; draw(); return; }
           st.error = "";
-          if (st.step === steps.length - 1) { await finish(); return; }
-          st.step += 1;
-          if (st.step === 3) loadLayout();
+          const at = ORDER.indexOf(st.step);
+          if (at === ORDER.length - 1) { await finish(); return; }
+          if (st.step === 0 && st.prepared) { await enter(5); return; }  // reopened half-way: the folder is there
+          if (st.step === 3 && !st.prepared) {  // end of 폴더 구성: make the folder now, so Codex can write into it
+            st.busy = true; draw();
+            const r = await api.setup_prepare(st.parent, st.term, st.style || "");
+            st.busy = false;
+            if (!r || !r.ok) { st.error = (r && r.error) || "폴더를 만들지 못했습니다."; draw(); return; }
+            st.prepared = r.root; st.base = r.base || "";
+          }
+          await enter(ORDER[at + 1]); return;
         }
         draw();
       });

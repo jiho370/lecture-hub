@@ -799,6 +799,94 @@ function miniPage() {  // mini.html: its inline script against a stub page and a
       { createElement: scrim, body: { appendChild() {} }, addEventListener() {}, removeEventListener() {} }, esc, () => {}, () => true);
     dialog({ title: "t", body: "b", ok: "확인", cancel: "" }); dialog({ title: "t", body: "b" });
     out.buttons = made.map((s) => (s.innerHTML.match(/<button/g) || []).length);
+  } else if (mode === "setup") {  // D-086: the first-run wizard with its Codex step and the timetable step's ways
+    const opts = JSON.parse(fs.readFileSync(process.argv[5], "utf8"));
+    const body = cut(src, "  /* ---------- first-run setup wizard", "  function startFailed(err) {");
+    const calls = [], handlers = {}, timers = [];
+    const fake = { connected: false, enabled: false, write: false, table: { ok: true, courses: [], term: {}, base: "B0" } };
+    let dom = { courses: [], start: "", end: "", term: "" };
+    const parse = (html) => {  // what the inputs drawn last hold, as a browser would keep them
+      const val = (re, s) => { const m = re.exec(s); return m ? m[1].replace(/&quot;/g, '"').replace(/&amp;/g, "&") : ""; };
+      const courses = html.split('<div class="crs"').slice(1).map((part) => ({
+        name: val(/class="ask cname" placeholder="과목 이름" value="([^"]*)"/, part),
+        slots: part.split('<span class="slot"').slice(1).map((s) => ({ day: val(/<option selected>([^<]*)<\/option>/, s) || "월",
+          start: val(/class="ask short sstart" value="([^"]*)"/, s), end: val(/class="ask short send" value="([^"]*)"/, s) })) }));
+      return { courses, start: val(/id="su-start" class="ask" value="([^"]*)"/, html), end: val(/id="su-end" class="ask" value="([^"]*)"/, html),
+        term: val(/id="su-term" class="ask short" value="([^"]*)"/, html) };
+    };
+    let html = "";
+    const input = (get, set) => ({ get value() { return get(); }, set value(v) { set(v); } });
+    const scrim = { className: "", addEventListener(name, fn) { handlers[name] = fn; }, remove() {},
+      get innerHTML() { return html; }, set innerHTML(v) { html = v; dom = parse(v); },
+      querySelector(sel) {
+        if (sel === "#su-term") return input(() => dom.term, (v) => { dom.term = v; });
+        if (sel === "#su-start") return input(() => dom.start, (v) => { dom.start = v; });
+        if (sel === "#su-end") return input(() => dom.end, (v) => { dom.end = v; });
+        return { disabled: false, focus() {} };
+      },
+      querySelectorAll(sel) {
+        if (sel === "[data-note]") return [1, 2, 3, 4, 5].map(() => ({ checked: true }));
+        if (sel !== ".crs") return [];
+        return dom.courses.map((c) => ({ querySelector: () => ({ value: c.name }),
+          querySelectorAll: () => c.slots.map((s) => ({ querySelector: (q) => ({ value: q === ".sday" ? s.day : q === ".sstart" ? s.start : s.end }) })) }));
+      } };
+    const api = {
+      setup_info: async () => ({ ok: true, parent: "C:\\합성\\문서", parent_notes: [], term: "26-2", tools: {}, needs_setup: true, prepared: opts.prepared || null }),
+      folder_layout_get: async () => ({ ok: true, style: "basic" }),
+      setup_prepare: async (...a) => { calls.push(["prepare", ...a]); return { ok: true, root: "C:\\합성\\문서\\26-2", courses: [], term: {}, base: fake.table.base }; },
+      setup_codex_state: async (login) => { calls.push(["state", !!login]); return { ok: true, folder: true,
+        tool: { label: "Codex (ChatGPT 계정)", found: opts.found !== false, signed_in: login ? (opts.signed_in === undefined ? true : opts.signed_in) : null, hint: "npm install -g @openai/codex", help_url: "https://developers.openai.com/codex/cli" },
+        config: { state: fake.connected ? "connected" : "off" }, enabled: fake.enabled, write: fake.write }; },
+      ai_link_setup_confirm: async () => { calls.push(["setup_confirm"]); return { ok: true, yes: opts.say_yes !== false, token: opts.say_yes !== false ? "SETUP-TOKEN" : null }; },
+      ai_link_setup_connect: async (token) => { calls.push(["setup_connect", token]); if (token !== "SETUP-TOKEN") return { ok: false, error: "확인 창을 거치지 않아" };
+        fake.connected = fake.enabled = fake.write = true; return { ok: true }; },
+      setup_timetable: async () => { calls.push(["timetable"]); return { ...fake.table }; },
+      timetable_photo_confirm: async () => { calls.push(["photo_confirm"]); return { ok: true, yes: true, token: "PHOTO-TOKEN" }; },
+      timetable_photo_open: async (token) => { calls.push(["photo_open", token]); return { ok: true }; },
+      setup_codex_open: async () => { calls.push(["codex_first"]); return { ok: true }; },
+      conn_open_help: async (id) => { calls.push(["help", id]); return { ok: true }; },
+      setup_apply: async (...a) => { calls.push(["apply", ...a]);
+        if (opts.change_before_save && a[6] !== "B2") { fake.table = { ok: true, courses: [{ name: "합성과목 마", folder: "합성과목 마", slots: [{ day: "금", start: "11:00", end: "12:00" }] }], term: {}, base: "B2" }; }
+        return a[6] === fake.table.base ? { ok: true, extra: [], skipped: [] } : { ok: false, changed: true, error: "그 사이 시간표가 바뀌었습니다", ...fake.table }; },
+      setup_close: async () => ({ ok: true }),
+    };
+    const tick = async () => { for (let k = 0; k < 6; k++) await new Promise((r) => setImmediate(r)); };
+    const press = async (act, data = {}) => { await handlers.click({ target: { closest: () => ({ dataset: { act, ...data } }) } }); await tick(); };
+    const env = { document: { createElement: () => scrim, body: { appendChild() {} } }, keepFocus() {}, api, esc,
+      ic: (n) => `<svg data-i="${n}"></svg>`, layoutSection: () => "<div>폴더 구성 미리보기</div>",
+      setInterval: (fn) => { timers.push(fn); return timers.length; }, clearInterval: (n) => { timers[n - 1] = null; } };
+    const names = Object.keys(env);
+    const runSetup = new Function(...names, body + "\n return runSetup;")(...names.map((n) => env[n]));
+    const head = () => (html.match(/<h4>([^<]*)<\/h4>/) || [])[1];
+    const nextLabel = () => (html.match(/data-act="next"[^>]*>([^<]*)</) || [])[1];
+    runSetup(); await tick();
+    out.first = head();
+    await press("next"); out.folder = head();
+    if (!opts.prepared) { await press("next"); out.layout = head(); await press("next"); }
+    out.codex_head = head(); out.codex = html; out.codex_next = nextLabel();
+    out.codex_back = /data-act="back"/.test(html);
+    if (opts.connect) { await press("codex-connect"); out.codex_after = html; out.codex_after_next = nextLabel(); }
+    if (opts.help) await press("codex-help");
+    await press("next");
+    out.tt_head = head(); out.tt = html;
+    if (opts.type) { dom.courses = [{ name: "합성과목 다", slots: [{ day: "화", start: "10:00", end: "11:15" }] }]; dom.start = "2026-09-01"; dom.end = "2026-12-20"; }
+    if (opts.photo) { await press("tt-photo-setup"); out.waiting = html; }
+    if (opts.first) { await press("codex-first"); out.waiting_first = html; }
+    if (opts.arrive) {
+      fake.table = { ok: true, courses: [{ name: "합성과목 가", folder: "합성과목 가", slots: [{ day: "월", start: "09:00", end: "10:15" }] },
+        { name: "합성과목 나", folder: "합성과목 나", slots: [{ day: "목", start: "13:00", end: "14:15" }] }], term: { start: "2026-09-02", end: "2026-12-19" }, base: "B1" };
+      const live = timers.filter(Boolean); out.watchers = live.length;
+      for (const fn of live) await fn();
+      await tick(); out.arrived = html;
+      for (const fn of timers.filter(Boolean)) await fn();  // nothing new: no redraw needed, nothing lost
+      out.arrived_again = html === out.arrived;
+    }
+    await press("next"); out.tools_head = head();
+    out.watchers_after = timers.filter(Boolean).length;
+    await press("next");
+    out.after_save = html; out.after_head = head();
+    if (opts.change_before_save) { out.back_to = head(); await press("next"); await press("next"); out.saved_second = head(); }
+    out.calls = calls;
   }
   console.log(JSON.stringify(out));
 })().catch((err) => { console.error(err && err.stack || err); process.exit(1); });
@@ -1476,3 +1564,100 @@ def test_UI_MCP_INSPECT_001_settings_help_lists_inspection_tools_and_skills(tmp_
     for name in ("get_app_status", "get_timetable", "get_lecture_status", "list_ai_changes", "check-notices", "app-checkup"):
         assert name in html
     assert "강의자 이름 없음" in html and "비밀값 없는 설정 개요" in html
+
+
+# ---------------------------------------------------------------- D-086: first run, Codex step and the timetable's ways
+def _setup(tmp_path, **opts) -> dict:
+    return _node(tmp_path, "setup", opts)
+
+
+def _names(calls, kind) -> list:
+    return [c for c in calls if c[0] == kind]
+
+
+@needs_node
+def test_UI_SETUP_001_codex_step_comes_after_the_folder_and_connects_with_one_dialog(tmp_path):
+    seen = _setup(tmp_path, connect=True, photo=True, type=True, arrive=True)
+    assert seen["first"].startswith("처음 설정 · 1/6 안내") and seen["folder"] == "처음 설정 · 2/6 폴더"
+    assert seen["layout"] == "처음 설정 · 3/6 폴더 구성" and seen["codex_head"] == "처음 설정 · 4/6 ChatGPT(Codex) 연결"
+    assert seen["tt_head"] == "처음 설정 · 5/6 시간표" and seen["tools_head"] == "처음 설정 · 6/6 도구"
+    calls = seen["calls"]
+    prepare = _names(calls, "prepare")
+    assert prepare == [["prepare", "C:\\합성\\문서", "26-2", "basic"]]
+    assert calls.index(prepare[0]) < calls.index(["state", False])  # the folder exists before the Codex step
+    # the Codex step: found and signed in (the settings' check), not connected yet -> [건너뛰기]; no way back
+    assert "있음 · 로그인됨" in seen["codex"] and "학기 폴더를 만들었습니다" in seen["codex"]
+    assert seen["codex_next"] == "건너뛰기" and not seen["codex_back"]
+    for words in ("Codex 설정 파일의 Lecture Hub 항목", "'AI 앱 연결'", "'AI 앱이 고칠 수 있게'", "바꿀 때마다 Lecture Hub가 화면에 묻습니다",
+                  "과목 자료를 읽게 하는 허용은 켜지 않습니다", "설정 › AI › AI 앱 연결에서 끌 수 있습니다", "아무것도 켜지 않고"):
+        assert words in seen["codex"], words
+    assert ["state", True] in calls  # 프로그램 다시 찾기 / the login check, as settings › 연결
+    # one native dialog, its token passed on unchanged
+    assert _names(calls, "setup_confirm") == [["setup_confirm"]] and _names(calls, "setup_connect") == [["setup_connect", "SETUP-TOKEN"]]
+    assert "연결했습니다" in seen["codex_after"] and seen["codex_after_next"] == "다음"
+    assert "있음 · 로그인됨" in seen["codex_after"]  # the quick re-read after connecting keeps the login result
+    # the timetable step: three ways, the photo flow, the waiting line, the arrival
+    assert 'data-act="tt-photo-setup">' in seen["tt"] and 'data-act="codex-first">' in seen["tt"]
+    assert "사진은 확인 창을 거친 뒤 내 Codex 로그인으로 OpenAI에 보내집니다" in seen["tt"] and 'class="ask cname"' in seen["tt"]
+    assert _names(calls, "photo_open") == [["photo_open", "PHOTO-TOKEN"]]
+    assert "Codex 창에서 읽은 시간표를 확인하면 Lecture Hub가 한 번 더 묻습니다" in seen["waiting"]
+    assert "기다리지 않고 아래에 직접 적어도 됩니다" in seen["waiting"] and 'data-act="next"' in seen["waiting"]
+    assert seen["watchers"] == 1
+    arrived = seen["arrived"]
+    assert "Codex가 넣은 시간표가 들어왔습니다(2과목)" in arrived and "직접 적은 과목 1개는 아래에 그대로 두었습니다" in arrived
+    assert arrived.index('value="합성과목 가"') < arrived.index('value="합성과목 나"') < arrived.index('value="합성과목 다"')
+    assert 'id="su-start" class="ask" value="2026-09-02"' in arrived and "Codex 창에서 읽은 시간표를 확인하면" not in arrived
+    assert seen["arrived_again"] and seen["watchers_after"] == 0  # leaving the step stops watching
+    apply = _names(calls, "apply")[-1]
+    assert [c["name"] for c in apply[3]] == ["합성과목 가", "합성과목 나", "합성과목 다"]
+    assert apply[4:8] == ["2026-09-02", "2026-12-19", "basic", "B1"] and seen["after_head"] == "설정을 저장했어요"
+    assert "!" not in seen["codex"] + seen["tt"] + seen["waiting"] + arrived
+
+
+@needs_node
+def test_UI_SETUP_002_codex_not_installed_shows_the_hint_and_typing_still_works(tmp_path):
+    seen = _setup(tmp_path, found=False, help=True, type=True)
+    assert "Codex가 이 PC에 없습니다" in seen["codex"] and "npm install -g @openai/codex" in seen["codex"]
+    assert re.search(r'data-act="codex-connect" disabled', seen["codex"]) and 'data-act="codex-help"' in seen["codex"]
+    assert seen["codex_next"] == "건너뛰기" and ["help", "codex"] in seen["calls"]
+    assert re.search(r'data-act="tt-photo-setup" disabled', seen["tt"]) and re.search(r'data-act="codex-first" disabled', seen["tt"])
+    assert "앞 단계에서 [Codex에 연결]을 누르세요. 아래에 직접 적어도 됩니다." in seen["tt"]
+    assert not _names(seen["calls"], "setup_confirm") and not _names(seen["calls"], "setup_connect")
+    apply = _names(seen["calls"], "apply")[-1]
+    assert [c["name"] for c in apply[3]] == ["합성과목 다"] and apply[4:6] == ["2026-09-01", "2026-12-20"]
+    assert seen["after_head"] == "설정을 저장했어요"
+
+
+@needs_node
+def test_UI_SETUP_003_skipping_turns_on_nothing_and_saying_no_to_the_dialog_too(tmp_path):
+    for opts in ({}, {"connect": True, "say_yes": False}):
+        seen = _setup(tmp_path, type=True, **opts)
+        assert not _names(seen["calls"], "setup_connect"), opts
+        assert re.search(r'data-act="tt-photo-setup" disabled', seen["tt"])
+        assert not _names(seen["calls"], "photo_confirm") and not _names(seen["calls"], "codex_first")
+        assert seen["after_head"] == "설정을 저장했어요" and [c["name"] for c in _names(seen["calls"], "apply")[-1][3]] == ["합성과목 다"]
+    seen = _setup(tmp_path, found=False, signed_in=False)
+    assert "Codex가 이 PC에 없습니다" in seen["codex"]
+    seen = _setup(tmp_path, signed_in=False)
+    assert "로그인 필요" in seen["codex"] and "codex login" in seen["codex"]
+
+
+@needs_node
+def test_UI_SETUP_004_codex_first_setup_waits_and_a_timetable_changed_before_saving_is_shown_not_overwritten(tmp_path):
+    seen = _setup(tmp_path, connect=True, first=True, type=True, change_before_save=True)
+    assert _names(seen["calls"], "codex_first") == [["codex_first"]]
+    assert "Codex가 묻는 말에 답하세요" in seen["waiting_first"] and "Lecture Hub가 한 번 더 묻습니다" in seen["waiting_first"]
+    # the save found another timetable: back on the timetable step with it, the typed course kept below, nothing saved
+    assert seen["back_to"] == "처음 설정 · 5/6 시간표" and "그 사이 시간표가 바뀌었습니다" in seen["after_save"]
+    assert seen["after_save"].index('value="합성과목 마"') < seen["after_save"].index('value="합성과목 다"')
+    applies = _names(seen["calls"], "apply")
+    assert len(applies) == 2 and applies[0][7] == "B0" and applies[1][7] == "B2"
+    assert [c["name"] for c in applies[1][3]] == ["합성과목 마", "합성과목 다"] and seen["saved_second"] == "설정을 저장했어요"
+
+
+@needs_node
+def test_UI_SETUP_005_a_wizard_closed_half_way_goes_on_from_the_codex_step(tmp_path):
+    seen = _setup(tmp_path, prepared={"root": "C:\\합성\\문서\\26-2", "term": "26-2", "layout": "basic", "parent": "C:\\합성\\문서"}, type=True)
+    assert seen["folder"] == "처음 설정 · 4/6 ChatGPT(Codex) 연결" and not _names(seen["calls"], "prepare")
+    apply = _names(seen["calls"], "apply")[-1]
+    assert apply[1:3] == ["C:\\합성\\문서", "26-2"] and apply[6] == "basic" and seen["after_head"] == "설정을 저장했어요"
