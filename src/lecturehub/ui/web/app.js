@@ -3622,10 +3622,19 @@
     const rows = (R.courses || []).map((c) => `<label class="dlg-check"><input type="checkbox" data-mute-course="${esc(c.course)}"${c.muted ? " checked" : ""}> ${esc(c.course)}</label>`);
     return `<label class="dlg-check"><input type="checkbox" data-local-alert="deadlines"${R.deadlines ? " checked" : ""}> 과제 마감·시험 미리 알림</label>` +
       `<label class="dlg-check"><input type="checkbox" data-local-alert="briefing"${R.briefing ? " checked" : ""}> 오전 7시 이후 오늘 일정 한 번 알리기</label>` +
-      `<small>앱이 켜져 있을 때 이 PC에서만 계산합니다. 과제는 24시간·3시간 전, 시험은 전날 21시·1시간 전(시각 미정이면 당일 8시)에 알립니다. 앱을 꺼 둔 동안 놓친 알림은 2시간 안이고 일정이 남았을 때만 알립니다.</small>` +
+      `<small>앱이 실행 중일 때(창을 숨긴 동안 포함) 이 PC에서만 계산합니다. 과제는 24시간·3시간 전, 시험은 전날 21시·1시간 전(시각 미정이면 당일 8시)에 알립니다. 앱 종료·PC 꺼짐·절전 중에는 알리지 못하며, 놓친 알림은 2시간 안이고 일정이 남았을 때만 알립니다. 로그인 뒤에도 받으려면 아래 두 설정을 켜세요. Windows 알림 설정도 켜져 있어야 합니다.</small>` +
       `<div class="pick-head"><b>알림 끄기</b>${rows.length ? pickAll("mute", { reminders: R }) : ""}</div>` +
       (rows.length ? foldList("mute-courses", rows, "하나씩 고르기") : "<small>시간표에 과목을 먼저 추가하세요.</small>") +
       `<small>체크한 과목은 마감·시험·오늘 일정과 eTL 소식을 Windows 알림으로 알리지 않습니다. 홈의 오늘 카드에는 계속 보입니다.</small>`;
+  }
+  function stayRows(S) {
+    if (!S || !S.ok) return `<small>${esc(S && S.error || "앱 실행 설정을 불러오지 못했습니다.")}</small>`;
+    const A = S.startup || {};
+    return `<label class="dlg-check"><input type="checkbox" data-stay${S.keep_running === true ? " checked" : ""}> 창을 닫아도 알림 받기</label>` +
+      `<small>${S.keep_running == null ? "아직 고르지 않았습니다. 알림이 켜져 있으면 처음 닫을 때 한 번 묻습니다. " : ""}창을 닫으면 알림 영역에 남습니다. 아이콘 클릭으로 열고, 오른쪽 클릭 → 끝내기로 종료합니다. 아이콘을 만들 수 없으면 작업 표시줄로 내립니다. 끄면 다음에 창을 닫을 때 종료합니다. 녹음 중 닫기는 계속 작업 표시줄로 내립니다.</small>` +
+      (A.store ? `<div class="permission-row"><span>Windows를 켤 때 Lecture Hub도 켜기</span><button data-a="startup-settings">Windows 시작 앱 설정 열기</button></div><small>Store판은 Windows 설정에서 Lecture Hub를 직접 켜거나 끕니다(처음에는 꺼짐). 현재 상태도 그곳에서 확인하세요.</small>` :
+        `<label class="dlg-check"><input type="checkbox" data-startup${A.enabled === true ? " checked" : ""}${!A.possible ? " disabled" : ""}> Windows를 켤 때 Lecture Hub도 켜기</label><small>${esc(A.error || "처음에는 꺼져 있습니다. 켜면 로그인할 때 창을 숨기고 시작합니다. Windows의 시작 앱 설정에서 사용 안 함으로 두면 실행되지 않을 수 있습니다.")}</small>`) +
+      `<div class="ca"><button data-a="quit-app">Lecture Hub 끝내기</button><small>다음 실행 전까지 알림이 멈춥니다. 녹음 중에는 녹음을 끝낸 뒤 종료하세요.</small></div>`;
   }
   /* `group`: open on that menu group (e.g. "ai" from the class-notice banner); without it, the last one shown */
   async function openSettings(group) {
@@ -3649,6 +3658,7 @@
       s.notices = await api.notices_setting_get();
       s.etlNotify = api.etl_notify_get ? await api.etl_notify_get() : null;
       s.reminders = api.reminders_get ? await api.reminders_get() : null;
+      s.stay = api.stay_get ? await api.stay_get() : null;
       s.update = await api.update_status(false);
       const gsrPrefs = s.labs.gsr && (ui.info.edition || {}).name !== "public";
       if (gsrPrefs && !gsr) {  // the owner's 그스룸 list and room order (full build only), loaded once and kept while typing
@@ -3687,7 +3697,7 @@
           <label>본문 글자 크기 <select data-appearance="text_size">${[["normal", "보통"], ["large", "크게"], ["larger", "더 크게"]].map(([k,v]) => `<option value="${k}"${s.appearance?.text_size === k ? " selected" : ""}>${v}</option>`).join("")}</select></label></div>`,
         timetable: () => `<h5>시간표 · 학기</h5><p>과목 순서, 녹음 과목 자동 선택, 수업 알림, 빠진 녹음 찾기가 이 시간표를 따릅니다.</p><div class="ca"><button data-a="tt">시간표·학기 편집</button></div>`,
         layout: () => layoutSection(s.layout, "set"),
-        alerts: () => `<h5>알림 · 업데이트</h5><label class="dlg-check"><input type="checkbox" data-reminder${ui.info.class_reminder ? " checked" : ""}> 수업 시간이 되면 녹음할지 묻기</label>${remindersSection(s.reminders)}${etlNotifyRows(s.etlNotify)}${updateRow(s.update)}`,
+        alerts: () => `<h5>알림 · 업데이트</h5><label class="dlg-check"><input type="checkbox" data-reminder${ui.info.class_reminder ? " checked" : ""}> 수업 시간이 되면 녹음할지 묻기</label>${remindersSection(s.reminders)}${stayRows(s.stay)}${etlNotifyRows(s.etlNotify)}${updateRow(s.update)}`,
         permission: () => `<h5>과목별 녹음 허락</h5><p>녹음 허락과 외부 AI 전송 동의는 따로 확인합니다. 허락 상태는 이 학기 폴더에 저장합니다.</p>` +
           (permissionRows.length ? `<div class="pick-head"><b>과목 ${permissionRows.length}개</b>${pickAll("permission", s)}</div>${foldList("permission", permissionRows, "하나씩 고르기")}` : "<small>시간표에 과목을 먼저 추가하세요.</small>"),
         cleanup: () => `<h5>녹음 자동 정리</h5>${cleanupRow(s.cleanup)}`,
@@ -3730,6 +3740,13 @@
       if (back && back.focus) back.focus({ preventScroll: true });
     }
     scrim.addEventListener("change", async (e) => {
+      if (e.target.matches("[data-stay], [data-startup]")) {
+        let r;
+        try { r = e.target.matches("[data-stay]") ? await api.stay_set(e.target.checked) : await api.startup_set(e.target.checked); }
+        catch (err) { r = null; }
+        if (!r || !r.ok) toast(r && r.error || "설정을 저장하지 못했습니다");
+        await load(); return;
+      }
       if (e.target.matches("[data-notices]")) {
         // the box always shows what is saved: the cached screen state is updated (every redraw paints from it) and
         // a save that failed puts the box back
@@ -3898,6 +3915,8 @@
       const b = e.target.closest("button[data-a]");
       if (!b) { if (e.target === scrim) scrim.remove(); return; }
       const a = b.dataset.a, row = b.closest(".conn"), id = row ? row.dataset.id : b.dataset.id;
+      if (a === "startup-settings") { const r = await api.startup_settings(); if (!r.ok) toast(r.error); return; }
+      if (a === "quit-app") { const r = await api.quit_app(); if (!r.ok) toast(r.error); return; }
       const say = (m) => { const el = scrim.querySelector("#cm-" + id); if (el) el.textContent = m; };
       if (a === "done") { scrim.remove(); loadEngines(); return; }
       if (a === "tt") { if (await openTimetable()) await load(); return; }
