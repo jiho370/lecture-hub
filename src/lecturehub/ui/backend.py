@@ -750,7 +750,7 @@ class Backend:
         status = self.engine_status()
         return {"ok": True, "at": now, "recording": bool(self.recording),
                 "google": {"state": status["google"], "quota": self.quota_status(),
-                           "note": "하루 요청 수 한도(요청 1회 = 40분 조각 1개)"},
+                           "note": "Google(Gemini) 무료 요청 한도 · 조각 길이는 현재 프리셋 기준"},
                 "whisper": {"state": status["whisper"], "usage": usage.whisper_usage(self.root, now),
                             "note": "Groq 무료 티어: 오디오 시간 한도(시간당 2시간, 하루 8시간)"},
                 "mai": {"state": status["mai"], "usage": usage.mai_usage(self.root, now),

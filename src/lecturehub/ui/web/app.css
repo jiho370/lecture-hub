@@ -1219,6 +1219,7 @@ body.home-view .center > .home{display:grid;grid-template-rows:minmax(0,1fr) aut
 .week-day-head,.week-corner{position:sticky;top:-5px;z-index:5;background:var(--panel)}
 .week-day-head.is-today{background:var(--accent-soft)}
 .week-axis span:first-child{transform:none}
+.week-axis span:last-child{transform:translateY(-100%)}
 .home-month{display:flex;flex-direction:column;min-width:0;min-height:var(--month-min,300px);background:var(--panel);border:1px solid var(--line-2);border-radius:var(--r);overflow:hidden}
 .home-month .phead{flex:none;padding:8px 12px;min-height:45px}
 .home-month .phead .ghost{font-size:12px;white-space:nowrap}
