@@ -870,9 +870,27 @@
     const parts = await Promise.all(months.map(([y, m]) => api.calendar(y, m)));
     const bad = parts.find((p) => !p.ok), mine = parts[months.findIndex(([y, m]) => y === today.getFullYear() && m === today.getMonth() + 1)] || parts[0];
     if (bad) return { r: bad, cells };
-    // upcoming·candidates·next exam do not depend on the month asked; events and 휴강 rows are per month
-    return { r: { ...mine, events: parts.flatMap((p) => p.events), exceptions: parts.flatMap((p) => p.exceptions) }, cells };
+    // upcoming·candidates·next exam do not depend on the month asked; events, 휴강 rows and handed-in eTL rows are per month
+    const submitted = [...new Map(parts.flatMap((p) => p.submitted || []).map((e) => [e.id, e])).values()];
+    return { r: { ...mine, events: parts.flatMap((p) => p.events), exceptions: parts.flatMap((p) => p.exceptions), submitted }, cells };
   }
+  /* eTL submission state on a calendar row (D-077): handed-in rows never reach the grid (the backend lists them under
+     "submitted"); a missing one is drawn red as 누락 */
+  const evMissing = (e) => !!(e.submission && e.submission.state === "missing");
+  const evClass = (e) => `ev k-${e.kind}${e.source === "etl" ? " etl" : ""}${evMissing(e) ? " missing" : ""}`;
+  const evLabel = (e) => evMissing(e) ? "누락" : e.kind_label;
+  // "N시간 전에 받은 정보": how old the stored eTL lists are, where assignments are shown (works offline)
+  function agoText(s) {
+    const m = Math.round((Date.now() / 1000 - s) / 60);
+    return m < 1 ? "방금" : m < 60 ? `${m}분 전` : m < 1440 ? `${Math.round(m / 60)}시간 전` : `${Math.round(m / 1440)}일 전`;
+  }
+  const etlAge = (r) => r && r.etl_at ? `eTL ${agoText(r.etl_at)}에 받은 정보` : "";
+  // a handed-in assignment, for the folded "제출함 N건" list
+  const submittedRow = (e, attr) => `<div class="td sub" ${attr}="${esc(e.id)}" data-date="${esc(e.date)}"><span class="dd">${esc(mdText(e.date))}</span>` +
+    `<span class="what">${e.course ? esc(e.course) + " · " : ""}${esc(e.title)}<small>${esc((e.submission && e.submission.label) || "제출함")}` +
+    `${e.submission && e.submission.late ? ` · <b class="late">늦게 냄</b>` : ""}${e.submission && e.submission.submitted_at ? ` · ${esc(e.submission.submitted_at.slice(5).replace("-", "/").replace("T", " "))} 냄` : ""}</small></span></div>`;
+  const missingRow = (m) => `<div class="td miss" data-cands="1"><span class="dd missing">누락</span>` +
+    `<span class="what">${m.course ? esc(m.course) + " · " : ""}${esc(m.title)}<small>${m.due ? esc(mdText(m.due.slice(0, 10))) + " " + esc(m.due.slice(11, 16)) + " 마감 · " : ""}eTL에서 아직 안 냄</small></span></div>`;
   async function renderHome() {
     const now = homeToday(), H = ui.home || (ui.home = { week: true, year: now.getFullYear(), month: now.getMonth() + 1 });
     const [{ r, cells }, board] = await Promise.all([homeCalendar(H), api.etl_board()]);
@@ -893,7 +911,7 @@
     days.forEach((day, i) => {
       const iso = isoOf(day), d = day.getDate(), list = byDay[iso] || [];
       const label = H.week && (d === 1 || i === 0) ? `${day.getMonth() + 1}/${d}` : `${d}`;  // say where a month starts
-      const items = list.slice(0, 3).map((e) => `<div class="ev k-${e.kind}${e.source === "etl" ? " etl" : ""}" data-ev="${e.id}" title="${esc(e.title + (e.note ? " — " + e.note : ""))}">${e.course ? esc(e.course) + " " : ""}${esc(e.kind_label)}</div>`).join("");
+      const items = list.slice(0, 3).map((e) => `<div class="${evClass(e)}" data-ev="${e.id}" title="${esc(e.title + (evMissing(e) ? " — 누락(eTL에서 아직 안 냄)" : "") + (e.note ? " — " + e.note : ""))}">${e.course ? esc(e.course) + " " : ""}${esc(evLabel(e))}</div>`).join("");
       const ex = (exc[iso] || []).map((e) => `<div class="ex" title="${esc(e.note)}">${esc(e.course)} ${esc(e.kind)}${e.confirmation === "confirmed_by_user" ? "" : "(추정)"}</div>`).join("");
       html += `<div class="day${iso === r.today ? " today" : ""}${iso < r.today ? " past" : ""}" data-day="${iso}"${dayAttrs(iso, r.today, list.length, H.week ? iso === r.today : undefined)}><span class="n">${label}</span>${ex}${items}${list.length > 3 ? `<div class="more">+${list.length - 3}</div>` : ""}</div>`;
     });
@@ -914,13 +932,18 @@
       return `<div class="td" ${L ? `data-lecture="${L.id}"` : `data-course="${esc(s.folder)}"`}><span class="when num">${esc(s.start)}</span><span class="what">${esc(s.folder)}</span><span class="st">${st}</span></div>`;
     }).join("");
     const soon = r ? r.upcoming.filter((e) => e.d_day >= 0 && e.d_day <= 21) : [];
-    const due = soon.map((e) => `<div class="td" data-ev="${e.id}" data-date="${e.date}"><span class="dd${e.d_day <= 2 ? " urgent" : ""}">${dday(e.d_day)}</span>` +
-      `<span class="what">${e.course ? esc(e.course) + " · " : ""}${esc(e.title)}<small>${mdText(e.date)}${e.start_ms !== null ? " " + hhmm(e.start_ms) : ""} · ${esc(e.kind_label)}</small></span></div>`).join("");
+    const due = soon.map((e) => `<div class="td" data-ev="${e.id}" data-date="${e.date}"><span class="dd${evMissing(e) ? " missing" : e.d_day <= 2 ? " urgent" : ""}">${evMissing(e) ? "누락" : dday(e.d_day)}</span>` +
+      `<span class="what">${e.course ? esc(e.course) + " · " : ""}${esc(e.title)}<small>${mdText(e.date)}${e.start_ms !== null ? " " + hhmm(e.start_ms) : ""} · ${esc(e.kind_label)}${e.submission && e.submission.late ? ` · <b class="late">늦음</b>` : ""}</small></span></div>`).join("");
+    // eTL (D-077): missing assignments first in red, handed-in ones folded away, and how old the eTL lists are
+    const missing = (r && r.missing || []).slice(0, 5).map(missingRow).join("");
+    const done = r && r.submitted || [];
+    const handed = done.length ? fold("todo-submitted", "제출함", done.map((e) => submittedRow(e, "data-ev")).join(""), { count: `${done.length}건`, cls: "sub-fold" }) : "";
+    const age = etlAge(r);
     const holds = side ? side.holds : 0, cands = r ? r.candidates.length : 0;
     const checks = (holds ? `<div class="td" data-inbox="1"><span class="dd">${holds}건</span><span class="what">확인함 — 어느 수업 것인지 골라 줄 녹음·파일</span></div>` : "") +
-      (cands ? `<div class="td" data-cands="1"><span class="dd">${cands}건</span><span class="what">달력 후보 — 수업 중 언급·게시판 글의 날짜</span></div>` : "") + etlTodo();
+      (cands ? `<div class="td" data-cands="1"><span class="dd">${cands}건</span><span class="what">달력 후보 — 수업 중 언급·게시판 글·eTL 공지의 날짜</span></div>` : "") + etlTodo();
     $("todo").innerHTML = `<div class="sl">오늘 수업</div>${classes || `<div class="none">오늘은 수업이 없습니다</div>`}` +
-      `<div class="sl">마감·시험 (3주 안)</div>${due || `<div class="none">3주 안에 잡힌 일정이 없습니다</div>`}` +
+      `<div class="sl">마감·시험 (3주 안)${age ? ` <small class="age">${esc(age)}</small>` : ""}</div>${missing}${due || (missing ? "" : `<div class="none">3주 안에 잡힌 일정이 없습니다</div>`)}${handed}` +
       (checks ? `<div class="sl">확인할 것</div>${checks}` : "");
   }
 
@@ -937,9 +960,10 @@
   /* schedule notices heard in class (AI reads the whole transcript, user request 2026-10-30): a banner until "확인함" */
   async function loadNotices() {
     if (!api || !api.notices) return;
-    const [r, posts, why] = await Promise.all([api.notices(), api.etl_board_new ? api.etl_board_new() : null,
-      api.notices_attention ? api.notices_attention().catch(() => null) : null]);
+    const [r, posts, why, news] = await Promise.all([api.notices(), api.etl_board_new ? api.etl_board_new() : null,
+      api.notices_attention ? api.notices_attention().catch(() => null) : null, api.etl_news_new ? api.etl_news_new().catch(() => null) : null]);
     if (posts && posts.ok) ui.boardNew = posts.items;
+    if (news && news.ok) ui.etlNews = news.items;
     ui.noticeWhy = why && why.ok && why.show ? why : null;
     if (r && r.ok) {
       // decided on the calendar already (confirmed or ignored): nothing left to tell
@@ -966,6 +990,18 @@
     return `<div class="nb-top"><b>eTL 게시판 새 글 ${list.length}건</b><small>교수·조교가 올린 글 · 하루 한 번 읽음</small><span class="grow"></span>${list.length > 1 ? `<button class="mini" data-bn-all="1">모두 확인함</button>` : ""}</div>${rows}${list.length > 4 ? `<div class="nb-more">외 ${list.length - 4}건</div>` : ""}`;
   }
 
+  /* eTL news (D-077): new assignment, changed due date, new course files, and a warning after a submission whose
+     file looks wrong. No AI; told once (also as a Windows notification) and kept here until 확인함. */
+  function etlNewsHtml() {
+    const list = ui.etlNews || [];
+    if (!list.length) return "";
+    const rows = list.slice(0, 4).map((n) => `<div class="nb-item${n.kind === "submit_check" ? " warn-item" : ""}" data-key="${esc(n.key)}">
+      <div class="nb-head"><b>${n.kind === "submit_check" ? ic("alert") + " " : ""}${esc(n.label || "eTL")}</b></div>
+      <div class="nb-sum">${esc(n.line || n.title || "")}</div>
+      <div class="nb-acts"><button class="mini" data-en-seen="${esc(n.key)}">확인함</button></div></div>`).join("");
+    return `<div class="nb-top"><b>eTL 알림 ${list.length}건</b><small>앱이 받아 둔 eTL 과제·자료 목록에서 · 끄는 곳: 설정 › 기본 › 알림</small><span class="grow"></span>${list.length > 1 ? `<button class="mini" data-en-all="1">모두 확인함</button>` : ""}</div>${rows}${list.length > 4 ? `<div class="nb-more">외 ${list.length - 4}건</div>` : ""}`;
+  }
+
   /* class notices on with ChatGPT (Codex) but kept from going out (D-075): once per state, until 확인함 or 설정 열기 */
   function noticeWhyHtml() {
     const w = ui.noticeWhy;
@@ -983,7 +1019,7 @@
   }
 
   function renderNotices() {
-    const bar = $("noticeBar"), list = ui.notices || [], board = noticeWhyHtml() + boardNewHtml();
+    const bar = $("noticeBar"), list = ui.notices || [], board = noticeWhyHtml() + etlNewsHtml() + boardNewHtml();
     bar.hidden = !list.length && !board;
     if (!list.length) { bar.innerHTML = board; return; }
     const when = (n) => n.date ? `${dayText(n.date)}${n.date_precision === "approx" ? " 쯤" : ""}` : "날짜 미정";
@@ -991,11 +1027,14 @@
     const rows = list.slice(0, 4).map((n) => `<div class="nb-item" data-key="${esc(n.key)}">
       <div class="nb-head"><b>${esc(n.course)} · ${esc(when(n))} · ${esc(n.kind_label)}</b><span class="nb-cert c-${esc(n.certainty)}">확신도 ${esc(n.certainty_label)}</span></div>
       <div class="nb-sum">${esc(n.summary)}</div>
-      <div class="nb-quote">“${esc(n.quote)}”<small>${esc(mdText(n.lecture_date))} 수업 ${Math.floor((n.at_ms || 0) / 60000)}분경 · ${esc(n.engines.join("·"))}${who[n.speaker] ? " · " + who[n.speaker] : ""}</small></div>
+      <div class="nb-quote">“${esc(n.quote)}”<small>${n.source === "etl" ? `eTL 공지 '${esc(n.ann_title || "")}' · ${esc(mdText((n.posted || n.lecture_date || "").slice(0, 10)))} 올림 · ChatGPT(Codex)가 읽음`
+        : `${esc(mdText(n.lecture_date))} 수업 ${Math.floor((n.at_ms || 0) / 60000)}분경 · ${esc(n.engines.join("·"))}${who[n.speaker] ? " · " + who[n.speaker] : ""}`}</small></div>
       ${n.date_reasoning ? `<div class="nb-why">날짜 근거: ${esc(n.date_reasoning)}</div>` : ""}
       ${n.stt_note ? `<div class="nb-why">잘못 들렸을 수 있음(추정): ${esc(n.stt_note)}</div>` : ""}
       <div class="nb-acts">${n.event_id && n.date ? `<button class="mini" data-nb-cal="${esc(n.key)}">달력에서 확정·무시</button>` : ""}<button class="mini" data-nb-seen="${esc(n.key)}">확인함</button></div></div>`).join("");
-    bar.innerHTML = `<div class="nb-top"><b>수업 중 공지 ${list.length}건</b><small>AI가 전사본 전체를 읽고 찾은 것 · 확정 전까지는 후보</small><span class="grow"></span>${list.length > 1 ? `<button class="mini" data-nb-all="1">모두 확인함</button>` : ""}</div>${rows}${list.length > 4 ? `<div class="nb-more">외 ${list.length - 4}건</div>` : ""}` + board;
+    const fromEtl = list.filter((n) => n.source === "etl").length;
+    const head = !fromEtl ? ["수업 중 공지", "AI가 전사본 전체를 읽고 찾은 것"] : fromEtl === list.length ? ["eTL 공지에서 찾은 일정", "AI(ChatGPT)가 eTL 공지 글을 읽고 찾은 것"] : ["수업·eTL 공지", "AI가 전사본과 eTL 공지 글을 읽고 찾은 것"];
+    bar.innerHTML = `<div class="nb-top"><b>${head[0]} ${list.length}건</b><small>${head[1]} · 확정 전까지는 후보</small><span class="grow"></span>${list.length > 1 ? `<button class="mini" data-nb-all="1">모두 확인함</button>` : ""}</div>${rows}${list.length > 4 ? `<div class="nb-more">외 ${list.length - 4}건</div>` : ""}` + board;
   }
 
   function bindNotices() {
@@ -1006,6 +1045,9 @@
       if (t.dataset.whySeen) { await noticeWhyDone(); return; }
       if (t.dataset.bnMore) { const o = ui.boardOpen; o.has(t.dataset.bnMore) ? o.delete(t.dataset.bnMore) : o.add(t.dataset.bnMore); renderNotices(); return; }
       if (t.dataset.bnAll) { await api.etl_board_seen(posts.map((p) => p.id)); ui.boardNew = []; renderNotices(); return; }
+      const news = ui.etlNews || [];
+      if (t.dataset.enAll) { await api.etl_news_seen(news.map((n) => n.key)); ui.etlNews = []; renderNotices(); return; }
+      if (t.dataset.enSeen) { await api.etl_news_seen([t.dataset.enSeen]); ui.etlNews = news.filter((n) => n.key !== t.dataset.enSeen); renderNotices(); return; }
       if (t.dataset.bnSeen) { await api.etl_board_seen([t.dataset.bnSeen]); ui.boardNew = posts.filter((p) => p.id !== t.dataset.bnSeen); renderNotices(); return; }
       const list = ui.notices || [];
       if (t.dataset.nbAll) { await api.notices_seen(list.map((n) => n.key)); ui.notices = []; renderNotices(); return; }
@@ -2268,7 +2310,7 @@
       const [r, etl, board] = await Promise.all([api.calendar(state.year, state.month), api.etl_status(), api.etl_board()]);
       state.data = r; state.etl = etl.ok ? etl : null; state.board = board.ok ? board : null;
       if (pick && r.ok) {  // opened from the start screen: that day's form or that event
-        const ev = pick.id && [...r.events, ...r.upcoming, ...r.candidates].find((x) => x.id === pick.id);
+        const ev = pick.id && [...r.events, ...r.upcoming, ...r.candidates, ...(r.submitted || [])].find((x) => x.id === pick.id);
         state.editing = ev ? { ...ev } : pick.day ? { kind: "exam", date: pick.day, course_id: pick.course_id || null } : null;
         pick = null;
       }
@@ -2352,23 +2394,29 @@
       let html = "월화수목금토일".split("").map((d) => `<div class="dow">${d}</div>`).join("") + "<div></div>".repeat(lead);
       for (let d = 1; d <= days; d++) {
         const iso = `${state.year}-${String(state.month).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-        const items = (byDay[iso] || []).slice(0, 3).map((e) => `<div class="ev k-${e.kind}${e.source === "etl" ? " etl" : ""}" data-edit="${e.id}" title="${esc(e.title + (e.note ? " — " + e.note : ""))}">${e.start_ms !== null ? hhmm(e.start_ms) + " " : ""}${e.course ? esc(e.course) + " " : ""}${esc(e.kind_label)}${e.date_precision === "approx" ? "(쯤)" : ""}</div>`).join("");
+        const items = (byDay[iso] || []).slice(0, 3).map((e) => `<div class="${evClass(e)}" data-edit="${e.id}" title="${esc(e.title + (evMissing(e) ? " — 누락(eTL에서 아직 안 냄)" : "") + (e.note ? " — " + e.note : ""))}">${e.start_ms !== null ? hhmm(e.start_ms) + " " : ""}${e.course ? esc(e.course) + " " : ""}${esc(evLabel(e))}${e.date_precision === "approx" ? "(쯤)" : ""}</div>`).join("");
         const more = (byDay[iso] || []).length > 3 ? `<div class="more">+${byDay[iso].length - 3}</div>` : "";
         const ex = (exc[iso] || []).map((e) => `<div class="ex" title="${esc(e.note)}">${esc(e.course)} ${esc(e.kind)}${e.confirmation === "confirmed_by_user" ? "" : "(추정)"}</div>`).join("");
         html += `<div class="day${iso === r.today ? " today" : ""}" data-day="${iso}"${dayAttrs(iso, r.today, (byDay[iso] || []).length)}><span class="n">${d}</span>${ex}${items}${more}</div>`;
       }
       scrim.querySelector("#calGrid").innerHTML = html;
       const masked = document.body.classList.contains("masked");
-      const up = r.upcoming.map((e) => `<div class="up" data-edit="${e.id}"><span class="dd">${dday(e.d_day)}</span><span>${e.course ? esc(e.course) + " · " : ""}${esc(e.title)}<small>${mdText(e.date)}${e.start_ms !== null ? " " + hhmm(e.start_ms) : ""}${e.source === "etl" ? " · eTL" : ""}${e.note && e.source !== "etl" ? " · " + esc(e.note) : ""}</small></span></div>`).join("") || `<div class="hint">60일 안에 잡힌 일정이 없습니다.</div>`;
+      const up = r.upcoming.map((e) => `<div class="up" data-edit="${e.id}"><span class="dd${evMissing(e) ? " missing" : ""}">${evMissing(e) ? "누락" : dday(e.d_day)}</span><span>${e.course ? esc(e.course) + " · " : ""}${esc(e.title)}<small>${mdText(e.date)}${e.start_ms !== null ? " " + hhmm(e.start_ms) : ""}${e.source === "etl" ? " · eTL" : ""}${e.note && e.source !== "etl" ? " · " + esc(e.note) : ""}</small></span></div>`).join("") || `<div class="hint">60일 안에 잡힌 일정이 없습니다.</div>`;
       const cand = r.candidates.map((c) => {
         const ev = c.evidence || {};
-        const where = ev.post_id ? ` · eTL 게시판 '${esc(ev.board)}' ${esc(mdText((ev.posted || "").slice(0, 10)))}` : ev.engines_agree > 1 ? ` · 엔진 ${ev.engines_agree}개 일치` : " · 한 엔진만";
+        const where = ev.announcement ? ` · eTL 공지 '${esc(ev.title || "")}' ${esc(mdText((ev.posted || "").slice(0, 10)))} · ChatGPT(Codex)가 읽음`
+          : ev.post_id ? ` · eTL 게시판 '${esc(ev.board)}' ${esc(mdText((ev.posted || "").slice(0, 10)))}` : ev.engines_agree > 1 ? ` · 엔진 ${ev.engines_agree}개 일치` : " · 한 엔진만";
         return `<div class="cand"><div><b>${c.course ? esc(c.course) + " · " : ""}${esc(c.kind_label)} ${esc(c.date_text || mdText(c.date))}</b> <small>${esc(c.title)}${where}</small></div>` +
           `<div class="q">${masked && !ev.post_id ? "(전사 가림 — 전사 탭의 [전사 보기]를 누르면 인용이 보입니다)" : "“" + esc(ev.quote || "") + "”"}</div>` +
           `<div class="acts">${ev.lecture_id ? `<button class="ghost" data-go="${ev.lecture_id}" data-ms="${ev.at_ms || 0}">전사로 가기</button>` : ""}<button class="ghost" data-edit="${c.id}">날짜 고쳐서 확정</button><button class="primary" data-confirm="${c.id}">확정</button><button class="ghost" data-dismiss="${c.id}">무시</button></div></div>`;
       }).join("");
+      const age = etlAge(r), done = r.submitted || [];
+      const missing = (r.missing || []).map((m) => missingRow(m).replace(' data-cands="1"', "")).join("");
+      const handed = done.length ? fold("cal-submitted", "제출함", done.map((e) => submittedRow(e, "data-edit")).join(""), { count: `${done.length}건`, cls: "sub-fold" }) : "";
       scrim.querySelector("#calSide").innerHTML = (state.editing ? form() : "") +
-        `<div class="sl">다가오는 일정</div>${up}` + (cand ? `<div class="sl">확인 필요 — 수업 중 언급·게시판 글 ${r.candidates.length}건</div>${cand}` : "") +
+        `<div class="sl">다가오는 일정${age ? ` <small class="age">${esc(age)}</small>` : ""}</div>${up}` +
+        (missing ? `<div class="sl miss-h">누락 — eTL에서 아직 안 낸 과제 ${r.missing.length}건</div>${missing}` : "") + handed +
+        (cand ? `<div class="sl">확인 필요 — 수업 중 언급·게시판 글·eTL 공지 ${r.candidates.length}건</div>${cand}` : "") +
         etlLine() + etlBoard() + `<div class="src">출처: 직접 입력 · eTL 과제 마감·공지·게시판·자료 목록(읽기만, 받기는 누를 때만) · 수업 중 발언·게시판 글의 날짜(확정 전까지 후보)</div>`;
     };
     const form = () => {
@@ -2384,7 +2432,10 @@
     };
     const values = () => ({ kind: scrim.querySelector("#fKind").value, course_id: scrim.querySelector("#fCourse").value, title: scrim.querySelector("#fTitle").value,
       date: scrim.querySelector("#fDate").value, start: scrim.querySelector("#fStart").value, end: scrim.querySelector("#fEnd").value, note: scrim.querySelector("#fNote").value });
-    const findEvent = (id) => { const r = state.data; return [...r.events, ...r.upcoming, ...r.candidates].find((x) => x.id === id); };
+    const findEvent = (id) => { const r = state.data; return [...r.events, ...r.upcoming, ...r.candidates, ...(r.submitted || [])].find((x) => x.id === id); };
+    scrim.addEventListener("toggle", (e) => {
+      if (e.target.matches && e.target.matches("details[data-fold]")) settingsView.folds[e.target.dataset.fold] = e.target.open;
+    }, true);
     scrim.addEventListener("click", async (e) => {
       if (e.target === scrim) { close(); return; }
       const t = e.target.closest("[data-c],[data-edit],[data-confirm],[data-dismiss],[data-go],[data-day],[data-etlf],[data-ann]"); if (!t) return;
@@ -2955,6 +3006,9 @@
       if (t.dataset.cands) return openCalendar();
       if (t.dataset.ev) { const [y, m] = t.dataset.date.split("-").map(Number); openCalendar(y, m, { id: t.dataset.ev }); }
     });
+    $("todo").addEventListener("toggle", (e) => {  // "제출함 N건" stays open or closed across redraws
+      if (e.target.matches && e.target.matches("details[data-fold]")) settingsView.folds[e.target.dataset.fold] = e.target.open;
+    }, true);
     $("recBtn").onclick = onRec;
     $("engines").onclick = openEnginePop;
     $("lvEngines").addEventListener("click", (e) => { const b = e.target.closest("button[data-eng]"); if (b && !b.disabled) startEngine(b); });
@@ -3366,6 +3420,8 @@
       allow: (names, token) => api.ai_link_allow_all(names, token) },
     notices: { kind: "check", provider: "codex_notices", rows: (s) => (s.notices && s.notices.courses) || [],
       allow: (names, token) => api.notices_allow_all(names, token) },
+    etlnotices: { kind: "check", provider: "codex_etl_notices", rows: (s) => (s.notices && s.notices.etl_courses) || [],
+      allow: (names, token) => api.etl_notices_allow_all(names, token) },
     permission: { kind: "state", rows: (s) => (s.permissions && s.permissions.courses) || [], states: (s) => (s.permissions && s.permissions.states) || {},
       confirm: ["allowed", "syllabus"] },  // the user says every lecturer allowed it: asked once in a native dialog
   };
@@ -3433,12 +3489,30 @@
       const items = (N.courses || []).map((c) => `<label class="dlg-check"><input type="checkbox" data-notices-course="${esc(c.course)}"${c.allowed ? " checked" : ""}> ${esc(c.course)}</label>`);
       const courses = items.length ? foldList("notices-courses", items, "하나씩 고르기", { wrap: "ailink-courses" }) : "<small>시간표에 과목을 먼저 추가하세요.</small>";
       const needs = (N.needs_consent || []).length ? `<p class="err">허용이 필요한 과목: ${esc(N.needs_consent.join(", "))} · 새 전사가 있지만 허용하지 않아 보내지 않았습니다. 보내려면 아래에서 체크하세요.</p>` : "";
-      more = `${state}${needs}<div class="pick-head"><b>ChatGPT(Codex)로 보낼 과목</b>${items.length ? pickAll("notices", { notices: N }) : ""}</div>${courses}<small>체크할 때 무엇이 가는지 확인 창이 뜹니다. [모두 선택]은 과목 이름을 모두 적은 확인 창 하나로 묻습니다. 체크를 풀면 다음 순회부터 보내지 않습니다.</small>`;
+      more = `${state}${needs}<div class="pick-head"><b>ChatGPT(Codex)로 보낼 과목</b>${items.length ? pickAll("notices", { notices: N }) : ""}</div>${courses}<small>체크할 때 무엇이 가는지 확인 창이 뜹니다. [모두 선택]은 과목 이름을 모두 적은 확인 창 하나로 묻습니다. 체크를 풀면 다음 순회부터 보내지 않습니다.</small>` + etlNoticesPart(N);
     } else {
       more = `<small>Google 전송 동의는 녹음을 Google로 전사할 때 과목마다 묻습니다.</small>`;
     }
     return `<h5>수업 중 공지 찾기</h5><label class="dlg-check"><input type="checkbox" data-notices${N.on ? " checked" : ""}> 전사 글에서 휴강·시험·과제 공지를 찾아 알려 주기</label>
           <p><small>${text}</small></p>${pick}${more}`;
+  }
+
+  /* settings › 기본 › 알림: one switch per kind of eTL change (D-077), all on until turned off */
+  function etlNotifyRows(n) {
+    if (!n || !n.ok) return "";
+    const rows = Object.entries(n.labels || {}).map(([k, label]) => `<label class="dlg-check"><input type="checkbox" data-etl-notify="${esc(k)}"${(n.switches || {})[k] !== false ? " checked" : ""}> ${esc(label)} 알리기</label>`).join("");
+    return `<div class="etl-notify"><b>eTL 알림</b>${rows}<small>앱이 eTL 과제·자료 목록을 받을 때 바뀐 것을 Windows 알림과 위쪽 알림 줄로 알려 줍니다. AI를 쓰지 않고, 녹음 중에는 알리지 않다가 끝나면 알립니다. 제출한 파일이 0바이트이거나 허용되지 않은 형식이면 늘 알려 줍니다.</small></div>`;
+  }
+
+  /* eTL announcements → calendar candidates through Codex (D-077): its own consent per course, separate from the
+     transcript one above; the words follow index/etl_notices.py */
+  function etlNoticesPart(N) {
+    const rows = N.etl_courses || [];
+    const items = rows.map((c) => `<label class="dlg-check"><input type="checkbox" data-etlnotices-course="${esc(c.course)}"${c.allowed ? " checked" : ""}> ${esc(c.course)}</label>`);
+    const courses = items.length ? foldList("etl-notices-courses", items, "하나씩 고르기", { wrap: "ailink-courses" }) : "<small>시간표에 과목을 먼저 추가하세요.</small>";
+    const needs = (N.etl_needs_consent || []).length ? `<p class="err">eTL 공지 허용이 필요한 과목: ${esc(N.etl_needs_consent.join(", "))} · 새 공지가 있지만 허용하지 않아 보내지 않았습니다.</p>` : "";
+    return `${needs}<div class="pick-head"><b>eTL 공지도 ChatGPT(Codex)로 보낼 과목</b>${items.length ? pickAll("etlnotices", { notices: N }) : ""}</div>${courses}` +
+      `<small>앱이 받아 둔 eTL 공지(최근 4주)의 제목·본문·올린 날짜를 과목 이름, 오늘 날짜, 그 과목 시간표·달력 일정 제목과 함께 이 PC의 Codex로 보내 휴강·시험·과제 날짜를 찾습니다. 공지마다 한 번(고쳐지면 다시) 보내고, 녹음 중에는 보내지 않습니다. 첨부 파일, 고르지 않은 과목, 소리는 보내지 않습니다. 찾은 날짜는 확정 전까지 달력의 후보입니다.</small>`;
   }
 
   /* AI app link (D-072): the master switch, the courses an AI app may read (each one stored only through the native
@@ -3494,6 +3568,7 @@
       s.consents = await api.consent_list();
       s.ailink = await api.ai_link_status();
       s.notices = await api.notices_setting_get();
+      s.etlNotify = api.etl_notify_get ? await api.etl_notify_get() : null;
       s.update = await api.update_status(false);
       const gsrPrefs = s.labs.gsr && (ui.info.edition || {}).name !== "public";
       if (gsrPrefs && !gsr) {  // the owner's 그스룸 list and room order (full build only), loaded once and kept while typing
@@ -3532,7 +3607,7 @@
           <label>본문 글자 크기 <select data-appearance="text_size">${[["normal", "보통"], ["large", "크게"], ["larger", "더 크게"]].map(([k,v]) => `<option value="${k}"${s.appearance?.text_size === k ? " selected" : ""}>${v}</option>`).join("")}</select></label></div>`,
         timetable: () => `<h5>시간표 · 학기</h5><p>과목 순서, 녹음 과목 자동 선택, 수업 알림, 빠진 녹음 찾기가 이 시간표를 따릅니다.</p><div class="ca"><button data-a="tt">시간표·학기 편집</button></div>`,
         layout: () => layoutSection(s.layout, "set"),
-        alerts: () => `<h5>알림 · 업데이트</h5><label class="dlg-check"><input type="checkbox" data-reminder${ui.info.class_reminder ? " checked" : ""}> 수업 시간이 되면 녹음할지 묻기</label>${updateRow(s.update)}`,
+        alerts: () => `<h5>알림 · 업데이트</h5><label class="dlg-check"><input type="checkbox" data-reminder${ui.info.class_reminder ? " checked" : ""}> 수업 시간이 되면 녹음할지 묻기</label>${etlNotifyRows(s.etlNotify)}${updateRow(s.update)}`,
         permission: () => `<h5>과목별 녹음 허락</h5><p>녹음 허락과 외부 AI 전송 동의는 따로 확인합니다. 허락 상태는 이 학기 폴더에 저장합니다.</p>` +
           (permissionRows.length ? `<div class="pick-head"><b>과목 ${permissionRows.length}개</b>${pickAll("permission", s)}</div>${foldList("permission", permissionRows, "하나씩 고르기")}` : "<small>시간표에 과목을 먼저 추가하세요.</small>"),
         cleanup: () => `<h5>녹음 자동 정리</h5>${cleanupRow(s.cleanup)}`,
@@ -3591,6 +3666,30 @@
         const r = await api.notices_engine_set(e.target.value);
         toast(r && r.ok ? (r.engine === "codex" ? "수업 중 공지를 ChatGPT(Codex)로 찾습니다 · 보낼 과목을 체크하세요" : "수업 중 공지를 Google Gemini로 찾습니다") : (r && r.error) || "설정을 저장하지 못했습니다");
         await load(); return;
+      }
+      const etlNoticeCourse = e.target.closest("[data-etlnotices-course]");
+      if (etlNoticeCourse) {
+        const course = etlNoticeCourse.dataset.etlnoticesCourse;
+        let r;
+        if (etlNoticeCourse.checked) {  // its own consent, stored only with the native dialog's one-time token
+          const q = await api.consent_confirm("codex_etl_notices", course);
+          if (!q.ok) { toast(q.error); await load(); return; }
+          if (!q.yes) { await load(); return; }
+          r = await api.etl_notices_allow(course, q.token);
+          toast(r.ok ? `${course}: 새 eTL 공지를 ChatGPT(Codex)로 보내 일정을 찾습니다` : r.error);
+        } else {
+          r = await api.consent_revoke("codex_etl_notices", course);
+          toast(r.ok ? `${course}: eTL 공지를 더는 보내지 않습니다` : r.error);
+        }
+        await load(); return;
+      }
+      const notify = e.target.closest("[data-etl-notify]");
+      if (notify) {  // nothing is sent anywhere: which eTL changes become a Windows notification
+        const r = await api.etl_notify_set(notify.dataset.etlNotify, notify.checked);
+        if (r && r.ok && last) last.etlNotify = r;
+        else notify.checked = !notify.checked;
+        toast(r && r.ok ? `${(r.labels || {})[notify.dataset.etlNotify] || "eTL 알림"}: ${notify.checked ? "알려 줍니다" : "알리지 않습니다"}` : (r && r.error) || "설정을 저장하지 못했습니다");
+        return;
       }
       const noticeCourse = e.target.closest("[data-notices-course]");
       if (noticeCourse) {

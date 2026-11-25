@@ -166,7 +166,7 @@ def unseen(root: Path, now: float | None = None) -> list[dict]:
     """Not marked 확인함 and not older than ``KEEP_DAYS``, newest first (the banner)."""
     cutoff = (now or time.time()) - KEEP_DAYS * 86400
     rows = [i for i in inbox(root) if not i.get("seen") and (i.get("found_at") or 0) >= cutoff]
-    return sorted(rows, key=lambda i: -(i.get("found_at") or 0))
+    return [{**i, "line": line(i)} for i in sorted(rows, key=lambda i: -(i.get("found_at") or 0))]
 
 
 def mark_seen(root: Path, keys: list[str]) -> int:

@@ -217,12 +217,14 @@
   // ---- settings screen: synthetic answers for the calls the trial recording does not have (kept in this tab only).
   // window.__DEMO_EXTRA_COURSES (made-up names) widens the course lists, e.g. to show the long-list folds.
   const PERMISSION_STATES = { allowed: "허락함", syllabus: "강의계획서 허용", unknown: "아직 확인 안 함", forbidden: "금지" };
-  const CONSENT_LABELS = { ai_app_link: "AI 앱 연결 · 내가 연결한 AI 앱", codex_notices: "OpenAI Codex · 수업 중 공지 찾기",
+  const CONSENT_LABELS = { ai_app_link: "AI 앱 연결 · 내가 연결한 AI 앱", codex_notices: "OpenAI Codex · 수업 중 공지 찾기", codex_etl_notices: "OpenAI Codex · eTL 공지에서 일정 찾기",
     codex_note: "OpenAI Codex · 정리본", gemini_transcribe: "Google · 녹음 전사" };
   const set = {
     courses: [COURSE].concat(window.__DEMO_EXTRA_COURSES || []),
     permission: {}, consent: {}, link: false, noticesOn: true, engine: "codex", live: "quick", update: true,
+    notify: { assignment_new: true, due_changed: true, files_new: true },
   };
+  const NOTIFY_LABELS = { assignment_new: "새 eTL 과제", due_changed: "eTL 과제 마감이 바뀜", files_new: "eTL에 새 강의자료" };
   const has = (provider, course) => !!(set.consent[provider] && set.consent[provider][course]);
   const grant = (provider, courses) => { set.consent[provider] = set.consent[provider] || {}; courses.forEach((c) => { set.consent[provider][c] = Date.now(); }); return { ok: true }; };
   const revoke = (provider, courses) => { const m = set.consent[provider] || {}; let n = 0; courses.forEach((c) => { if (m[c]) { delete m[c]; n += 1; } }); return { ok: true, revoked: n }; };
@@ -245,6 +247,10 @@
     notices_engine_set: (name) => { set.engine = name === "google" ? "google" : "codex"; return noticesSetting(); },
     notices_allow: (course) => grant("codex_notices", [course]), notices_allow_all: (names) => grant("codex_notices", names),
     notices_attention: () => ({ ok: true, show: false }), notices_attention_seen: () => ({ ok: true }),
+    etl_notices_allow: (course) => grant("codex_etl_notices", [course]), etl_notices_allow_all: (names) => grant("codex_etl_notices", names),
+    etl_notify_get: () => ({ ok: true, switches: set.notify, labels: NOTIFY_LABELS }),
+    etl_notify_set: (kind, on) => { set.notify[kind] = !!on; return { ok: true, switches: set.notify, labels: NOTIFY_LABELS }; },
+    etl_news_new: () => ({ ok: true, items: [] }), etl_news_seen: () => ({ ok: true, seen: 0 }),
     live_engine_get: () => ({ ok: true, engine: set.live, choices: { quick: "Gemini Live — 말하자마자 글로(무료 Gemini 키, 소음에 약함)",
       chirp: "Chirp 3 — 더 정확, 15~25초 늦게 나옴(Google Cloud 로그인, 월 60분 무료 뒤 유료)", both: "둘 다 — 빠른 줄을 먼저 보이고 Chirp 줄로 확정" } }),
     live_engine_set: (v) => { set.live = v; return { ok: true, engine: v }; },
@@ -255,7 +261,8 @@
     const needs = set.engine === "codex" ? set.courses.filter((c) => !has("codex_notices", c)).slice(0, 2) : [];
     return { ok: true, on: set.noticesOn, engine: set.engine, engines: { codex: "ChatGPT Edu (Codex)", google: "Google Gemini" }, default_engine: "codex",
       readings: 2, characters: 41000, by_engine: { codex: 2 }, codex_found: true, unavailable: null, needs_consent: needs, recording_held: false,
-      courses: set.courses.map((c) => ({ course: c, allowed: has("codex_notices", c) })) };
+      courses: set.courses.map((c) => ({ course: c, allowed: has("codex_notices", c) })),
+      etl_courses: set.courses.map((c) => ({ course: c, allowed: has("codex_etl_notices", c) })), etl_needs_consent: [] };
   }
 
   const LIVE = {
