@@ -212,10 +212,10 @@
     const E = ui.engines, q = ui.quota, info = ui.info.engines || {};
     const g = E ? E.google : { state: info.google, quota: q };
     const gq = g && g.quota;
-    const google = g && g.state === "ok" ? (gq && gq.ok ? `Google ${gq.remaining}/${gq.limit}` : "Google") : "Google 키 없음";
+    const google = g && g.state === "ok" ? (gq && gq.ok ? `Google 오늘 무료 ${gq.remaining}회 남음` : "Google") : "Google 키 없음";
     if (!E) return { text: google, bad: !(g && g.state === "ok") || (gq && gq.ok && gq.remaining === 0) };
     const w = E.whisper, m = E.mai;
-    const whisper = w.state === "ok" ? `Whisper ${hours(w.usage.day_left_s)} 남음` : "Whisper 키 없음";
+    const whisper = w.state === "ok" ? `Whisper 오늘 무료 ${Math.floor(w.usage.day_left_s / 60)}분 남음` : "Whisper 키 없음";
     const mai = m.state === "aside" || m.state === "agent" ? `MAI 오늘 ${m.usage.today_chunks}조각` : "MAI 수동";
     const bad = g.state !== "ok" || (gq && gq.ok && gq.remaining === 0) || (w.state === "ok" && w.usage.day_left_s <= 0);
     return { text: (ed("mai") ? [google, whisper, mai] : [google, whisper]).join(" · "), bad };
@@ -226,10 +226,10 @@
     const s = engineSummary(), E = ui.engines, info = ui.info.engines || {}, gq = E ? E.google.quota : ui.quota;
     const gOk = (E ? E.google.state : info.google) === "ok", wOk = (E ? E.whisper.state : info.whisper) === "ok";
     const left = (gOk && !(gq && gq.ok && gq.remaining === 0)) || (wOk && !(E && E.whisper.usage && E.whisper.usage.day_left_s <= 0));
-    const word = !gOk && !wOk ? "전사 연결 필요" : left ? "전사 준비됨" : "전사 한도 다 씀";
+    const word = !gOk && !wOk ? "전사 연결 필요" : left ? "무료 전사 준비됨" : "전사 한도 다 씀";
     const html = `<span><i class="dot ${left ? "ok" : "wait"}"></i>${esc(word)}</span>`;
     if ($("engines").dataset.h !== html) { $("engines").innerHTML = html; $("engines").dataset.h = html; }
-    setp($("engines"), "title", `전사(녹음을 글로 바꾸기) 서비스 상태: ${s.text} — 누르면 남은 양을 자세히 봅니다`);
+    setp($("engines"), "title", `Groq(Whisper)·Google(Gemini) 무료 사용 한도 안에서 전사합니다: ${s.text} — 누르면 남은 양을 자세히 봅니다`);
   }
   async function loadEngines() {
     try {
@@ -245,13 +245,13 @@
     const w = E.whisper, m = E.mai, u = w.usage || {}, mu = m.usage || {};
     const google = E.google.state === "ok" ? quotaTitle() : "API 키가 없습니다";
     const whisper = w.state === "ok"
-      ? [`오늘(24시간) 남은 오디오 ${hours(u.day_left_s)} / ${hours(u.day_limit_s)}`, `최근 1시간 남은 오디오 ${Math.floor((u.hour_left_s || 0) / 60)}분 / ${Math.floor((u.hour_limit_s || 0) / 60)}분`, u.basis || ""].join("\n")
+      ? [`오늘 무료 한도 ${Math.floor(u.day_left_s / 60)}분 남음 (최근 24시간)`, `최근 1시간 남은 오디오 ${Math.floor((u.hour_left_s || 0) / 60)}분 / ${Math.floor((u.hour_limit_s || 0) / 60)}분`, u.basis || ""].join("\n")
       : "Groq API 키(GROQ_API_KEY)가 없습니다";
     const mai = m.state === "aside" || m.state === "agent"
       ? [`오늘 가져온 조각 ${mu.today_chunks}개 · 거절 ${mu.today_rejections}번`, `막히지 않았던 관찰값: 하루 ${mu.observed_ok_per_day}조각`, mu.basis || ""].join("\n")
       : "Aside CLI·Claude Code를 찾지 못해 수동으로만 올릴 수 있습니다";
-    return [["Google", E.google.note, google], ["Whisper (Groq)", w.note, whisper], ["MAI", m.note, mai]]
-      .map(([t, note, body]) => `<div class="ep"><b>${esc(t)}</b><small>${esc(note || "")}</small><pre>${esc(body)}</pre></div>`).join("") +
+    return `<div class="ep"><small>Groq(Whisper)와 Google(Gemini)는 무료 사용 한도 안에서 씁니다. 이 앱이 센 양이며, 다른 앱에서 쓴 양은 포함하지 않습니다.</small></div>` + [["Google", E.google.note, google], ["Whisper (Groq)", w.note, whisper], ["MAI", m.note, mai]]
+      .filter(([t]) => t !== "MAI" || ed("mai")).map(([t, note, body]) => `<div class="ep"><b>${esc(t)}</b><small>${esc(note || "")}</small><pre>${esc(body)}</pre></div>`).join("") +
       (E.recording ? `<div class="ep-rec">녹음 중: Google 새 시작·MAI는 녹음이 끝난 뒤, Whisper는 녹음 중에도 보냅니다</div>` : "");
   }
   function openEnginePop() {
@@ -306,7 +306,7 @@
       return `<div class="er"><span class="en">${name} ${rec.duration_ms ? clock(rec.duration_ms) : ""}</span>${sel}${cells}</div>`;
     }));
     if (!(ui.view === "lecture" && ui.lecture && ui.lecture.id === id)) return;  // moved on meanwhile
-    const html = rows.join("");
+    const html = rows.join("") + (rows.length ? `<small>Groq(Whisper)·Google(Gemini)는 무료 사용 한도 안에서 씁니다. ${esc(engineSummary().text)} · 이 앱이 보낸 양 기준</small>` : "");
     box.style.display = html ? "" : "none";
     if (box.dataset.h !== html) { box.innerHTML = html; box.dataset.h = html; }
   }
@@ -818,7 +818,7 @@
     if (!q) return "Google 전사 한도 확인 중";
     if (!q.ok) return "Google 전사 한도를 읽지 못함: " + (q.error || "");
     const perLecture = Math.ceil(110 * 60 / (q.chunk_s || 1200));
-    const lines = [`오늘 남은 Google 전사 요청: ${q.remaining}회 (하루 ${q.limit}회)`,
+    const lines = [`오늘 무료 Google 전사 요청: ${q.remaining}회 (하루 ${q.limit}회)`,
       `요청 1회 = ${Math.round((q.chunk_s || 1200) / 60)}분 조각 1개 · 110분 수업 ≈ ${perLecture}회 → 수업 약 ${Math.floor(q.remaining / perLecture)}개분`,
       `Google 기준(태평양 날짜) 오늘 ${q.used}회 사용 · ${hm(q.provider_reset_at)}에 다시 채워짐`,
       `내 예산(한국 날짜) 하루 ${q.personal_budget}회 중 ${q.used_personal}회 사용 · ${hm(q.personal_reset_at)}에 초기화`,
@@ -969,7 +969,7 @@
         const changed = ["보강", "시간변경", "대체"].includes(c.kind), cancelled = c.kind === "휴강";
         const time = `${clock(c.start_ms)}–${clock(c.end_ms)}`, title = `${c.course} · ${time}${c.room ? " · " + c.room : ""} · ${c.kind || "정규"}${c.note ? " · " + c.note : ""}`;
         return `<button class="week-class${cancelled ? " cancelled" : ""}${changed ? " changed" : ""}" data-course="${esc(c.course)}" title="${esc(title)}" style="--course-rgb:${weekColour(c.course)};top:${pct(c.start_ms)}%;height:${(c.end_ms - c.start_ms) / span * 100}%;left:${lane / lanes * 100}%;width:${100 / lanes}%">` +
-          `<strong>${esc(c.course)}</strong>${cancelled || changed ? `<span class="week-kind">${esc(c.kind)}</span>` : ""}<small class="week-time">${esc(time)}</small>${c.room ? `<small class="week-room">${esc(c.room)}</small>` : ""}</button>`;
+          `<strong>${esc(c.course)}</strong>${cancelled || changed ? `<span class="week-kind">${esc(c.kind)}${c.room ? ` · ${esc(c.room)}` : ""}</span>` : ""}<small class="week-time">${esc(time)}</small>${c.room && !(cancelled || changed) ? `<small class="week-room">${esc(c.room)}</small>` : ""}</button>`;
       }).join("");
       const now = d.date === r.date && r.now_ms >= r.start_ms && r.now_ms < r.end_ms ? `<div class="week-now" style="top:${pct(r.now_ms)}%" title="현재 ${esc(clock(r.now_ms))}"></div>` : "";
       return `<div class="week-day${d.date === r.date ? " is-today" : ""}" data-week-day="${esc(d.date)}">${ticks.map((t) => `<i class="week-rule" style="top:${pct(t)}%"></i>`).join("")}${blocks}${now}</div>`;
@@ -1444,7 +1444,7 @@
     const list = ui.lecture.transcripts.filter((t) => t.segments);
     const save = async (id) => {
       const r = await api.transcript_save(id);
-      toast(r.ok ? `다운로드 폴더에 저장했습니다 · ${r.name}` : r.error || "저장하지 못했습니다");
+      toast(r.message || (r.ok ? `다운로드 폴더에 저장했습니다 · ${r.name}` : r.error || "저장하지 못했습니다"));
     };
     if (list.length === 1) return save(list[0].id);
     menu(anchor, [{ label: "어느 전사본을 내려받을까요?", items: list.map((t) => ({ value: t.id, text: t.label, note: `~${Math.floor((t.last_ms || 0) / 60000)}분${t.in_use ? " · 사용본" : ""}` })) }], save);
@@ -1597,7 +1597,7 @@
   }
   async function openCodex(lectureId) {  // D-076: the user's own Codex, with Lecture Hub connected for that run
     const r = await api.ai_link_open_codex(lectureId);
-    toast(r.ok ? "Codex를 열었습니다 · 이 회차를 Lecture Hub 도구로 읽게 했습니다" : r.error);
+    toast(r.message || (r.ok ? "Codex를 열었습니다 · 이 회차를 Lecture Hub 도구로 읽게 했습니다" : r.error));
   }
   async function pollNote() {
     const s = await api.note_status();
@@ -2529,6 +2529,7 @@
       if (how === "all") {  // 다운로드 폴더에 있으면 옮기고, 없으면 받는다. 크기가 다른 내 파일·큰 파일은 그대로
         toast("eTL 파일을 모두 넣는 중…");
         const r = await api.etl_file_take_all();
+        if (r.message) { toast(r.message); return; }
         toast(r.ok ? `받음 ${r.downloaded}개 · 옮김 ${r.moved}개` + (r.failed.length ? ` · 못 넣음 ${r.failed.length}개: ${r.failed.map((f) => f.name + " (" + f.error + ")").join(", ")}` : "") : r.error);
         return load();
       }
@@ -2536,12 +2537,13 @@
       if (how === "big" && !(await dialog({ title: "큰 파일입니다 — 받을까요?", body: "용량이 커서 시간이 걸립니다. 과목 폴더에 그대로 저장합니다.", ok: "받기" }))) return;
       toast("eTL 파일을 넣는 중…");
       const r = await api.etl_file_take(id, how === "beside", how === "big");
-      toast(r.ok ? `${r.state === "moved" ? "다운로드 폴더에서 옮겼습니다" : "받았습니다"} · ${r.name}` : r.error);
+      toast(r.message || (r.ok ? `${r.state === "moved" ? "다운로드 폴더에서 옮겼습니다" : "받았습니다"} · ${r.name}` : r.error));
       load();
     };
     const etlSync = async (token) => {
       toast("eTL에서 과제를 가져오는 중…");
       const r = await api.etl_sync(true, token || null);
+      if (r.message) { toast(r.message); return; }
       if (!r.ok) { toast(r.error); load(); return; }
       toast(`eTL 과제 ${r.count}건 확인 · 새로 ${r.added}건, 날짜 바뀜 ${r.updated}건` + (r.board ? ` · 공지 ${r.board.announcements}건 · 파일 ${r.board.files}개` : r.board_error ? ` · ${r.board_error}` : "") + (r.unmatched && r.unmatched.length ? ` · 시간표에 없는 과목: ${r.unmatched.join(", ")}` : ""));
       load();
@@ -2575,7 +2577,7 @@
         const ev = c.evidence || {};
         const where = ev.announcement ? ` · eTL 공지 '${esc(ev.title || "")}' ${esc(mdText((ev.posted || "").slice(0, 10)))} · ChatGPT(Codex)가 읽음`
           : ev.post_id ? ` · eTL 게시판 '${esc(ev.board)}' ${esc(mdText((ev.posted || "").slice(0, 10)))}` : ev.engines_agree > 1 ? ` · 엔진 ${ev.engines_agree}개 일치` : " · 한 엔진만";
-        return `<div class="cand"><div><b>${c.course ? esc(c.course) + " · " : ""}${esc(c.kind_label)} ${esc(c.date_text || mdText(c.date))}</b> <small>${esc(c.title)}${where}</small></div>` +
+        return `<div class="cand"><div><b>${c.course ? esc(c.course) + " · " : ""}${esc(c.kind_label)} ${esc(c.date_text || mdText(c.date))}</b> <small>${esc(c.title)}${where}${ev.lecture_id ? ` · 녹음 ${clock(ev.at_ms || 0)}` : ""}</small></div>` +
           `<div class="q">${masked && !ev.post_id ? "(전사 가림 — 전사 탭의 [전사 보기]를 누르면 인용이 보입니다)" : "“" + esc(ev.quote || "") + "”"}</div>` +
           `<div class="acts">${ev.lecture_id ? `<button class="ghost" data-go="${ev.lecture_id}" data-ms="${ev.at_ms || 0}">전사로 가기</button>` : ""}<button class="ghost" data-edit="${c.id}">날짜 고쳐서 확정</button><button class="primary" data-confirm="${c.id}">확정</button><button class="ghost" data-dismiss="${c.id}">무시</button></div></div>`;
       }).join("");
@@ -3106,7 +3108,7 @@
       if (!consent) return;
     }
     const r = await api.transcription_start(consent, master || null, master ? course : null, token);
-    toast(r.ok ? "Google 전사를 시작했습니다" : r.reason || "시작하지 못했습니다");
+    toast(r.message || (r.ok ? "Google 전사를 시작했습니다" : r.reason || "시작하지 못했습니다"));
   }
   function onTranscribe() {
     const st = ui.state || {}, link = st.link || {};
@@ -3740,7 +3742,7 @@
       ${moreText("ailink-ask", "이렇게 부탁해 보세요: '앱 설정이 잘 되어 있는지 점검해 줘'(app-checkup · get_app_status), '이번 주 휴강·보강 반영 시간표 보여 줘'(get_timetable), '이 회차에서 공지를 빠뜨리거나 잘못 읽은 게 있는지 전사와 대조해 줘'(check-notices · get_lecture_status), 'AI가 바꾼 것 알려 줘'(list_ai_changes). week-brief는 한 주 브리핑, review-plan은 복습 계획, note-from-lecture는 회차 정리본을 돕습니다. 누락 일정 추가는 비교 결과를 보고 사용자가 부탁할 때만 합니다. 되돌리기는 아래 AI가 바꾼 것에서 합니다.")}
       <b>AI 앱에 연결</b>${apps}
       <small>[연결]은 확인 창에 보이는 Lecture Hub 부분만 그 앱의 설정 파일에 넣습니다(처음 한 번 원래 파일을 .lecturehub-bak으로 남김). 넣은 뒤 그 앱을 다시 시작하세요.</small>
-      <div class="ca ailink-open">${codexBtn}<small>${L.codex_found === false ? "Codex(ChatGPT)가 이 PC에 없습니다. '연결 › 프로그램'의 설치 안내를 보세요." : "이 PC의 Codex를 열고, 이번 실행에만 Lecture Hub를 연결합니다."}</small></div>
+      <div class="ca ailink-open">${codexBtn}<small>${L.codex_found === false ? "Codex(ChatGPT)가 이 PC에 없습니다. '연결 › 프로그램'의 설치 안내를 보세요." : "내 ChatGPT(Edu) 계정의 Codex를 열고 연결합니다. 계정 한도 안에서 쓰며 앱에서 별도 결제를 설정하지 않습니다."}</small></div>
       <div class="pick-head"><b>AI가 바꾼 것</b></div>${changed.length ? foldList("ai-changes", changed, "AI가 바꾼 것", { limit: 6 }) : "<small>아직 AI 앱이 바꾼 것이 없습니다.</small>"}
       ${fold("ailink-snips", "다른 AI 앱 · 직접 붙여 넣기", snip("codex", "ChatGPT 데스크톱 · Codex", "Codex 설정 파일(사용자 폴더의 .codex\\config.toml)에 넣으세요.") +
         snip("claude_desktop", "Claude 데스크톱", "Claude 설정 → 개발자 → 설정 편집으로 연 파일에 넣고 Claude를 다시 켜세요. 이미 mcpServers가 있으면 그 안에 lecturehub 부분만 넣으세요.") +
@@ -3846,13 +3848,13 @@
         permission: () => `<h5>과목별 녹음 허락</h5><p>녹음 허락과 외부 AI 전송 동의는 따로 확인합니다. 허락 상태는 이 학기 폴더에 저장합니다.</p>` +
           (permissionRows.length ? `<div class="pick-head"><b>과목 ${permissionRows.length}개</b>${pickAll("permission", s)}</div>${foldList("permission", permissionRows, "하나씩 고르기")}` : "<small>시간표에 과목을 먼저 추가하세요.</small>"),
         cleanup: () => `<h5>녹음 자동 정리</h5>${cleanupRow(s.cleanup)}`,
-        live: () => s.live ? `<h5>실시간 전사 엔진</h5><label class="permission-row">실시간 전사<select data-live-engine>${Object.entries(s.live.choices).map(([k, v]) => `<option value="${k}"${s.live.engine === k ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label><small>다음에 실시간 전사를 켤 때부터 적용됩니다. Chirp 3은 Google Cloud CLI 로그인과 프로젝트가 필요합니다.</small>` : "",
-        ai_engine: () => `<h5>AI 엔진</h5><p>전사·자료 글의 정리<!-- owner-room:start -->${ed("gsr") ? "와 그스룸 지시 해석" : ""}<!-- owner-room:end -->에 쓸 엔진입니다. 녹음 전사는 별도 Google/Groq 연결을 씁니다.</p>
+        live: () => s.live ? `<h5>실시간 전사 엔진</h5><p>녹음 전사는 Groq(Whisper)와 Google(Gemini)의 무료 사용 한도 안에서 씁니다. 상단 전사 상태를 누르면 이 앱이 계산한 남은 양을 봅니다.</p><label class="permission-row">실시간 전사<select data-live-engine>${Object.entries(s.live.choices).map(([k, v]) => `<option value="${k}"${s.live.engine === k ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label><small>다음에 실시간 전사를 켤 때부터 적용됩니다. Chirp 3은 Google Cloud CLI 로그인과 프로젝트가 필요합니다.</small>` : "",
+        ai_engine: () => `<h5>AI 엔진</h5><p>Codex는 내 ChatGPT(Edu) 계정 한도 안에서 정리본과 수업 중 공지를 찾고 AI 앱을 연결합니다. 앱에서 별도 결제를 설정하지 않습니다. 녹음 전사는 Google/Groq 연결을 씁니다.</p>
           ${[["default", "기본"], ["notes", "정리본·HTML 도우미"]/* owner-room:start */, ["gsr_chat", "그스룸 지시 해석"]/* owner-room:end */]/* owner-room:start */.filter(([key]) => key !== "gsr_chat" || ed("gsr"))/* owner-room:end */.map(([key,label]) => `<label class="permission-row">${label}<select data-ai-feature="${key}">${(key === "default" ? [] : [["inherit", "기본값 따름"]]).concat(Object.entries(s.ai.choices)).map(([k,v]) => `<option value="${k}"${(s.ai.settings[key] || (key === "default" ? "codex" : "inherit")) === k ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`).join("")}
           ${s.ai.env_override ? `<small>환경 변수로 엔진이 고정되어 있습니다.</small>` : ""}`,
         notices: () => s.notices && s.notices.ok ? noticesSection(s.notices) : `<h5>수업 중 공지 찾기</h5><p class="err">${esc((s.notices && s.notices.error) || "설정을 읽지 못했습니다")}</p>`,
         ailink: () => aiLinkSection(s.ailink),
-        keys: () => `<h5>계정 연결</h5>${keys}`,
+        keys: () => `<h5>계정 연결</h5><p>Groq(Whisper)·Google(Gemini)는 무료 사용 한도 안에서 전사합니다. 정리본·수업 중 공지 찾기·AI 앱 연결은 Codex를 통해 내 ChatGPT(Edu) 계정 한도 안에서 씁니다. 앱에서 별도 결제를 설정하지 않습니다.</p>${keys}`,
         tools: () => `<h5>프로그램</h5><table class="tools">${shown.map(toolRow).join("")}</table>` +
           (rest.length ? fold("tools-optional", "다른 선택 프로그램 · 없어도 녹음과 전사는 됩니다", `<table class="tools">${rest.map(toolRow).join("")}</table>`, { count: `${rest.length}개` }) : ""),
         features: () => `<h5>기능 상태</h5><table class="tools">${features}</table>`,
@@ -4074,7 +4076,7 @@
         if (!q || !q.ok) { toast((q && q.error) || "사진을 열지 못했습니다."); return; }
         if (!q.yes) return;
         const r = await api.timetable_photo_open(q.token);
-        toast(r && r.ok ? "Codex를 열었습니다 · 읽은 시간표를 확인한 뒤 넣으라고 하세요(넣을 때 Lecture Hub가 다시 묻습니다)" : (r && r.error) || "Codex를 열지 못했습니다.");
+        toast((r && r.message) || (r && r.ok ? "Codex를 열었습니다 · 읽은 시간표를 확인한 뒤 넣으라고 하세요(넣을 때 Lecture Hub가 다시 묻습니다)" : (r && r.error) || "Codex를 열지 못했습니다."));
         return;
       }
       if (a === "refind") { await load(true); return; }
@@ -4098,7 +4100,7 @@
         if (!(await dialog({ title: "AI가 바꾼 것 모두 되돌리기", body: `${b.dataset.at || "이 항목"} 이후 AI 앱이 바꾼 것을 새것부터 모두 되돌립니다. 그 뒤에 내가 고친 항목은 건너뜁니다.`, ok: "모두 되돌리기", cancel: "취소" }))) return;
         const r = await api.ai_change_undo_since(b.dataset.id); toast(r.ok ? r.message : r.error); await load(); return;
       }
-      if (a === "ailink-codex") { const r = await api.ai_link_open_codex(null); toast(r.ok ? "Codex를 열었습니다 · Lecture Hub 도구가 이번 실행에 연결되어 있습니다" : r.error); return; }
+      if (a === "ailink-codex") { const r = await api.ai_link_open_codex(null); toast(r.message || (r.ok ? "Codex를 열었습니다 · Lecture Hub 도구가 이번 실행에 연결되어 있습니다" : r.error)); return; }
       if (a === "ailink-disconnect") { const r = await api.ai_link_disconnect(b.dataset.id); toast(r.ok ? "연결을 뺐습니다 · 그 앱을 다시 시작하세요" : r.error); await load(); return; }
       if (a === "ailink-connect") {
         const q = await api.ai_link_connect_confirm(b.dataset.id);
@@ -4216,6 +4218,7 @@
           const r = await api.timetable_save(st.courses.filter((c) => c.name), st.start, st.end);
           st.busy = false;
           if (!r.ok) { st.error = r.error || "저장하지 못했습니다."; draw(); return; }
+          if (r.message && !r.courses) { draw(); toast(r.message); return; }
           Object.assign(ui.info, await api.init());
           renderAll(); refreshCourse();
           const lib = r.library && r.library.error ? ` · ${r.library.error}` : "";
@@ -4295,8 +4298,8 @@
           <div class="row"><label>학기 이름 <input id="su-term" class="ask short" value="${esc(st.term)}" maxlength="24"></label></div>
           <p class="hint">학기 폴더는 <b>${esc(st.parent)}\\${esc(st.term)}</b> 로 만들어집니다.</p>
           ${(st.parentNotes || []).map((n) => `<p class="hint warn">${ic("alert")} ${esc(n)}</p>`).join("")}
-          ${st.trialOffer ? `<div class="trial-offer"><p><b>먼저 둘러보고 싶다면</b> — 합성 강의 1개(짧은 녹음·전사·슬라이드)와 그 정리본이 든 <b>체험 학기</b>를 앱 폴더에 만들어 엽니다. 실제 수업 자료는 쓰지 않고, 나중에 설정에서 내 학기 폴더를 정하면 빠져나옵니다.</p>
-            <button data-act="trial"${st.busy ? " disabled" : ""}>${st.busy ? "체험 학기 만드는 중…" : "체험 학기로 둘러보기"}</button></div>` : ""}`;
+          ${st.trialOffer ? `<div class="trial-offer"><p><b>먼저 둘러보고 싶다면</b> — 수문학·토질역학·관개배수공학의 일정, 전사와 정리본이 있는 <b>예시 학기</b>를 엽니다. 앱을 보여 주려고 만든 데이터입니다. 설정에서 내 학기 폴더로 바꿀 수 있습니다.</p>
+            <button data-act="trial"${st.busy ? " disabled" : ""}>${st.busy ? "예시 학기 만드는 중…" : "예시 학기로 둘러보기"}</button></div>` : ""}`;
         if (st.step === 2) return `<p>수강 과목과 시간을 적으면 수업 시간에 맞춰 과목이 골라지고 녹음할지 물어봐요. 나중에 설정의 '시간표·학기 편집'에서 고칠 수 있고, 지금은 비워 둬도 됩니다.</p>
           ${waysBody()}
           <div class="row"><label>개강일(선택) <input type="date" id="su-start" class="ask" value="${esc(st.termStart || "")}"></label>
@@ -4426,8 +4429,8 @@
           st.busy = true; st.error = ""; draw();
           const r = await api.trial_start();
           st.busy = false;
-          if (!r || !r.ok) { st.error = (r && r.error) || "체험 학기를 만들지 못했습니다."; draw(); return; }
-          scrim.innerHTML = `<div class="dialog wide" role="dialog"><h4>체험 학기를 만들었어요</h4><p>'${esc(r.course || "체험 과목")}' 강의 1개와 정리본이 들어 있습니다. 앱을 다시 켜면 체험 학기로 열립니다.</p>
+          if (!r || !r.ok) { st.error = (r && r.error) || "예시 학기를 만들지 못했습니다."; draw(); return; }
+          scrim.innerHTML = `<div class="dialog wide" role="dialog"><h4>예시 학기를 만들었어요</h4><p>수문학·토질역학·관개배수공학의 수업과 정리본이 들어 있습니다. 앱을 다시 켜면 예시 학기로 열립니다.</p>
             <div class="acts"><button class="primary" data-act="close">앱 닫기</button></div></div>`;
           return;
         }
@@ -4561,7 +4564,7 @@
     if (ui.info.trial) {  // synthetic trial semester: one line on top until the user picks a real folder
       const bar = document.createElement("div");
       bar.className = "trial-bar";
-      bar.innerHTML = `<span>체험 학기를 보고 있어요 · 합성 강의 1개로 녹음→전사→정리본 흐름을 보여 줍니다</span><button class="primary" id="trialLeave">내 학기 폴더 정하기</button>`;
+      bar.innerHTML = `<span>예시 학기 · 앱을 보여 주려고 만든 수업 자료입니다</span><button class="primary" id="trialLeave">내 학기 폴더 정하기</button>`;
       document.body.prepend(bar);
       bar.querySelector("#trialLeave").onclick = () => runSetup();
     }

@@ -195,7 +195,7 @@ def test_MCP_SELFCHECK_step_starts_the_worker_and_talks_json_rpc(tmp_path, monke
     from lecturehub.core import proc, selfcheck
     from lecturehub.index import demo
 
-    root = tmp_path / "체험 학기"
+    root = tmp_path / "예시 학기"
     build_library(root)
     monkeypatch.setattr(demo, "COURSE", ALLOWED)  # the step allows the trial course; here that is this course
     monkeypatch.setattr(proc, "console_python", lambda: sys.executable)

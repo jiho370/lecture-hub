@@ -34,7 +34,7 @@ Store를 쓸 수 없으면 릴리스 페이지의 설치 프로그램(`LectureHu
 - 지금까지 PC 한 기종에서만 써 보았습니다. 다른 소리 장치에서 되는지는 확인하지 못했습니다.
 - 녹음 중 절전했다 깨어남과 장치를 뺐다 꽂음은 가짜 장치로만 시험했고, 아직 직접 해 보지는 않았습니다.
 - 실시간 자막 중 Chirp(gRPC)는 Windows 인증서 저장소를 따르지 않아, HTTPS를 검사하는 네트워크에서는 실패할 수 있습니다.
-- AI 앱 연결은 합성 체험 학기에서 Codex 명령줄 도구와 Claude Code로 확인했습니다. ChatGPT 데스크톱 앱과 Claude 데스크톱 앱은 직접 해 보지 않았습니다. 스킬은 실제 AI 앱에서 끝까지 돌려 보지 않았습니다. 일정 넣기와 정리본 저장은 합성 체험 학기에서 Codex 명령줄 도구로 확인했습니다. ChatGPT 데스크톱은 프로젝트 밖의 대화에서 로컬 MCP 도구가 보이지 않는 문제가 보고되어 있습니다(보고된 문제이며 직접 확인한 것은 아닙니다). ChatGPT·Claude 웹과 휴대폰 앱은 쓸 수 없습니다.
+- AI 앱 연결은 예시 학기에서 Codex 명령줄 도구와 Claude Code로 확인했습니다. ChatGPT 데스크톱 앱과 Claude 데스크톱 앱은 직접 해 보지 않았습니다. 스킬은 실제 AI 앱에서 끝까지 돌려 보지 않았습니다. 일정 넣기와 정리본 저장은 예시 학기에서 Codex 명령줄 도구로 확인했습니다. ChatGPT 데스크톱은 프로젝트 밖의 대화에서 로컬 MCP 도구가 보이지 않는 문제가 보고되어 있습니다(보고된 문제이며 직접 확인한 것은 아닙니다). ChatGPT·Claude 웹과 휴대폰 앱은 쓸 수 없습니다.
 - 앱에 ffmpeg가 들어 있어 따로 설치할 필요는 없습니다. 화면에는 Windows의 Microsoft Edge WebView2 Runtime이 필요합니다. 정리본은 Codex CLI 또는 Claude Code를 따로 설치하고 로그인해야 만들 수 있습니다. 수업 중 공지 찾기도 기본(ChatGPT)으로 쓰려면 Codex CLI 설치와 로그인이 필요합니다. 없으면 보내지 않고 설정 화면에 그렇게 나옵니다. 그 밖의 선택 프로그램은 [docs/INSTALL.md](docs/INSTALL.md)에 있습니다.
 
 ## Codex와 ChatGPT Edu
@@ -70,3 +70,9 @@ python -m venv .venv
 
 작업 규칙은 [AGENTS.md](AGENTS.md), 구조는 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), 라이선스는 MIT입니다
 ([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 참고).
+
+## 비용
+
+Lecture Hub는 무료입니다. 정리본·수업 중 공지 찾기·AI 앱 연결은 내 ChatGPT Edu 계정의 Codex로, 녹음 전사는 Groq(Whisper)·Google(Gemini)의 무료 한도 안에서 씁니다. 앱에서 별도 결제를 설정하지 않습니다. 남은 양은 이 앱이 보낸 양만 셉니다. 전사의 일일 한도와 긴 대기는 재개 시각까지 기다립니다. 짧은 한도 오류는 재시도하고 반복되면 실패로 남습니다. Codex 실패는 별도로 표시합니다.
+
+예시 학기는 앱을 보여 주려고 만든 데이터입니다. 수문학·토질역학·관개배수공학의 일정과 전사, 자료와 정리본을 담았습니다. 녹음 파일은 실제 발언을 담지 않은 생성 음원입니다.

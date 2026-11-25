@@ -20,6 +20,7 @@ backend = Backend(fake_engine=True)
 api = Api(backend, open_library(backend.root), None, open_room(backend))
 clock = datetime.now().astimezone()
 calls = {"__meta": {"recorded_at": clock.isoformat(), "version": "1.1.0"}}
+calls["__meta"]["audio_base64"] = base64.b64encode((root / "_lecturehub" / "example_audio.m4a").read_bytes()).decode("ascii")
 
 
 def rec(name, *args):
@@ -27,7 +28,7 @@ def rec(name, *args):
     if name == "lecture" and value.get("ok"):
         media = value["lecture"].get("media")
         if media and media.get("exists") and Path(media["path"]).resolve().is_relative_to(root.resolve()):
-            media["url"] = "data:audio/mpeg;base64," + base64.b64encode(Path(media["path"]).read_bytes()).decode("ascii")
+            media["url"] = "example-audio.m4a"
     if isinstance(value, dict) and value.get("ok") is False:
         raise RuntimeError(f"{name}: recording refused (fix the synthetic fixture)")
     calls[name + json.dumps(list(args), ensure_ascii=False, separators=(",", ":"))] = value
@@ -57,7 +58,7 @@ for course in coll.get("courses", []):
         rec("note_check", lec["id"])
         for note in lec["notes"]:
             rec("note_html", note["path"])
-for q in ("수두손실", "레이놀즈", "퀴즈", "시험", "마찰", "관수로"):
+for q in ("유출계수", "도달시간", "단위도", "투수계수", "퀴즈"):
     rec("search", q)
 # Mutation calls are audited but played back, never executed while recording.
 web = Path(sys.argv[2]) if len(sys.argv) > 2 else Path("src/lecturehub/ui/web")

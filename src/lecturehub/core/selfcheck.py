@@ -62,7 +62,7 @@ def run(*, window: bool = False, keep: bool = False) -> dict:
         if _step(results, "첫 설정 → 수업 목록 만들기", lambda: _first_run(scratch, root_holder)):
             _step(results, "수업 목록 읽기", lambda: _sidebar(root_holder["root"]))
         trial: dict = {}
-        _step(results, "체험 학기 만들기(녹음·전사·정리본 흐름)", lambda: _trial(scratch, trial))
+        _step(results, "예시 학기 만들기(녹음·전사·정리본 흐름)", lambda: _trial(scratch, trial))
         _step(results, "AI 앱 연결 응답", lambda: _ai_link(trial.get("root")))
         _step(results, "도우미 작업 폴더", _agent_workspace)
         _step(results, "문제 보고 파일", lambda: _report(scratch, root_holder.get("root")))
@@ -209,9 +209,9 @@ def _sidebar(root: Path) -> str:
 def _trial(scratch: Path, holder: dict) -> str:
     from lecturehub.index import demo
 
-    made = demo.make(scratch / "체험 학기")
+    made = demo.make(scratch / "예시 학기")
     if made.get("state") not in ("made", "ready"):
-        raise RuntimeError(f"체험 학기 상태: {made.get('state')}")
+        raise RuntimeError(f"예시 학기 상태: {made.get('state')}")
     holder["root"] = Path(made["root"])
     return str(made.get("state"))
 
@@ -229,7 +229,7 @@ def _ai_link(trial_root: Path | None) -> str:
     from . import proc, settings, timetable
 
     if trial_root is None:
-        raise RuntimeError("체험 학기가 없어 확인하지 못했습니다")
+        raise RuntimeError("예시 학기가 없어 확인하지 못했습니다")
     settings.save({"ai_link": {"enabled": True}})  # LECTUREHUB_SETTINGS points into the check's temporary folder
     course = timetable.folder_name(demo.COURSE)
     ConsentStore(Path(trial_root) / "_lecturehub" / "consent.json").grant(

@@ -23,7 +23,7 @@ Partner Center의 "스토어 목록"에 붙여 넣을 글이다. 한국어를 �
 - 녹음: 마이크와 PC 소리(온라인 강의)를 함께 녹음합니다. 절전이나 이어폰을 뺐다 꽂아도 이어서 녹음하고, 끊긴 구간을 기록합니다.
 - 전사: Google Gemini, Groq(Whisper) 중 고른 서비스로 녹음을 글로 바꿉니다. 과목마다 처음 한 번 동의를 묻고, 동의한 과목만 보냅니다. 키는 Windows 자격 증명 관리자에 저장합니다.
 - 정리본: Codex CLI 또는 Claude Code로 전사와 슬라이드를 함께 읽어 강의 노트를 만듭니다. 문장마다 전사의 시각을 근거로 답니다.
-- 체험 학기: 녹음 없이도 만들어 둔 예시 학기로 전체 흐름을 둘러볼 수 있습니다.
+- 예시 학기: 녹음 없이도 만들어 둔 예시 학기로 전체 흐름을 둘러볼 수 있습니다.
 - 내 PC 우선: 녹음과 노트는 사용자가 고른 폴더에만 저장됩니다. 앱 개발자에게 보내는 정보는 없습니다.
 - 마감·시험 알림: 앱이 실행 중이면 창을 숨겨도 미리 알려 줍니다. '창을 닫아도 알림 받기'와 Windows 시작 앱 설정으로 로그인 뒤에도 받을 수 있습니다. 앱 종료·PC 꺼짐·절전 중에는 알림이 오지 않습니다.
 - 수업 중 공지 찾기: 전사 글에서 휴강·시험·과제 마감 공지를 ChatGPT(이 PC의 Codex, 로그인한 ChatGPT 계정)로 찾아 달력 후보로 넣습니다. 보낼 과목은 하나씩 허용하고, 설정에서 Google Gemini로 바꾸거나 끌 수 있습니다.
@@ -47,7 +47,7 @@ The interface is in Korean. Some features (eTL) work only at Seoul National Univ
 
 ## 스크린샷 (최소 1장, 1366×768 이상)
 
-체험 학기 화면으로 만든다(실제 수업 내용이 보이면 안 됨). `docs/store_screenshots/`에 1920×1080 네 장이 있다: 녹음과 실시간 자막, 근거가 달린 정리본, 회차와 전사, 정리본 전체 화면. 웹 체험판(tools/web_trial)을 그 버전의 화면으로 다시 빌드해 headless Edge로 찍는다. 지금 있는 네 장은 1.0.2 화면이다(2026-11-21: 다듬은 화면, 아이콘, 왼쪽 [미니] 버튼 없음).
+예시 학기 화면으로 만든다(실제 수업 내용이 보이면 안 됨). `docs/store_screenshots/`에 1920×1080 네 장이 있다: 녹음과 실시간 자막, 근거가 달린 정리본, 회차와 전사, 정리본 전체 화면. 웹 시연(tools/web_trial)을 그 버전의 화면으로 다시 빌드해 headless Edge로 찍는다. 지금 있는 네 장은 1.0.2 화면이다(2026-11-21: 다듬은 화면, 아이콘, 왼쪽 [미니] 버튼 없음).
 
 ## 새로운 기능 (1.1.0)
 
@@ -101,4 +101,4 @@ English:
 
 ## 제출 메모(인증 담당자에게)
 
-"This is a desktop app packaged with runFullTrust. To try it without an account or a recording, choose '체험 학기로 둘러보기' on the first screen: it builds a sample semester with a recording, a transcript and a note. Transcription needs the user's own API key and is optional."
+"This is a desktop app packaged with runFullTrust. To try it without an account or a recording, choose '예시 학기로 둘러보기' on the first screen: it builds a sample semester with a recording, a transcript and a note. Transcription needs the user's own API key and is optional."

@@ -113,3 +113,7 @@ Gemini, Groq, 수업 중 공지 찾기의 Google 쪽(httpx), eTL과 새 버전 �
 [Groq 데이터](https://console.groq.com/docs/your-data), [Groq 신뢰 센터](https://trust.groq.com/),
 [OpenAI Edu·계정 안내](https://learn.chatgpt.com/docs/pricing), [Anthropic 개인 계정 정책](https://www.anthropic.com/news/updates-to-our-consumer-terms).
 서비스 정책은 바뀔 수 있습니다. 쓰기 전 최신 조건을 확인하세요. 사용 수칙은 [RESPONSIBLE_USE.md](RESPONSIBLE_USE.md)에 있습니다.
+
+## 예시 학기
+
+첫 설정의 예시 학기는 앱을 보여 주려고 만든 수업 자료입니다. 실제 사람의 이름이나 수업 자료를 포함하지 않습니다. 이 학기를 만드는 동안 외부 서비스로 보내지 않습니다. 예시 학기에서도 외부 기능을 직접 실행하면 해당 기능의 전송 동의를 확인합니다.

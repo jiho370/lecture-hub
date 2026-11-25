@@ -256,11 +256,11 @@ class Library:
 
         current = settings.data_root()
         if current is not None and not settings.get("trial"):
-            return {"ok": False, "error": "이미 학기 폴더가 정해져 있어 체험 학기로 바꾸지 않습니다."}
+            return {"ok": False, "error": "이미 학기 폴더가 정해져 있어 예시 학기로 바꾸지 않습니다."}
         try:
             result = demo.make()
         except (OSError, RuntimeError, ValueError) as exc:
-            return {"ok": False, "error": f"체험 학기를 만들지 못했습니다: {exc}"}
+            return {"ok": False, "error": f"예시 학기를 만들지 못했습니다: {exc}"}
         from lecturehub.ui.setup import write_recorder_config
 
         root = Path(result["root"])
@@ -268,8 +268,9 @@ class Library:
         try:  # without recorder.toml the window refuses to record; a config of the user's own stays as it is
             write_recorder_config(root, table if table.is_file() else None, replace=bool(settings.get("trial")))
         except OSError as exc:
-            return {"ok": False, "error": f"체험 학기 녹음 설정을 쓰지 못했습니다: {exc}"}
-        settings.save({"data_root": result["root"], "trial": True})
+            return {"ok": False, "error": f"예시 학기 녹음 설정을 쓰지 못했습니다: {exc}"}
+        settings.save({"data_root": result["root"], "trial": True, "labs": {"gsr": False},
+                       "reminders": {"deadlines": True, "briefing": True, "muted_courses": ["관개배수공학"]}})
         return {"ok": True, **result}
 
     # ---------- recordings to the Recycle Bin some days after the Google transcript (index/audio_cleanup.py)
