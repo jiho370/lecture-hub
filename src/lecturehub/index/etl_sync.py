@@ -41,14 +41,14 @@ _SECTION = re.compile(r"\s*\(\d+\)\s*$")
 Fetch = Callable[[str, str], tuple[object, str | None]]  # (url, token) -> (json, next page url)
 
 
-def load_token() -> str | None:
+def load_token(*, saved: dict | None = None) -> str | None:
     """The saved token, only while it belongs to the site in use (a token made for one school never goes to
     another school's address after the user changes it)."""
     try:
         import keyring
 
         token = keyring.get_password(KEYRING_SERVICE, KEYRING_NAME)
-        if token and etl_site.token_fits():
+        if token and etl_site.token_fits(saved=saved):
             return token
     except Exception:  # noqa: BLE001, S110 - a broken keyring backend means "not connected"
         pass

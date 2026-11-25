@@ -10,8 +10,8 @@ from lecturehub.core import settings
 SETTING = "reminders"
 
 
-def preferences() -> dict:
-    raw = settings.get(SETTING)
+def preferences(*, saved: dict | None = None) -> dict:
+    raw = settings.get(SETTING) if saved is None else saved.get(SETTING)
     raw = raw if isinstance(raw, dict) else {}
     muted = raw.get("muted_courses")
     return {"deadlines": raw.get("deadlines") is not False, "briefing": raw.get("briefing") is not False,

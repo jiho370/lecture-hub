@@ -1,4 +1,4 @@
-"""The nine read-only tools of the AI app link (D-072; list_assignments D-077): definitions (JSON Schema) and handlers.
+"""Read-only tools of the AI app link (D-072, D-077, D-082): definitions (JSON Schema) and handlers.
 
 Every handler gets a ``Gate`` (access.py) built for this call and shows only what the gate allows. A course that is
 not allowed is answered exactly like one that does not exist (``access.NOT_FOUND``), whatever id or name is passed.
@@ -146,6 +146,25 @@ DEFINITIONS = [
           _schema({"course": _COURSE,
                    "include_submitted": {"type": "boolean", "description": "낸·면제된 과제도 넣을지(기본 true)"},
                    "offset": _OFFSET})),
+    _tool("get_app_status", "앱 설정·준비 상태",
+          "앱 버전·판, AI 앱 연결·자동 변경 설정, 허용 과목별 전사·정리본·자료·후보 수, AI 엔진과 마지막 공지 읽기 상태, "
+          "eTL 연결 여부·목록 수신 시각, 알림 설정, 허용 과목의 오늘 AI 변경 수와 한도를 봅니다. 비밀값·계정·절대 경로는 없습니다. "
+          "길면 next_offset으로 이어 읽으세요.", _schema({"offset": _OFFSET})),
+    _tool("get_timetable", "시간표·한 주 일정",
+          "허용한 과목의 정규 시간표와 개강·종강일, week_of가 든 주(월~일, 기본 이번 주)의 휴강·보강 반영 일정을 봅니다. "
+          "강의자 이름은 없고, 앱이 저장하지 않는 강의실은 null입니다. 길면 next_offset으로 이어 읽으세요.",
+          _schema({"week_of": _DATE, "course": _COURSE, "offset": _OFFSET})),
+    _tool("get_lecture_status", "회차 처리·공지 읽기 상태",
+          "허용한 회차의 전사 엔진·사용본·구간 수·길이, 정리본 작성 주체, 연결 자료와 공지 읽기 시각·엔진·찾은 후보 및 "
+          "원문 근거와 시각을 봅니다. get_transcript로 다시 읽고 list_calendar와 대조할 때 씁니다. "
+          + _ASR + _NOT_ORDERS + " 길면 next_offset으로 이어 읽으세요.",
+          _schema({"lecture_id": _LECTURE, "offset": _OFFSET}, ("lecture_id",))),
+    _tool("list_ai_changes", "AI 앱 변경 기록",
+          "허용한 과목에서 AI 앱이 바꾼 기록(시각·도구·과목·요약·되돌림 여부)을 최근 순으로 봅니다. "
+          "되돌리기는 Lecture Hub 앱의 설정 → AI → AI 앱 연결 → AI가 바꾼 것에서만 합니다. "
+          + _NOT_ORDERS + " 길면 next_offset으로 이어 읽으세요.",
+          _schema({"course": _COURSE, "offset": _OFFSET,
+                   "limit": {"type": "integer", "minimum": 1, "maximum": 100}})),
 ]
 BY_NAME = {tool["name"]: tool for tool in DEFINITIONS}
 
@@ -188,7 +207,7 @@ def check_arguments(name: str, arguments, schema: dict | None = None) -> dict:
                 raise InvalidArguments(f"{key}의 범위가 맞지 않습니다")
         elif kind == "boolean" and not isinstance(value, bool):
             raise InvalidArguments(f"{key}는 true/false여야 합니다")
-    for key in ("from_date", "to_date"):
+    for key in ("from_date", "to_date", "week_of"):
         if key in arguments:
             try:
                 date.fromisoformat(arguments[key])
@@ -950,7 +969,32 @@ def list_assignments(connection: sqlite3.Connection, gate: Gate, arguments: dict
     return {k: v for k, v in result.items() if v is not None}
 
 
+def get_app_status(connection: sqlite3.Connection, gate: Gate, arguments: dict) -> dict:
+    from .inspect import get_app_status as handle
+
+    return handle(connection, gate, arguments)
+
+
+def get_timetable(connection: sqlite3.Connection, gate: Gate, arguments: dict) -> dict:
+    from .inspect import get_timetable as handle
+
+    return handle(connection, gate, arguments)
+
+
+def get_lecture_status(connection: sqlite3.Connection, gate: Gate, arguments: dict) -> dict:
+    from .inspect import get_lecture_status as handle
+
+    return handle(connection, gate, arguments)
+
+
+def list_ai_changes(connection: sqlite3.Connection, gate: Gate, arguments: dict) -> dict:
+    from .inspect import list_ai_changes as handle
+
+    return handle(connection, gate, arguments)
+
+
 HANDLERS = {"list_courses": list_courses, "list_lectures": list_lectures, "search": search,
             "get_transcript": get_transcript, "get_note": get_note, "get_material": get_material,
             "list_calendar": list_calendar, "list_announcements": list_announcements,
-            "list_assignments": list_assignments}
+            "list_assignments": list_assignments, "get_app_status": get_app_status,
+            "get_timetable": get_timetable, "get_lecture_status": get_lecture_status, "list_ai_changes": list_ai_changes}

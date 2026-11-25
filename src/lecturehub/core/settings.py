@@ -208,8 +208,9 @@ def _auto_table(saved) -> dict[str, bool]:
     return {kind: table.get(kind) is True for kind in AI_AUTO_KINDS}
 
 
-def ai_link_auto() -> dict[str, bool]:
-    return _auto_table(load().get("ai_link"))
+def ai_link_auto(*, saved: dict | None = None) -> dict[str, bool]:
+    """Optional strict snapshot for the read-only MCP inspector (never recover a broken file there)."""
+    return _auto_table((load() if saved is None else saved).get("ai_link"))
 
 
 def set_ai_link_auto(kind: str, on: bool) -> dict[str, bool]:

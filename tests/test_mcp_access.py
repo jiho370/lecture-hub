@@ -54,8 +54,8 @@ def build_library(root: Path) -> Path:
                       "VALUES (?, ?, NULL, 'gemini_transcribe', 'timeline', 'policy', 'done', ?, ?)",
                       (tid, lid, str(app / "transcripts" / f"{tid}.txt"), tid))
             for seq, text in enumerate(lines[tid]):
-                c.execute("INSERT INTO TranscriptSegment (transcript_id,seq,start_ms,text,chunk_index) VALUES (?,?,?,?,0)",
-                          (tid, seq, seq * 61_999 + 999, text))
+                c.execute("INSERT INTO TranscriptSegment (transcript_id,seq,start_ms,end_ms,text,chunk_index) VALUES (?,?,?,?,?,0)",
+                          (tid, seq, seq * 61_999 + 999, seq * 61_999 + 1999, text))
         for mid, course, path, pages in (
                 ("ma", "ca", root / ALLOWED / "강의자료" / "1주차 관수로.pdf", ["관수로 마찰손실 슬라이드", "다르시 식 h_f = f L/D V²/2g"]),
                 ("mb", "cb", root / HIDDEN / "강의자료" / "숨김.pdf", [f"{MARKER} 자료 첫 쪽"])):
@@ -119,13 +119,38 @@ def build_library(root: Path) -> Path:
     return database
 
 
+def seed_inspection_sources(root: Path) -> None:
+    # D-082: hidden-course markers in every new inspection source, not just transcript/material text.
+    app = root / "_lecturehub"
+    database = app / "lecturehub.sqlite"
+    with closing(db.connect(database)) as c:
+        c.execute("INSERT INTO Schedule(course_id,weekday,start,end) VALUES ('ca',0,32400000,36000000)")
+        c.execute("INSERT INTO Schedule(course_id,weekday,start,end) VALUES ('cb',1,32400000,36000000)")
+        c.execute("INSERT INTO ScheduleException(course_id,date,kind,note) VALUES ('cb','2026-09-09','보강',?)",
+                  (f"10:00-11:00 {MARKER}",))
+        c.commit()
+    notices = app / "notices"
+    notices.mkdir()
+    (notices / "status.json").write_text(json.dumps({"engine": "codex", "at": 123456,
+        "unavailable": f"{MARKER} C:/private/account", "needs_consent": [HIDDEN], "recording": False}), encoding="utf-8")
+    (notices / "state.json").write_text(json.dumps({"b1": {"read_at": 123456, "model": MARKER}}), encoding="utf-8")
+    (notices / "inbox.json").write_text(json.dumps([{"key": MARKER, "course": HIDDEN, "course_id": "cb",
+        "lecture_id": "b1", "summary": MARKER, "quote": MARKER}]), encoding="utf-8")
+    ai_link = app / "ai_link"
+    ai_link.mkdir()
+    (ai_link / "changes.jsonl").write_text(json.dumps({"id": "hidden-change", "course": HIDDEN,
+        "tool": "save_note", "summary": MARKER, "at_ms": 123456, "undo": {"path": f"C:/{MARKER}"}}) + "\n", encoding="utf-8")
+
+
 @pytest.fixture
 def library(tmp_path, monkeypatch):
     root = tmp_path / "학기 (합성) 26-2"
     build_library(root)
+    seed_inspection_sources(root)
     monkeypatch.setenv("LECTUREHUB_ROOT", str(root))
     monkeypatch.setenv("LECTUREHUB_EDITION", "full")  # the standing "*" entry would count for other providers here
     settings.set_ai_link(True)
+    settings.save({"reminders": {"muted_courses": [HIDDEN]}})
     return root
 
 
@@ -167,6 +192,15 @@ MATRIX = [
     ("list_assignments", {}), ("list_assignments", {"course": HIDDEN}), ("list_assignments", {"course": ALLOWED}),
     ("list_assignments", {"course": ""}), ("list_assignments", {"include_submitted": False}),
     ("list_assignments", {"course": "미분류"}), ("list_assignments", {"offset": 1}),
+    ("get_app_status", {}), ("get_app_status", {"offset": 1}), ("get_app_status", {"offset": 100}),
+    ("get_timetable", {}), ("get_timetable", {"week_of": "2026-09-08"}),
+    ("get_timetable", {"week_of": "2026-09-08", "course": HIDDEN}),
+    ("get_timetable", {"course": ALLOWED, "offset": 1}), ("get_timetable", {"course": "미분류"}),
+    ("get_lecture_status", {"lecture_id": "a1"}), ("get_lecture_status", {"lecture_id": "b1"}),
+    ("get_lecture_status", {"lecture_id": "b1", "offset": 1}), ("get_lecture_status", {"lecture_id": "u1"}),
+    ("get_lecture_status", {"lecture_id": "none"}),
+    ("list_ai_changes", {}), ("list_ai_changes", {"course": HIDDEN}),
+    ("list_ai_changes", {"course": ALLOWED, "offset": 1}), ("list_ai_changes", {"limit": 100}),
 ]
 DRIVE = re.compile(r"(?<![A-Za-z])[A-Za-z]:[\\/]")
 
@@ -187,6 +221,9 @@ def test_MCP_ACCESS_002_not_allowed_answers_exactly_like_not_there(library):
              ("list_calendar", {"course": HIDDEN}, {"course": "없는 과목"}),
              ("list_announcements", {"course": HIDDEN}, {"course": "없는 과목"}),
              ("list_assignments", {"course": HIDDEN}, {"course": "없는 과목"}),
+             ("get_timetable", {"course": HIDDEN}, {"course": "없는 과목"}),
+             ("get_lecture_status", {"lecture_id": "b1"}, {"lecture_id": "does-not-exist"}),
+             ("list_ai_changes", {"course": HIDDEN}, {"course": "없는 과목"}),
              ("search", {"query": "관수로", "course": HIDDEN}, {"query": "관수로", "course": "없는 과목"}),
              ("get_note", {"lecture_id": "a1", "note_id": "nb"}, {"lecture_id": "a1", "note_id": "none"})]
     for name, hidden_args, missing_args in pairs:
@@ -276,14 +313,12 @@ def test_MCP_ASSIGN_002_graded_without_a_hand_in_and_an_item_without_a_title(lib
 
 def test_MCP_ACCESS_005_master_switch_off_refuses_every_tool_but_lists_them(library):
     settings.set_ai_link(False)
-    for name in tools.HANDLERS:
-        payload, error, _ = call(name, {"query": "관수로"} if name == "search" else
-                                 {"lecture_id": "a1"} if name in ("get_transcript", "get_note") else
-                                 {"material_id": "ma"} if name == "get_material" else {})
+    for name, arguments in MATRIX:
+        payload, error, _ = call(name, arguments)
         assert error and payload == {"error": access.OFF}, name
     srv = server.Server()
     srv.handle({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}})
-    assert len(srv.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]) == 9
+    assert len(srv.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]) == 13
 
 
 def test_MCP_ACCESS_006_revoking_a_course_applies_to_the_very_next_call(library):
@@ -292,6 +327,13 @@ def test_MCP_ACCESS_006_revoking_a_course_applies_to_the_very_next_call(library)
     payload, error, _ = call("get_transcript", {"lecture_id": "a1"})
     assert error and payload == {"error": access.NOT_FOUND}
     assert call("list_courses")[0]["courses"] == []
+    # D-082: all new tool argument shapes are re-gated after revocation, including aggregate counts.
+    for name, arguments in MATRIX:
+        if name not in ("get_app_status", "get_timetable", "get_lecture_status", "list_ai_changes"):
+            continue
+        _, _, raw = call(name, arguments)
+        for secret in (ALLOWED, HIDDEN, MARKER, "a1", "b1"):
+            assert secret not in raw, (name, arguments, raw)
     ConsentStore(library / "_lecturehub" / "consent.json").grant(access.PROVIDER, HIDDEN, 3, "n")
     assert [c["course"] for c in call("list_courses")[0]["courses"]] == [HIDDEN]
 
