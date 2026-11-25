@@ -78,6 +78,11 @@ def selfcheck(
         Path(out).write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
     for row in result["steps"]:
         typer.echo(f"{'통과' if row['ok'] else '실패'}  {row['step']} — {row['detail']} ({row['seconds']}초)")
+        if not row["ok"]:  # where it broke: module file and line of each frame, never values (the build log is read)
+            import re
+
+            for frame in re.findall(r'File "[^"]*[\\/]([^"\\/]+)", line (\d+), in (\S+)', row.get("trace") or "")[-4:]:
+                typer.echo(f"      {frame[0]}:{frame[1]} {frame[2]}")
     raise typer.Exit(0 if result["ok"] else 1)
 
 

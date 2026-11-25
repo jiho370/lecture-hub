@@ -269,14 +269,20 @@ def make(dest: Path | None = None, *, now: datetime | None = None) -> dict:
     rich = []
     notes = []
     # Three full transcripts, two evidence-checked notes. All dates derive from the supplied clock.
-    specs = [(COURSE, monday + timedelta(days=2), TRANSCRIPT, LECTURE_TITLE),
-             (COURSE, monday - timedelta(days=5), UNIT_TRANSCRIPT, "단위도 유도와 중첩"),
-             ("토질역학", (monday + timedelta(days=1)).replace(hour=11), SOIL_TRANSCRIPT, "투수계수와 유효응력")]
+    def held(start: datetime) -> datetime:
+        """The latest class of that weekly slot that is already over at ``now``."""
+        return start if start + timedelta(minutes=75) <= now else start - timedelta(weeks=1)
+
+    # The second 수문학 lecture is the Wednesday before the first, whichever week the first falls in: early in a
+    # week (before Wednesday's class is over) the first moves back a week and used to land on the second's date,
+    # two recordings with one identity (found by building the semester at 128 clocks, 2026-11-26).
+    main = held(monday + timedelta(days=2))
+    specs = [(COURSE, main, TRANSCRIPT, LECTURE_TITLE),
+             (COURSE, main - timedelta(weeks=1), UNIT_TRANSCRIPT, "단위도 유도와 중첩"),
+             ("토질역학", held((monday + timedelta(days=1)).replace(hour=11)), SOIL_TRANSCRIPT, "투수계수와 유효응력")]
     with closing(db.connect(database)) as connection:
         extract.extract(connection, dest)
         for course, started, rows, title in specs:
-            if started + timedelta(minutes=75) > now:
-                started -= timedelta(weeks=1)
             rows = list(rows)
             if course == "토질역학":
                 when = "다음 주" if started.date() < monday.date() else "이번 주"

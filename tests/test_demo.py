@@ -1,7 +1,7 @@
 """D-085 example semester: invented source files and real extraction / evidence validation."""
 import shutil
 from contextlib import closing
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -97,3 +97,23 @@ def test_trial_110_showcase_has_quotes_submissions_week_and_real_undo(tmp_path):
         text = " ".join(r[0] for r in c.execute("SELECT text FROM TranscriptSegment UNION ALL SELECT text FROM MaterialPage"))
         assert not any(word in text for word in ("체험", "합성", "샘플", "테스트", "교수님 성함"))
         assert all(word in text for word in ("유출계수", "도달시간", "단위도", "투수계수", "퀴즈"))
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="the example recordings need ffmpeg")
+@pytest.mark.parametrize("now", [
+    datetime(2026, 11, 23, 0, 30),   # Monday night: no class of this week is over yet
+    datetime(2026, 11, 24, 12, 30),  # Tuesday after 토질역학, before Wednesday's 수문학
+    datetime(2026, 11, 25, 9, 30),   # Wednesday, in the middle of 수문학
+    datetime(2026, 11, 27, 9, 0),    # Friday just before class
+    datetime(2026, 11, 29, 23, 30),  # Sunday night
+])
+def test_example_semester_builds_on_any_day_of_the_week(tmp_path, now):
+    """Early in a week the newest 수문학 lecture moved back a week onto the second one's date and the build failed
+    with a duplicate recording (found by building at 128 clocks, 2026-11-26)."""
+    for zone in (timezone.utc, timezone(timedelta(hours=9))):
+        dest = tmp_path / zone.tzname(None).replace(":", "") / "예시 학기"
+        made = demo.make(dest, now=now.replace(tzinfo=zone))
+        assert made["state"] == "made" and made["lecture_id"]
+        with closing(db.connect(dest / "_lecturehub" / "lecturehub.sqlite")) as connection:
+            assert connection.execute("SELECT count(*) FROM StudyArtifact WHERE kind='note'").fetchone()[0] >= 2
+            rows = connection.execute("SELECT sha256, count(*) FROM MediaAsset GROUP BY sha256 HAVING count(*) > 1").fetchall()
+            assert rows == []
