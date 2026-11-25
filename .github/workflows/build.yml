@@ -116,6 +116,16 @@ jobs:
           Get-Content $smoke -ErrorAction SilentlyContinue
           $result = Get-Content $smoke -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json
           if (-not $result.ok) { Write-Error "packaged LectureHub.exe --smoke failed"; exit 1 }
+          # D-084: the startupTask uses the same windowed launcher under this name, hidden by default.
+          # Smoke takes precedence, so CI checks its imports/window without opting into login launch.
+          $startupSmoke = "$env:RUNNER_TEMP\build\selfcheck-msix-startup.json"
+          Invoke-CommandInDesktopPackage -PackageFamilyName $pkg.PackageFamilyName -AppId "LectureHub" `
+            -Command "$($pkg.InstallLocation)\LectureHubStartup.exe" -Args "--smoke --out `"$startupSmoke`""
+          $deadline = (Get-Date).AddMinutes(5)
+          Start-Sleep -Seconds 5
+          while ((Get-Process -Name LectureHubStartup -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
+          $result = Get-Content $startupSmoke -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json
+          if (-not $result.ok) { Write-Error "packaged LectureHubStartup.exe --smoke failed"; exit 1 }
           & "$alias\LectureHubWorker.exe" selfcheck --out "$env:RUNNER_TEMP\build\selfcheck-msix-worker.json"
           if ($LASTEXITCODE -ne 0) { Write-Error "packaged worker self-check failed"; exit 1 }
           $cache = "$env:LOCALAPPDATA\Packages\$($pkg.PackageFamilyName)\LocalCache"

@@ -25,6 +25,7 @@ Partner Center의 "스토어 목록"에 붙여 넣을 글이다. 한국어를 �
 - 정리본: Codex CLI 또는 Claude Code로 전사와 슬라이드를 함께 읽어 강의 노트를 만듭니다. 문장마다 전사의 시각을 근거로 답니다.
 - 체험 학기: 녹음 없이도 만들어 둔 예시 학기로 전체 흐름을 둘러볼 수 있습니다.
 - 내 PC 우선: 녹음과 노트는 사용자가 고른 폴더에만 저장됩니다. 앱 개발자에게 보내는 정보는 없습니다.
+- 마감·시험 알림: 앱이 실행 중이면 창을 숨겨도 미리 알려 줍니다. '창을 닫아도 알림 받기'와 Windows 시작 앱 설정으로 로그인 뒤에도 받을 수 있습니다. 앱 종료·PC 꺼짐·절전 중에는 알림이 오지 않습니다.
 - 수업 중 공지 찾기: 전사 글에서 휴강·시험·과제 마감 공지를 ChatGPT(이 PC의 Codex, 로그인한 ChatGPT 계정)로 찾아 달력 후보로 넣습니다. 보낼 과목은 하나씩 허용하고, 설정에서 Google Gemini로 바꾸거나 끌 수 있습니다.
 - AI 앱 연결(선택, 기본 꺼짐): 이 PC의 AI 앱(ChatGPT 데스크톱·Codex, Claude 데스크톱, Claude Code)이 내가 허용한 과목의 전사와 정리본을 볼 수 있게 합니다. Codex는 버튼 한 번으로 연결합니다. 따로 켜면 AI 앱에 말해서 일정을 넣거나 정리본을 새로 저장할 수 있고, 바뀐 것은 앱에서 되돌립니다. 소리 파일은 건네지 않습니다.
 
@@ -38,6 +39,7 @@ Record lectures, turn them into text, and build lecture notes that cite the tran
 - Transcribes with a service you choose (Google Gemini or Groq Whisper), only for courses you consented to.
 - Builds notes with Codex CLI or Claude Code; every statement links to a time in the transcript.
 - Local first: recordings and notes stay in the folder you pick. Nothing is sent to the developer.
+- Deadline and exam reminders keep working while the app runs, including with its window hidden. Choose to keep it running on close, and opt into launch at login in Windows Startup apps. Reminders cannot arrive while the app is quit or the PC is off or asleep.
 - Finds schedule notices spoken in class (cancelled classes, exams, deadlines) with ChatGPT through the Codex CLI on this PC and your ChatGPT login, and adds them to the calendar as candidates. You allow each course; you can switch to Google Gemini or turn it off in Settings.
 - Optional and off by default: let an AI app on this PC (ChatGPT desktop/Codex, Claude desktop, Claude Code) read the courses you allow, read-only, without an internet server in between.
 
@@ -51,6 +53,7 @@ The interface is in Korean. Some features (eTL, study-room booking) work only at
 
 한국어:
 
+- 창을 닫아도 알림 받기: 처음 닫을 때 계속 받을지 한 번 묻고 선택을 기억합니다. 계속 받으면 알림 영역에 남고(아이콘을 만들 수 없으면 작업 표시줄로 최소화), 아이콘 클릭이나 앱 재실행으로 기존 창을 엽니다. 오른쪽 클릭 → 끝내기 또는 설정의 [Lecture Hub 끝내기]로 종료합니다. 녹음 중 닫기는 기존처럼 최소화합니다. Windows와 함께 시작은 기본 꺼짐이며, Store판은 설정 › 기본 › 알림 · 업데이트의 [Windows 시작 앱 설정 열기]에서 직접 켜거나 끕니다. 로그인할 때 창을 숨겨 시작합니다. 앱 종료·PC 꺼짐·절전 중에는 알림이 오지 않습니다.
 - 놓치지 않게: 앱이 켜져 있을 때 미제출 과제 마감을 24시간·3시간 전에, 시험·퀴즈를 전날 21시와 시작 1시간 전에 알려 줍니다(시각 미정이면 당일 8시). 오전 7시 이후 하루 한 번 오늘 수업·마감·시험을 알려 주고, 홈의 '오늘' 카드에서 수업·24시간 안 마감·7일 안 시험을 봅니다. 종류별 스위치와 과목별 '알림 끄기'(모두 선택·해제)를 지원합니다. 모두 이 PC에서만 계산하고 밖으로 보내지 않습니다.
 - AI 앱 연결: 쓰던 AI 앱(ChatGPT 데스크톱·Codex, Claude 데스크톱, Claude Code)이 내가 허용한 과목의 전사, 정리본, 강의자료 글, 일정, 공지를 물어볼 수 있습니다. 기본은 꺼져 있고(설정 → AI → AI 앱 연결), 과목마다 허용하며, 소리 파일은 건네지 않습니다. [Codex에 연결] 버튼 한 번으로 연결하고(확인 창에서 넣을 내용을 보여 줌), [ChatGPT(Codex)로 열기]로 바로 열 수 있습니다. 확인한 것은 Codex 명령줄 도구와 Claude Code입니다.
 - AI 앱이 고칠 수 있게(기본 꺼짐): 켜면 AI 앱에 말해서 일정을 넣고, AI 앱이 넣은 일정만 고치거나 취소하고, 후보를 확정하고, 정리본을 새 판으로 저장합니다. 기존 정리본과 eTL 일정은 건드리지 않고, 바뀐 것은 "AI가 바꾼 것"에서 되돌립니다.
@@ -62,6 +65,7 @@ The interface is in Korean. Some features (eTL, study-room booking) work only at
 
 English:
 
+- Keep reminders running when you close the window: choose once on first close, and change the choice later in Settings. Open the existing window from the notification-area icon or by starting the app again; use Exit in the icon menu or Settings to quit. If the icon is unavailable, the app minimizes to the taskbar. Launch at Windows login is off by default; in the Store build, enable Lecture Hub in Windows Startup apps using the settings link. It starts hidden. Closing during recording still minimizes the window. No reminders arrive while the app is quit or the PC is off or asleep.
 - Stay on top of deadlines: while the app is open, get reminders 24 and 3 hours before unsubmitted assignment deadlines, and at 21:00 the evening before an exam or quiz and 1 hour before it starts (08:00 that day when no start time is known). A daily briefing after 07:00 and a Today card show classes, deadlines within 24 hours and exams within 7 days. Turn reminders off by type or mute individual courses, with select-all controls. Everything is computed locally; nothing is sent outside this PC.
 - AI app link: an AI app on this PC (ChatGPT desktop/Codex, Claude desktop, Claude Code) can read the transcripts, notes, slide text, schedule and announcements of the courses you allow. Off by default (Settings → AI app link), allowed course by course, and no audio files are handed over. Connect Codex with one button (a confirmation shows exactly what is added), or open Codex with the link for one run. Checked with the Codex CLI and Claude Code.
 - Let AI apps make changes (off by default): ask your AI app to add an event, change or cancel the events it added, confirm a candidate, or save a lecture note as a new version. Existing notes and eTL events are never touched, and every change can be undone in the app.
