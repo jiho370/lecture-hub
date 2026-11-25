@@ -95,11 +95,14 @@
     <!-- center -->
     <section class="center">
       <div class="pane home" id="home">
-        <div class="today-card" id="todayCard" role="region" aria-label="오늘 일정"></div>
-        <div class="phead"><b id="homeTitle"></b><span class="grow"></span><button class="ghost" id="homeWeek" hidden title="이번 주가 맨 위에 오는 화면으로">이번 주</button><button class="ibtn" id="homePrev" title="이전 달" aria-label="이전 달"><svg><use href="#i-left"/></svg></button><button class="ibtn" id="homeNext" title="다음 달" aria-label="다음 달"><svg><use href="#i-right"/></svg></button><button class="ghost" id="homeAdd">+ 일정</button></div>
+        <div class="today-card with-week" id="todayCard" role="region" aria-label="이번 주 시간표"></div>
+        <section class="home-month" aria-label="월 달력">
+        <div class="phead"><b id="homeTitle"></b><span class="grow"></span><button class="ghost" id="homeWeek" hidden title="이번 달로 돌아가기">이번 달</button><button class="ibtn" id="homePrev" title="이전 달" aria-label="이전 달"><svg><use href="#i-left"/></svg></button><button class="ibtn" id="homeNext" title="다음 달" aria-label="다음 달"><svg><use href="#i-right"/></svg></button><button class="ghost" id="homeAdd">+ 일정</button></div>
         <div class="cal-grid home-grid" id="homeGrid"></div>
+        <button class="ghost home-checks" id="homeCandidates" hidden></button>
+        </section>
       </div>
-      <div class="pane">
+      <div class="pane" id="livePane">
         <div class="phead">
           <div class="seg" data-group="c">
             <button class="on" data-t="c-live" id="liveTab">실시간 전사</button><button data-t="c-html" id="htmlTab" hidden>정리본</button><button data-t="c-files" id="filesTab" hidden>자료·녹음</button>

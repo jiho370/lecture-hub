@@ -48,10 +48,14 @@ class Library:
 
     @_safe
     def today_briefing(self, now) -> dict:
-        from lecturehub.index import reminders
+        from dataclasses import asdict
+        from lecturehub.index import reminders, schedule
 
         with closing(db.connect_readonly(self.path, timeout=0.05)) as connection:
-            return reminders.today(connection, self.root, now)
+            view = reminders.today(connection, self.root, now)
+            # Display cancellations without changing the recorder or toast schedule.
+            view["classes"] = [asdict(c) for c in schedule.daily_schedule(connection, now.date(), include_cancelled=True)]
+            return {**view, "now": now.isoformat()}
 
     @_safe
     def week_view(self, now, offset=0) -> dict:

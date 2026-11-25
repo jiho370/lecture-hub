@@ -1198,3 +1198,64 @@ body:has(.qa-panel.with-deck) .cap-panel{display:none}
 .recmini.on .dot { background: var(--rec); }
 
 .mate input.m-name, .dialog .mate input.m-name { width: 4.6em; text-align: center; }
+
+/* D-081: week + full month on the left, day/live in the existing right surface.
+   Only the week timeline scrolls; the month's 4–6 rows always have room. */
+body.home-view .center > .home{display:grid;grid-template-rows:minmax(240px,1fr) minmax(var(--month-min,300px),1fr);gap:10px;border:0;box-shadow:none;background:none;overflow:auto}
+.today-card.with-week{display:flex;flex-direction:column;min-height:0;max-height:none;margin:0;padding:10px 12px 6px;border:1px solid var(--line-2);border-radius:var(--r);overflow:hidden}
+.today-head{flex:none;min-height:32px;margin-bottom:8px}
+.today-head h3,.home-month .phead b{font-size:14px;font-weight:600}
+.today-head h3 small{font-size:12px}
+.week-scroll{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:5px 0 7px;scrollbar-gutter:stable}
+.week-day-head,.week-corner{position:sticky;top:-5px;z-index:5;background:var(--panel)}
+.week-day-head.is-today{background:var(--accent-soft)}
+.week-axis span:first-child{transform:none}
+.home-month{display:flex;flex-direction:column;min-width:0;min-height:var(--month-min,300px);background:var(--panel);border:1px solid var(--line-2);border-radius:var(--r);overflow:hidden}
+.home-month .phead{flex:none;padding:8px 12px;min-height:45px}
+.home-month .phead .ghost{font-size:12px;white-space:nowrap}
+.home-month .home-grid{grid-template-columns:repeat(7,minmax(0,1fr));grid-template-rows:20px;grid-auto-rows:minmax(32px,1fr);gap:3px;padding:5px 10px 10px;overflow:visible;min-height:0}
+.home-month .day{min-width:0;min-height:32px;padding:2px 4px;gap:0;position:relative}
+.home-month .day .n,.home-month .day .more{font-size:11px;line-height:16px}
+.home-month .day .more{position:absolute;top:1px;right:3px;color:var(--accent)}
+.home-month .day .ev,.home-month .day .ex{font-size:10px;line-height:13px;padding:0 2px;flex:none}
+.home-checks{font-size:12px;text-align:left;padding:3px 12px 7px;color:var(--accent)}
+.week-chip,.week-chip.exam,.home-month .day .ev:not(.missing),.home-month .day .ex{border-left:2px solid rgb(var(--course-rgb));background:rgba(var(--course-rgb),.13);color:var(--ink)}
+:root[data-theme] .home-month .day .ev:not(.missing){background:rgba(var(--course-rgb),.13);color:var(--ink)}
+body.home-view .body > .right > .phead{flex:none;min-height:49px}
+body.home-view .body > .right > .phead .seg{background:none;padding:0}
+body.home-view .body > .right > .phead .seg button{background:none;box-shadow:none;font-size:14px;padding:0;font-weight:600}
+body.home-view .top .right{overflow:visible;flex-wrap:wrap}
+body.home-view .dock{flex-shrink:0}
+body.home-view .todo{display:none}
+.body > .right > #c-live{flex:1;min-height:0;overflow:hidden}
+.day-view .live-head{min-height:44px;padding:8px 16px}
+.day-view .live-head b{font-size:14px;font-weight:600;color:var(--ink)}
+.day-view .live-head .num{font-size:12px;font-weight:400;color:var(--sub);margin-left:6px}
+.day-view .live-body{padding:8px 12px 12px;line-height:1.5;min-height:0}
+.day-view h4{font-size:12px;font-weight:600;color:var(--sub);margin:12px 4px 6px}
+.day-row{display:flex;align-items:center;gap:10px;width:100%;text-align:left;border-left:3px solid rgb(var(--course-rgb));border-radius:4px;background:rgba(var(--course-rgb),.08);padding:9px 8px;margin:5px 0;min-width:0;font-size:13px}
+.day-row:hover{background:rgba(var(--course-rgb),.17)}
+.day-time{font-size:12px;white-space:nowrap;flex:none;color:var(--sub)}
+.day-what{min-width:0;overflow-wrap:anywhere}
+.day-what strong{display:block;font-size:13px;font-weight:600}
+.day-what small{display:block;font-size:12px;color:var(--sub)}
+.day-chip{display:inline-block;font-size:11px!important;color:var(--ink)!important;background:rgba(var(--course-rgb),.13);border-radius:4px;padding:2px 5px;flex:none}
+.day-row.cancelled{opacity:.55}.day-row.cancelled strong,.day-row.cancelled .day-time{text-decoration:line-through}
+.day-view .hint,.day-empty{font-size:13px;color:var(--sub);margin:8px 4px}
+@media(min-width:901px){body.home-view .body.noside{grid-template-columns:minmax(0,1fr) minmax(310px,34%)}}
+@media(max-width:900px){
+  body.home-view .app{height:auto;min-height:100vh;grid-template-columns:56px minmax(0,1fr)}
+  body.home-view .rail{position:sticky;top:0;height:100vh;overflow-y:auto}
+  body.home-view .body,body.home-view .body.noside{grid-template-columns:minmax(0,1fr);overflow:visible;padding-right:8px}
+  body.home-view .body > .right{order:-1;height:clamp(460px,74vh,560px)}
+  body.home-view .center{grid-template-rows:auto}
+  body.home-view .center > .home{grid-template-rows:clamp(300px,48vh,430px) auto;overflow:visible;min-height:0}
+  .home-month{min-height:340px}
+  .home-month .home-grid{flex:none;grid-auto-rows:minmax(43px,auto)}
+  .day-view .live-body{min-height:0}
+  .today-head{gap:4px}.today-head h3 small{display:block;font-size:11px}
+  .today-tools>button{min-height:32px;padding:2px 4px}
+  .home-month .phead{padding:6px;gap:2px}
+  .home-month .home-grid{padding:4px 5px 8px;gap:2px}
+  .home-month .day{padding:2px}
+}

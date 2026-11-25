@@ -141,6 +141,39 @@ def test_WEEK_004_browsing_month_boundary_weekends_and_axis_minimum(semester):
     assert (previous["start_ms"], previous["end_ms"]) == (9 * 3_600_000, 17 * 3_600_000)
 
 
+def test_WEEK_007_ordinary_week_five_columns_then_saturday_exam(semester):
+    """D-081 / WEEK-007: a regular weekday semester has no empty weekend columns."""
+    root, connection = semester
+    connection.execute("INSERT INTO Schedule(course_id,weekday,start,end) VALUES ('a',2,32400000,37800000)")
+    connection.commit()
+    library = Library(root)
+    ordinary = library.week_view(NOW)
+    assert [d["date"] for d in ordinary["days"]] == [f"2026-11-{d}" for d in range(23, 28)]
+    event(connection, NOW + timedelta(days=3), kind="exam")
+    connection.commit()
+    saturday = library.week_view(NOW)
+    assert [d["date"] for d in saturday["days"]] == [f"2026-11-{d}" for d in range(23, 29)]
+    assert saturday["days"][-1]["items"][0]["kind"] == "exam"
+    assert ordinary["days"] == saturday["days"][:-1]
+
+
+def test_WEEK_008_day_panel_keeps_cancelled_classes_without_changing_reminders(semester, monkeypatch):
+    """D-081 / WEEK-008 / D-050: UI-only cancellations, readonly, no recorder access."""
+    root, connection = semester
+    connection.execute("INSERT INTO Schedule(course_id,weekday,start,end) VALUES ('a',2,32400000,37800000)")
+    schedule.add_exceptions(connection, [NOW.date()], course_id="a", kind="휴강", note="합성 휴강")
+    schedule.add_exceptions(connection, [NOW.date()], course_id="a", kind="보강", note="14:00-15:00")
+    connection.commit()
+    library = Library(root)
+    monkeypatch.setattr(library, "_ensure", lambda: pytest.fail("no setup"))
+    before = connection.total_changes
+    shown = library.today_briefing(NOW)
+    assert shown["ok"] and shown["now"] == NOW.isoformat()
+    assert [c["kind"] for c in shown["classes"]] == ["휴강", "보강"]
+    assert [c["kind"] for c in reminders.today(connection, root, NOW)["classes"]] == ["보강"]
+    assert connection.total_changes == before
+
+
 def test_WEEK_005_one_readonly_connection_and_api_delegation(semester, monkeypatch):
     """D-081 / D-050 / WEEK-005: no initialization, short timeout, no writes or notifications."""
     import lecturehub.ui.app as app_module

@@ -566,27 +566,27 @@ function miniPage() {  // mini.html: its inline script against a stub page and a
     await press("group", { id: "basic" }); out.mute_open = scrim.innerHTML;
   } else if (mode === "todaycard") {
     const el = { innerHTML: "", classList: { toggle() {} } }, view = JSON.parse(fs.readFileSync(process.argv[5], "utf8"));
-    const body = cut(src, '  const TODAY_VIEW_KEY =', "  async function renderHome() {");
-    const ui = { view: "home", todayView: "today", info: { today_iso: view.date }, muted_courses: ["합성과목 가"] };
-    const made = new Function("esc", "hhmm", "ui", "api", "$", "renderHome", "store", body + "\nreturn { todayCard, refreshTodayCard };")(
+    const body = cut(src, '  // D-081: week and day', "  async function renderHome() {");
+    const ui = { view: "home", info: { today_iso: view.date }, muted_courses: ["합성과목 가"] };
+    const made = new Function("esc", "hhmm", "ui", "api", "$", "renderHome", "store", body + "\nreturn { dayList, refreshTodayCard };")(
       esc, (ms) => `${String(Math.floor(ms / 3600000)).padStart(2, '0')}:${String(Math.floor(ms / 60000) % 60).padStart(2, '0')}`,
       ui, { today_briefing: async () => view }, () => el, () => {}, { get: (k, d) => d });
-    await made.refreshTodayCard(); out.html = el.innerHTML;
-    out.empty = made.todayCard({ ok: true, date: view.date, classes: [], dues: [], exams: [] });
-    out.error = made.todayCard({ ok: false });
+    out.html = made.dayList(view);
+    out.empty = made.dayList({ ok: true, date: view.date, classes: [], dues: [], exams: [] });
+    out.error = made.dayList({ ok: false });
     ui.view = "live"; el.innerHTML = "untouched"; await made.refreshTodayCard(); out.live = el.innerHTML;
   } else if (mode === "weekcard") {
     const view = JSON.parse(fs.readFileSync(process.argv[5], "utf8")), calls = [], saved = {}, classes = {};
     const el = { innerHTML: "", classList: { toggle: (k, v) => { classes[k] = v; } } };
-    const body = cut(src, '  const TODAY_VIEW_KEY =', "  async function renderHome() {");
+    const body = cut(src, '  // D-081: week and day', "  async function renderHome() {");
     const store = { get: (k, d) => saved[k] ?? d, set: (k, v) => { saved[k] = v; } };
     const api = { week_view: async (offset) => { calls.push(["week", offset]); return view; },
       today_briefing: async () => { calls.push(["today"]); return { ok: true, date: view.date, classes: [], dues: [], exams: [] }; } };
-    const make = (ui) => new Function("esc", "hhmm", "ui", "api", "$", "renderHome", "store", "ic", "openToday", "openCalendar",
+    const make = (ui) => new Function("esc", "hhmm", "ui", "api", "$", "renderHome", "store", "ic", "openToday", "openCalendar", "renderLive",
       body + "\nreturn { todayCard, refreshTodayCard, todayCardClick, weekGrid, weekColour };")(
         esc, (ms) => `${String(Math.floor(ms / 3600000)).padStart(2, '0')}:${String(Math.floor(ms / 60000) % 60).padStart(2, '0')}`,
         ui, api, () => el, () => {}, store, (name) => `<svg data-i="${name}"></svg>`,
-        (name) => calls.push(["course", name]), (...args) => calls.push(["calendar", ...args]));
+        (name) => calls.push(["course", name]), (...args) => calls.push(["calendar", ...args]), () => {});
     const ui = { view: "home", info: { today_iso: view.date } }, made = make(ui);
     const press = (dataset) => made.todayCardClick({ target: { closest: () => ({ dataset }) } });
     await made.refreshTodayCard(); out.html = el.innerHTML; out.classes = { ...classes };
@@ -596,17 +596,66 @@ function miniPage() {  // mini.html: its inline script against a stub page and a
     out.error = made.todayCard({ ok: false });
     await press({ course: "합성과목 가" }); await press({ day: "2026-11-28" });
     await press({ weekStep: "-1" }); await press({ weekStep: "1" }); await press({ weekStep: "1" }); await press({ weekStep: "0" });
-    await press({ todayView: "today" }); out.today = el.innerHTML;
-    const restarted = make({ view: "home", info: { today_iso: view.date } });
-    await restarted.refreshTodayCard(); out.restarted = el.innerHTML;
-    await press({ todayView: "week" }); out.week_again = el.innerHTML; out.saved = { ...saved };
-    // A late response from a previous choice must not replace the current view.
+    out.day = ui.dayData;
+    // A late response from a previous week must not replace the next week's data.
     let finish;
     api.week_view = () => new Promise((resolve) => { finish = resolve; });
-    const pending = made.refreshTodayCard(); await press({ todayView: "today" });
+    const pending = made.refreshTodayCard();
+    api.week_view = async () => ({ ...view, start: "2026-12-07", end: "2026-12-13" });
+    await press({ weekStep: "1" });
     finish(view); await pending; out.race = el.innerHTML;
+    api.week_view = async () => { throw Error("synthetic"); };
+    await made.refreshTodayCard(); out.failed_week_day = ui.dayData;
     ui.view = "live"; el.innerHTML = "untouched"; await made.refreshTodayCard(); out.live = el.innerHTML;
     out.calls = calls;
+  } else if (mode === "daylive") {
+    const view = JSON.parse(fs.readFileSync(process.argv[5], "utf8"));
+    const elements = Object.fromEntries(["liveHead", "liveBody", "c-live", "rTitle"].map((id) => [id, {
+      innerHTML: "", dataset: {}, classList: { toggle() {}, remove() {} }, scrollHeight: 100, scrollTop: 0, clientHeight: 100
+    }]));
+    const ui = { view: "home", info: { today_iso: view.date }, dayData: view, state: { phase: "idle" } }, cap = {};
+    const helpers = cut(src, '  // D-081: week and day', "  async function renderHome() {");
+    const live = cut(src, '  function renderLive() {', '  async function liveAction(');
+    const env = { esc, hhmm: (ms) => `${String(Math.floor(ms / 3600000)).padStart(2,'0')}:${String(Math.floor(ms / 60000) % 60).padStart(2,'0')}`,
+      ui, cap, $: (id) => elements[id], renderSideLive() {}, sett(el, text) { el.textContent = text; },
+      capCourse: () => "합성과목 가", liveReady: () => false, clock: (ms) => String(ms),
+      document: { body: { classList: { contains: () => false } } } };
+    const names = Object.keys(env);
+    const made = new Function(...names, helpers + live + '\nreturn { renderLive, liveOwnsPanel };')(...names.map((n) => env[n]));
+    made.renderLive(); out.idle = elements.liveBody.innerHTML; out.idle_head = elements.liveHead.innerHTML;
+    for (const phase of ["starting", "recording", "stopping", "finalizing"]) {
+      ui.state.phase = phase; made.renderLive(); out[phase] = elements.liveBody.innerHTML;
+    }
+    ui.state.phase = "idle"; cap.status = { running: true, lines: [{ at: 1, text: "합성 실시간 문장" }] };
+    made.renderLive(); out.running = elements.liveBody.innerHTML;
+    cap.status.running = false; made.renderLive(); out.retained = elements.liveBody.innerHTML;
+    cap.status = {}; made.renderLive(); out.restored = elements.liveBody.innerHTML;
+    ui.dayData = { ok: false }; made.renderLive(); out.failed = elements.liveBody.innerHTML;
+    ui.state.phase = "recording"; made.renderLive(); out.failed_recording = elements.liveBody.innerHTML;
+  } else if (mode === "homemonth") {
+    const view = JSON.parse(fs.readFileSync(process.argv[5], "utf8")), calls = [];
+    const elements = Object.fromEntries(["home", "homeGrid", "homeTitle", "homeWeek", "homeCandidates"].map((id) => [id, {
+      innerHTML: "", style: { setProperty(k,v) { this[k]=v; } }
+    }]));
+    const ui = { view: "home", info: { today_iso: view.today } };
+    const api = { calendar: async (y,m) => { calls.push([y,m]); return view; }, etl_board: async () => ({ok:true}) };
+    const helpers = cut(src, "  const isoOf =", "  /* eTL submission state") +
+      cut(src, "  const evMissing =", "  function openToday(") + cut(src, "  function weekColour(", "  function weekGrid(");
+    const env = { ui, api, esc, $: (id) => elements[id], refreshTodayCard: async () => {}, showExamChip() {}, renderTodo() {},
+      dayAttrs: (iso, today, count) => ` role="button" aria-label="${iso}, 일정 ${count}개"` };
+    const names = Object.keys(env);
+    const made = new Function(...names, helpers + cut(src, "  async function renderHome() {", "  function renderTodo(r) {") + '\nreturn {renderHome};')(...names.map((n) => env[n]));
+    for (const [year,month] of [[2026,11],[2027,2],[2026,4]]) {
+      ui.home={year,month}; await made.renderHome();
+      out[`${year}-${month}`]={html:elements.homeGrid.innerHTML,title:elements.homeTitle.textContent,min:elements.home.style['--month-min']};
+    }
+    out.candidates = elements.homeCandidates.textContent;
+    let finish;
+    api.calendar = () => new Promise(resolve => {finish=resolve;}); const stale=made.renderHome();
+    api.calendar = async () => view; ui.home={year:2027,month:2}; await made.renderHome();
+    finish(view); await stale; out.final_title=elements.homeTitle.textContent;
+    api.calendar = async () => ({ok:false,error:'합성 오류'}); await made.renderHome();
+    out.error=elements.homeGrid.innerHTML; out.candidates_hidden=elements.homeCandidates.hidden; out.calls=calls;
   } else if (mode === "etlrows") {  // the start screen's 마감·시험 list with eTL submission state (D-077)
     const settingsView = { folds: {} }, el = { innerHTML: "" };
     const helpers = cut(src, "  const evMissing = (e) =>", "  async function renderHome() {");
@@ -1102,18 +1151,18 @@ def test_UI_REMIND_001_alerts_mute_fold_all_at_once_and_saved_switches(tmp_path)
 @needs_node
 def test_UI_REMIND_002_today_card_shows_muted_courses_makeups_and_escapes_text(tmp_path):
     view = {"ok": True, "date": "2026-11-25",
-            "classes": [{"course": "합성과목 가", "start_ms": 50_399_999, "kind": "보강"}],
+            "classes": [{"course": "합성과목 가", "start_ms": 50_399_999, "end_ms": 55_800_000, "kind": "보강"}],
             "dues": [{"course": "합성과목 가", "at": "2026-11-26T08:00:00+09:00", "timed": True,
                       "title": "합성 과제 <img>"}],
             "exams": [{"course": "합성과목 나", "at": "2026-11-30T23:59:00+09:00", "timed": False,
                        "title": "합성 퀴즈"}]}
     seen = _node(tmp_path, "todaycard", view)
     html = seen["html"]
-    assert "오늘" in html and "수업 1개" in html and "13:59 합성과목 가 · 보강" in html  # floor, no rounding
-    assert "24시간 안 마감" in html and "11/26 08:00 합성과목 가" in html
-    assert "7일 안 시험·퀴즈" in html and "11/30 · 시각 미정 합성과목 나" in html
+    assert "수업 1개" in html and "13:59–15:30" in html and "보강" in html  # floor, no rounding
+    assert "24시간 안 마감" in html and "11/26 08:00" in html
+    assert "7일 안 시험·퀴즈" in html and "11/30 시각 미정" in html and "D-5" in html
     assert "&lt;img&gt;" in html and "<img>" not in html
-    assert "오늘은 수업이 없습니다" in seen["empty"] and "남은 마감이 없습니다" in seen["empty"]
+    assert "오늘은 여유로운 하루예요" in seen["empty"]
     assert "불러오지 못했습니다" in seen["error"] and seen["live"] == "untouched"
     page = (WEB / "index.html").read_text(encoding="utf-8")
     assert page.index('id="todayCard"') < page.index('id="homeTitle"')
@@ -1145,7 +1194,7 @@ def test_UI_WEEK_001_picture_positions_exceptions_chips_and_now_line(tmp_path):
     assert 'data-day="2026-11-23" title="합성과목 가 · 합성 과제 &lt;img&gt; · 마감 13:59"' in html
     assert '퀴즈 시각 미정' in html and 'week-chip exam' in html and '<img>' not in html and '누락' not in html
     assert seen["colour"][0] == seen["colour"][1]
-    colours = re.findall(r'--course-rgb:([^;]+)', html)
+    colours = re.findall(r'--course-rgb:([\d,]+)', html)
     assert colours[0] == colours[2]  # same course before/after makeup, independent of its position
     assert seen["classes"] == {"with-week": True}
     assert '등록된 수업이 없습니다' in seen["empty"] and '불러오지 못했습니다' in seen["error"]
@@ -1156,17 +1205,16 @@ def test_UI_WEEK_001_picture_positions_exceptions_chips_and_now_line(tmp_path):
 
 
 @needs_node
-def test_UI_WEEK_002_saved_switch_navigation_handlers_and_stale_response(tmp_path):
-    """D-081 / UI-WEEK-002: default week, persisted today, native buttons, reused course/calendar handlers."""
+def test_UI_WEEK_002_navigation_handlers_and_stale_response(tmp_path):
+    """D-081 / UI-WEEK-002: simultaneous week/day, native navigation, isolated responses."""
     view = {"ok": True, "date": "2026-11-25", "start": "2026-11-23", "end": "2026-11-29",
             "start_ms": 32_400_000, "end_ms": 61_200_000, "now_ms": 0,
             "days": [{"date": "2026-11-25", "classes": [], "items": []}]}
     seen = _node(tmp_path, "weekcard", view)
-    assert 'data-today-view="week" aria-pressed="true"' in seen["html"]
-    assert 'week-grid' not in seen["today"] and '24시간 안 마감' in seen["today"]
-    assert seen["restarted"] == seen["today"] and seen["saved"] == {"lh.todayView": "week"}
-    assert 'week-grid' in seen["week_again"] and 'week-grid' not in seen["race"]
-    assert [c for c in seen["calls"] if c[0] == "week"] == [["week", n] for n in (0, -1, 0, 1, 0, 0)]
+    assert 'data-today-view' not in seen["html"] and '이번 주로 돌아가기' in seen["html"]
+    assert '12/07 – 12/13' in seen["race"] and '11/23 – 11/29' not in seen["race"]
+    assert seen["day"]["ok"] and seen["failed_week_day"]["ok"]
+    assert [c for c in seen["calls"] if c[0] == "week"] == [["week", n] for n in (0, -1, 0, 1, 0)]
     assert ["course", "합성과목 가"] in seen["calls"]
     assert ["calendar", 2026, 11, {"day": "2026-11-28"}] in seen["calls"]
     assert seen["live"] == "untouched"
@@ -1176,6 +1224,62 @@ def test_UI_WEEK_002_saved_switch_navigation_handlers_and_stale_response(tmp_pat
 
 def _buttons(html: str, action: str) -> list:
     return re.findall(r'<button[^>]*data-a="%s"[^>]*>' % re.escape(action), html)
+
+
+@needs_node
+def test_UI_WEEK_003_day_panel_yields_to_recording_and_retained_transcript(tmp_path):
+    """D-081 / UI-WEEK-003 / D-050: day rows never own the recording surface."""
+    view = {"ok": True, "date": "2026-11-25", "now": "2026-11-25T10:00:00+09:00",
+            "classes": [{"course": "합성과목 가", "start_ms": 50_400_000, "end_ms": 54_000_000, "kind": "시간변경"},
+                        {"course": "합성과목 나", "start_ms": 32_400_000, "end_ms": 37_800_000, "kind": "휴강"}],
+            "dues": [{"course": "합성과목 가", "at": "2026-11-25T13:30:00+09:00", "timed": True, "title": "합성 과제"},
+                     {"course": "합성과목 가", "at": "2026-11-25T10:45:00+09:00", "timed": True, "title": "합성 빠른 과제"}],
+            "exams": [{"course": "합성과목 나", "at": "2026-11-28T11:00:00+09:00", "timed": True, "title": "합성 시험"},
+                      {"course": "합성과목 나", "at": "2026-11-25T17:00:00+09:00", "timed": True, "title": "합성 당일 퀴즈"}]}
+    seen = _node(tmp_path, "daylive", view)
+    html = seen["idle"]
+    assert "2026-11-25" in seen["idle_head"]
+    assert html.index("09:00–10:30") < html.index("14:00–15:00") < html.index("합성 과제") < html.index("합성 시험")
+    assert 'day-row cancelled' in html and "시간변경" in html
+    assert 'data-course="합성과목 나"' in html and 'data-day="2026-11-28"' in html
+    assert "3시간 30분 남음" in html and "45분 남음" in html and "D-3" in html and "D-day" in html
+    assert html.index("합성 빠른 과제") < html.index("합성 과제") and html.index("합성 당일 퀴즈") < html.index("합성 시험")
+    for phase in ("starting", "recording", "stopping", "finalizing", "failed_recording"):
+        assert "day-row" not in seen[phase] and "합성 과제" not in seen[phase]
+    assert "합성 실시간 문장" in seen["running"] and seen["running"] == seen["retained"]
+    assert seen["restored"] == html and "불러오지 못했습니다" in seen["failed"]
+
+
+@needs_node
+def test_UI_WEEK_004_five_columns_and_saturday_item(tmp_path):
+    """D-081 / UI-WEEK-004: the same UI displays five weekday columns or the supplied weekend."""
+    days = [{"date": f"2026-11-{d}", "classes": [], "items": []} for d in range(23, 28)]
+    view = {"ok": True, "date": "2026-11-25", "start": "2026-11-23", "end": "2026-11-29",
+            "start_ms": 32_400_000, "end_ms": 61_200_000, "now_ms": 0, "days": days}
+    ordinary = _node(tmp_path, "weekcard", view)["html"]
+    assert '--week-days:5' in ordinary and ordinary.count('data-week-day=') == 5 and "토 28" not in ordinary
+    days.append({"date": "2026-11-28", "classes": [], "items": [
+        {"course": "합성과목 가", "kind": "exam", "title": "합성 토요일 시험", "at": "2026-11-28T11:00:00+09:00", "timed": True}]})
+    weekend = _node(tmp_path, "weekcard", view)["html"]
+    assert '--week-days:6' in weekend and weekend.count('data-week-day=') == 6 and "합성 토요일 시험" in weekend
+
+
+@needs_node
+def test_UI_WEEK_005_full_month_weeks_items_candidates_and_stale_response(tmp_path):
+    """D-081 / UI-WEEK-005: four, five and six complete weeks, compact items and existing day targets."""
+    view = {"ok": True, "today": "2026-11-25", "exceptions": [], "candidates": [{"id": "candidate"}],
+            "events": [{"id": f"synthetic-{n}", "course": "합성과목 가", "date": "2026-11-25", "kind": "quiz",
+                        "title": f"합성 일정 {n}", "kind_label": "퀴즈"} for n in range(3)]}
+    seen = _node(tmp_path, "homemonth", view)
+    for key, days, minimum in (("2026-11", 30, "336px"), ("2027-2", 28, "272px"), ("2026-4", 30, "304px")):
+        assert seen[key]["html"].count('class="day') == days
+        assert seen[key]["min"] == minimum
+    html = seen["2026-11"]["html"]
+    assert 'data-day="2026-11-30"' in html and 'data-ev="synthetic-0"' in html
+    assert '일정 3개' in html and '>+2</div>' in html and 'data-ev="synthetic-1"' not in html
+    assert seen["candidates"] == "확인할 일정 후보 1건"
+    assert seen["final_title"] == "2027년 2월" and seen["candidates_hidden"] and "합성 오류" in seen["error"]
+    assert seen["calls"] == [[2026,11],[2027,2],[2026,4]]
 
 
 @needs_node
