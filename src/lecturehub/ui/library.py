@@ -13,6 +13,7 @@ from pathlib import Path
 
 from lecturehub.core import db
 from lecturehub.core.paths import database_path
+from lecturehub.materials.units import page_unit
 
 _CLOVA_LOCK = threading.Lock()  # the [확인] button and the weekly check never run together
 _NOTICE_LOCK = threading.Lock()  # one AI reading of class notices at a time (start-up and the loop)
@@ -371,6 +372,7 @@ class Library:
                 "engine": lectures.engine_label(r.engine) if r.engine else None,
                 "text": r.text, "before": r.context_before, "after": r.context_after, "page": r.page_no,
                 "no_media": r.no_media, "path": r.path if r.source_kind == "material" else None,
+                "unit": page_unit(r.path) if r.source_kind == "material" else None,
             } for r in search(connection, query, limit=40) if self._in_lecture_part(connection, r, spans)]
             like = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
             for row in connection.execute(

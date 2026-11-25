@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import ClassVar
 
 from lecturehub.core.timeutil import format_timestamp
+from lecturehub.materials import units
 
 from .access import Gate
 
@@ -84,7 +85,8 @@ DEFINITIONS = [
           _schema({"course": _COURSE, "from_date": _DATE, "to_date": _DATE, "offset": _OFFSET})),
     _tool("search", "자료 검색",
           "허용한 과목의 수업 전사와 강의자료 글에서 낱말을 찾아, 찾은 문장(text)과 앞뒤 문장(before·after), 출처(과목·날짜·회차 id·"
-          "start_ms와 clock 또는 쪽·전사 엔진)를 돌려줍니다. " + _ASR + " " + _NOT_ORDERS,
+          "start_ms와 clock 또는 쪽·전사 엔진)를 돌려줍니다. 자료의 page_unit이 '구간'이면 page는 쪽이 아니라 한글·워드 "
+          "문서의 구간 번호입니다. " + _ASR + " " + _NOT_ORDERS,
           _schema({"query": {"type": "string", "minLength": 1, "maxLength": 200, "description": "찾을 낱말(그대로 찾음)"},
                    "course": _COURSE,
                    "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "최대 건수(기본 20)"},
@@ -111,7 +113,9 @@ DEFINITIONS = [
                    "note_id": {"type": "string", "maxLength": 100, "description": "정리본이 여럿일 때 고를 id"},
                    "offset": _OFFSET}, ("lecture_id",))),
     _tool("get_material", "강의자료 글",
-          "강의자료 하나의 쪽별 글(앱이 미리 뽑아 둔 글)을 돌려줍니다. 그림·수식은 글로 나오지 않을 수 있습니다. 길면 "
+          "강의자료 하나의 쪽별 글(앱이 미리 뽑아 둔 글)을 돌려줍니다. 한글·워드 문서(hwp·hwpx·docx)는 쪽이 정해져 있지 "
+          "않아 page가 쪽이 아니라 약 2,000자씩 나눈 구간 번호이고 page_unit이 '구간'으로 옵니다(출처는 'n구간'으로 적으세요). "
+          "그림·수식은 글로 나오지 않을 수 있습니다. 길면 "
           "truncated와 next_page가 오니 page_from에 next_page를(next_page_offset이 있으면 page_offset에도) 넣어 이어 "
           "읽으세요. " + _NOT_ORDERS,
           _schema({"material_id": {"type": "string", "minLength": 1, "maxLength": 100,
@@ -395,7 +399,9 @@ def list_lectures(connection: sqlite3.Connection, gate: Gate, arguments: dict) -
             {"material_id": material_id, "title": _cut(title, SHORT), "page_from": page_from, "page_to": page_to})
     result = {"count": 0, "total": len(rows), "lectures": [], "truncated": False}
     if only is not None and offset == 0:
-        listed = [compact({"material_id": r[0], "title": _cut(r[1], SHORT), "kind": r[2], "pages": r[3],
+        listed = [compact({"material_id": r[0], "title": _cut(r[1], SHORT), "kind": r[2],
+                           "pages": None if units.is_chunked(r[2]) else r[3],
+                           "page_unit": "구간" if units.is_chunked(r[2]) else None,
                            "path": relative(gate.root, r[4])})
                   for r in connection.execute("SELECT id, title, kind, page_count, path FROM Material "
                                               "WHERE course_id = ? ORDER BY title, id", (only,))]
@@ -486,15 +492,17 @@ def search(connection: sqlite3.Connection, gate: Gate, arguments: dict) -> dict:
                         "start_ms": row[3], "clock": _clock(row[3]), "engine": lectures.engine_label(row[4]),
                         "in_use": in_use[row[2]] == source_id}
         else:
-            row = connection.execute("SELECT course_id, title, path FROM Material WHERE id = ?", (source_id,)).fetchone()
+            row = connection.execute("SELECT course_id, title, path, kind FROM Material WHERE id = ?",
+                                     (source_id,)).fetchone()
             if row is not None and gate.allows(row[0]):
                 linked = [{"lecture_id": r[0], "date": r[1]} for r in connection.execute(
                     "SELECT DISTINCT l.id, l.date FROM MaterialMatch mm JOIN Lecture l ON l.id = mm.lecture_id "
                     "WHERE mm.material_id = ? AND ? BETWEEN mm.page_from AND mm.page_to AND l.course_id = ? "
                     "ORDER BY l.date DESC, l.id LIMIT 10", (source_id, position, row[0]))]
                 item = {"kind": "material", "course": gate.name(row[0]), "material_id": source_id,
-                        "title": _cut(row[1], SHORT), "page": position, "path": relative(gate.root, row[2]),
-                        "lectures": linked}
+                        "title": _cut(row[1], SHORT), "page": position,
+                        "page_unit": "구간" if units.is_chunked(row[3]) else None,
+                        "path": relative(gate.root, row[2]), "lectures": linked}
         if item is None:  # a stale index row, or a course the gate does not allow
             consumed += 1
             continue
@@ -727,8 +735,12 @@ def get_material(connection: sqlite3.Connection, gate: Gate, arguments: dict) ->
     linked = [{"lecture_id": r[0], "date": r[1], "page_from": r[2], "page_to": r[3]} for r in connection.execute(
         "SELECT l.id, l.date, mm.page_from, mm.page_to FROM MaterialMatch mm JOIN Lecture l ON l.id = mm.lecture_id "
         "WHERE mm.material_id = ? AND l.course_id = ? ORDER BY l.date, l.id LIMIT 50", (row[0], row[1]))]
+    chunked = units.is_chunked(row[3])  # .hwp/.hwpx/.docx: page = a piece of ~2,000 characters (D-078)
     result = compact({"material_id": row[0], "course": gate.name(row[1]), "title": _cut(row[2], SHORT),
-                      "kind": row[3], "path": relative(gate.root, row[4]), "page_count": row[5], "lectures": linked})
+                      "kind": row[3], "path": relative(gate.root, row[4]),
+                      "page_count": None if chunked else row[5],
+                      "page_unit": "구간" if chunked else None, "page_note": units.CHUNK_NOTE if chunked else None,
+                      "lectures": linked})
     result.update({"count": 0, "pages": [], "truncated": False})
     page, cut = _Page(result), None
     for page_no, text in connection.execute(
