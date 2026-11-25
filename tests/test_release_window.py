@@ -413,7 +413,7 @@ function miniPage() {  // mini.html: its inline script against a stub page and a
     await m.els.recBtn.onclick(); await m.tick();
     out.refused = await m.show({ phase: "idle" });
   } else if (mode === "settings") {
-    const body = cut(src, "  function layoutSection(L, mode, pick) {", "  /* ---------- timetable and term editor (TT-001)");
+    const body = cut(src, "  const ed =", "  function applyLabs() {") + cut(src, "  function layoutSection(L, mode, pick) {", "  /* ---------- timetable and term editor (TT-001)");
     const run = async ({ startOn, clickTo, fails, redrawWhileSaving }) => {
       const saved = { on: startOn }, toasts = [], handlers = {};
       const scrim = { className: "", innerHTML: "", addEventListener(name, fn) { handlers[name] = fn; }, remove() {},
@@ -456,7 +456,7 @@ function miniPage() {  // mini.html: its inline script against a stub page and a
     out.throws = await run({ startOn: false, clickTo: true, fails: "throws" });
     out.redraw = await run({ startOn: false, clickTo: true, redrawWhileSaving: true });
   } else if (mode === "groups") {  // the settings menu: groups, redraws, folds, "all at once" (user 2026-11-25)
-    const body = cut(src, "  function layoutSection(L, mode, pick) {", "  /* ---------- timetable and term editor (TT-001)");
+    const body = cut(src, "  const ed =", "  function applyLabs() {") + cut(src, "  function layoutSection(L, mode, pick) {", "  /* ---------- timetable and term editor (TT-001)");
     const config = process.argv[5] ? JSON.parse(fs.readFileSync(process.argv[5], "utf8")) : {};
     const many = Number(config.courses == null ? 10 : config.courses);
     const courses = Array.from({ length: many }, (_, i) => `합성과목 ${i + 1}`);
@@ -511,7 +511,7 @@ function miniPage() {  // mini.html: its inline script against a stub page and a
       gsr_companions_get: async () => ({ ok: true, rows: [] }), gsr_rooms_get: async () => ({ ok: true, rooms: { avoid: [], center: null, floor_first: null } }),
     };
     const env = { document: { createElement: () => scrim, body: { appendChild() {} } }, keepFocus() {}, loadEngines() {}, renderLive() {},
-      toast: (m) => toasts.push(m), esc, FEATURE_BADGE: { ready: ["on", "사용 가능"] }, ui: { info: { edition: { name: "full" }, class_reminder: true } }, api,
+      toast: (m) => toasts.push(m), esc, FEATURE_BADGE: { ready: ["on", "사용 가능"] }, ui: { info: { edition: { name: "full", gsr: src.includes("function openRoom(") }, class_reminder: true } }, api,
       matesFrom: () => [], matesHtml: () => "", matesInput() {}, matesClick() {}, matesText() {}, applyAppearance() {}, applyLabs() {},
       openTimetable: async () => false, dialog: async () => false, askText: async () => "", ic: (n) => `<svg data-i="${n}"></svg>` };
     const names = Object.keys(env);
@@ -696,7 +696,7 @@ function miniPage() {  // mini.html: its inline script against a stub page and a
     out.age = made.etlAge(view); out.none = made.etlAge({});
     settingsView.folds["todo-submitted"] = true; made.renderTodo(view); out.todo_open = el.innerHTML;
   } else if (mode === "ailink") {  // settings > AI > AI 앱 연결: second switch, [연결]/[연결 해제], Codex button, undo (D-076)
-    const body = cut(src, "  function layoutSection(L, mode, pick) {", "  /* ---------- timetable and term editor (TT-001)");
+    const body = cut(src, "  const ed =", "  function applyLabs() {") + cut(src, "  function layoutSection(L, mode, pick) {", "  /* ---------- timetable and term editor (TT-001)");
     const opts = JSON.parse(fs.readFileSync(process.argv[5], "utf8"));
     const calls = [], toasts = [], handlers = {}, dialogs = [];
     const scrim = { className: "", innerHTML: "", addEventListener(name, fn) { handlers[name] = fn; }, remove() {}, querySelector: () => null };
@@ -1048,7 +1048,9 @@ def test_start_notices_stay_in_a_dialog_that_nothing_waits_for(tmp_path):
 # ---------------------------------------------------------------- the settings menu (user 2026-11-25)
 SECTION_TITLES = ["화면", "시간표 · 학기", "폴더 구성", "알림 · 업데이트", "과목별 녹음 허락", "녹음 자동 정리", "실시간 전사 엔진",
                   "AI 엔진", "수업 중 공지 찾기", "AI 앱 연결", "계정 연결", "프로그램", "기능 상태", "외부 전송 동의",
-                  "실험실 (선택 기능)", "그스룸", "앱 정보 · 문제 보고"]
+                  "실험실 (선택 기능)", "앱 정보 · 문제 보고"]
+if (WEB.parents[1] / "booking").is_dir():
+    SECTION_TITLES.append("그스룸")
 
 
 @needs_node

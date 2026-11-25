@@ -160,11 +160,15 @@ def labs() -> dict[str, bool]:
     """Which optional features are on. A new install has them all off; the owner's settings.json turns them on."""
     stored = load().get("labs")
     stored = stored if isinstance(stored, dict) else {}
-    return {name: bool(stored.get(name, False)) for name in LABS}
+    from . import edition
+
+    return {name: bool(stored.get(name, False)) for name in LABS if edition.has(name)}
 
 
 def set_lab(name: str, on: bool) -> dict[str, bool]:
-    if name not in LABS:
+    from . import edition
+
+    if name not in LABS or not edition.has(name):
         raise KeyError(name)
     current = labs()
     current[name] = bool(on)

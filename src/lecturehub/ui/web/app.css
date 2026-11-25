@@ -399,6 +399,7 @@ body.html-full .html-float #htmlFloatName{flex:1;overflow:hidden;text-overflow:e
 body.html-full .html-float > button{font-size:14px;padding:2px 8px;border-radius:8px;color:var(--sub)}
 body.html-full .html-float > button:hover{background:var(--chip);color:var(--ink)}
 
+/* owner-room:start */
 /* 그스룸 예약 (P-019) — 달력 창 틀(.cal-panel/.cal-head/.cal-body/.cal-side)을 그대로 쓰고 안쪽만 추가 */
 .room-sub{color:var(--faint);font-size:12px;margin-left:4px}
 .room-job{padding:8px 16px;font-size:13px;border-bottom:1px solid var(--line-2);display:flex;gap:8px;align-items:center}
@@ -455,6 +456,7 @@ body.html-full .html-float > button:hover{background:var(--chip);color:var(--ink
 .room-next small{color:var(--faint);font-size:12px}
 .room-next.off{opacity:.55}
 
+/* owner-room:end */
 /* left rail (user pick "B안", 2026-09-29): labelled destinations, never clipped */
 .rail{grid-row:1/3;grid-column:1;display:flex;flex-direction:column;align-items:center;gap:2px;padding:10px 0 12px}
 .rail .grow{flex:1}
@@ -1159,6 +1161,7 @@ body:has(.qa-panel.with-deck) .cap-panel{display:none}
 .cmsg.ok { color: var(--accent); opacity: 1; }
 .cmsg.bad { color: var(--rec); opacity: 1; font-weight: 600; }
 .cmsg.warn { color: var(--warn); opacity: 1; }
+/* owner-room:start */
 /* 그스룸 함께 쓰는 사람: 이름 | 연도 - 뒷자리 (2026-11-14) */
 .room-mates { margin: 8px 0 4px; }
 .mates { display: grid; gap: 6px; margin: 6px 0 4px; }
@@ -1175,6 +1178,7 @@ body:has(.qa-panel.with-deck) .cap-panel{display:none}
 .gsr-rooms input.ask, .dialog .gsr-rooms input.ask { width: 9em; margin: 0; }
 .gsr-rooms input.ask.short, .dialog .gsr-rooms input.ask.short { width: 5em; }
 .gsr-rooms select { font: inherit; color: var(--ink); background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 4px; }
+/* owner-room:end */
 /* layout audit 2026-11-14: short labels never break in two, rows keep their columns */
 .pill, .num { white-space: nowrap; }
 .scrim.setup table.tools td:first-child { white-space: nowrap; }

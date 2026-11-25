@@ -2652,6 +2652,7 @@
     load();
   }
 
+/* owner-room:start */
   /* 그스룸 함께 쓰는 사람: 이름 | 학번 연도 - 나머지 칸 (user 2026-11-14). rows: [[이름, 연도, 나머지], ...] */
   const nameWidth = (s) => `${Math.max(3, [...String(s || "")].length) + 1.6}em`;  // a 3-letter name fits; longer names widen the box
   const mateRow = (m, i) => `<div class="mate" data-i="${i}"><input class="ask m-name" data-f="0" style="width:${nameWidth(m[0])}" value="${esc(m[0])}" placeholder="이름" maxlength="20" autocomplete="off" aria-label="이름"><input class="ask m-y" data-f="1" value="${esc(m[1])}" placeholder="2022" inputmode="numeric" autocomplete="off" aria-label="학번 앞 4자리(입학 연도)"><span class="m-dash">-</span><input class="ask m-n" data-f="2" value="${esc(m[2])}" placeholder="12345" maxlength="8" inputmode="numeric" autocomplete="off" aria-label="학번 뒤 자리"><button class="ibtn m-del" data-mdel="${i}" title="이 줄 지우기" aria-label="이 줄 지우기">${ic("x")}</button></div>`;
@@ -2676,6 +2677,7 @@
 
   /* ---------- 그스룸 예약 (P-019): Aside(기본, D-069) 또는 Claude in Chrome이 예약·반납하고, 앱은 결과만 보여 준다 ---------- */
   function openRoom(only) {
+    if (!ed("gsr")) return;
     document.querySelectorAll(".room-scrim").forEach((s) => s.remove());
     const publicRooms = (ui.info.edition || {}).name === "public";
     const prefs = !publicRooms && (ui.info.edition || {}).gsr_prefs !== false;  // full build: saved companions prefill the form
@@ -2913,6 +2915,7 @@
     load();
   }
 
+/* owner-room:end */
   function openSearch() {
     if (document.querySelector(".search-panel")) return;
     const scrim = document.createElement("div");
@@ -3214,7 +3217,7 @@
     document.addEventListener("keydown", htmlKeys);
     $("htmlFrame").addEventListener("load", noteFrameLoaded);
     $("htmlOpen").onclick = async () => { const n = ui.htmlPages && ui.htmlPages[+$("htmlSel").value || 0]; if (n) { const r = await api.open_path(n.path); if (!r.ok) toast(r.error); } };
-    $("roomBtn").onclick = () => openRoom();
+/* owner-room:start */    $("roomBtn").onclick = () => openRoom();/* owner-room:end */
     $("examChip").onclick = () => openExam();
     $("capBtn").onclick = () => onCaptions();
     $("sideViewBtn").onclick = () => sideView(true);
@@ -3474,9 +3477,9 @@
 
   function applyLabs() {
     // the public edition has no 질의응답 and no 자막 buttons (user 2026-11-14); the owner's app keeps both
-    [["qaBtn", "qa"], ["capBtn", "captions"], ["maiHint", "mai"]].forEach(([id, k]) => { const el = $(id); if (el && !ed(k)) { el.hidden = true; el.style.display = "none"; } });
+    [/* owner-room:start */["roomBtn", "gsr"], /* owner-room:end */["qaBtn", "qa"], ["capBtn", "captions"], ["maiHint", "mai"]].forEach(([id, k]) => { const el = $(id); if (el && !ed(k)) { el.hidden = true; el.style.display = "none"; } });
     const labs = (ui.info && ui.info.labs) || {}, feats = (ui.info && ui.info.features) || {};
-    const rules = [["roomBtn", "gsr", "gsr"]];  // the 암기장 button is gone (user 2026-11-25)
+    const rules = [/* owner-room:start */["roomBtn", "gsr", "gsr"]/* owner-room:end */];  // the 암기장 button is gone (user 2026-11-25)
     rules.forEach(([id, lab, feat]) => {
       const el = $(id); if (!el) return;
       el.hidden = !labs[lab] || !ed(lab);
@@ -3546,7 +3549,7 @@
     { id: "ai", label: "AI", icon: "spark", sections: ["ai_engine", "notices", "ailink"] },
     { id: "connect", label: "연결", icon: "link", sections: ["keys", "tools", "features"] },
     { id: "consent", label: "동의", icon: "shield", sections: ["consents"] },
-    { id: "extras", label: "선택 기능", icon: "star", sections: ["labs", "gsr"] },
+    { id: "extras", label: "선택 기능", icon: "star", sections: ["labs"/* owner-room:start */, "gsr"/* owner-room:end */] },
     { id: "about", label: "앱 정보", icon: "info", sections: ["about"] },
   ];
   const settingsView = { group: "basic", scroll: {}, folds: {}, pick: {} };
@@ -3800,18 +3803,20 @@
       s.reminders = api.reminders_get ? await api.reminders_get() : null;
       s.stay = api.stay_get ? await api.stay_get() : null;
       s.update = await api.update_status(false);
-      const gsrPrefs = s.labs.gsr && (ui.info.edition || {}).name !== "public";
+/* owner-room:start */
+      const gsrPrefs = ed("gsr") && s.labs.gsr && (ui.info.edition || {}).name !== "public";
       if (gsrPrefs && !gsr) {  // the owner's 그스룸 list and room order (full build only), loaded once and kept while typing
         const [c, r] = [await api.gsr_companions_get(), await api.gsr_rooms_get()];
         if (c.ok && r.ok) gsr = { rows: matesFrom(c.rows), rooms: { ...r.rooms, avoid: r.rooms.avoid.join(" "), center: r.rooms.center == null ? "" : String(r.rooms.center), floor_first: r.rooms.floor_first ? String(r.rooms.floor_first) : "" }, msg: "", rmsg: "" };
       }
       s.gsr = gsrPrefs ? gsr : null;
+/* owner-room:end */
       ui.ai = s.ai;
       if (ui.info && Array.isArray(s.features)) { ui.info.features = Object.fromEntries(s.features.map((f) => [f.id, f])); renderLive(); }
       last = s;
       draw(s);
     }
-    let gsr = null;  // 그스룸 saved companions + room order being edited (full build)
+/* owner-room:start */    let gsr = null;  // 그스룸 saved companions + room order being edited (full build)/* owner-room:end */
     const report = { plan: null, msg: "" };  // problem report: the list of what goes in is shown before it is made
     let last = null;  // the whole screen state: a "checking…" redraw reuses it (conn_status alone lacks the AI/layout parts)
     function draw(s) {
@@ -3842,8 +3847,8 @@
           (permissionRows.length ? `<div class="pick-head"><b>과목 ${permissionRows.length}개</b>${pickAll("permission", s)}</div>${foldList("permission", permissionRows, "하나씩 고르기")}` : "<small>시간표에 과목을 먼저 추가하세요.</small>"),
         cleanup: () => `<h5>녹음 자동 정리</h5>${cleanupRow(s.cleanup)}`,
         live: () => s.live ? `<h5>실시간 전사 엔진</h5><label class="permission-row">실시간 전사<select data-live-engine>${Object.entries(s.live.choices).map(([k, v]) => `<option value="${k}"${s.live.engine === k ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label><small>다음에 실시간 전사를 켤 때부터 적용됩니다. Chirp 3은 Google Cloud CLI 로그인과 프로젝트가 필요합니다.</small>` : "",
-        ai_engine: () => `<h5>AI 엔진</h5><p>전사·자료 글의 정리와 그스룸 지시 해석에 쓸 엔진입니다. 녹음 전사는 별도 Google/Groq 연결을 씁니다.</p>
-          ${[["default", "기본"], ["notes", "정리본·HTML 도우미"], ["gsr_chat", "그스룸 지시 해석"]].map(([key,label]) => `<label class="permission-row">${label}<select data-ai-feature="${key}">${(key === "default" ? [] : [["inherit", "기본값 따름"]]).concat(Object.entries(s.ai.choices)).map(([k,v]) => `<option value="${k}"${(s.ai.settings[key] || (key === "default" ? "codex" : "inherit")) === k ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`).join("")}
+        ai_engine: () => `<h5>AI 엔진</h5><p>전사·자료 글의 정리<!-- owner-room:start -->${ed("gsr") ? "와 그스룸 지시 해석" : ""}<!-- owner-room:end -->에 쓸 엔진입니다. 녹음 전사는 별도 Google/Groq 연결을 씁니다.</p>
+          ${[["default", "기본"], ["notes", "정리본·HTML 도우미"]/* owner-room:start */, ["gsr_chat", "그스룸 지시 해석"]/* owner-room:end */]/* owner-room:start */.filter(([key]) => key !== "gsr_chat" || ed("gsr"))/* owner-room:end */.map(([key,label]) => `<label class="permission-row">${label}<select data-ai-feature="${key}">${(key === "default" ? [] : [["inherit", "기본값 따름"]]).concat(Object.entries(s.ai.choices)).map(([k,v]) => `<option value="${k}"${(s.ai.settings[key] || (key === "default" ? "codex" : "inherit")) === k ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`).join("")}
           ${s.ai.env_override ? `<small>환경 변수로 엔진이 고정되어 있습니다.</small>` : ""}`,
         notices: () => s.notices && s.notices.ok ? noticesSection(s.notices) : `<h5>수업 중 공지 찾기</h5><p class="err">${esc((s.notices && s.notices.error) || "설정을 읽지 못했습니다")}</p>`,
         ailink: () => aiLinkSection(s.ailink),
@@ -3854,8 +3859,9 @@
         consents: () => `<h5>외부 전송 동의</h5>${moreText("consents-about", "녹음이나 전사·자료 글을 외부 서비스로 보내도 된다고 저장해 둔 동의입니다. 철회하면 다음에 보낼 때 다시 묻습니다. 이미 보낸 내용은 여기서 되돌릴 수 없습니다.", "p")}` +
           (consentRows.length ? fold("consents", "저장된 동의", consentRows.map((c) => `<div class="permission-row consent-row"><span>${esc(c.label)} · ${c.all_courses ? "이름 있는 모든 과목" : esc(c.course)}${c.granted_at ? `<small>(${new Date(c.granted_at).toLocaleDateString("ko-KR")} 동의)</small>` : ""}</span><button class="ghost" data-a="consent-revoke" data-provider="${esc(c.provider)}" data-course="${esc(c.course)}">철회</button></div>`).join(""), { count: `${consentRows.length}건`, cls: "consent-list" })
             : "<small>저장된 동의가 없습니다. 보낼 때마다 먼저 묻습니다.</small>"),
-        labs: () => `<h5>실험실 (선택 기능)</h5><div class="labs">${Object.entries(s.lab_names).map(([k, name]) => `<label class="dlg-check"><input type="checkbox" data-lab="${esc(k)}"${s.labs[k] ? " checked" : ""}> ${esc(name)}</label>`).join("")}
+        labs: () => `<h5>실험실 (선택 기능)</h5><div class="labs">${Object.entries(s.lab_names).filter(([k]) => ed(k)).map(([k, name]) => `<label class="dlg-check"><input type="checkbox" data-lab="${esc(k)}"${s.labs[k] ? " checked" : ""}> ${esc(name)}</label>`).join("")}
           <small>켜면 왼쪽 메뉴에 나타납니다. 필요한 프로그램이 없으면 '연결 › 기능 상태'에 안내가 나옵니다.</small></div>`,
+/* owner-room:start */
         gsr: () => !s.gsr ? "" : `<h5>그스룸</h5><div class="gsrc"><b>함께 쓰는 사람 (미리 채우기)</b>${moreText("gsr-mates", "예약 화면의 '함께 쓰는 사람' 칸에 미리 채워집니다. 이 PC 설정 파일에만 저장되고 앱 코드나 기록에는 들어가지 않습니다. 본인이 직접 아는 사람만 넣으세요.")}
           ${matesHtml(s.gsr.rows)}<div class="ca"><button data-a="gsrsave">저장</button><span class="cmsg">${esc(s.gsr.msg)}</span></div>
           <b>빈 방 고르는 순서</b><small>여러 방이 비어 있을 때 먼저 잡을 방입니다. 비워 두면 '예약 뒤에도 비는 방 → 방 이름순'으로 고릅니다.</small>
@@ -3865,6 +3871,7 @@
             <label class="dlg-check"><input type="checkbox" data-g="even_first"${s.gsr.rooms.even_first ? " checked" : ""}> 짝수 방 먼저</label>
             <label class="dlg-check"><input type="checkbox" data-g="prefer_monitor"${s.gsr.rooms.prefer_monitor ? " checked" : ""}> 모니터 있는 방 먼저</label></div>
           <div class="ca"><button data-a="gsrrooms">순서 저장</button><span class="cmsg">${esc(s.gsr.rmsg)}</span></div></div>`,
+/* owner-room:end */
         about: () => aboutSection(s.about, report),
       };
       const group = SETTINGS_GROUPS.find((g) => g.id === settingsView.group) || SETTINGS_GROUPS[0];
@@ -4033,11 +4040,13 @@
       const r = await api.lab_set(box.dataset.lab, box.checked);
       if (r.ok) { ui.info.labs = r.labs; applyLabs(); await load(); } else toast(r.error);
     });
+/* owner-room:start */
     scrim.addEventListener("input", (e) => {
       if (!gsr) return;
       if (matesInput(e, gsr.rows)) return;
       const g = e.target.closest("[data-g]"); if (g) gsr.rooms[g.dataset.g] = g.type === "checkbox" ? g.checked : g.value;
     });
+/* owner-room:end */
     scrim.addEventListener("toggle", (e) => {  // toggle does not bubble: listen in the capture phase
       if (e.target.matches && e.target.matches("details[data-fold]")) settingsView.folds[e.target.dataset.fold] = e.target.open;
     }, true);
@@ -4051,7 +4060,7 @@
       const now = scrim.querySelector(`.set-tab[data-id="${ids[next]}"]`); if (now) now.focus();
     });
     scrim.addEventListener("click", async (e) => {
-      if (gsr && matesClick(e.target, gsr.rows)) return draw(last);
+/* owner-room:start */      if (gsr && matesClick(e.target, gsr.rows)) return draw(last);/* owner-room:end */
       const b = e.target.closest("button[data-a]");
       if (!b) { if (e.target === scrim) scrim.remove(); return; }
       const a = b.dataset.a, row = b.closest(".conn"), id = row ? row.dataset.id : b.dataset.id;
@@ -4107,11 +4116,13 @@
         const r = await api.report_make();
         report.msg = r.ok ? `만들었습니다: ${r.name} (탐색기에 표시)` : r.error; report.plan = null; return draw(last);
       }
+/* owner-room:start */
       if (a === "gsrsave" && gsr) { const r = await api.gsr_companions_set(matesText(gsr.rows)); gsr.msg = r.ok ? `저장했습니다(${r.count}명)` : r.error; return draw(last); }
       if (a === "gsrrooms" && gsr) {
         const q = gsr.rooms, r = await api.gsr_rooms_set({ floor_first: q.floor_first, even_first: !!q.even_first, avoid: q.avoid, center: String(q.center).trim(), prefer_monitor: !!q.prefer_monitor });
         gsr.rmsg = r.ok ? "저장했습니다" : r.error; return draw(last);
       }
+/* owner-room:end */
       if (a === "help" || a === "thelp") { await api.conn_open_help(id); return; }
       if (a === "etlsite") {  // another school's Canvas (2026-11-20); blank = SNU's eTL. The old token is not sent to a new site.
         const k = (last && last.keys || []).find((x) => x.id === "etl"), now = k && k.site && !k.site.default ? k.site.base : "";

@@ -94,6 +94,10 @@ def open_library(root):
 
 def open_room(backend):
     """그스룸 서비스(P-019). 실패해도 녹음은 그대로 쓴다."""
+    from lecturehub.core import edition
+
+    if not edition.has("gsr"):
+        return None
     try:
         from lecturehub.booking.service import RoomService
 
@@ -164,17 +168,25 @@ class Api:
 
     # 그스룸 saved companions and room order (full build only; backend refuses in public)
     def gsr_companions_get(self):
+        if (off := self._room_off()) is not None:
+            return off
         return self._backend.gsr_companions_get()
 
     def gsr_companions_set(self, text):
+        if (off := self._room_off()) is not None:
+            return off
         if not isinstance(text, (str, list)):
             return {"ok": False, "error": "형식이 맞지 않습니다"}
         return self._backend.gsr_companions_set(text)
 
     def gsr_rooms_get(self):
+        if (off := self._room_off()) is not None:
+            return off
         return self._backend.gsr_rooms_get()
 
     def gsr_rooms_set(self, prefs):
+        if (off := self._room_off()) is not None:
+            return off
         if not isinstance(prefs, dict):
             return {"ok": False, "error": "형식이 맞지 않습니다"}
         return self._backend.gsr_rooms_set(prefs)
@@ -1752,14 +1764,26 @@ class Api:
             return auth
         return self._library.note_claude(lecture_id, consent_provider=auth["provider"])
     # 그스룸 (P-019): Claude in Chrome 외부 어댑터(D-003)로 예약·반납. 네트워크 작업이라 녹음 중에도 허용
+    @staticmethod
+    def _room_off():
+        from lecturehub.core import edition
+
+        return None if edition.has("gsr") else {"ok": False, "state": "disabled", "error": "공개판에 포함되지 않은 기능입니다."}
+
     def room(self):
+        if (off := self._room_off()) is not None:
+            return off
         return self._room.state() if self._room else {"ok": False, "error": "그스룸 기능을 불러오지 못했습니다"}
 
     def room_refresh(self):
+        if (off := self._room_off()) is not None:
+            return off
         return self._room.refresh() if self._room else self.room()
 
     def room_book(self, day, start, use="과제", room=None, hours=3, companions=""):
         """``companions``: the '이름 학번' lines typed for this booking only (never saved, never logged)."""
+        if (off := self._room_off()) is not None:
+            return off
         from lecturehub.core import settings
 
         if not self._room:
@@ -1782,12 +1806,18 @@ class Api:
         return self._room.book(*args, hours=hours, confirmed=True, companions=mates)
 
     def room_return(self, booking_id):
+        if (off := self._room_off()) is not None:
+            return off
         return self._room.return_now(str(booking_id)) if self._room else self.room()
 
     def room_cancel(self, ids):
+        if (off := self._room_off()) is not None:
+            return off
         return self._room.cancel(ids) if self._room else self.room()
 
     def room_chat(self, text):
+        if (off := self._room_off()) is not None:
+            return off
         from lecturehub.ai import selected
 
         try:
@@ -1803,15 +1833,21 @@ class Api:
         return self._room.chat(str(text or "")) if self._room else self.room()
 
     def room_chat_confirm(self, intent, ids, booking=None, companions=""):
+        if (off := self._room_off()) is not None:
+            return off
         if str(intent) == "book" and isinstance(booking, dict):
             return self.room_book(booking.get("day", ""), booking.get("start", ""), booking.get("use", "과제"),
                                   booking.get("room") or None, booking.get("hours", 3), companions)
         return self._room.confirm(str(intent), ids or []) if self._room else self.room()
 
     def room_stop(self):
+        if (off := self._room_off()) is not None:
+            return off
         return self._room.stop_job() if self._room else self.room()
 
     def room_rules(self, rules, auto_return=True):
+        if (off := self._room_off()) is not None:
+            return off
         return self._room.save_rules(rules or [], bool(auto_return)) if self._room else self.room()
 
     def _attach_media(self, media):
