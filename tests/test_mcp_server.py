@@ -47,7 +47,7 @@ def test_MCP_PROTO_001_initialize_negotiates_the_version(asked, answer):
 def test_MCP_PROTO_002_tools_list_has_eight_strict_schemas_with_korean_descriptions():
     listed = ready().handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]
     assert [t["name"] for t in listed] == ["list_courses", "list_lectures", "search", "get_transcript", "get_note",
-                                           "get_material", "list_calendar", "list_announcements"]
+                                           "get_material", "list_calendar", "list_announcements", "list_assignments"]
     for tool in listed:
         schema = tool["inputSchema"]
         assert schema["type"] == "object" and schema["additionalProperties"] is False, tool["name"]
@@ -200,7 +200,7 @@ def test_MCP_SELFCHECK_step_starts_the_worker_and_talks_json_rpc(tmp_path, monke
     monkeypatch.setattr(proc, "console_python", lambda: sys.executable)
     monkeypatch.setenv("PYTHONPATH", _child_env(root)["PYTHONPATH"])
     detail = selfcheck._ai_link(root)
-    assert detail.startswith("도구 8개, 과목 1개")
+    assert detail.startswith("도구 9개, 과목 1개")
     assert settings.ai_link()["enabled"]
 
 

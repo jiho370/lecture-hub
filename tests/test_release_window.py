@@ -483,7 +483,15 @@ function miniPage() {  // mini.html: its inline script against a stub page and a
       consent_list: async () => ({ rows: courses.map((c) => ({ provider: "ai_app_link", course: c, label: "AI 앱 연결" })) }),
       update_status: async () => ({ possible: true, on: true }),
       ai_link_status: async () => ({ ok: true, enabled: true, courses: courses.map((c) => ({ course: c, allowed: false })), codex: "A", claude_desktop: "B", claude_code: "C" }),
-      notices_setting_get: async () => ({ ok: true, on: true, engine: "codex", codex_found: true, courses: courses.map((c) => ({ course: c, allowed: false })), needs_consent: [courses[0]] }),
+      notices_setting_get: async () => ({ ok: true, on: true, engine: "codex", codex_found: true, courses: courses.map((c) => ({ course: c, allowed: false })), needs_consent: [courses[0]],
+        etl_courses: courses.map((c, i) => ({ course: c, allowed: i === 1 })), etl_needs_consent: [courses[2]] }),
+      etl_notify_get: async () => ({ ok: true, switches: { assignment_new: true, due_changed: true, files_new: false },
+        labels: { assignment_new: "새 eTL 과제", due_changed: "eTL 과제 마감이 바뀜", files_new: "eTL에 새 강의자료" } }),
+      etl_notify_set: async (kind, on) => { calls.push(["notify", kind, on]); return { ok: true, switches: {}, labels: { [kind]: "LABEL" } }; },
+      etl_notices_allow_all: async (names, t) => { calls.push(["etl_all", names.length, t]); return { ok: true }; },
+      consent_confirm: async (p, c) => { calls.push(["consent_one", p, c]); return { ok: true, yes: true, token: "ONE" }; },
+      etl_notices_allow: async (c, t) => { calls.push(["etl_one", c, t]); return { ok: true }; },
+      consent_revoke: async (p, c) => { calls.push(["revoke_one", p, c]); return { ok: true }; },
       consent_confirm_many: async (p, names) => { calls.push(["consent_many", p, names.length]); return { ok: true, yes: true, token: "C" }; },
       ai_link_allow_all: async (names, t) => { calls.push(["link_all", names.length, t]); return { ok: true }; },
       notices_allow_all: async (names, t) => { calls.push(["notices_all", names.length, t]); return { ok: true }; },
@@ -534,7 +542,30 @@ function miniPage() {  // mini.html: its inline script against a stub page and a
     await press("pick-all", { id: "permission", to: "state" });  // already all 금지
     await press("pick-all", { id: "ailink", to: "on" });
     await press("pick-all", { id: "notices", to: "off" });  // none allowed: nothing to take back
-    out.calls = calls; out.toasts = toasts;
+    out.calls = calls.slice(); out.toasts = toasts.slice();
+    // eTL (D-077): announcements list (its own consent) all at once and one by one; a notification switch
+    const before = calls.length;
+    await press("pick-all", { id: "etlnotices", to: "on" });
+    await change({ checked: true, closest: (sel) => (sel === "[data-etlnotices-course]" ? { checked: true, dataset: { etlnoticesCourse: courses[0] } } : null) });
+    await change({ checked: false, closest: (sel) => (sel === "[data-etlnotices-course]" ? { checked: false, dataset: { etlnoticesCourse: courses[1] } } : null) });
+    await change({ closest: (sel) => (sel === "[data-etl-notify]" ? { checked: true, dataset: { etlNotify: "files_new" } } : null) });
+    out.etl_calls = calls.slice(before); out.etl_toasts = toasts.slice(out.toasts.length);
+  } else if (mode === "etlrows") {  // the start screen's 마감·시험 list with eTL submission state (D-077)
+    const settingsView = { folds: {} }, el = { innerHTML: "" };
+    const helpers = cut(src, "  const evMissing = (e) =>", "  async function renderHome() {");
+    const foldSrc = cut(src, "  function fold(key, summary, inner,", "  function foldList(");
+    const todoSrc = cut(src, "  function renderTodo(r) {", "  /* eTL on the home list:");
+    const env = { esc, settingsView, ic: (n) => `<svg data-i="${n}"></svg>`, mdText: (x) => String(x), dday: (d) => "D-" + d, hhmm: () => "",
+      $: () => el, etlTodo: () => "", ui: { info: { today_iso: "2026-11-25", today: [] }, side: null } };
+    const names = Object.keys(env);
+    const made = new Function(...names, helpers + foldSrc + todoSrc + "\n return { renderTodo, evClass, evLabel, etlAge, missingRow, submittedRow, agoText };")(...names.map((n) => env[n]));
+    const view = JSON.parse(fs.readFileSync(process.argv[5], "utf8"));
+    view.etl_at = Date.now() / 1000 - 3 * 3600;
+    made.renderTodo(view);
+    out.todo = el.innerHTML;
+    out.cls = view.upcoming.map(made.evClass); out.label = view.upcoming.map(made.evLabel);
+    out.age = made.etlAge(view); out.none = made.etlAge({});
+    settingsView.folds["todo-submitted"] = true; made.renderTodo(view); out.todo_open = el.innerHTML;
   } else if (mode === "range") {  // the range card's [끝 지점 조정]: a typed clock time becomes an audio position
     const body = cut(src, "  const wall = (t0, ms) =>", "  /* manual cut of any recording");
     const MIN = 60000, t0 = new Date(2026, 10, 17, 10, 0, 0).getTime();
@@ -876,3 +907,52 @@ def test_every_per_course_list_has_an_all_at_once_control(tmp_path):
     assert seen["states_after_allowed"] == ["allowed"] and seen["states_after_forbidden"] == ["forbidden"]
     assert seen["toasts"][0] == "모든 과목에 줄 상태를 먼저 고르세요"
     assert "이미 모든 과목이 '금지'입니다" in seen["toasts"] and seen["toasts"][-1] == "고른 과목이 없습니다"
+
+
+@needs_node
+def test_UI_ETL_001_notification_switches_and_the_etl_notice_consent_list(tmp_path):
+    """D-077: settings › 기본 › 알림 has one switch per kind of eTL change (as saved); settings › AI has the eTL
+    announcement list with its own consent (separate provider), [모두 선택]/[모두 해제] through the shared helper, a
+    native dialog per course, and the courses that still need consent."""
+    seen = _node(tmp_path, "groups")
+    basic, ai = seen["html_basic"], seen["html_ai"]
+    for kind in ("assignment_new", "due_changed"):
+        assert f'data-etl-notify="{kind}" checked' in basic
+    assert 'data-etl-notify="files_new">' in basic  # saved as off: drawn off
+    assert "eTL에 새 강의자료 알리기" in basic and "AI를 쓰지 않고" in basic
+    assert 'data-id="etlnotices" data-to="on"' in ai and 'data-id="etlnotices" data-to="off"' in ai
+    assert 'data-etlnotices-course="합성과목 2" checked' in ai and 'data-etlnotices-course="합성과목 1">' in ai
+    assert "eTL 공지 허용이 필요한 과목: 합성과목 3" in ai
+    assert ai.index("ChatGPT(Codex)로 보낼 과목") < ai.index("eTL 공지도 ChatGPT(Codex)로 보낼 과목")
+    assert "첨부 파일, 고르지 않은 과목, 소리는 보내지 않습니다" in ai
+    assert seen["etl_calls"] == [
+        ["consent_many", "codex_etl_notices", 9], ["etl_all", 9, "C"],  # one was allowed already
+        ["consent_one", "codex_etl_notices", "합성과목 1"], ["etl_one", "합성과목 1", "ONE"],
+        ["revoke_one", "codex_etl_notices", "합성과목 2"],
+        ["notify", "files_new", True]]
+    assert seen["etl_toasts"][-1] == "LABEL: 알려 줍니다"
+
+
+@needs_node
+def test_UI_ETL_002_start_screen_shows_missing_in_red_and_folds_handed_in_work(tmp_path):
+    view = {"events": [], "exceptions": [], "candidates": [],
+            "upcoming": [{"id": 1, "kind": "assignment", "kind_label": "과제", "title": "합성 과제 A", "course": "합성과목",
+                          "date": "2026-11-27", "d_day": 2, "start_ms": None, "source": "etl",
+                          "submission": {"state": "missing", "label": "누락", "done": False, "late": False}},
+                         {"id": 2, "kind": "exam", "kind_label": "시험", "title": "합성 시험", "course": "합성과목",
+                          "date": "2026-12-01", "d_day": 6, "start_ms": None, "source": "user"}],
+            "submitted": [{"id": 3, "kind": "assignment", "kind_label": "과제", "title": "합성 과제 B", "course": "합성과목",
+                           "date": "2026-11-26", "source": "etl",
+                           "submission": {"state": "submitted", "label": "제출함", "done": True, "late": True,
+                                          "submitted_at": "2026-11-24T21:05"}}],
+            "missing": [{"id": "etl:9", "course": "합성과목", "title": "합성 과제 C", "due": "2026-11-20T23:59", "url": "u"}]}
+    seen = _node(tmp_path, "etlrows", view)
+    todo = seen["todo"]
+    assert seen["cls"][0].endswith(" missing") and seen["label"] == ["누락", "시험"]
+    assert '<span class="dd missing">누락</span>' in todo and "합성 과제 C" in todo and "eTL에서 아직 안 냄" in todo
+    assert todo.index("합성 과제 C") < todo.index("합성 시험")  # missing first
+    assert 'data-fold="todo-submitted"' in todo and "1건" in todo and 'data-fold="todo-submitted" open' not in todo
+    assert "늦게 냄" in todo and "11/24 21:05 냄" in todo
+    assert 'data-fold="todo-submitted" open' in seen["todo_open"]  # the fold state is kept
+    assert seen["age"] == "eTL 3시간 전에 받은 정보" and seen["none"] == ""
+    assert "eTL 3시간 전에 받은 정보" in todo

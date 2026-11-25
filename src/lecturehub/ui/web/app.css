@@ -497,6 +497,25 @@ body.home-view #r-tr{display:none!important}
 .td .what small{display:block;color:var(--faint);font-size:12px}
 .td .st{font-size:12px;color:var(--faint);white-space:nowrap}
 .todo .none{color:var(--faint);font-size:13px;padding:6px 10px}
+/* eTL submission state (D-077): 누락 in red, handed-in work folded under "제출함 N건", how old the stored list is */
+.td .dd.missing,.cal-side .up .dd.missing{color:var(--rec)}
+.td.miss .dd{background:var(--rec-soft);border-radius:6px;padding:1px 6px;text-align:center}
+.td.sub .what{color:var(--sub)}
+.late{color:var(--warn);font-weight:600}
+.todo .sl small.age,.cal-side .sl small.age{font-weight:400;color:var(--faint);margin-left:6px}
+.cal-side .sl.miss-h{color:var(--rec)}
+.cal-grid .ev.missing{background:var(--rec-soft);color:var(--rec);font-weight:600}
+.todo details.fold,.cal-side details.fold{margin:4px 0}
+.todo details.fold>summary,.cal-side details.fold>summary{list-style:none;display:flex;align-items:center;gap:8px;min-height:32px;padding:4px 6px;cursor:pointer;font-size:12px;color:var(--faint);border-radius:6px}
+.todo details.fold>summary::-webkit-details-marker,.cal-side details.fold>summary::-webkit-details-marker{display:none}
+.todo details.fold>summary svg.ic,.cal-side details.fold>summary svg.ic{flex:none;width:12px;height:12px;transition:transform .15s var(--ease)}
+.todo details.fold[open]>summary svg.ic,.cal-side details.fold[open]>summary svg.ic{transform:rotate(90deg)}
+.todo details.fold>summary .fold-n,.cal-side details.fold>summary .fold-n{color:var(--sub)}
+.todo details.fold>summary:hover,.cal-side details.fold>summary:hover{background:var(--panel-2)}
+.scrim.setup .etl-notify{display:flex;flex-direction:column;gap:2px;margin:8px 0}
+.scrim.setup .etl-notify b{font-size:13px;font-weight:600}
+.scrim.setup .etl-notify small{color:var(--sub)}
+.nb-item.warn-item .nb-head b{color:var(--warn)}
 
 /* second source on its own, next to the record button (user 2026-09-29) */
 .recrow{display:flex;align-items:center;gap:8px}

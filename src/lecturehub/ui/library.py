@@ -730,7 +730,10 @@ class Library:
             view = calendar_events.month_view(connection, int(year), int(month), today)
             view["courses"] = [{"id": r[0], "folder": r[1]} for r in
                                connection.execute("SELECT id, folder_name FROM Course ORDER BY rowid")]
-        return view
+        from lecturehub.index import etl_submissions
+
+        # D-077: handed-in eTL assignments leave the grid and lists (kept under "제출함"), missing ones say 누락
+        return etl_submissions.annotate(view, self.root)
 
     @_safe
     def calendar_add(self, values: dict) -> dict:
@@ -962,24 +965,77 @@ class Library:
         with self._open() as connection, connection:
             return exam_prep.answer(connection, item_id, str(given or ""), None if correct is None else bool(correct))
 
+    def _etl_pull(self) -> dict:
+        """Fetch eTL deadlines with my submission states (at most every few hours, ``etl_sync.MIN_INTERVAL_S``; when
+        connected), with them the announcements and file lists (lists only, nothing is downloaded), and import the
+        deadlines into the calendar. Returns the import's counts."""
+        from lecturehub.index import calendar_events, etl_sync
+
+        synced = etl_sync.sync(self.root)  # failures are kept in etl\sync.json
+        if synced.get("state") == "synced":
+            from lecturehub.index import etl_files
+
+            try:
+                etl_files.refresh(self.root, etl_sync.load_token())
+            except Exception:  # noqa: BLE001, S110 - the deadlines above are what must not fail
+                pass
+        with self._open() as connection, connection:
+            return calendar_events.import_etl(connection, self.root / "_lecturehub" / "etl" / "assignments.json")
+
+    def etl_auto(self) -> dict:
+        """The 10-minute round of the window (never while recording — the caller checks): the eTL lists when due
+        (``etl_sync.sync`` itself waits ``MIN_INTERVAL_S`` between fetches), so new assignments, changed due dates,
+        submissions and new files are seen while the app stays open (D-077)."""
+        if not self.path.is_file():
+            return {"ok": False, "error": "no library"}
+        try:
+            return {"ok": True, "etl": self._etl_pull()}
+        except Exception as exc:  # noqa: BLE001 - tried again next round
+            return {"ok": False, "error": str(exc)}
+
+    # ---------- eTL news told by a Windows notification (index/etl_news.py, D-077)
+    def etl_news_collect(self) -> list[dict]:
+        """What is new in the stored eTL lists since the last look; the window tells it (not while recording)."""
+        from lecturehub.index import etl_news
+
+        try:
+            return [{**n, "line": etl_news.line(n)} for n in etl_news.collect(self.root)]
+        except Exception:  # noqa: BLE001 - nothing to tell this round; the record is unchanged
+            return []
+
+    @staticmethod
+    def etl_notify(kind: str | None = None, on: bool | None = None) -> dict:
+        """The notification switches (settings › 기본 › 알림); with ``kind``, set that one. The window's recording path
+        does not import ``index`` (D-050), so it asks here."""
+        from lecturehub.index import etl_news
+
+        try:
+            switches = etl_news.switches() if kind is None else etl_news.set_switch(str(kind), bool(on))
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        return {"ok": True, "switches": switches, "labels": dict(etl_news.SWITCHES)}
+
+    @_safe
+    def etl_news_new(self) -> dict:
+        from lecturehub.index import etl_news
+
+        return {"items": etl_news.unseen(self.root)}
+
+    @_safe
+    def etl_news_seen(self, keys: list) -> dict:
+        from lecturehub.index import etl_news
+
+        return {"seen": etl_news.mark_seen(self.root, [str(k) for k in keys or []])}
+
     def calendar_refresh(self) -> dict:
         """App start (not while recording): fetch eTL deadlines (when connected), import them and find new
         spoken dates. Errors are returned."""
-        from lecturehub.index import calendar_events, etl_sync
+        from lecturehub.index import calendar_events
 
         if not self.path.is_file():
             return {"ok": False, "error": "no library"}
         try:
-            synced = etl_sync.sync(self.root)  # at most every few hours; failures are kept in etl\sync.json
-            if synced.get("state") == "synced":  # announcements and file lists with it (lists only, nothing is fetched)
-                from lecturehub.index import etl_files
-
-                try:
-                    etl_files.refresh(self.root, etl_sync.load_token())
-                except Exception:  # noqa: BLE001, S110 - the deadlines above are what must not fail
-                    pass
-            with self._open() as connection, connection:
-                etl = calendar_events.import_etl(connection, self.root / "_lecturehub" / "etl" / "assignments.json")
+            etl = self._etl_pull()
             board_new = self.etl_board_auto()  # course boards once a day; new posts are told (user 2026-11-20)
             from datetime import datetime
 
@@ -1035,6 +1091,18 @@ class Library:
                 result = class_notices.scan(connection, self.root, today, force=bool(force),
                                             lecture_ids=list(lecture_ids) if lecture_ids else None,
                                             busy=recording, stop=stop)
+            if not (force or lecture_ids or result.get("recording") or result.get("stopped")):
+                # eTL announcements through the same Codex path, with their own per-course consent (D-077). Its
+                # findings join "added" so the banner and the Windows notification tell them the same way.
+                from lecturehub.index import etl_notices
+
+                try:
+                    with self._open() as connection, connection:
+                        etl = etl_notices.scan(connection, self.root, today, busy=recording, stop=stop)
+                except Exception as exc:  # noqa: BLE001 - the transcript reading above stands
+                    etl = {"error": str(exc), "added": []}
+                result = {**result, "added": list(result.get("added") or []) + list(etl.get("added") or []),
+                          "etl": etl}
             return {"ok": True, **result}
         except Exception as exc:  # noqa: BLE001 - no key, consent file broken, …: shown, never raised
             return {"ok": False, "error": str(exc)}
@@ -1078,12 +1146,17 @@ class Library:
             found = CodexEngine().available()
         except Exception:  # noqa: BLE001 - shown as not found
             found = False
+        from lecturehub.index import etl_notices
+
+        etl_last = etl_notices.status(self.root)  # eTL announcements through Codex (D-077): the last round's word
         return {"on": on, **use, "engine": name, "engines": dict(class_notices.ENGINES),
                 "default_engine": class_notices.default_engine(), "codex_found": found,
                 "unavailable": last.get("unavailable") if last.get("engine") == name else None,
                 "needs_consent": [c for c in last.get("needs_consent") or [] if isinstance(c, str)]
                 if last.get("engine") == name == "codex" else [],
-                "recording_held": bool(last.get("recording")) if last.get("engine") == name else False}
+                "recording_held": bool(last.get("recording")) if last.get("engine") == name else False,
+                "etl_needs_consent": [c for c in etl_last.get("needs_consent") or [] if isinstance(c, str)]
+                if name == "codex" else []}
 
     @_safe
     def notices(self, today: date) -> dict:

@@ -124,7 +124,7 @@ def test_assignments_from_another_school(tmp_path):
     pages = {
         f"{site}/api/v1/courses?enrollment_state=active&per_page=100": [{"id": 7, "name": "[26-2] 도시계획론 01분반"},
                                                                          {"id": 8, "name": "Chemistry"}],
-        f"{site}/api/v1/courses/7/assignments?per_page=100&order_by=due_at": [
+        f"{site}/api/v1/courses/7/assignments?per_page=100&order_by=due_at&include[]=submission": [  # D-077
             {"id": 1, "name": "과제 1", "due_at": "2026-11-30T14:59:00Z", "html_url": f"{site}/courses/7/assignments/1"}],
     }
     found = etl_sync.fetch_assignments(root, "t", fetch=lambda url, token: (pages[url], None))
