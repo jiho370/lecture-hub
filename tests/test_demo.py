@@ -1,4 +1,4 @@
-"""Trial semester: built in a scratch folder, the real pipeline runs and throws out the made-up sentence."""
+"""D-085 example semester: invented source files and real extraction / evidence validation."""
 import shutil
 from contextlib import closing
 from datetime import datetime, timedelta
@@ -12,16 +12,21 @@ pytestmark = pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ff
 
 
 def test_trial_semester_has_a_recording_transcript_slides_and_a_checked_note(tmp_path):
-    dest = tmp_path / "체험 학기"
+    dest = tmp_path / "예시 학기"
     result = demo.make(dest, now=datetime(2026, 11, 13, 14, 0).astimezone())
-    assert result["state"] == "made" and result["rejected"] == 1  # the made-up sentence (b06) is thrown out
+    assert result["state"] == "made" and result["rejected"] == 0
     note = open(result["note"], encoding="utf-8").read()
-    assert "레이놀즈 수를 항상 4000" not in note and "약 4.08 m" in note and '<li id="fn' in note
+    assert "유출계수는 항상 2" not in note and "16.68 m³/s" in note and '<li id="fn' in note
     with closing(db.connect(dest / "_lecturehub" / "lecturehub.sqlite")) as c:
-        assert c.execute("SELECT count(*) FROM MediaAsset WHERE origin='app_mic'").fetchone()[0] == 1
-        assert c.execute("SELECT count(*) FROM Transcript").fetchone()[0] == 1
-        assert c.execute("SELECT count(*) FROM Material").fetchone()[0] == 1
-        assert c.execute("SELECT count(*) FROM StudyArtifact WHERE kind='note'").fetchone()[0] == 1
+        from lecturehub.index import lectures
+
+        assert f"수문학 {lectures.label(c, result['lecture_id'])} 정리본" in note
+        assert c.execute("SELECT count(*) FROM MediaAsset WHERE origin='app_mic'").fetchone()[0] >= 60
+        assert c.execute("SELECT count(*) FROM Lecture WHERE id NOT IN (SELECT lecture_id FROM MediaAsset)").fetchone()[0] == 3
+        assert c.execute("SELECT min(duration_ms) FROM MediaAsset").fetchone()[0] == 3000000
+        assert c.execute("SELECT count(*) FROM Transcript").fetchone()[0] == 3
+        assert c.execute("SELECT count(*) FROM Material").fetchone()[0] == 4
+        assert c.execute("SELECT count(*) FROM StudyArtifact WHERE kind='note'").fetchone()[0] == 2
     assert demo.make(dest)["state"] == "ready"  # second run reuses it
 
 
@@ -39,10 +44,10 @@ def test_trial_writes_a_recorder_config_and_leaving_it_replaces_that_config(tmp_
     assert "recordings" in config and str(made["root"]).replace("\\", "/") in config.replace("\\\\", "/").replace("\\", "/")
     real = tmp_path / "real"
     real.mkdir()
-    done = setup.apply(str(real), "26-2", [{"name": "구조역학", "slots": [{"day": "월", "start": "09:00", "end": "10:15"}]}])
+    done = setup.apply(str(real), "26-2", [{"name": "토질역학", "slots": [{"day": "월", "start": "09:00", "end": "10:15"}]}])
     assert done["ok"] and not settings.get("trial")
     config = (tmp_path / "app" / "recorder.toml").read_text(encoding="utf-8")
-    assert "체험" not in config and str(real / "26-2").replace("\\", "/") in config.replace("\\\\", "/").replace("\\", "/")
+    assert "예시" not in config and str(real / "26-2").replace("\\", "/") in config.replace("\\\\", "/").replace("\\", "/")
 
 
 def test_trial_110_showcase_has_quotes_submissions_week_and_real_undo(tmp_path):
@@ -52,7 +57,7 @@ def test_trial_110_showcase_has_quotes_submissions_week_and_real_undo(tmp_path):
     from lecturehub.ui.library import Library
 
     now = datetime(2026, 11, 26, 10, 0).astimezone()
-    dest = tmp_path / "한글 공백 (체험)"
+    dest = tmp_path / "한글 공백 (예시)"
     demo.make(dest, now=now)
     lib = Library(dest)
     week = lib.week_view(now)
@@ -68,10 +73,25 @@ def test_trial_110_showcase_has_quotes_submissions_week_and_real_undo(tmp_path):
     assert all(c["evidence"]["quote"] for c in calendar["candidates"])
     items = etl_submissions.items(dest)
     assert sum(etl_submissions.state(i["submission"]) == "submitted" for i in items) == 2
-    assert datetime.fromisoformat(items[0]["due"]) - now.replace(tzinfo=None) == timedelta(hours=12)
+    assert datetime.fromisoformat(items[0]["due"]) - now.replace(tzinfo=None) == timedelta(hours=13, minutes=59)
     rows = changes.recent(dest)
-    assert len(rows) == 3 and all(r["undoable"] for r in rows)
+    assert len(rows) == 4 and all(r["undoable"] for r in rows)
     assert changes.undo(dest, rows[0]["id"])["ok"]
     assert changes.recent(dest)[0]["undone"]
     assert demo.make(dest, now=now)["state"] == "ready"
-    assert len(changes.recent(dest)) == 3
+    assert len(changes.recent(dest)) == 4
+    # D-085: relative dates resolve from the dated lecture, including "그 주 금요일".
+    quiz = next(c for c in calendar["candidates"] if c["kind"] == "quiz")
+    moved = next(c for c in calendar["candidates"] if c["kind"] == "closure")
+    assert quiz["date"] == "2026-12-02" and moved["date"] == "2026-12-04"
+    assert moved["evidence"]["at_ms"] == 2060000
+    assert any(c.get("room") == "301호" for c in classes if c["kind"] == "보강")
+    assert {r["tool"] for r in rows} == {"add_calendar_event", "save_note", "add_schedule_change", "request_notice_rescan"}
+    with closing(db.connect(dest / "_lecturehub" / "lecturehub.sqlite")) as c:
+        assert {r[0] for r in c.execute("SELECT folder_name FROM Course")} == set(demo.COURSES)
+        assert c.execute("SELECT count(*) FROM Lecture").fetchone()[0] >= 60
+        assert all(20 <= r[0] <= 40 for r in c.execute("SELECT count(*) FROM TranscriptSegment GROUP BY transcript_id"))
+        assert c.execute("SELECT count(*) FROM MaterialPage WHERE length(text)>0").fetchone()[0] >= 10
+        text = " ".join(r[0] for r in c.execute("SELECT text FROM TranscriptSegment UNION ALL SELECT text FROM MaterialPage"))
+        assert not any(word in text for word in ("체험", "합성", "샘플", "테스트", "교수님 성함"))
+        assert all(word in text for word in ("유출계수", "도달시간", "단위도", "투수계수", "퀴즈"))

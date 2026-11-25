@@ -10,7 +10,7 @@ from lecturehub.core import recording_permission as permission
 from lecturehub.core import settings
 from lecturehub.index import class_notices as cn
 
-A, B, C = "합성과목 가", "합성과목 나", "유체역학 체험"
+A, B, C = "합성과목 가", "합성과목 나", "수문학"
 
 
 class _Window:
