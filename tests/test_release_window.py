@@ -457,11 +457,14 @@ function miniPage() {  // mini.html: its inline script against a stub page and a
     out.redraw = await run({ startOn: false, clickTo: true, redrawWhileSaving: true });
   } else if (mode === "groups") {  // the settings menu: groups, redraws, folds, "all at once" (user 2026-11-25)
     const body = cut(src, "  function layoutSection(L, mode, pick) {", "  /* ---------- timetable and term editor (TT-001)");
-    const many = Number(process.argv[5] ? JSON.parse(fs.readFileSync(process.argv[5], "utf8")).courses : 10);
+    const config = process.argv[5] ? JSON.parse(fs.readFileSync(process.argv[5], "utf8")) : {};
+    const many = Number(config.courses == null ? 10 : config.courses);
     const courses = Array.from({ length: many }, (_, i) => `합성과목 ${i + 1}`);
     const STATES = { allowed: "허락함", syllabus: "강의계획서 허용", unknown: "아직 확인 안 함", forbidden: "금지" };
     const perm = Object.fromEntries(courses.map((c) => [c, "unknown"])), calls = [], toasts = [], handlers = {};
     const reminders = { deadlines: true, briefing: true, muted_courses: [courses[1]] };
+    const stay = { ok: true, keep_running: null, startup: { ok: true, possible: true, store: !!config.store, enabled: config.store ? null : false } };
+    let startupFail = false;
     const scrim = { className: "", innerHTML: "", addEventListener(name, fn) { handlers[name] = fn; }, remove() {}, querySelector: () => null };
     const press = (a, data = {}) => handlers.click({ target: { closest: (sel) => (sel === "button[data-a]" ? { dataset: { a, ...data }, closest: () => null } : null) } });
     const change = (target) => handlers.change({ target: { matches: () => false, closest: () => null, dataset: {}, ...target } });
@@ -492,6 +495,11 @@ function miniPage() {  // mini.html: its inline script against a stub page and a
       etl_notify_set: async (kind, on) => { calls.push(["notify", kind, on]); return { ok: true, switches: {}, labels: { [kind]: "LABEL" } }; },
       reminders_get: async () => ({ ok: true, ...reminders, courses: courses.map((c) => ({ course: c, muted: reminders.muted_courses.includes(c) })) }),
       reminders_set: async (changes) => { calls.push(["reminders", changes]); Object.assign(reminders, changes); return api.reminders_get(); },
+      stay_get: async () => stay,
+      stay_set: async (on) => { calls.push(["stay", on]); stay.keep_running = on; return stay; },
+      startup_set: async (on) => { calls.push(["startup", on]); if (startupFail) return { ok: false, error: "합성 저장 실패" }; stay.startup.enabled = on; return { ok: true }; },
+      startup_settings: async () => { calls.push(["startup-settings"]); return { ok: true }; },
+      quit_app: async () => { calls.push(["quit-app"]); return { ok: true }; },
       etl_notices_allow_all: async (names, t) => { calls.push(["etl_all", names.length, t]); return { ok: true }; },
       consent_confirm: async (p, c) => { calls.push(["consent_one", p, c]); return { ok: true, yes: true, token: "ONE" }; },
       etl_notices_allow: async (c, t) => { calls.push(["etl_one", c, t]); return { ok: true }; },
@@ -564,6 +572,20 @@ function miniPage() {  // mini.html: its inline script against a stub page and a
     out.reminder_calls = calls.slice(remindBefore);
     handlers.toggle({ target: { matches: (sel) => sel === "details[data-fold]", dataset: { fold: "mute-courses" }, open: true } });
     await press("group", { id: "basic" }); out.mute_open = scrim.innerHTML;
+    const stayBefore = calls.length;
+    out.stay_initial = scrim.innerHTML;
+    const stayChange = async (which, checked) => change({ checked, matches: (sel) => sel === "[data-stay], [data-startup]" || sel === `[data-${which}]` });
+    await stayChange("stay", true); out.stay_on = scrim.innerHTML;
+    await stayChange("stay", false); out.stay_off = scrim.innerHTML;
+    if (config.store) { await press("startup-settings"); }
+    else {
+      await stayChange("startup", true); out.startup_on = scrim.innerHTML;
+      await stayChange("startup", false); out.startup_off = scrim.innerHTML;
+      startupFail = true; await stayChange("startup", true); out.startup_failed = scrim.innerHTML;
+      stay.startup.enabled = true; await press("refind"); out.startup_external = scrim.innerHTML;
+    }
+    await press("quit-app");
+    out.stay_calls = calls.slice(stayBefore); out.stay_toasts = toasts.slice();
   } else if (mode === "todaycard") {
     const el = { innerHTML: "", classList: { toggle() {} } }, view = JSON.parse(fs.readFileSync(process.argv[5], "utf8"));
     const body = cut(src, '  // D-081: week and day', "  async function renderHome() {");
@@ -1016,6 +1038,32 @@ def test_start_notices_stay_in_a_dialog_that_nothing_waits_for(tmp_path):
 SECTION_TITLES = ["화면", "시간표 · 학기", "폴더 구성", "알림 · 업데이트", "과목별 녹음 허락", "녹음 자동 정리", "실시간 전사 엔진",
                   "AI 엔진", "수업 중 공지 찾기", "AI 앱 연결", "계정 연결", "프로그램", "기능 상태", "외부 전송 동의",
                   "실험실 (선택 기능)", "그스룸", "앱 정보 · 문제 보고"]
+
+
+@needs_node
+def test_UI_STAY_001_both_settings_rows_save_redraw_and_read_back_actual_state(tmp_path):
+    seen = _node(tmp_path, "groups")
+    initial = seen["stay_initial"]
+    assert "창을 닫아도 알림 받기" in initial and "Windows를 켤 때 Lecture Hub도 켜기" in initial
+    assert 'data-stay>' in initial and 'data-startup>' in initial and "아직 고르지 않았습니다" in initial
+    assert "창을 숨긴 동안 포함" in initial and "아래 두 설정" in initial and "절전" in initial
+    assert 'data-stay checked' in seen["stay_on"] and 'data-stay>' in seen["stay_off"]
+    assert 'data-startup checked' in seen["startup_on"]
+    assert 'data-startup>' in seen["startup_off"] and 'data-startup>' in seen["startup_failed"]
+    assert 'data-startup checked' in seen["startup_external"]
+    assert "합성 저장 실패" in seen["stay_toasts"]
+    assert seen["stay_calls"] == [["stay", True], ["stay", False], ["startup", True],
+                                  ["startup", False], ["startup", True], ["quit-app"]]
+
+
+@needs_node
+def test_UI_STAY_002_store_has_explanation_and_opens_windows_page_without_a_fake_toggle(tmp_path):
+    seen = _node(tmp_path, "groups", {"store": True})
+    initial = seen["stay_initial"]
+    assert 'data-stay>' in initial and 'data-startup' not in initial
+    assert 'data-a="startup-settings"' in initial and "Store판은 Windows 설정" in initial
+    assert "현재 상태도 그곳에서 확인" in initial
+    assert seen["stay_calls"] == [["stay", True], ["stay", False], ["startup-settings"], ["quit-app"]]
 
 
 @needs_node

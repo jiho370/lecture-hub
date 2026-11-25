@@ -119,6 +119,33 @@ class Api:
         self._material_started = 0.0  # time.monotonic() when it was started
         self._material_lock = threading.Lock()
         self._notice_stop = threading.Event()  # set when the app closes: a running Codex notice request ends
+        self._tray = None
+        self._session_ending = False
+        self._close_prompt = threading.Lock()
+
+    def stay_get(self):
+        from lecturehub.core import startup
+
+        return {"ok": True, "keep_running": startup.close_choice(), "startup": startup.status()}
+
+    def stay_set(self, on):
+        from lecturehub.core import startup
+
+        try:
+            startup.set_close_choice(on)
+            return self.stay_get()
+        except (OSError, ValueError):
+            return {"ok": False, "error": "창을 닫은 뒤 알림 설정을 저장하지 못했습니다."}
+
+    def startup_set(self, on):
+        from lecturehub.core import startup
+
+        return startup.set_enabled(on)
+
+    def startup_settings(self):
+        from lecturehub.core import startup
+
+        return startup.open_settings()
 
     # data
     def init(self):
@@ -1708,9 +1735,12 @@ class Api:
             hwnd = self._main_hwnd()
             if hwnd:
                 import ctypes
+                from ctypes import wintypes
 
-                if ctypes.windll.user32.IsIconic(hwnd):  # it was minimized when the notice came: Show() keeps that
+                hwnd = wintypes.HWND(hwnd)
+                if ctypes.windll.user32.IsIconic(hwnd) or not ctypes.windll.user32.IsWindowVisible(hwnd):
                     self._show_main_window(SW_RESTORE)
+                ctypes.windll.user32.SetForegroundWindow(hwnd)
         except Exception:  # noqa: BLE001 - it is shown; only still on the taskbar
             applog.swallowed("큰 창 다시 펴기")
         return {"ok": True}
@@ -1778,8 +1808,11 @@ class Api:
         if sys.platform != "win32":
             return 0
         import ctypes
+        from ctypes import wintypes
 
-        return ctypes.windll.user32.FindWindowW(None, title) or 0
+        find = ctypes.windll.user32.FindWindowW
+        find.restype, find.argtypes = wintypes.HWND, (wintypes.LPCWSTR, wintypes.LPCWSTR)
+        return find(None, title) or 0
 
     def _main_out_of_sight(self) -> bool:
         """True when the main window is minimized or hidden."""
@@ -1792,7 +1825,7 @@ class Api:
         return bool(user32.IsIconic(hwnd) or not user32.IsWindowVisible(hwnd))
 
     def _show_main_window(self, command: int) -> bool:
-        """``SW_MINIMIZE`` or ``SW_RESTORE`` for the main window. Posted (ShowWindowAsync), so it neither waits on the
+        """Hide, minimize or restore the main window. Posted (ShowWindowAsync), so it neither waits on the
         window's own thread nor runs inside the closing event; SW_RESTORE brings a maximized window back maximized."""
         hwnd = self._main_hwnd()
         if hwnd:
@@ -1802,8 +1835,49 @@ class Api:
             return bool(ctypes.windll.user32.ShowWindowAsync(wintypes.HWND(hwnd), command))
         if self._main is None:
             return False
-        (self._main.minimize if command == SW_MINIMIZE else self._main.restore)()  # pywebview, when no handle
+        action = self._main.hide if command == 0 else self._main.minimize if command == SW_MINIMIZE else self._main.restore
+        action()  # pywebview, when no handle
         return True
+
+    def _desktop_ready(self, background=False):
+        """webview.start worker: native handles exist; no window-thread Invoke deadlock."""
+        from . import notify
+        from .tray import Tray
+
+        if self._quitting:
+            return
+        self._tray = Tray(self.show_main, self.quit_app, on_session=self._session_end,
+                          icon=str(ICON) if ICON.exists() else None)
+        notify.set_tray(self._tray)  # also works if the native thread becomes ready after start's timeout
+        self._tray.start()
+        if self._quitting:
+            self._tray.stop()
+            notify.set_tray(None)
+            return
+        if background and not self._quitting:
+            self._keep_open_for_reminders()
+
+    def _session_end(self, ending):
+        self._session_ending = ending
+
+    def _keep_open_for_reminders(self):
+        try:
+            if self._tray is not None and self._tray.available:
+                self._show_main_window(0)  # SW_HIDE: asynchronous, safe inside closing
+            else:
+                self._show_main_window(SW_MINIMIZE)
+        except Exception:  # a failure must never let closing kill the reminder loops
+            applog.swallowed("알림을 위해 창 내리기")
+
+    def quit_app(self):
+        """An explicit exit, reachable from tray and settings. D-050 always wins."""
+        if self._backend.recording:
+            self.show_main()
+            self._keep_open_while_recording()
+            return {"ok": False, "error": "녹음을 끝낸 뒤에 닫을 수 있습니다."}
+        self._quitting = True
+        self._main.destroy()
+        return {"ok": True}
 
     def _recording_key(self):
         """Which recording is running (its session folder), for "once per recording"; ``None`` when not known."""
@@ -1815,13 +1889,73 @@ class Api:
 
     def _on_main_closing(self):
         if self._backend.recording and not self._quitting:
-            # a recording nobody can see runs for hours (user 2026-09-30): the window goes to the taskbar instead
+            # a recording nobody can see runs for hours (user 2026-09-30): the window goes to the taskbar instead.
+            # Also at logoff/shutdown, exactly as before D-084: Windows then shows that Lecture Hub holds it up, and
+            # the user decides (review 2026-11-25: the tray's session flag must not end a recording silently)
             self._keep_open_while_recording()
             return False
+        if not self._quitting and not self._session_ending:
+            from .tray import session_ending
+
+            self._session_ending = session_ending()
+        if not self._quitting and not self._session_ending:
+            from lecturehub.core import startup
+
+            try:
+                choice = startup.close_choice()
+                if choice is None and startup.reminders_on():
+                    if not self._close_prompt.acquire(blocking=False):
+                        return False
+                    try:
+                        self._schedule_close_choice()
+                    except Exception:
+                        self._close_prompt.release()
+                        raise
+                    return False  # return BEFORE the worker's dialog can Invoke the WinForms thread
+                if self._backend.recording:  # capture may have started while preferences were read
+                    self._keep_open_while_recording()
+                    return False
+                if choice is True:
+                    self._keep_open_for_reminders()
+                    return False
+            except Exception:  # do not silently quit if asking or saving failed
+                applog.swallowed("창을 닫은 뒤 알림 선택")
+                return False
         self._backend.stop_live_helpers()  # P-053: the Q&A helper and captions do not outlive the app
         self._quitting = True
         self._notice_stop.set()  # a Codex notice request ends its CLI process (main() waits for it briefly)
         return True
+
+    def _schedule_close_choice(self):
+        threading.Thread(target=self._ask_close_choice, name="LectureHub close choice", daemon=True).start()
+
+    def _ask_close_choice(self):
+        """Never inside closing: WinForms waits for that event and a dialog Invoke would deadlock it."""
+        from lecturehub.core import startup
+
+        try:
+            if self._quitting or self._session_ending:
+                return
+            choice = bool(self._main.create_confirmation_dialog(
+                "창을 닫아도 알림 받기",
+                "창을 숨기고 마감·시험과 오늘 일정 알림을 계속 받을까요?\n\n"
+                "예: 알림 영역에 Lecture Hub를 남깁니다(아이콘을 누르면 열기, 오른쪽 클릭 → 끝내기).\n"
+                "아이콘을 만들 수 없으면 작업 표시줄로 내립니다.\n"
+                "아니요: 앱을 끝냅니다. 꺼져 있는 동안에는 알림이 오지 않습니다.\n\n"
+                "이 선택은 설정 › 기본 › 알림에서 바꿀 수 있습니다."))
+            startup.set_close_choice(choice)
+            if self._quitting or self._session_ending:
+                return
+            if self._backend.recording:  # capture may have started while the dialog was open
+                self._keep_open_while_recording()
+            elif choice:
+                self._keep_open_for_reminders()
+            else:
+                self.quit_app()  # an explicit quit; the following closing event does not ask again
+        except Exception:
+            applog.swallowed("창을 닫은 뒤 알림 선택")
+        finally:
+            self._close_prompt.release()
 
     def _end_background_ai(self, timeout: float = 10.0) -> bool:
         """After the window closed: cancel a running class-notice request and wait briefly until its CLI process
@@ -1901,6 +2035,11 @@ class Api:
                 ctypes.windll.user32.FlashWindowEx(ctypes.byref(info))
 
     def _on_main_closed(self):
+        from . import notify
+
+        notify.set_tray(None)
+        if self._tray is not None:
+            self._tray.stop()
         if self._mini is not None:
             self._mini.destroy()
 
@@ -2087,7 +2226,7 @@ def _already_open() -> bool:
     return True
 
 
-def main() -> int:
+def main(*, background: bool = False) -> int:
     import webview
 
     applog.setup("app")  # first: whatever fails from here on is in the log
@@ -2120,16 +2259,16 @@ def main() -> int:
     width, height = (int(v) for v in size.split("x")) if size else (1280, 760)
     main_window = webview.create_window(
         MAIN_TITLE, url=str(WEB / "index.html"), js_api=api, width=width, height=height,
-        min_size=MAIN_MIN, maximized=not size, background_color="#f5f0e8", text_select=True)
+        min_size=MAIN_MIN, maximized=not size, hidden=background, background_color="#f5f0e8", text_select=True)
     api._main = main_window
     guard_navigation(main_window)  # it carries the whole API: it may not leave the app's own page
     main_window.events.loaded += api._bind_drop
     main_window.events.closing += api._on_main_closing
     main_window.events.closed += api._on_main_closed  # the small window (made on the first notice) goes too
-    webview.start(icon=str(ICON) if ICON.exists() else None, private_mode=True)
+    webview.start(api._desktop_ready, (background,), icon=str(ICON) if ICON.exists() else None, private_mode=True)
     api._end_background_ai()  # a Codex notice request does not outlive the app (D-073)
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(background="--background" in sys.argv[1:]))
