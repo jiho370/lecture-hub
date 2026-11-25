@@ -473,6 +473,9 @@ def test_NOTICE_CODEX_APP_closing_cancels_and_waits(tmp_path):
     backend = SimpleNamespace(recording=False, stop_live_helpers=lambda: None)
     api = Api(backend, lib)
     assert not api._notice_stop.is_set()
+    from lecturehub.core import startup
+
+    startup.set_close_choice(False)  # D-084: the user chose that closing the window quits the app
     assert api._on_main_closing() is True and api._notice_stop.is_set()
     assert api._end_background_ai(3.0) is True and waited == [3.0]
 
