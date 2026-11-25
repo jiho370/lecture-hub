@@ -697,6 +697,17 @@ def open_codex_photo(image: Path, *, sha256: str | None = None, launcher=None, p
     return copy
 
 
+# D-086 [Codex로 처음 설정하기]: the first-setup skill, started with a fixed request (no command characters)
+SETUP_PROMPT = ("$first-setup Lecture Hub 처음 설정을 도와 주세요. 과목과 수업 시간, 개강일과 종강일, 받을 알림을 한 번에 하나씩 "
+                "물어봐 주세요. 넣기 전에 표로 보여 주고 제가 맞다고 한 뒤에만 넣어 주세요")
+
+
+def open_codex_setup(*, launcher=None, popen=None) -> None:
+    """The user's Codex in a new console with the ``first-setup`` skill asked for (the skill is in the agent
+    workspace, ``core/agent_workspace.py``). The lecturehub server is set for this run only, as ``open_codex``."""
+    _open_codex(lambda exe, workspace: [*codex_args(exe, workspace), SETUP_PROMPT], launcher=launcher, popen=popen)
+
+
 def _open_codex(make_args, *, launcher=None, popen=None) -> None:
     import subprocess
 

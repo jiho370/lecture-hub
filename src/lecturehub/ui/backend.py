@@ -342,6 +342,11 @@ class Backend:
 
         self.root = timetable.parent if timetable else data_root()
         self.needs_setup = self.root is None
+        self.setup_root = None  # D-086: the folder the first-run wizard already made (before its timetable step)
+        from lecturehub.core import settings as _settings
+
+        if self.root is not None and isinstance(_settings.get("setup_open"), dict):
+            self.setup_root, self.needs_setup = data_root() or self.root, True  # the wizard was left half-way
         if self.needs_setup:  # inert, app-private folder until the first-run setup picks a real one
             self.root = parking_root()
             self.config_error = self.config_error or NEEDS_SETUP
@@ -567,16 +572,43 @@ class Backend:
 
         return {"ok": True, **setup.info()}
 
+    def _setup_allowed(self) -> bool:
+        """The first run, or leaving the trial semester (its bar opens the same wizard)."""
+        from lecturehub.core import settings
+
+        return self.needs_setup or bool(settings.get("trial"))
+
     def setup_apply(self, parent: str, term: str, courses: list, term_start: str = "", term_end: str = "",
-                    layout: str = "") -> dict:
+                    layout: str = "", base: str | None = None) -> dict:
         from lecturehub.ui import setup
 
-        if not self.needs_setup:
+        if not self._setup_allowed():
             return {"ok": False, "error": "이미 설정되어 있습니다. 설정 화면에서 바꾸세요."}
         try:
-            return setup.apply(parent, term, courses, term_start, term_end, layout)
+            return setup.apply(parent, term, courses, term_start, term_end, layout, base=base or None)
         except setup.SetupError as exc:
             return {"ok": False, "error": str(exc)}
+
+    def setup_prepare(self, parent: str, term: str, layout: str = "") -> dict:
+        """D-086: make the semester folder before the timetable step (the AI app link needs a folder to write into)."""
+        from lecturehub.ui import setup
+
+        if not self._setup_allowed():
+            return {"ok": False, "error": "이미 설정되어 있습니다. 설정 화면에서 바꾸세요."}
+        try:
+            result = setup.prepare(parent, term, layout)
+        except setup.SetupError as exc:
+            return {"ok": False, "error": str(exc)}
+        self.setup_root = Path(result["root"])
+        return result
+
+    def setup_timetable(self) -> dict:
+        """The timetable in the folder the wizard made, read now (the wizard polls this while Codex works)."""
+        from lecturehub.ui import setup
+
+        if self.setup_root is None:
+            return {"ok": False, "error": "학기 폴더를 아직 만들지 않았습니다."}
+        return {"ok": True, **setup.timetable_state(self.setup_root)}
 
     # ---------- connections: keys, tools, what each feature needs (settings screen)
     def conn_status(self, check_login: bool = False) -> dict:
