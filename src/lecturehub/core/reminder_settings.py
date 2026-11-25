@@ -11,7 +11,18 @@ SETTING = "reminders"
 
 
 def preferences(*, saved: dict | None = None) -> dict:
-    raw = settings.get(SETTING) if saved is None else saved.get(SETTING)
+    """``saved``: a settings snapshot the caller already loaded strictly (the read-only MCP inspector, D-082)."""
+    return parse(settings.get(SETTING) if saved is None else saved.get(SETTING))
+
+
+def preferences_strict() -> dict | None:
+    """The same read from settings.json exactly as it is (the AI app link's process, D-083); None when the file is
+    missing or broken."""
+    data = settings.load_strict()
+    return None if data is None else parse(data.get(SETTING))
+
+
+def parse(raw) -> dict:
     raw = raw if isinstance(raw, dict) else {}
     muted = raw.get("muted_courses")
     return {"deadlines": raw.get("deadlines") is not False, "briefing": raw.get("briefing") is not False,

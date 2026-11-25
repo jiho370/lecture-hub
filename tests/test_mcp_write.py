@@ -310,9 +310,9 @@ def _fake_backend(root: Path):
     from lecturehub.ui.backend import Backend
 
     fake = SimpleNamespace(root=root, needs_setup=False, courses=[SimpleNamespace(folder=ALLOWED)], extras=lambda: [],
-                           _lock=_threading.Lock(), _state={"library_version": 0})
+                           _lock=_threading.Lock(), _state={"library_version": 0}, timetable_path=root / "시간표.csv")
     for name in ("_ai_link_courses", "ai_link_status", "ai_link_enable", "ai_link_write", "ai_change_undo",
-                 "ai_change_undo_since", "_ai_changes_check", "_bump_library"):
+                 "ai_change_undo_since", "_ai_changes_check", "_timetable_check", "_bump_library"):
         setattr(fake, name, getattr(Backend, name).__get__(fake))
     return fake
 
@@ -578,9 +578,9 @@ def test_MCP_WRITE_073_a_closure_is_only_a_candidate_and_the_ai_app_cannot_confi
 def test_MCP_WRITE_074_writes_are_capped_per_process_and_per_day(library, monkeypatch):
     """Finding 3: Codex runs the tools without asking; a planted instruction must not rewrite a semester."""
     srv = _server()
-    srv.burst = writes.Burst(limit=3)
+    srv.burst = writes.Burst(limit=4)
     _, is_error, _ = call("delete_calendar_event", {"event_id": "없는일정"}, srv)
-    assert is_error  # a refused call does not count
+    assert is_error and len(srv.burst.times) == 1  # a refused call counts too (D-083 review M1: no silent probing)
     for n in range(3):
         payload, is_error, _ = call("add_calendar_event", {**ADD, "title": f"발표 {n}"}, srv)
         assert not is_error, payload

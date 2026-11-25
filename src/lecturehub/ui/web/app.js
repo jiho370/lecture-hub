@@ -3409,6 +3409,10 @@
           else if (ui.view === "home") renderHome();
         }
       }
+      if ((ui.state.timetable_version || 0) !== (ui.ttVersion || 0)) {  // D-083: an AI app changed the timetable
+        ui.ttVersion = ui.state.timetable_version || 0;
+        Object.assign(ui.info, await api.init()); renderAll(); refreshCourse();
+      }
       if (ui.state.phase !== ui.lastPhase) {
         const was = ui.lastPhase; ui.lastPhase = ui.state.phase;
         // a recording started here or from the mini window: live transcription follows (not a re-attached one)
@@ -3693,7 +3697,7 @@
       `<option value="ask"${k.auto ? "" : " selected"}>묻기</option><option value="auto"${k.auto ? " selected" : ""}>자동</option></select></label>`).join("");
     const autoBlock = kinds.length ? `<div class="pick-head"><b>바꾸기 전에 묻기</b><span><button class="ghost" data-a="ailink-auto-all"${kinds.every((k) => k.auto) || kindOff ? " disabled" : ""}>모두 자동</button>` +
       `<button class="ghost" data-a="ailink-auto-reset"${kinds.some((k) => k.auto) ? "" : " disabled"}>모두 다시 묻기</button></span></div>${autoRows}` +
-      `<small>묻기: AI 앱이 바꾸려 할 때마다 Lecture Hub가 화면에 확인 창을 띄웁니다(50초 안에 고르지 않으면 바꾸지 않음). 확인 창에서 [이 종류는 앞으로 자동]을 누르거나 여기서 '자동'으로 바꾼 종류는 묻지 않고 바로 바꿉니다.</small>` : "";
+      `<small>묻기: AI 앱이 바꾸려 할 때마다 Lecture Hub가 화면에 확인 창을 띄웁니다(50초 안에 고르지 않으면 바꾸지 않음). 확인 창에서 [이 종류는 앞으로 자동]을 누르거나 여기서 '자동'으로 바꾼 종류는 묻지 않고 바로 바꿉니다. 시간표에서 과목을 빼거나 시간표 전체를 바꾸는 요청은 '자동'이어도 항상 묻습니다.</small>` : "";
     // ChatGPT · Codex first (D-073); the paste-in texts fold together for other apps
     return `<h5>AI 앱 연결</h5><div class="ailink">
       <label class="dlg-check"><input type="checkbox" data-ailink${L.enabled ? " checked" : ""}> ChatGPT(Edu)·Codex, Claude 같은 AI 앱이 고른 과목의 수업 자료를 읽게 하기 (MCP)</label>
@@ -3804,7 +3808,7 @@
       const SECTION = {
         appearance: () => `<h5>화면</h5><div class="appearance-row"><label>테마 <select data-appearance="theme">${[["system", "시스템"], ["light", "밝게"], ["dark", "어둡게"]].map(([k,v]) => `<option value="${k}"${s.appearance?.theme === k ? " selected" : ""}>${v}</option>`).join("")}</select></label>
           <label>본문 글자 크기 <select data-appearance="text_size">${[["normal", "보통"], ["large", "크게"], ["larger", "더 크게"]].map(([k,v]) => `<option value="${k}"${s.appearance?.text_size === k ? " selected" : ""}>${v}</option>`).join("")}</select></label></div>`,
-        timetable: () => `<h5>시간표 · 학기</h5><p>과목 순서, 녹음 과목 자동 선택, 수업 알림, 빠진 녹음 찾기가 이 시간표를 따릅니다.</p><div class="ca"><button data-a="tt">시간표·학기 편집</button></div>`,
+        timetable: () => `<h5>시간표 · 학기</h5><p>과목 순서, 녹음 과목 자동 선택, 수업 알림, 빠진 녹음 찾기가 이 시간표를 따릅니다.</p><div class="ca"><button data-a="tt">시간표·학기 편집</button><button data-a="tt-photo">사진으로 시간표 넣기 (ChatGPT·Codex)</button></div><small>사진 한 장을 이 PC의 Codex에 붙여 열고, Codex가 읽은 시간표를 확인한 뒤 넣습니다. 'AI 앱 연결'과 'AI 앱이 고칠 수 있게'가 켜져 있어야 합니다. 사진은 내 Codex 로그인으로 OpenAI에 보내집니다.</small>`,
         layout: () => layoutSection(s.layout, "set"),
         alerts: () => `<h5>알림 · 업데이트</h5><label class="dlg-check"><input type="checkbox" data-reminder${ui.info.class_reminder ? " checked" : ""}> 수업 시간이 되면 녹음할지 묻기</label>${remindersSection(s.reminders)}${stayRows(s.stay)}${etlNotifyRows(s.etlNotify)}${updateRow(s.update)}`,
         permission: () => `<h5>과목별 녹음 허락</h5><p>녹음 허락과 외부 AI 전송 동의는 따로 확인합니다. 허락 상태는 이 학기 폴더에 저장합니다.</p>` +
@@ -4029,6 +4033,14 @@
       const say = (m) => { const el = scrim.querySelector("#cm-" + id); if (el) el.textContent = m; };
       if (a === "done") { scrim.remove(); loadEngines(); return; }
       if (a === "tt") { if (await openTimetable()) await load(); return; }
+      if (a === "tt-photo") {  // D-083: native file picker + native confirmation, then Codex with the picture attached
+        const q = await api.timetable_photo_confirm();
+        if (!q || !q.ok) { toast((q && q.error) || "사진을 열지 못했습니다."); return; }
+        if (!q.yes) return;
+        const r = await api.timetable_photo_open(q.token);
+        toast(r && r.ok ? "Codex를 열었습니다 · 읽은 시간표를 확인한 뒤 넣으라고 하세요(넣을 때 Lecture Hub가 다시 묻습니다)" : (r && r.error) || "Codex를 열지 못했습니다.");
+        return;
+      }
       if (a === "refind") { await load(true); return; }
       if (a === "group") { settingsView.group = b.dataset.id; draw(last); return; }  // the menu (kept for this run)
       if (a === "pick-all") { if (await runPickAll(b.dataset.id, b.dataset.to, last || {})) await load(); return; }

@@ -1165,6 +1165,42 @@ class Library:
         finally:
             lock.release()
 
+    def notices_requested(self, today: date, *, busy=None, stop=None) -> dict:
+        """D-083: lectures an AI app asked to read again (``request_notice_rescan``, files under
+        ``_lecturehub/ai_link/rescan``). Each is read through ``notices_scan`` like any reading — the engine chosen
+        in settings, the course's consent checked again inside ``class_notices.scan`` — then its request is removed.
+        A request held back (another reading running, a recording, the app closing) stays for the next minute."""
+        from lecturehub.index import class_notices
+        from lecturehub.mcp import access, rescan_queue
+
+        rescan_queue.drop_stale(self.root)
+        added, done, errors, dropped = [], [], [], []
+        for request in rescan_queue.pending(self.root):
+            if (stop is not None and stop.is_set()) or (busy and busy()):
+                break
+            lecture_id = request["lecture_id"]
+            # D-083 review H2: asked again now, not only when the request was left — the notice search, the AI app
+            # link and its write switch still on, the course still allowed for the AI app — and at most one reading
+            # per lecture and PER_DAY in all per day (force skips the reading's own "unchanged transcript" rule)
+            read = rescan_queue.read_today(self.root)
+            if not (class_notices.enabled() and access.enabled() and access.write_enabled()
+                    and access.course_allowed(self.root, request.get("course"))) \
+                    or lecture_id in read or len(read) >= rescan_queue.PER_DAY:
+                rescan_queue.remove(self.root, lecture_id, request.get("change_id"))
+                dropped.append(lecture_id)
+                continue
+            result = self.notices_scan(today, force=True, lecture_ids=[lecture_id], busy=busy, stop=stop)
+            if result.get("busy") or result.get("recording") or result.get("stopped"):
+                break
+            rescan_queue.mark_read(self.root, lecture_id)
+            rescan_queue.remove(self.root, lecture_id, request.get("change_id"))
+            done.append(lecture_id)
+            added += list(result.get("added") or [])
+            if not result.get("ok") or result.get("errors") or result.get("unavailable"):
+                errors.append({"lecture_id": request["lecture_id"],
+                               "error": result.get("error") or result.get("unavailable") or "읽지 못함"})
+        return {"ok": True, "read": len(done), "added": added, "errors": errors, "dropped": dropped}
+
     @staticmethod
     def notices_wait(timeout: float) -> bool:
         """Wait up to ``timeout`` seconds for a running reading to end (the app is closing: a cancelled Codex

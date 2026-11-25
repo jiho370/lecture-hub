@@ -41,6 +41,8 @@ AI_AUTO_WARNING = ("앞으로 이 종류는 Lecture Hub가 묻지 않고, 연결
                    "있으며, 언제든 '묻기'로 되돌릴 수 있습니다.")
 AUTO_UNCONFIRMED = "확인 창을 거치지 않아 '자동'으로 바꾸지 않았습니다. 다시 골라 주세요."
 ALL_KINDS = "*"  # D-080 [모두 자동]: every kind at once, behind one native dialog
+PHOTO_SWITCHES = ("사진으로 시간표를 넣으려면 설정 › AI › AI 앱 연결에서 'AI 앱 연결'과 'AI 앱이 고칠 수 있게'를 먼저 켜 "
+                  "주세요. 켠 뒤 다시 누르세요.")
 CONSENT_TITLES = {"gemini_transcribe": "Google로 녹음을 보낼까요?",
                   "google_live": "Google로 수업 소리를 보낼까요?", "claude_qa": "Anthropic으로 자료 글을 보낼까요?",
                   "whisper_groq": "Groq로 녹음을 보낼까요?", "mai_playground": "Microsoft로 녹음을 보낼까요?",
@@ -637,6 +639,81 @@ class Api:
         except OSError:
             applog.swallowed("Codex 열기")
             return {"ok": False, "error": "Codex를 열지 못했습니다."}
+        return {"ok": True}
+
+    # D-083 [사진으로 시간표 넣기 (ChatGPT·Codex)]: one picture, a native file picker, a native confirmation naming the
+    # file and where it goes, then the user's Codex with the picture attached. The page cannot skip the dialog: the
+    # second step needs its one-time token, bound to that file.
+    def timetable_photo_confirm(self):
+        from lecturehub.core import settings
+        from lecturehub.mcp import connect
+
+        state = settings.ai_link()
+        if not (state["enabled"] and state["write"]):
+            return {"ok": False, "error": PHOTO_SWITCHES}
+        from lecturehub.ai.codex import CodexEngine
+
+        if not CodexEngine().available():
+            return {"ok": False, "error": "Codex(ChatGPT)가 이 PC에 없습니다. 설정 › 연결 › 프로그램의 설치 안내를 보세요."}
+        window = self._main
+        if window is None or not hasattr(window, "create_confirmation_dialog") or not hasattr(window, "create_file_dialog"):
+            return {"ok": False, "error": "확인 창을 띄우지 못했습니다."}
+        import webview
+
+        picked = window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=False,
+                                           file_types=("그림 (*.png;*.jpg;*.jpeg;*.webp)",))
+        if not picked:
+            return {"ok": True, "yes": False}
+        path = Path(str(picked[0] if isinstance(picked, (list, tuple)) else picked))
+        problem = connect.photo_problem(path)
+        if problem:
+            return {"ok": False, "error": problem}
+        try:  # review L4: copied now; the dialog names this copy's size and the launch sends exactly these bytes
+            copy, digest, size = connect.stage_photo(path)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        except OSError:
+            applog.swallowed("사진으로 시간표 넣기: 사본")
+            return {"ok": False, "error": "그림 파일을 읽지 못했습니다."}
+        message = (f"파일: {path.name} ({max(1, size // 1024):,}KB)\n\n"
+                   "이 사진을 이 PC의 Codex(ChatGPT)에 붙여 엽니다. 사진은 내 Codex 로그인으로 OpenAI에 보내지고, 그 처리는 "
+                   "OpenAI와 내 계정의 약관을 따릅니다. Codex가 읽은 시간표를 먼저 보여 주면 확인한 뒤 넣으라고 하세요. "
+                   "'시간표 바꾸기'를 자동으로 두지 않았다면 넣을 때 Lecture Hub가 바뀌는 내용을 보여 주고 다시 묻습니다"
+                   "(과목을 빼는 변경은 자동이어도 묻습니다). 사본은 앱의 Codex 작업 폴더에 하루 동안 남았다가 지워집니다.")
+        if not window.create_confirmation_dialog("사진으로 시간표 넣기", message):
+            copy.unlink(missing_ok=True)
+            return {"ok": True, "yes": False}
+        import secrets
+        import time
+
+        token = secrets.token_urlsafe(18)
+        now = time.monotonic()
+        self._consent_tokens = {t: v for t, v in self._consent_tokens.items() if now - v[2] < CONSENT_TOKEN_TTL_S}
+        self._consent_tokens[token] = ("timetable_photo", f"{digest}|{copy}", now)
+        return {"ok": True, "yes": True, "token": token, "name": path.name}
+
+    def timetable_photo_open(self, token=None):
+        from lecturehub.core import settings
+        from lecturehub.mcp import connect
+
+        entry = self._consent_tokens.get(str(token)) if token else None
+        bound = entry[1] if entry and entry[0] == "timetable_photo" else ""
+        if not bound or not self._take_consent_token(token, "timetable_photo", bound):
+            return {"ok": False, "error": CONSENT_UNCONFIRMED, "needs_confirm": True}
+        digest, _, name = bound.partition("|")
+        state = settings.ai_link()  # turned off since the dialog: nothing is opened, the copy goes
+        if not (state["enabled"] and state["write"]):
+            Path(name).unlink(missing_ok=True)
+            return {"ok": False, "error": PHOTO_SWITCHES}
+        try:  # the copy made at the confirmation, still those bytes (sha256 bound into the token, review L4)
+            connect.open_codex_photo(Path(name), sha256=digest, launcher=getattr(self, "_codex_launcher", None),
+                                     popen=getattr(self, "_codex_popen", None))
+        except (FileNotFoundError, ValueError) as exc:
+            return {"ok": False, "error": str(exc)}
+        except OSError:
+            applog.swallowed("사진으로 시간표 넣기")
+            return {"ok": False, "error": "Codex를 열지 못했습니다."}
+        applog.LOG.info("사진으로 시간표 넣기: Codex를 엶")
         return {"ok": True}
 
     def report_plan(self):
@@ -1521,8 +1598,30 @@ class Api:
                 worker = threading.Thread(target=self._notice_round, daemon=True)
                 worker.start()
                 next_scan = time.monotonic() + max(1, every_seconds)
+            elif (worker is None or not worker.is_alive()) and self._rescan_waiting():
+                # D-083: a lecture an AI app asked to read again is picked up within the minute, not the ten
+                worker = threading.Thread(target=self._rescan_round, daemon=True)
+                worker.start()
             if self._notice_stop.wait(min(60, max(1, every_seconds))):
                 return
+
+    def _rescan_waiting(self) -> bool:
+        """D-083: an AI app left a ``request_notice_rescan`` request and nothing is recording (files only)."""
+        try:
+            from lecturehub.mcp import rescan_queue
+
+            return (not self._busy() and hasattr(self._library, "notices_requested")
+                    and bool(rescan_queue.pending(self._library.root)))
+        except Exception:  # noqa: BLE001 - looked at again next minute
+            applog.swallowed("AI 앱 다시 찾기 요청 확인")
+            return False
+
+    def _rescan_round(self):
+        """D-083: read the requested lectures with the app's own engine and consent; findings are told like any."""
+        try:
+            self._announce(self._library.notices_requested(_now().date(), busy=self._busy, stop=self._notice_stop))
+        except Exception:  # noqa: BLE001 - the request stays and is tried next minute
+            applog.swallowed("AI 앱 다시 찾기 요청 읽기")
 
     def _notice_round(self):
         """Existing class/eTL scan; optional AI/network work stays outside the minute timer."""

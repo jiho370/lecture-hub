@@ -223,9 +223,12 @@ def undo(root: Path, change_id: str) -> dict:
     """Undo one change (the app's [되돌리기]). Returns {"ok", "message"}; raises WriteRefused with the reason."""
     from lecturehub.core.paths import database_path
 
+    from . import more_writes
+
     found = _find(root, change_id)
     info = found["undo"]
     moved: list[tuple[Path, Path]] = []
+    reverts: list = []  # D-083: puts back a file or setting the undo changed when the database part fails
     with writer(database_path(root)) as connection:
         try:
             with transaction(connection):
@@ -233,6 +236,8 @@ def undo(root: Path, change_id: str) -> dict:
                     message = _undo_calendar(connection, info)
                 elif info.get("kind") == "note":
                     message = _undo_note(connection, root, info, moved)
+                elif info.get("kind") in more_writes.UNDO:
+                    message = more_writes.UNDO[info["kind"]](connection, Path(root), info, reverts)
                 else:
                     raise WriteRefused("되돌릴 수 없는 종류입니다.")
         except BaseException:
@@ -240,6 +245,11 @@ def undo(root: Path, change_id: str) -> dict:
                 try:
                     target.replace(source)
                 except OSError:
+                    pass
+            for put_back in reversed(reverts):
+                try:
+                    put_back()
+                except Exception:  # noqa: BLE001, S110 - one that fails must not stop the others
                     pass
             raise
     # after the commit: a line that failed to be written leaves the item "not undone", and a second press then finds

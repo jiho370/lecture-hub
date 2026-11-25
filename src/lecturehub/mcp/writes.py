@@ -173,10 +173,17 @@ class Context:
     undo_files: list[Path] = field(default_factory=list)  # files this call created (removed again if it fails)
     prepared: dict | None = None  # what ``PREPARE`` worked out before the write connection was opened
     fingerprint: str | None = None  # the target as the confirmation dialog showed it (D-080), checked under the lock
+    on_fail: list = field(default_factory=list)  # D-083: puts back a file or setting this call changed, if it fails
+    asked: bool = False  # D-083: the user allowed this very change in the dialog (not an automatic kind)
 
 
 class Refusal(Exception):
     """A write this tool will not do (not the AI app's event, already cancelled, ...); ``str()`` is the reply."""
+
+
+class HiddenConflict(Refusal):
+    """D-083 review M1: refused because of a course (or folder) the AI app may not see — one text that names nothing
+    and is the same for every such cause; the user is told on screen (``approve.tell_hidden``)."""
 
 
 # ------------------------------------------------------------------ helpers
@@ -527,6 +534,8 @@ HANDLERS = {"add_calendar_event": add_calendar_event, "update_calendar_event": u
             "save_note": save_note}
 # work done before the write connection is opened, on a read-only one (nothing slow under the write lock)
 PREPARE = {"save_note": prepare_note}
+FINGERPRINTS: dict = {}  # D-083 kinds: their own target check (filled from more_writes.py at the end of this module)
+ALWAYS_ASK: dict = {}  # D-083 review H1: name -> predicate(arguments); true = asked even when the kind is automatic
 
 
 def _midnight_ms() -> int:
@@ -538,6 +547,8 @@ def _midnight_ms() -> int:
 def _fingerprint(connection: sqlite3.Connection, gate: Gate, name: str, arguments: dict) -> str:
     """What the change acts on, as a hash: the whole event row and its history (update/delete/resolve), the lecture
     (save_note), the allowed course (add). Taken before the dialog and again under the write lock."""
+    if name in FINGERPRINTS:  # D-083 kinds (more_writes.py)
+        return FINGERPRINTS[name](connection, gate, arguments)
     if name == "save_note":
         row = connection.execute("SELECT id, course_id, date FROM Lecture WHERE id = ?", (arguments["lecture_id"],)).fetchone()
         if row is None or not gate.allows(row[1]):
@@ -604,6 +615,9 @@ def _fields(record: dict, arguments: dict) -> list:
 def _preview(name: str, database: Path, root, arguments: dict, context: Context) -> dict | None:
     """{"fields", "fingerprint"} of the change the dialog asks about, or None when the call would change nothing
     (already there, no difference). Refusals and argument errors are raised here, before any dialog."""
+    if name in FINGERPRINTS:  # D-083: worked out by PREPARE on a read-only connection (a file write is not tried out)
+        prepared = context.prepared or {}
+        return None if "nothing" in prepared else {"fields": prepared["fields"], "fingerprint": prepared["fingerprint"]}
     if name == "save_note":
         prepared = context.prepared or {}
         if "already" in prepared:
@@ -680,12 +694,14 @@ def run(name: str, arguments: dict, written_by: str = DEFAULT_AUTHOR) -> tuple[d
         if name in PREPARE:
             _prepare(name, database, root, arguments, context)
         answer = None
-        approved = access.auto(name)  # D-080: a kind the user set to automatic is not asked about
+        # D-080: a kind the user set to automatic is not asked about — except a call that ALWAYS_ASK names (D-083
+        # review H1: removing courses from the timetable, or replacing it, is asked about every time)
+        approved = access.auto(name) and not (name in ALWAYS_ASK and ALWAYS_ASK[name](arguments))
         if not approved:
             preview = _preview(name, database, root, arguments, context)
             if preview is not None:  # nothing open, nothing locked while the person decides
                 answer = _ask(name, arguments, written_by, preview)
-                approved, context.fingerprint = True, preview["fingerprint"]
+                approved, context.fingerprint, context.asked = True, preview["fingerprint"], True
         with changes.writer(database) as connection:
             with changes.transaction(connection):
                 gate = access.open_gate(connection, root)
@@ -714,6 +730,9 @@ def run(name: str, arguments: dict, written_by: str = DEFAULT_AUTHOR) -> tuple[d
         return {"error": str(exc)}, True
     except NotFound:
         return {"error": access.NOT_FOUND}, True
+    except HiddenConflict as exc:
+        approve.tell_hidden(name, written_by)
+        return {"error": str(exc)}, True
     except (InvalidArguments, Refusal, changes.WriteRefused) as exc:
         return {"error": str(exc)}, True
     except db.SchemaTooNewError:
@@ -737,3 +756,19 @@ def run(name: str, arguments: dict, written_by: str = DEFAULT_AUTHOR) -> tuple[d
                     path.unlink()
                 except OSError:
                     pass
+            for put_back in reversed(context.on_fail):  # D-083: a file or setting written before the commit failed
+                try:
+                    put_back()
+                except Exception:  # noqa: BLE001 - one that fails must not stop the others
+                    applog.LOG.error("AI 앱 연결: %s 되돌리기 실패", name, exc_info=True)
+
+
+# ------------------------------------------------------------------ D-083: the kinds of more_writes.py
+from . import more_writes as _more  # noqa: E402 - it imports the helpers above
+
+DEFINITIONS.extend(_more.DEFINITIONS)
+BY_NAME.update({tool["name"]: tool for tool in _more.DEFINITIONS})
+HANDLERS.update(_more.HANDLERS)
+PREPARE.update(_more.PREPARE)
+FINGERPRINTS.update(_more.FINGERPRINTS)
+ALWAYS_ASK.update(_more.ALWAYS_ASK)
