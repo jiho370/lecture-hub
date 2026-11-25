@@ -611,7 +611,9 @@ def open_codex_photo(image: Path, *, launcher=None, popen=None) -> Path:
     if problem:
         raise ValueError(problem)
     workspace = agent_workspace.ensure()
-    copy = workspace / f"timetable_photo_{time.strftime('%Y%m%d_%H%M%S')}{image.suffix.lower()}"
+    from lecturehub.core.ids import new_ulid
+
+    copy = workspace / f"timetable_photo_{time.strftime('%Y%m%d_%H%M%S')}_{new_ulid()[-8:]}{image.suffix.lower()}"
     shutil.copyfile(image, copy)
 
     def args(exe: str, folder: Path) -> list[str]:

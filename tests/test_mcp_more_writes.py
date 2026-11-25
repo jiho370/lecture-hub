@@ -336,3 +336,84 @@ def test_MCP_MORE_023_the_timetable_from_photo_skill(tmp_path):
     workspace = agent_workspace.ensure(tmp_path / "ws")
     for base in (".agents/skills", ".claude/skills"):
         assert (workspace / base / "timetable-from-photo" / "SKILL.md").is_file()
+
+
+# ------------------------------------------------------------------ add_schedule_change
+CHANGE = {"course": ALLOWED, "date": "2026-12-04", "kind": "보강", "start": "18:00", "end": "19:15", "reason": "교수님 학회"}
+
+
+def exceptions(root) -> list:
+    return rows(root, "SELECT course_id, date, kind, note FROM ScheduleException ORDER BY id")
+
+
+def test_MCP_MORE_030_schedule_change_asks_and_goes_in_through_index_schedule(library, monkeypatch):
+    from lecturehub.index import confirmation, schedule
+
+    fake = answer(monkeypatch, approve.ONCE)
+    payload, is_error, _ = call("add_schedule_change", CHANGE)
+    assert not is_error, payload
+    body = fake.shown[0]["body"].splitlines()
+    assert fake.shown[0]["instruction"] == "보강·시간 변경 넣기 — 허용할까요?"
+    for line in (f"과목: {ALLOWED}", "날짜: 2026-12-04(금)", "종류: 보강 — 그날 이 시간에 수업이 하나 더 있음",
+                 "시각: 18:00~19:15", "그 요일 정규 수업: 없음", "까닭: 교수님 학회"):
+        assert line in body, (line, body)
+    assert exceptions(library) == [("ca", "2026-12-04", "보강", "18:00-19:15 교수님 학회 · (AI 앱)")]
+    assert payload["confirmed"] is True
+    from datetime import date
+
+    with closing(db.connect_readonly(library / "_lecturehub" / "lecturehub.sqlite")) as c:
+        made = schedule.daily_schedule(c, date(2026, 12, 4))
+        assert [(m.course, m.start_ms, m.end_ms, m.kind) for m in made] == [(ALLOWED, 64_800_000, 69_300_000, "보강")]
+        eid = rows(library, "SELECT id FROM ScheduleException")[0][0]
+        assert confirmation.state_of(c, "ScheduleException", eid) == confirmation.CONFIRMED
+    # the same again: nothing to do, no dialog
+    monkeypatch.setattr(approve, "dialog", lambda *a: pytest.fail("asked about nothing"))
+    again, is_error, _ = call("add_schedule_change", CHANGE)
+    assert not is_error and again["already"] and len(exceptions(library)) == 1
+
+
+def test_MCP_MORE_031_schedule_change_automatic_is_marked_unconfirmed_and_undo_takes_it_back(library, monkeypatch):
+    from lecturehub.index import confirmation
+
+    settings.set_ai_link_auto("add_schedule_change", True)
+    monkeypatch.setattr(approve, "dialog", lambda *a: pytest.fail("asked about an automatic kind"))
+    payload, is_error, _ = call("add_schedule_change", {**CHANGE, "kind": "시간변경", "reason": ""})
+    assert not is_error and payload["confirmed"] is False and "사용자 확인 전" in payload["message"]
+    eid = rows(library, "SELECT id FROM ScheduleException")[0][0]
+    with closing(db.connect_readonly(library / "_lecturehub" / "lecturehub.sqlite")) as c:
+        assert confirmation.state_of(c, "ScheduleException", eid) == confirmation.INFERRED
+    events = rows(library, "SELECT count(*) FROM Event")[0][0]
+    assert changes.undo(library, payload["change_id"])["ok"]
+    assert exceptions(library) == [] and rows(library, "SELECT count(*) FROM Event")[0][0] == events + 1
+    with pytest.raises(changes.WriteRefused):
+        changes.undo(library, payload["change_id"])
+
+
+def test_MCP_MORE_032_schedule_change_gate_arguments_reject_and_target_changed(library, monkeypatch):
+    for course in (HIDDEN, "미분류", "없는 과목"):
+        payload, is_error, _ = call("add_schedule_change", {**CHANGE, "course": course})
+        assert is_error and payload == {"error": access.NOT_FOUND}
+    from test_mcp_write import _server
+
+    reply = _server().handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                              "params": {"name": "add_schedule_change", "arguments": {**CHANGE, "kind": "휴강"}}})
+    assert "보강" in reply["error"]["message"]  # closure goes through add_calendar_event's candidate path only
+    bad, is_error, _ = call("add_schedule_change", {**CHANGE, "reason": "10:00-11:00 대신"})
+    assert is_error and "시각 범위" in bad["error"]
+    bad, is_error, _ = call("add_schedule_change", {**CHANGE, "start": "19:00", "end": "18:00"})
+    assert is_error and "앞이어야" in bad["error"]
+    answer(monkeypatch, approve.REJECT)
+    payload, is_error, _ = call("add_schedule_change", CHANGE)
+    assert is_error and payload == {"error": approve.REJECTED} and exceptions(library) == []
+
+    def user_adds():
+        from lecturehub.index import schedule
+        from datetime import date
+
+        with closing(db.connect(library / "_lecturehub" / "lecturehub.sqlite")) as c, c:
+            schedule.add_exceptions(c, [date(2026, 12, 4)], course_id="ca", kind="대체", note="09:00-10:00 사용자")
+
+    answer(monkeypatch, approve.ONCE, during=user_adds)
+    payload, is_error, _ = call("add_schedule_change", CHANGE)
+    assert is_error and payload == {"error": approve.CHANGED}
+    assert [e[2] for e in exceptions(library)] == ["대체"]

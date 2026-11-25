@@ -411,9 +411,131 @@ def undo_timetable(connection: sqlite3.Connection, root: Path, info: dict, rever
     return "시간표를 AI 앱이 바꾸기 전으로 되돌렸습니다(AI가 만든 시간표는 _lecturehub\\backups에 남김). 새로 생긴 과목 폴더는 그대로 둡니다."
 
 
+# ------------------------------------------------------------------ add_schedule_change
+CHANGE_KINDS = {"보강": "그날 이 시간에 수업이 하나 더 있음", "시간변경": "그날 정규 수업을 이 시간으로 옮김",
+                "대체": "그날 정규 수업 대신 이 시간에 수업"}
+AI_NOTE = "AI 앱"
+
+DEFINITIONS.append(
+    _tool("add_schedule_change", "보강·시간 변경 넣기",
+          "허용한 과목의 한 날짜에 보강(그날 수업 하나 더), 시간변경(그날 정규 수업을 다른 시간으로), 대체(그날 정규 수업 대신 다른 "
+          "시간)를 넣습니다. 앱의 오늘 수업·녹음 과목 고르기·수업 알림이 이를 따릅니다. 시작·끝 시각이 꼭 필요합니다. 휴강은 이 "
+          "도구가 아니라 add_calendar_event의 closure로 넣으세요(확인 전 후보로 들어가 사용자가 앱에서 확정). " + _UNDO + " "
+          + _UNTRUSTED,
+          {"type": "object", "additionalProperties": False, "required": ["course", "date", "kind", "start", "end"],
+           "properties": {"course": {"type": "string", "minLength": 1, "maxLength": 200,
+                                     "description": "과목 이름(list_courses의 course 값)"},
+                          "date": _DAY, "kind": {"type": "string", "enum": list(CHANGE_KINDS),
+                                                 "description": "보강, 시간변경, 대체"},
+                          "start": _CLOCK, "end": {**_CLOCK, "description": "끝 시각 HH:MM"},
+                          "reason": {"type": "string", "maxLength": 200, "description": "까닭(선택, 예: 교수님 학회)"}}},
+          destructive=False, idempotent=True))
+
+
+def _change_plan(connection: sqlite3.Connection, gate: Gate, arguments: dict) -> dict:
+    from datetime import date
+
+    from lecturehub.index import schedule
+
+    course_id = gate.course_id(arguments["course"])
+    if course_id is None:
+        raise NotFound
+    try:
+        day = date.fromisoformat(arguments["date"])
+    except ValueError:
+        raise InvalidArguments("date는 있는 날짜(YYYY-MM-DD)여야 합니다") from None
+    start, end = arguments["start"], arguments["end"]
+    if start >= end:
+        raise InvalidArguments("start는 end보다 앞이어야 합니다")
+    reason = " ".join((arguments.get("reason") or "").split())
+    if schedule._TIME_RANGE.search(reason):
+        raise InvalidArguments("reason에는 시각 범위(00:00-00:00)를 쓰지 마세요. 시각은 start·end로 주세요")
+    note = f"{start}-{end} {reason + ' · ' if reason else ''}({AI_NOTE})"
+    same = connection.execute("SELECT id FROM ScheduleException WHERE course_id = ? AND date = ? AND kind = ? AND note = ?",
+                              (course_id, day.isoformat(), arguments["kind"], note)).fetchone()
+    regular = [f"{DAYS[w]} {s // 3_600_000:02d}:{s // 60_000 % 60:02d}~{e // 3_600_000:02d}:{e // 60_000 % 60:02d}"
+               for w, s, e in connection.execute("SELECT weekday, start, end FROM Schedule WHERE course_id = ? AND weekday = ? "
+                                                 "ORDER BY start", (course_id, day.weekday()))]
+    return {"course_id": course_id, "course": gate.name(course_id), "day": day, "note": note, "reason": reason,
+            "same": same[0] if same else None, "regular": regular}
+
+
+def _change_fields(plan: dict, arguments: dict) -> list:
+    day = plan["day"]
+    fields = [("과목", plan["course"]), ("날짜", f"{day.isoformat()}({DAYS[day.weekday()]})"),
+              ("종류", f"{arguments['kind']} — {CHANGE_KINDS[arguments['kind']]}"),
+              ("시각", f"{arguments['start']}~{arguments['end']}"),
+              ("그 요일 정규 수업", ", ".join(plan["regular"]) or "없음")]
+    return fields + ([("까닭", plan["reason"], 200)] if plan["reason"] else [])
+
+
+def fingerprint_change(connection: sqlite3.Connection, gate: Gate, arguments: dict) -> str:
+    course_id = gate.course_id(arguments["course"])
+    if course_id is None:
+        raise NotFound
+    rows = [tuple(r) for r in connection.execute(
+        "SELECT id, kind, note FROM ScheduleException WHERE course_id = ? AND date = ? ORDER BY id",
+        (course_id, arguments["date"]))]
+    return _hash(["add_schedule_change", course_id, arguments["date"], rows])
+
+
+def prepare_change(connection: sqlite3.Connection, gate: Gate, arguments: dict, context: Context) -> None:
+    plan = _change_plan(connection, gate, arguments)
+    if plan["same"]:
+        context.prepared = {"nothing": True}
+        return
+    context.prepared = {"fields": _change_fields(plan, arguments),
+                        "fingerprint": fingerprint_change(connection, gate, arguments)}
+
+
+def add_schedule_change(connection: sqlite3.Connection, gate: Gate, arguments: dict, context: Context) -> dict:
+    from lecturehub.index import confirmation, schedule
+
+    plan = _change_plan(connection, gate, arguments)
+    reply = {"ok": True, "course": plan["course"], "date": plan["day"].isoformat(), "kind": arguments["kind"],
+             "start": arguments["start"], "end": arguments["end"]}
+    if plan["same"]:
+        return {**reply, "already": True, "message": "같은 변경이 이미 들어가 있어 다시 넣지 않았습니다."}
+    made = schedule.add_exceptions(connection, [plan["day"]], course_id=plan["course_id"], kind=arguments["kind"],
+                                   note=plan["note"])
+    exception_id = (made.created or made.existing)[0]
+    connection.execute("INSERT INTO Evidence(id,subject_type,subject_id,kind,detail,source,created_at) VALUES (?,?,?,?,?,?,?)",
+                       (new_ulid(), "ScheduleException", exception_id, "ai_app_source",
+                        json.dumps({"by": "ai_app", "asked": context.asked}, ensure_ascii=False), "agent",
+                        changes._now()[1]))
+    if context.asked:  # the user allowed this very change in Lecture Hub's own dialog: a user decision (D-052)
+        confirmation.record(connection, "ScheduleException", exception_id, confirmation.CONFIRMED,
+                            "AI 앱 연결 확인 창에서 사용자가 허용")
+    record = changes.entry("add_schedule_change", plan["course"],
+                           f"{arguments['kind']}: {plan['day'].isoformat()} {arguments['start']}~{arguments['end']}",
+                           {"kind": "schedule_change", "exception_id": exception_id, "course_id": plan["course_id"],
+                            "date": plan["day"].isoformat(), "change": arguments["kind"], "note": plan["note"]})
+    context.log.append(record)
+    message = (f"{plan['day'].isoformat()} {arguments['kind']}을(를) 넣었습니다. 앱의 오늘 수업·녹음 과목 고르기·수업 알림이 이를 "
+               "따릅니다. 앱의 'AI가 바꾼 것'에서 되돌릴 수 있습니다.")
+    if not context.asked:
+        message += " (자동으로 넣은 것이라 앱에는 '사용자 확인 전'으로 보입니다.)"
+    return {**reply, "change_id": record["id"], "confirmed": context.asked, "message": message}
+
+
+def undo_change(connection: sqlite3.Connection, root: Path, info: dict, reverts: list) -> str:
+    """Take back the exception the AI app added, while it is still exactly as it was added."""
+    from lecturehub.core.events import append as event
+
+    row = connection.execute("SELECT course_id, date, kind, note FROM ScheduleException WHERE id = ?",
+                             (str(info.get("exception_id")),)).fetchone()
+    if row is None:
+        raise changes.WriteRefused("그 변경을 찾지 못했습니다(이미 없습니다).")
+    if tuple(row) != (info.get("course_id"), info.get("date"), info.get("change"), info.get("note")):
+        raise changes.WriteRefused(changes.CHANGED_SINCE)
+    connection.execute("DELETE FROM ScheduleException WHERE id = ?", (info["exception_id"],))
+    event(connection, "SCHEDULE_EXCEPTION_REMOVED", "ScheduleException", info["exception_id"],
+          {"by": "user_undo", "date": info.get("date"), "kind": info.get("change")})
+    return f"{info.get('date')} {info.get('change')}을(를) 뺐습니다(AI 앱이 넣기 전으로)."
+
+
 # ------------------------------------------------------------------ registry (writes.py merges these)
-HANDLERS = {"set_timetable": set_timetable}
-PREPARE = {"set_timetable": prepare_timetable}
-FINGERPRINTS = {"set_timetable": fingerprint_timetable}
-LABELS = {"set_timetable": "시간표 바꾸기"}
-UNDO = {"timetable": undo_timetable}
+HANDLERS = {"set_timetable": set_timetable, "add_schedule_change": add_schedule_change}
+PREPARE = {"set_timetable": prepare_timetable, "add_schedule_change": prepare_change}
+FINGERPRINTS = {"set_timetable": fingerprint_timetable, "add_schedule_change": fingerprint_change}
+UNDO = {"timetable": undo_timetable, "schedule_change": undo_change}

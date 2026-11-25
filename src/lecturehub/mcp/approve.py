@@ -30,7 +30,7 @@ from contextlib import contextmanager
 # kind (= write tool) -> what the user sees; the order of the settings rows
 KINDS = {"add_calendar_event": "일정 넣기", "update_calendar_event": "AI가 넣은 일정 고치기",
          "delete_calendar_event": "AI가 넣은 일정 지우기", "resolve_candidate": "일정 후보 확정·무시",
-         "save_note": "정리본 새로 저장", "set_timetable": "시간표 바꾸기"}
+         "save_note": "정리본 새로 저장", "set_timetable": "시간표 바꾸기", "add_schedule_change": "보강·시간 변경 넣기"}
 TIMEOUT_S = 50
 ARM_S = 0.8  # the allow buttons stay disabled this long after the dialog appears
 

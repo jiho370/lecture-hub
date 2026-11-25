@@ -200,7 +200,7 @@ def set_ai_link_write(write: bool) -> dict:
 # D-080: per kind of change (= write tool of the AI app link), whether Lecture Hub still asks on screen (false, the
 # default) or lets it apply at once (true). ``ai_link.auto`` = {kind: true}; read strictly by the MCP process.
 AI_AUTO_KINDS = ("add_calendar_event", "update_calendar_event", "delete_calendar_event", "resolve_candidate", "save_note",
-                 "set_timetable")  # D-083 kinds after the first five
+                 "set_timetable", "add_schedule_change")  # D-083 kinds after the first five
 
 
 def _auto_table(saved) -> dict[str, bool]:
@@ -246,8 +246,6 @@ def save_ai_link_auto_strict(kind: str) -> bool:
     (a missing or broken file, or a switch turned off meanwhile, writes nothing and returns False) and replacing it
     atomically through a temporary file of its own name. The previous file is kept as ``settings.json.bak`` as
     ``save`` does."""
-    import tempfile
-
     if kind not in AI_AUTO_KINDS:
         return False
     data = load_strict()
@@ -257,6 +255,29 @@ def save_ai_link_auto_strict(kind: str) -> bool:
     table = _auto_table(saved)
     table[kind] = True
     data["ai_link"] = {**saved, "auto": {k: True for k, v in table.items() if v}}
+    return _replace_strict(data)
+
+
+AI_WRITABLE_SETTINGS = ("reminders",)  # D-083: the only keys an AI app may change (set_reminder_settings)
+
+
+def save_from_ai_strict(key: str, value) -> bool:
+    """D-083 ``set_reminder_settings`` (the MCP process): one of ``AI_WRITABLE_SETTINGS`` replaced, read strictly like
+    ``save_ai_link_auto_strict`` — a missing or broken file, or the link or the write switch off, writes nothing and
+    returns False."""
+    if key not in AI_WRITABLE_SETTINGS:
+        return False
+    data = load_strict()
+    saved = data.get("ai_link") if data is not None else None
+    if not isinstance(saved, dict) or saved.get("enabled") is not True or saved.get("write") is not True:
+        return False
+    data[key] = value
+    return _replace_strict(data)
+
+
+def _replace_strict(data: dict) -> bool:
+    import tempfile
+
     path = settings_path()
     try:
         previous = path.read_bytes()

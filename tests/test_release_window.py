@@ -598,8 +598,7 @@ function miniPage() {  // mini.html: its inline script against a stub page and a
     const scrim = { className: "", innerHTML: "", addEventListener(name, fn) { handlers[name] = fn; }, remove() {}, querySelector: () => null };
     const press = (a, data = {}) => handlers.click({ target: { closest: (sel) => (sel === "button[data-a]" ? { dataset: { a, ...data }, closest: () => null } : null) } });
     const state = { enabled: opts.enabled, write: !!opts.write, auto: Object.assign({}, opts.auto || {}) };
-    const KINDS = [["add_calendar_event", "일정 넣기"], ["update_calendar_event", "AI가 넣은 일정 고치기"], ["delete_calendar_event", "AI가 넣은 일정 지우기"],
-      ["resolve_candidate", "일정 후보 확정·무시"], ["save_note", "정리본 새로 저장"], ["set_timetable", "시간표 바꾸기"]];
+    const KINDS = opts.kinds;  // approve.KINDS, passed in by _node (one row per kind)
     const apps = () => [{ app: "codex", label: "Codex · ChatGPT 데스크톱", state: opts.codex_state || "off", path: "C:\\합성\\.codex\\config.toml" },
       { app: "claude_desktop", label: "Claude 데스크톱", state: opts.claude_state || "off", path: "C:\\합성\\claude_desktop_config.json", message: opts.claude_message || "" }];
     const api = {
@@ -706,6 +705,10 @@ def _node(tmp_path: Path, mode: str, data=None) -> dict:
     script = tmp_path / "harness.js"
     script.write_text(HARNESS, encoding="utf-8")
     extra = []
+    if mode == "ailink":  # the kinds rows come from the server's own list (D-080, D-083)
+        from lecturehub.mcp.approve import KINDS as kinds
+
+        data = {"kinds": [[k, v] for k, v in kinds.items()], **(data or {})}
     if data is not None:
         (tmp_path / "data.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         extra = [str(tmp_path / "data.json")]
