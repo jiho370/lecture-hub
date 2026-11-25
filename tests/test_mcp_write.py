@@ -310,9 +310,9 @@ def _fake_backend(root: Path):
     from lecturehub.ui.backend import Backend
 
     fake = SimpleNamespace(root=root, needs_setup=False, courses=[SimpleNamespace(folder=ALLOWED)], extras=lambda: [],
-                           _lock=_threading.Lock(), _state={"library_version": 0})
+                           _lock=_threading.Lock(), _state={"library_version": 0}, timetable_path=root / "시간표.csv")
     for name in ("_ai_link_courses", "ai_link_status", "ai_link_enable", "ai_link_write", "ai_change_undo",
-                 "ai_change_undo_since", "_ai_changes_check", "_bump_library"):
+                 "ai_change_undo_since", "_ai_changes_check", "_timetable_check", "_bump_library"):
         setattr(fake, name, getattr(Backend, name).__get__(fake))
     return fake
 

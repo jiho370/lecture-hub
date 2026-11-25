@@ -199,7 +199,8 @@ def set_ai_link_write(write: bool) -> dict:
 
 # D-080: per kind of change (= write tool of the AI app link), whether Lecture Hub still asks on screen (false, the
 # default) or lets it apply at once (true). ``ai_link.auto`` = {kind: true}; read strictly by the MCP process.
-AI_AUTO_KINDS = ("add_calendar_event", "update_calendar_event", "delete_calendar_event", "resolve_candidate", "save_note")
+AI_AUTO_KINDS = ("add_calendar_event", "update_calendar_event", "delete_calendar_event", "resolve_candidate", "save_note",
+                 "set_timetable")  # D-083 kinds after the first five
 
 
 def _auto_table(saved) -> dict[str, bool]:

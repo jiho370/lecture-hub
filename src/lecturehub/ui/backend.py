@@ -1044,8 +1044,28 @@ class Backend:
         mark = changes.signature(self.root)
         seen = getattr(self, "_ai_mark", "unset")
         self._ai_mark = mark
-        if seen != "unset" and mark != seen:
+        if seen == "unset":
+            self._timetable_check(reload=False)  # the first look only remembers, here too
+        elif mark != seen:
             self._bump_library()
+            self._timetable_check()  # D-083: an AI app may have changed 시간표.csv (set_timetable, or its undo)
+
+    def _timetable_check(self, reload: bool = True) -> None:
+        """Re-read the courses when 시간표.csv changed since the last look, and tell the page (``timetable_version``:
+        it reloads the course list). The library's weekly slots were already synced by whoever wrote the file."""
+        try:
+            stat = self.timetable_path.stat()
+            signature = (stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            signature = None
+        if signature == getattr(self, "_timetable_seen", "unset"):
+            return
+        self._timetable_seen = signature
+        if not reload:
+            return
+        self.courses = load_courses(self.timetable_path, self.root)
+        with self._lock:
+            self._state["timetable_version"] = self._state.get("timetable_version", 0) + 1
 
     def ai_link_allow(self, course: str) -> dict:
         """Store this course's consent. Only through ``Api.ai_link_allow``, which takes the native dialog's token."""

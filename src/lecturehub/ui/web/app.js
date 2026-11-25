@@ -3301,6 +3301,10 @@
           else if (ui.view === "home") renderHome();
         }
       }
+      if ((ui.state.timetable_version || 0) !== (ui.ttVersion || 0)) {  // D-083: an AI app changed the timetable
+        ui.ttVersion = ui.state.timetable_version || 0;
+        Object.assign(ui.info, await api.init()); renderAll(); refreshCourse();
+      }
       if (ui.state.phase !== ui.lastPhase) {
         const was = ui.lastPhase; ui.lastPhase = ui.state.phase;
         // a recording started here or from the mini window: live transcription follows (not a re-attached one)
