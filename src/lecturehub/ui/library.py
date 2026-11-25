@@ -53,6 +53,44 @@ class Library:
         with closing(db.connect_readonly(self.path, timeout=0.05)) as connection:
             return reminders.today(connection, self.root, now)
 
+    @_safe
+    def week_view(self, now, offset=0) -> dict:
+        """D-081: one short read-only connection, no setup, writes or recorder access."""
+        import re
+        from dataclasses import asdict
+        from datetime import timedelta
+
+        from lecturehub.index import reminders, schedule
+
+        monday = now.date() - timedelta(days=now.weekday()) + timedelta(weeks=int(offset))
+        # reminders.items uses its clock's date for the calendar range. Anchor it
+        # at this Monday so past days and browsed weeks use exactly the same rules.
+        anchor = now.replace(year=monday.year, month=monday.month, day=monday.day, hour=0, minute=0, second=0, microsecond=0)
+        with closing(db.connect_readonly(self.path, timeout=0.05)) as connection:
+            rows = reminders.items(connection, self.root, anchor)
+            days = []
+            for n in range(7):
+                day = monday + timedelta(days=n)
+                classes = [asdict(c) for c in schedule.daily_schedule(connection, day, include_cancelled=True)]
+                # Schedule has no room column. Only a literal labelled room in
+                # an exception note is known; never guess a room from prose.
+                for c in classes:
+                    room = re.search(r"(?:강의실|장소)\s*[:：]\s*([^;\n·]+)", c["note"])
+                    if room:
+                        c["room"] = room[1].strip()
+                listed = [{**r, "at": r["at"].isoformat()} for r in rows if r["at"].date() == day]
+                if n < 5 or classes or listed:
+                    days.append({"date": day.isoformat(), "classes": classes, "items": listed})
+        classes = [c for d in days for c in d["classes"] if c["end_ms"] > c["start_ms"]]
+        hour = 3_600_000
+        start = min((c["start_ms"] // hour * hour for c in classes), default=9 * hour)
+        end = max((((c["end_ms"] + hour - 1) // hour) * hour for c in classes), default=17 * hour)
+        end = min(24 * hour, max(end, start + 4 * hour))
+        start = max(0, min(start, end - 4 * hour))
+        return {"date": now.date().isoformat(), "now_ms": ((now.hour * 60 + now.minute) * 60 + now.second) * 1000 + now.microsecond // 1000,
+                "start": monday.isoformat(), "end": (monday + timedelta(days=6)).isoformat(),
+                "start_ms": start, "end_ms": end, "days": days}
+
     def reminder_tick(self, *, clock, toast) -> None:
         # D-050: never _ensure/index/upgrade here, even for a newly selected semester.
         from lecturehub.index import reminders
