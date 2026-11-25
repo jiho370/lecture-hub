@@ -229,18 +229,14 @@ class Api:
 
     # eTL notifications (D-077): one switch per kind in settings › 기본 › 알림
     def etl_notify_get(self):
-        from lecturehub.index import etl_news
+        from .library import Library  # the recording path does not import index (D-050)
 
-        return {"ok": True, "switches": etl_news.switches(), "labels": dict(etl_news.SWITCHES)}
+        return Library.etl_notify()
 
     def etl_notify_set(self, kind, on):
-        from lecturehub.index import etl_news
+        from .library import Library
 
-        try:
-            return {"ok": True, "switches": etl_news.set_switch(str(kind or ""), bool(on)),
-                    "labels": dict(etl_news.SWITCHES)}
-        except ValueError as exc:
-            return {"ok": False, "error": str(exc)}
+        return Library.etl_notify(str(kind or ""), bool(on))
 
     def etl_news_new(self):
         return self._library.etl_news_new()
@@ -1283,8 +1279,6 @@ class Api:
         """Windows notification + taskbar flash + the page's banner, the path of the other notices."""
         if not news:
             return
-        from lecturehub.index import etl_news
-
         kinds = {n.get("kind") for n in news}
         if len(news) == 1:
             title = {"assignment_new": "eTL 새 과제", "due_changed": "eTL 과제 마감이 바뀌었습니다",
@@ -1297,7 +1291,7 @@ class Api:
         try:
             from .notify import toast
 
-            toast(title, "\n".join(etl_news.line(n) for n in news[:3]), icon=str(ICON) if ICON.exists() else None)
+            toast(title, "\n".join(str(n.get("line") or n.get("title") or "") for n in news[:3]), icon=str(ICON) if ICON.exists() else None)
         except Exception:  # noqa: BLE001 - the banner below still shows it
             applog.swallowed("eTL 새 소식 Windows 알림")
         try:

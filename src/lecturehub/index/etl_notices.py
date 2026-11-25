@@ -64,7 +64,7 @@ def recent(root: Path, today: date, days_back: int = DAYS_BACK) -> list[dict]:
 
 
 def fingerprint(ann: dict) -> str:
-    return hashlib.sha1(f"{ann.get('title') or ''}\n{ann.get('text') or ''}".encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha1(f"{ann.get('title') or ''}\n{ann.get('text') or ''}".encode()).hexdigest()[:16]
 
 
 def lines_of(ann: dict) -> tuple[cn.Lines, str]:

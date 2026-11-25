@@ -115,9 +115,8 @@ def collect(root: Path, now: datetime | None = None, *, look_in: list[Path] | No
         if ident not in old_due:
             if on["assignment_new"] and not done and due >= stamp:
                 news.append({**base, "kind": "assignment_new", "key": _key("new", ident)})
-        elif old_due[ident] != due:
-            if on["due_changed"] and not done and due >= stamp:
-                news.append({**base, "kind": "due_changed", "before": old_due[ident], "key": _key("due", ident, due)})
+        elif old_due[ident] != due and on["due_changed"] and not done and due >= stamp:
+            news.append({**base, "kind": "due_changed", "before": old_due[ident], "key": _key("due", ident, due)})
         mark = _handed_in(item)
         if mark and mark not in handed:
             problems = etl_submissions.check(item)
@@ -183,7 +182,7 @@ def mark_seen(root: Path, keys: list[str]) -> int:
 def line(item: dict) -> str:
     """One line of a Windows notification or the banner."""
     course = f"{item.get('course')} · " if item.get("course") else ""
-    when = lambda value: f"{value[5:7]}/{value[8:10]} {value[11:16]}".strip() if value else "?"  # noqa: E731
+    when = lambda value: f"{value[5:7]}/{value[8:10]} {value[11:16]}".strip() if value else "?"
     kind = item.get("kind")
     if kind == "assignment_new":
         return f"{course}새 과제: {item.get('title')} ({when(item.get('due'))} 마감)"

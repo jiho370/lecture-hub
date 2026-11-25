@@ -8,7 +8,6 @@ from __future__ import annotations
 import json
 from contextlib import closing
 from datetime import date, datetime
-from pathlib import Path
 
 import pytest
 
@@ -119,7 +118,7 @@ def test_ETL_SUB_002_handed_in_leaves_the_calendar_missing_is_listed_and_late_is
     etl_sync.sync(root, token="t", fetch=canvas(SET))
     _library_with(root)
     view = Library(root).calendar(2026, 11, TODAY)
-    titles = lambda rows: sorted(r["title"] for r in rows)  # noqa: E731
+    titles = lambda rows: sorted(r["title"] for r in rows)
     assert titles(view["upcoming"]) == ["아직 남은 과제", "제출 안 받는 과제"]
     shown = titles(view["events"]) + titles(view["upcoming"])
     for gone in ("제출한 과제", "채점된 과제", "면제 과제"):
@@ -242,6 +241,7 @@ def test_ETL_NEWS_004_nothing_is_collected_or_told_during_a_recording(tmp_path, 
     toasts = []
     monkeypatch.setattr(notify, "toast", lambda title, body, icon=None: toasts.append((title, body)))
     item = {"kind": "assignment_new", "course": COURSE_A, "title": "합성 과제", "due": "2026-11-28T23:59", "key": "k"}
+    item["line"] = etl_news.line(item)  # as Library.etl_news_collect hands it over
     library = _Library(tmp_path, [item])
     api = ui_app.Api(_Backend("recording"), library)
     api._etl_news()

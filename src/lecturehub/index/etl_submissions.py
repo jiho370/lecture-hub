@@ -31,7 +31,7 @@ def _kst(stamp) -> str | None:
     if not isinstance(stamp, str) or not stamp:
         return None
     try:
-        return datetime.fromisoformat(stamp.replace("Z", "+00:00")).astimezone(KST).strftime("%Y-%m-%dT%H:%M")
+        return datetime.fromisoformat(stamp).astimezone(KST).strftime("%Y-%m-%dT%H:%M")
     except ValueError:
         return None
 

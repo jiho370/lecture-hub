@@ -997,9 +997,21 @@ class Library:
         from lecturehub.index import etl_news
 
         try:
-            return etl_news.collect(self.root)
+            return [{**n, "line": etl_news.line(n)} for n in etl_news.collect(self.root)]
         except Exception:  # noqa: BLE001 - nothing to tell this round; the record is unchanged
             return []
+
+    @staticmethod
+    def etl_notify(kind: str | None = None, on: bool | None = None) -> dict:
+        """The notification switches (settings › 기본 › 알림); with ``kind``, set that one. The window's recording path
+        does not import ``index`` (D-050), so it asks here."""
+        from lecturehub.index import etl_news
+
+        try:
+            switches = etl_news.switches() if kind is None else etl_news.set_switch(str(kind), bool(on))
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        return {"ok": True, "switches": switches, "labels": dict(etl_news.SWITCHES)}
 
     @_safe
     def etl_news_new(self) -> dict:
