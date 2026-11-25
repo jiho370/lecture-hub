@@ -176,12 +176,27 @@ def chunks(sections: list[list[str]], size: int = CHUNK_CHARS) -> list[str]:
     return pieces
 
 
-def word_pages(path: Path) -> list[str]:
+def word_format(path: Path) -> str:
+    """"hwp", "hwpx" or "docx" by the file's suffix, except that a Hancom file is read by what it is: an HWP 5
+    file saved under a .hwpx name (an OLE file; seen among real course files) is read as .hwp and the other way
+    round. An OLE .docx stays docx (that is an encrypted Word file and is given up as such)."""
+    kind = path.suffix.lower().lstrip(".")
+    if kind in ("hwp", "hwpx"):
+        with path.open("rb") as stream:
+            head = stream.read(8)
+        if head == bytes.fromhex("D0CF11E0A1B11AE1"):
+            return "hwp"
+        if head[:4] == b"PK\x03\x04":
+            return "hwpx"
+    return kind
+
+
+def word_pages(path: Path, kind: str | None = None) -> list[str]:
     """Pieces of a .hwp/.hwpx/.docx (see the module text); the busy check runs between sections."""
     from . import doctext
 
-    reader = {".hwp": doctext.hwp_sections, ".hwpx": doctext.hwpx_sections,
-              ".docx": doctext.docx_sections}[path.suffix.lower()]
+    reader = {"hwp": doctext.hwp_sections, "hwpx": doctext.hwpx_sections,
+              "docx": doctext.docx_sections}[kind or word_format(path)]
     pieces = chunks(reader(path, _between_pages))
     if not pieces:
         raise NotReadable("글이 없는 문서(그림만 있거나 빈 문서)")
@@ -195,7 +210,8 @@ def page_texts(path: Path, root: Path) -> tuple[list[str], str] | None:
     """(texts, source) or None when the format has no extractable text."""
     suffix = path.suffix.lower()
     if suffix in WORD_FILES:
-        return word_pages(path), suffix.lstrip(".")
+        kind = word_format(path)
+        return word_pages(path, kind), kind
     if suffix == ".pdf":
         return pdf_pages(path), "pdf"
     if suffix in SLIDES:

@@ -311,6 +311,14 @@ def test_MAT_HWP_011_encrypted_docx_is_an_ole_file(tmp_path):
         doctext.docx_sections(path)
 
 
+def test_MAT_HWP_011b_hancom_files_are_read_by_what_they_are_not_by_their_suffix(tmp_path):
+    """An HWP 5 file saved under a .hwpx name (seen among real course files) and the other way round."""
+    renamed = hwp(tmp_path / "이름만 hwpx.hwpx", [para("속은 바이너리 한글")])
+    other = hwpx(tmp_path / "이름만 hwp.hwp", [hp_p("<hp:t>속은 새 형식</hp:t>")])
+    assert ex.page_texts(renamed, tmp_path) == (["속은 바이너리 한글"], "hwp")
+    assert ex.page_texts(other, tmp_path) == (["속은 새 형식"], "hwpx")
+
+
 def test_MAT_HWP_012_chunks_cut_between_lines_and_restart_at_each_section():
     pieces = ex.chunks([["가" * 900, "나" * 900, "다" * 900], ["라"], ["마" * 4500]], size=2000)
     assert pieces == ["가" * 900 + "\n" + "나" * 900, "다" * 900, "라", "마" * 2000, "마" * 2000, "마" * 500]
