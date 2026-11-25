@@ -138,9 +138,10 @@ DEFINITIONS = [
 BY_NAME = {tool["name"]: tool for tool in DEFINITIONS}
 
 
-def check_arguments(name: str, arguments) -> dict:
-    """Validate against the tool's schema (types, required, bounds, no extra keys). Raises InvalidArguments."""
-    schema = BY_NAME[name]["inputSchema"]
+def check_arguments(name: str, arguments, schema: dict | None = None) -> dict:
+    """Validate against the tool's schema (types, required, bounds, enum, no extra keys). Raises InvalidArguments.
+    ``schema`` is given for the write tools (``writes.py``); the read tools are looked up here."""
+    schema = schema or BY_NAME[name]["inputSchema"]
     if arguments is None:
         arguments = {}
     if not isinstance(arguments, dict):
@@ -161,6 +162,8 @@ def check_arguments(name: str, arguments) -> dict:
                 raise InvalidArguments(f"{key}의 길이가 맞지 않습니다")
             if "pattern" in rule and not re.match(rule["pattern"], value):
                 raise InvalidArguments(f"{key}의 형식이 맞지 않습니다")
+            if "enum" in rule and value not in rule["enum"]:
+                raise InvalidArguments(f"{key}는 {', '.join(rule['enum'])} 중 하나여야 합니다"[:300])
         elif kind == "integer":
             if isinstance(value, bool) or not isinstance(value, int):
                 raise InvalidArguments(f"{key}는 정수여야 합니다")
@@ -804,8 +807,11 @@ def list_calendar(connection: sqlite3.Connection, gate: Gate, arguments: dict) -
                 "kind_label": row["kind_label"], "title": _cut(row["title"], SHORT), "date": row["date"],
                 "date_precision": row["date_precision"], "date_text": _cut(row["date_text"], SHORT),
                 "start": _day_clock(row["start_ms"]), "end": _day_clock(row["end_ms"]), "note": _cut(row["note"], LONG),
-                "source": {"user": "사용자 입력", "etl": "eTL", "transcript": "수업 중 발언"}.get(row["source"], row["source"]),
-                "status": "candidate" if row["status"] == "candidate" else "confirmed"}
+                "source": "AI 앱" if row.get("by_ai_app") else
+                {"user": "사용자 입력", "etl": "eTL", "transcript": "수업 중 발언"}.get(row["source"], row["source"]),
+                "status": "candidate" if row["status"] == "candidate" else "confirmed",
+                # D-076: only events an AI app added may be changed or cancelled by an AI app
+                "ai_app_can_change": True if row.get("by_ai_app") and row["status"] == "confirmed" else None}
         if row["status"] == "candidate":
             item["evidence"] = _evidence(gate, connection, row.get("evidence"), row["course_id"])
         items.append(item)

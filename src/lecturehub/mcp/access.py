@@ -62,6 +62,16 @@ def enabled() -> bool:
     return isinstance(saved, dict) and saved.get("enabled") is True
 
 
+WRITE_OFF = ("Lecture Hub에서 'AI 앱이 고칠 수 있게'가 꺼져 있어 아무것도 바꾸지 않았습니다. 바꾸게 하려면 Lecture Hub 앱의 "
+             "설정 › AI › AI 앱 연결에서 'AI 앱이 고칠 수 있게'를 켜고 이 AI 앱을 다시 시작하세요. 읽기는 지금처럼 됩니다.")
+
+
+def write_enabled() -> bool:
+    """D-076: the second switch ``ai_link.write``, read strictly like the master switch, and only with it on."""
+    saved = _settings().get("ai_link")
+    return isinstance(saved, dict) and saved.get("enabled") is True and saved.get("write") is True
+
+
 def data_root() -> Path:
     """The data folder of this install; raises Refused when the switch is off or no folder is set up."""
     saved = _settings()

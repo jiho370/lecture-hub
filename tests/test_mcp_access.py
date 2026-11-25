@@ -447,7 +447,7 @@ def test_SEC_009_backend_status_allow_and_revoke(library, monkeypatch):
     assert labels[access.PROVIDER] == Backend.CONSENT_LABELS[access.PROVIDER]
     assert fake.consent_revoke(access.PROVIDER, HIDDEN)["ok"]
     assert not fake.ai_link_status()["courses"][1]["allowed"]
-    assert fake.ai_link_enable(False)["enabled"] is False and settings.ai_link() == {"enabled": False}
+    assert fake.ai_link_enable(False)["enabled"] is False and settings.ai_link()["enabled"] is False
 
 
 def test_MCP_CONFIG_snippets_use_the_worker_command_and_parse():
