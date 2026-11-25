@@ -432,3 +432,133 @@ def test_ETL_NOTICE_006_the_card_stores_consent_only_with_its_own_dialog_token(t
     many = api.consent_confirm_many("codex_etl_notices", [COURSE_A, COURSE_B])
     assert api.etl_notices_allow_all([COURSE_B, COURSE_A], many["token"]) == {"ok": True}
     assert backend.many == [[COURSE_B, COURSE_A]]
+
+
+# ---------------------------------------------------------------- integration review (one test per finding)
+def test_ETL_SUB_003_missing_wins_and_graded_without_a_hand_in_stays_on_the_calendar(root):
+    """Finding 1: graded without submitted_at counted as handed in (folded away), and missing came after graded."""
+    from lecturehub.ui.library import Library
+
+    assert etl_submissions.state({"workflow_state": "graded", "missing": True}) == "missing"
+    assert etl_submissions.state({"workflow_state": "graded", "submitted_at": None}) == "graded"
+    assert etl_submissions.state({"workflow_state": "graded", "submitted_at": "2026-11-18T10:00"}) == "submitted"
+    graded = {1: [_assignment(31, "채점만 된 과제", "2026-11-27T14:59:59Z", _sub(workflow_state="graded")),
+                  _assignment(32, "누락 채점 과제", "2026-11-18T14:59:59Z", _sub(workflow_state="graded", missing=True))]}
+    etl_sync.sync(root, token="t", fetch=canvas(graded))
+    _library_with(root)
+    view = Library(root).calendar(2026, 11, TODAY)
+    upcoming = {r["title"]: r for r in view["upcoming"]}
+    assert upcoming["채점만 된 과제"]["submission"]["label"] == "채점됨 · 제출 기록 없음"
+    assert [m["title"] for m in view["missing"]] == ["누락 채점 과제"] and view["submitted"] == []
+
+
+def test_ETL_NEWS_005_no_baseline_before_a_good_fetch_and_a_new_course_starts_silent(root):
+    """Finding 2: a baseline was taken from an empty or old-format list (then everything was "new"), and a newly
+    matched course told all of its assignments at once."""
+    seen = root / "_lecturehub" / "etl" / "news_seen.json"
+    base = [_a("etl:1", "2026-11-25T23:59")]
+    _write_assignments(root, base, synced=False)
+    assert etl_news.collect(root, NOW, look_in=[]) == [] and not seen.exists()  # eTL never fetched
+    (root / "_lecturehub" / "etl" / "sync.json").write_text(json.dumps({"ok_at": NOW.timestamp()}), encoding="utf-8")
+    assert etl_news.collect(root, NOW, look_in=[]) == [] and not seen.exists()  # a fetch without submission states
+    handed = _a("etl:2", "2026-11-26T23:59", {"workflow_state": "submitted", "submitted_at": "2026-11-19T10:00",
+                                               "files": [{"name": "x.hwp", "size": 0}]}, allowed_extensions=["pdf"])
+    _write_assignments(root, base + [handed])
+    assert etl_news.collect(root, NOW, look_in=[]) == [] and seen.exists()  # the first good fetch: all known
+    other = {**_a("etl:9", "2026-11-29T23:59"), "course": COURSE_B}
+    _write_assignments(root, base + [handed, _a("etl:3", "2026-11-28T23:59"), other])
+    told = etl_news.collect(root, NOW, look_in=[])
+    assert [(n["kind"], n["assignment_id"]) for n in told] == [("assignment_new", "etl:3")]  # COURSE_B: silent
+    _write_assignments(root, base + [handed, _a("etl:3", "2026-11-28T23:59"), other,
+                                     {**_a("etl:10", "2026-11-30T23:59"), "course": COURSE_B}])
+    assert [n["assignment_id"] for n in etl_news.collect(root, NOW, look_in=[])] == ["etl:10"]
+
+
+def test_ETL_CHECK_002_an_unknown_size_is_not_called_zero_bytes():
+    """Finding 3: a file without a size was stored as 0 and warned about as an empty file."""
+    kept = etl_submissions.clean({"workflow_state": "submitted", "submitted_at": "2026-11-19T12:05:00Z",
+                                  "attachments": [{"display_name": "a.pdf"}, {"display_name": "b.pdf", "size": "?"},
+                                                  {"display_name": "c.pdf", "size": 0}]})
+    assert [f["size"] for f in kept["files"]] == [None, None, 0]
+    assert etl_submissions.check({"submission": kept}) == ["0바이트 파일: c.pdf"]
+
+
+def test_ETL_NEWS_006_broken_files_do_not_stop_it_and_news_is_saved_before_the_seen_record(root, monkeypatch):
+    """Finding 7: a state file of the wrong shape stopped the notifications for good, and news_seen.json was written
+    before news.json (a crash in between lost the news)."""
+    etl = root / "_lecturehub" / "etl"
+    _write_assignments(root, [_a("etl:1", "2026-11-25T23:59")])
+    (etl / "news_seen.json").write_text("[1, 2]", encoding="utf-8")
+    assert etl_news.collect(root, NOW, look_in=[]) == []  # read as no record: a fresh baseline, no error
+    (etl / "news.json").write_text(json.dumps([1, {"key": 5}, {"key": "old", "found_at": "x", "kind": "x"}]),
+                                   encoding="utf-8")
+    assert [(n["key"], n["found_at"]) for n in etl_news.inbox(root)] == [("old", 0)]
+    _write_assignments(root, [_a("etl:1", "2026-11-25T23:59"), _a("etl:2", "2026-11-28T23:59")])
+    real = etl_news._write
+
+    def crash(path, data):
+        if path.name == "news_seen.json":
+            raise OSError("disk full")
+        real(path, data)
+
+    monkeypatch.setattr(etl_news, "_write", crash)
+    with pytest.raises(OSError):
+        etl_news.collect(root, NOW, look_in=[])
+    assert [n.get("assignment_id") for n in etl_news.inbox(root)] == ["etl:2"]  # saved first
+    monkeypatch.setattr(etl_news, "_write", real)
+    assert etl_news.collect(root, NOW, look_in=[]) == []  # not told a second time
+    assert [n.get("assignment_id") for n in etl_news.inbox(root)] == ["etl:2"]
+
+
+def test_ETL_NOTICE_007_the_date_must_be_the_written_one_and_a_short_quote_is_not_enough(root, connection, monkeypatch):
+    """Finding 5 (and 9: in the normal background mode, no force): the quote check did not tie the date to the
+    announcement, and a two-word quote passed."""
+    monkeypatch.setattr(cn, "enabled", lambda: True)
+    monkeypatch.setattr(cn, "engine", lambda: "codex")
+    _announce(root, [_ann("a1", COURSE_A)])
+    wrong_day = deadline()["notices"][0] | {"date": "2026-12-11"}  # the quote and date_text say 12월 4일
+    short = deadline(quote="12월 4일")["notices"][0]  # in the line, but shorter than MIN_QUOTE
+    assert len("12월 4일") < etl_notices.MIN_QUOTE
+    ai = cn.FakeText({"notices": [wrong_day, short]})
+    out = etl_notices.scan(connection, root, TODAY, client=ai, consent=Grants((etl_notices.PROVIDER, COURSE_A)))
+    assert len(ai.prompts) == 1 and out["read"] == 1 and out["added"] == [] and cal.candidates(connection) == []
+    state = json.loads((root / "_lecturehub" / "notices" / "etl_state.json").read_text(encoding="utf-8"))
+    assert state["a1"]["dropped_without_quote"] == 2
+
+
+def test_ETL_NOTICE_008_a_few_per_round_an_edited_title_is_read_again(root, connection, monkeypatch):
+    """Finding 8: turning it on sent four weeks of announcements at once; the consent text names the retries and
+    that an edited title or text is sent again."""
+    from lecturehub.transcription.consent import NOTICES
+
+    monkeypatch.setattr(cn, "enabled", lambda: True)
+    monkeypatch.setattr(cn, "engine", lambda: "codex")
+    many = [_ann(f"n{i}", COURSE_A, text=f"합성 공지 {i}번째 글입니다.") for i in range(etl_notices.PER_ROUND + 2)]
+    _announce(root, many)
+    consent = Grants((etl_notices.PROVIDER, COURSE_A))
+    ai = cn.FakeText({"notices": []})
+    first = etl_notices.scan(connection, root, TODAY, client=ai, consent=consent)
+    assert len(ai.prompts) == etl_notices.PER_ROUND and first["more"] is True
+    second = etl_notices.scan(connection, root, TODAY, client=ai, consent=consent)
+    assert len(ai.prompts) == etl_notices.PER_ROUND + 2 and "more" not in second
+    many[0] = {**many[0], "title": "합성 공지 n0 (제목 고침)"}
+    _announce(root, many)
+    third = etl_notices.scan(connection, root, TODAY, client=ai, consent=consent)
+    assert len(ai.prompts) == etl_notices.PER_ROUND + 3 and third["read"] == 1 and "제목 고침" in ai.prompts[-1]
+    assert "최대 3번" in NOTICES["codex_etl_notices"] and "제목이나 본문이 고쳐지면" in NOTICES["codex_etl_notices"]
+
+
+@pytest.mark.parametrize("provider", ["codex_notices", "codex_etl_notices", "ai_app_link"])
+def test_ETL_NOTICE_009_text_to_openai_is_allowed_course_by_course_even_in_the_full_edition(tmp_path, monkeypatch,
+                                                                                            provider):
+    """Finding 8: the two notice readers took a standing all-courses consent (D-062) in the full edition."""
+    from lecturehub.transcription.consent import CONFIRMED, ConsentStore
+
+    monkeypatch.setenv("LECTUREHUB_EDITION", "full")
+    store = ConsentStore(tmp_path / "consent.json")
+    with pytest.raises(ValueError, match="과목마다"):
+        store.grant_all(provider, 1, "user", "합성")
+    (tmp_path / "consent.json").write_text(json.dumps({provider: {"*": {"authority": CONFIRMED}}}), encoding="utf-8")
+    assert not store.granted(provider, COURSE_A)  # an entry written some other way does not count
+    store.grant_all("whisper_groq", 1, "user", "합성")  # other providers keep D-062
+    assert store.granted("whisper_groq", COURSE_A)

@@ -100,9 +100,11 @@ def build_library(root: Path) -> Path:
     ], ensure_ascii=False), encoding="utf-8")
     (etl / "files.json").write_text(json.dumps({"at": 1_789_000_000, "files": []}), encoding="utf-8")
     (etl / "assignments.json").write_text(json.dumps([  # D-077: as etl_sync writes it (no score or grade is ever kept)
+        # score/grade fields as if a file carried them anyway: list_assignments passes only its whitelist (review 9)
         {"id": "etl:31", "course": ALLOWED, "title": "보고서 1(합성)", "due": "2026-10-02T23:59", "url": "https://example.invalid/as/31",
+         "points_possible": 100, "score": 87.25, "grade": "GRADE-MARKER-Q",
          "submission": {"workflow_state": "submitted", "submitted_at": "2026-10-02T21:10", "missing": False, "late": False,
-                        "excused": False}},
+                        "excused": False, "score": 87.25, "grade": "GRADE-MARKER-Q", "entered_grade": "GRADE-MARKER-Q"}},
         {"id": "etl:32", "course": ALLOWED, "title": "보고서 2(합성)", "due": "2026-10-09T23:59",
          "submission": {"workflow_state": "unsubmitted", "missing": True, "late": False, "excused": False}},
         {"id": "etl:33", "course": HIDDEN, "title": f"{MARKER} 과제", "due": "2026-10-03T23:59", "url": f"https://x.invalid/{MARKER}"},
@@ -244,7 +246,7 @@ def test_MCP_ASSIGN_001_list_assignments_shows_the_allowed_course_with_state_and
     first = found["assignments"][0]
     assert first == {"assignment_id": "etl:31", "course": ALLOWED, "title": "보고서 1(합성)", "due": "2026-10-02T23:59",
                      "state": "submitted", "submitted_at": "2026-10-02T21:10", "url": "https://example.invalid/as/31"}
-    for word in ("score", "grade", "points"):
+    for word in ("score", "grade", "points", "GRADE-MARKER", "87.25"):
         assert word not in raw
     still, _, _ = call("list_assignments", {"include_submitted": False})
     assert [a["assignment_id"] for a in still["assignments"]] == ["etl:32"]
@@ -252,6 +254,24 @@ def test_MCP_ASSIGN_001_list_assignments_shows_the_allowed_course_with_state_and
     (library / "_lecturehub" / "etl" / "assignments.json").unlink()
     empty, error, _ = call("list_assignments")
     assert not error and empty["total"] == 0 and "eTL" in empty["message"]
+
+
+def test_MCP_ASSIGN_002_graded_without_a_hand_in_and_an_item_without_a_title(library):
+    """Integration review (etl-submit 1 and 6): graded with no submission time said "submitted", and a stored item
+    without a title or due date failed the whole call."""
+    (library / "_lecturehub" / "etl" / "assignments.json").write_text(json.dumps([
+        {"id": "etl:41", "course": ALLOWED, "due": "2026-10-20T23:59", "submission": {"workflow_state": "graded"}},
+        {"id": "etl:42", "course": ALLOWED, "title": None,
+         "submission": {"workflow_state": "graded", "submitted_at": "2026-10-01T10:00"}},
+        {"id": "etl:43", "course": ALLOWED, "title": "누락(합성)", "due": "2026-10-21T23:59",
+         "submission": {"workflow_state": "graded", "missing": True}},
+    ], ensure_ascii=False), encoding="utf-8")
+    found, error, _ = call("list_assignments")
+    assert not error and found["total"] == 3
+    assert {a["assignment_id"]: a["state"] for a in found["assignments"]} == {
+        "etl:41": "graded_no_submission", "etl:42": "submitted", "etl:43": "missing"}
+    still, _, _ = call("list_assignments", {"include_submitted": False})
+    assert {a["assignment_id"] for a in still["assignments"]} == {"etl:41", "etl:43"}  # not folded away
 
 
 def test_MCP_ACCESS_005_master_switch_off_refuses_every_tool_but_lists_them(library):
