@@ -477,6 +477,10 @@ body.html-full .html-float > button:hover{background:var(--chip);color:var(--ink
 body.home-view .center{grid-template-rows:minmax(0,1fr)}
 body.home-view .center > .pane:not(.home){display:none}
 body.home-view .center > .home{display:flex}
+.today-card{margin:12px 12px 4px;padding:12px 16px;border:1px solid var(--line);border-radius:10px;background:var(--panel);max-height:34vh;overflow:auto;flex-shrink:0}
+.today-card h3{font-size:16px;margin:0 0 8px}.today-card h3 small{font-size:12px;font-weight:400;color:var(--faint)}
+.today-columns{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;font-size:13px}
+.today-columns b{font-size:12px}.today-columns ul{margin:6px 0 0;padding-left:16px}.today-columns li{margin:3px 0;overflow-wrap:anywhere}
 .home .phead{gap:4px}
 .home .phead b{font-size:15px}
 .home .phead .grow{flex:1}

@@ -891,9 +891,29 @@
     `${e.submission && e.submission.late ? ` · <b class="late">늦게 냄</b>` : ""}${e.submission && e.submission.submitted_at ? ` · ${esc(e.submission.submitted_at.slice(5).replace("-", "/").replace("T", " "))} 냄` : ""}</small></span></div>`;
   const missingRow = (m) => `<div class="td miss" data-cands="1"><span class="dd missing">누락</span>` +
     `<span class="what">${m.course ? esc(m.course) + " · " : ""}${esc(m.title)}<small>${m.due ? esc(mdText(m.due.slice(0, 10))) + " " + esc(m.due.slice(11, 16)) + " 마감 · " : ""}eTL에서 아직 안 냄</small></span></div>`;
+  function todayCard(r) {
+    if (!r || !r.ok) return `<h3>오늘</h3><p class="hint">오늘 일정을 불러오지 못했습니다.</p>`;
+    const classes = (r.classes || []).map((c) => `<li>${esc(hhmm(c.start_ms))} ${esc(c.course)}${c.kind !== "정규" ? ` · ${esc(c.kind)}` : ""}</li>`).join("");
+    const event = (e) => `<li>${esc(e.at.slice(5, 10).replace("-", "/"))}${e.timed ? ` ${esc(e.at.slice(11, 16))}` : " · 시각 미정"} ${esc(e.course || "")} · ${esc(e.title)}</li>`;
+    return `<h3>오늘 <small>${esc(r.date)}</small></h3><div class="today-columns">` +
+      `<section><b>수업 ${(r.classes || []).length}개</b><ul>${classes || "<li>오늘은 수업이 없습니다</li>"}</ul></section>` +
+      `<section><b>24시간 안 마감</b><ul>${(r.dues || []).map(event).join("") || "<li>남은 마감이 없습니다</li>"}</ul></section>` +
+      `<section><b>7일 안 시험·퀴즈</b><ul>${(r.exams || []).map(event).join("") || "<li>예정된 시험이 없습니다</li>"}</ul></section></div>`;
+  }
+  async function refreshTodayCard() {
+    if (ui.view !== "home" || !api.today_briefing) return;
+    let r;
+    try { r = await api.today_briefing(); } catch (_) { r = null; }
+    if (ui.view !== "home") return;
+    $("todayCard").innerHTML = todayCard(r);
+    if (r && r.ok && r.date !== ui.info.today_iso) {
+      ui.info.today_iso = r.date; ui.home = null;
+      renderHome();
+    }
+  }
   async function renderHome() {
     const now = homeToday(), H = ui.home || (ui.home = { week: true, year: now.getFullYear(), month: now.getMonth() + 1 });
-    const [{ r, cells }, board] = await Promise.all([homeCalendar(H), api.etl_board()]);
+    const [{ r, cells }, board] = await Promise.all([homeCalendar(H), api.etl_board(), refreshTodayCard()]);
     showExamChip(r);  // next_exam does not depend on the month shown: no second calendar call
     if (ui.view !== "home") return;
     ui.homeData = r; ui.homeBoard = board.ok ? board : null;
@@ -3427,6 +3447,7 @@
      every course, the consent still stored per course); "state" lists get "모든 과목을 [상태]로 [적용]". `rows(s)` reads
      the screen state, so a folded list works the same. */
   const PICK_ALL = {
+    mute: { kind: "mute", rows: (s) => (s.reminders && s.reminders.courses) || [] },
     ailink: { kind: "check", provider: "ai_app_link", rows: (s) => (s.ailink && s.ailink.courses) || [],
       allow: (names, token) => api.ai_link_allow_all(names, token) },
     notices: { kind: "check", provider: "codex_notices", rows: (s) => (s.notices && s.notices.courses) || [],
@@ -3438,7 +3459,7 @@
   };
   function pickAll(list, s, disabled = false) {
     const P = PICK_ALL[list], off = disabled ? " disabled" : "";
-    if (P.kind === "check") return `<span class="pick-all"><button class="ghost" data-a="pick-all" data-id="${list}" data-to="on"${off}>모두 선택</button>` +
+    if (P.kind === "check" || P.kind === "mute") return `<span class="pick-all"><button class="ghost" data-a="pick-all" data-id="${list}" data-to="on"${off}>모두 선택</button>` +
       `<button class="ghost" data-a="pick-all" data-id="${list}" data-to="off"${off}>모두 해제</button></span>`;
     const want = settingsView.pick[list] || "";
     return `<span class="pick-all"><label>모든 과목을 <select data-pick-state="${list}"${off}><option value=""${want ? "" : " selected"}>상태 고르기</option>` +
@@ -3448,6 +3469,14 @@
   // what [모두 선택]/[모두 해제]/[적용] does; says what happened in a toast and returns true when the screen should reload
   async function runPickAll(list, to, s) {
     const P = PICK_ALL[list], rows = P.rows(s);
+    if (P.kind === "mute") {
+      const known = new Set(rows.map((r) => r.course));
+      const keep = (s.reminders.muted_courses || []).filter((c) => !known.has(c));
+      const muted = to === "on" ? [...keep, ...known] : keep;
+      const r = await api.reminders_set({ muted_courses: muted });
+      toast(r.ok ? (to === "on" ? "모든 과목의 알림을 껐습니다" : "모든 과목의 알림을 켰습니다") : r.error);
+      return !!r.ok;
+    }
     if (P.kind === "state") {
       const state = settingsView.pick[list] || "", label = P.states(s)[state];
       if (!label) { toast("모든 과목에 줄 상태를 먼저 고르세요"); return false; }
@@ -3581,6 +3610,16 @@
     return ok;
   }
 
+  function remindersSection(R) {
+    if (!R || !R.ok) return "";
+    const rows = (R.courses || []).map((c) => `<label class="dlg-check"><input type="checkbox" data-mute-course="${esc(c.course)}"${c.muted ? " checked" : ""}> ${esc(c.course)}</label>`);
+    return `<label class="dlg-check"><input type="checkbox" data-local-alert="deadlines"${R.deadlines ? " checked" : ""}> 과제 마감·시험 미리 알림</label>` +
+      `<label class="dlg-check"><input type="checkbox" data-local-alert="briefing"${R.briefing ? " checked" : ""}> 오전 7시 이후 오늘 일정 한 번 알리기</label>` +
+      `<small>앱이 켜져 있을 때 이 PC에서만 계산합니다. 과제는 24시간·3시간 전, 시험은 전날 21시·1시간 전(시각 미정이면 당일 8시)에 알립니다. 앱을 꺼 둔 동안 놓친 알림은 2시간 안이고 일정이 남았을 때만 알립니다.</small>` +
+      `<div class="pick-head"><b>알림 끄기</b>${rows.length ? pickAll("mute", { reminders: R }) : ""}</div>` +
+      (rows.length ? foldList("mute-courses", rows, "하나씩 고르기") : "<small>시간표에 과목을 먼저 추가하세요.</small>") +
+      `<small>체크한 과목은 마감·시험·오늘 일정과 eTL 소식을 Windows 알림으로 알리지 않습니다. 홈의 오늘 카드에는 계속 보입니다.</small>`;
+  }
   /* `group`: open on that menu group (e.g. "ai" from the class-notice banner); without it, the last one shown */
   async function openSettings(group) {
     if (SETTINGS_GROUPS.some((g) => g.id === group)) settingsView.group = group;
@@ -3602,6 +3641,7 @@
       s.ailink = await api.ai_link_status();
       s.notices = await api.notices_setting_get();
       s.etlNotify = api.etl_notify_get ? await api.etl_notify_get() : null;
+      s.reminders = api.reminders_get ? await api.reminders_get() : null;
       s.update = await api.update_status(false);
       const gsrPrefs = s.labs.gsr && (ui.info.edition || {}).name !== "public";
       if (gsrPrefs && !gsr) {  // the owner's 그스룸 list and room order (full build only), loaded once and kept while typing
@@ -3640,7 +3680,7 @@
           <label>본문 글자 크기 <select data-appearance="text_size">${[["normal", "보통"], ["large", "크게"], ["larger", "더 크게"]].map(([k,v]) => `<option value="${k}"${s.appearance?.text_size === k ? " selected" : ""}>${v}</option>`).join("")}</select></label></div>`,
         timetable: () => `<h5>시간표 · 학기</h5><p>과목 순서, 녹음 과목 자동 선택, 수업 알림, 빠진 녹음 찾기가 이 시간표를 따릅니다.</p><div class="ca"><button data-a="tt">시간표·학기 편집</button></div>`,
         layout: () => layoutSection(s.layout, "set"),
-        alerts: () => `<h5>알림 · 업데이트</h5><label class="dlg-check"><input type="checkbox" data-reminder${ui.info.class_reminder ? " checked" : ""}> 수업 시간이 되면 녹음할지 묻기</label>${etlNotifyRows(s.etlNotify)}${updateRow(s.update)}`,
+        alerts: () => `<h5>알림 · 업데이트</h5><label class="dlg-check"><input type="checkbox" data-reminder${ui.info.class_reminder ? " checked" : ""}> 수업 시간이 되면 녹음할지 묻기</label>${remindersSection(s.reminders)}${etlNotifyRows(s.etlNotify)}${updateRow(s.update)}`,
         permission: () => `<h5>과목별 녹음 허락</h5><p>녹음 허락과 외부 AI 전송 동의는 따로 확인합니다. 허락 상태는 이 학기 폴더에 저장합니다.</p>` +
           (permissionRows.length ? `<div class="pick-head"><b>과목 ${permissionRows.length}개</b>${pickAll("permission", s)}</div>${foldList("permission", permissionRows, "하나씩 고르기")}` : "<small>시간표에 과목을 먼저 추가하세요.</small>"),
         cleanup: () => `<h5>녹음 자동 정리</h5>${cleanupRow(s.cleanup)}`,
@@ -3717,6 +3757,15 @@
         await load(); return;
       }
       const notify = e.target.closest("[data-etl-notify]");
+      const localAlert = e.target.closest("[data-local-alert]"), muteCourse = e.target.closest("[data-mute-course]");
+      if (localAlert || muteCourse) {
+        const muted = new Set((last.reminders || {}).muted_courses || []);
+        if (muteCourse) { if (muteCourse.checked) muted.add(muteCourse.dataset.muteCourse); else muted.delete(muteCourse.dataset.muteCourse); }
+        const changes = localAlert ? { [localAlert.dataset.localAlert]: localAlert.checked } : { muted_courses: [...muted] };
+        const r = await api.reminders_set(changes);
+        if (!r.ok) toast(r.error);
+        await load(); return;
+      }
       if (notify) {  // nothing is sent anywhere: which eTL changes become a Windows notification
         const r = await api.etl_notify_set(notify.dataset.etlNotify, notify.checked);
         if (r && r.ok && last) last.etlNotify = r;
@@ -4197,6 +4246,7 @@
     const single = (fn) => { let busy = false; return async () => { if (busy) return; busy = true; try { await fn(); } catch (err) { /* next tick */ } finally { busy = false; } }; };
     setInterval(single(loadNotices), 120000);  // the inbox file; app.py also pushes a new notice right away
     setInterval(single(loadEngines), 60000);  // use by running jobs, Pacific-midnight refill, Groq's rolling hour/day
+    setInterval(single(refreshTodayCard), 60000);  // D-079: keep today's card current across midnight and due times
     setInterval(single(async () => { if (ui.view === "lecture") await renderLectureEngines(); }), 20000);  // job progress on the open lecture
     setInterval(single(async () => { await refreshCourse(); }), 60000);  // the class moves on
     await syncSelection();

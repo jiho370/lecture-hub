@@ -461,6 +461,7 @@ function miniPage() {  // mini.html: its inline script against a stub page and a
     const courses = Array.from({ length: many }, (_, i) => `합성과목 ${i + 1}`);
     const STATES = { allowed: "허락함", syllabus: "강의계획서 허용", unknown: "아직 확인 안 함", forbidden: "금지" };
     const perm = Object.fromEntries(courses.map((c) => [c, "unknown"])), calls = [], toasts = [], handlers = {};
+    const reminders = { deadlines: true, briefing: true, muted_courses: [courses[1]] };
     const scrim = { className: "", innerHTML: "", addEventListener(name, fn) { handlers[name] = fn; }, remove() {}, querySelector: () => null };
     const press = (a, data = {}) => handlers.click({ target: { closest: (sel) => (sel === "button[data-a]" ? { dataset: { a, ...data }, closest: () => null } : null) } });
     const change = (target) => handlers.change({ target: { matches: () => false, closest: () => null, dataset: {}, ...target } });
@@ -489,6 +490,8 @@ function miniPage() {  // mini.html: its inline script against a stub page and a
       etl_notify_get: async () => ({ ok: true, switches: { assignment_new: true, due_changed: true, files_new: false },
         labels: { assignment_new: "새 eTL 과제", due_changed: "eTL 과제 마감이 바뀜", files_new: "eTL에 새 강의자료" } }),
       etl_notify_set: async (kind, on) => { calls.push(["notify", kind, on]); return { ok: true, switches: {}, labels: { [kind]: "LABEL" } }; },
+      reminders_get: async () => ({ ok: true, ...reminders, courses: courses.map((c) => ({ course: c, muted: reminders.muted_courses.includes(c) })) }),
+      reminders_set: async (changes) => { calls.push(["reminders", changes]); Object.assign(reminders, changes); return api.reminders_get(); },
       etl_notices_allow_all: async (names, t) => { calls.push(["etl_all", names.length, t]); return { ok: true }; },
       consent_confirm: async (p, c) => { calls.push(["consent_one", p, c]); return { ok: true, yes: true, token: "ONE" }; },
       etl_notices_allow: async (c, t) => { calls.push(["etl_one", c, t]); return { ok: true }; },
@@ -551,6 +554,27 @@ function miniPage() {  // mini.html: its inline script against a stub page and a
     await change({ checked: false, closest: (sel) => (sel === "[data-etlnotices-course]" ? { checked: false, dataset: { etlnoticesCourse: courses[1] } } : null) });
     await change({ closest: (sel) => (sel === "[data-etl-notify]" ? { checked: true, dataset: { etlNotify: "files_new" } } : null) });
     out.etl_calls = calls.slice(before); out.etl_toasts = toasts.slice(out.toasts.length);
+    const remindBefore = calls.length;
+    await press("pick-all", { id: "mute", to: "on" }); out.all_muted = reminders.muted_courses.length;
+    await press("pick-all", { id: "mute", to: "off" }); out.none_muted = reminders.muted_courses.length;
+    await change({ closest: (sel) => sel === "[data-mute-course]" ? { checked: true, dataset: { muteCourse: courses[0] } } : null });
+    await change({ closest: (sel) => sel === "[data-local-alert]" ? { checked: false, dataset: { localAlert: "briefing" } } : null });
+    await change({ closest: (sel) => sel === "[data-local-alert]" ? { checked: false, dataset: { localAlert: "deadlines" } } : null });
+    await press("group", { id: "basic" }); out.reminders_after = scrim.innerHTML;
+    out.reminder_calls = calls.slice(remindBefore);
+    handlers.toggle({ target: { matches: (sel) => sel === "details[data-fold]", dataset: { fold: "mute-courses" }, open: true } });
+    await press("group", { id: "basic" }); out.mute_open = scrim.innerHTML;
+  } else if (mode === "todaycard") {
+    const el = { innerHTML: "" }, view = JSON.parse(fs.readFileSync(process.argv[5], "utf8"));
+    const body = cut(src, "  function todayCard(r) {", "  async function renderHome() {");
+    const ui = { view: "home", info: { today_iso: view.date }, muted_courses: ["합성과목 가"] };
+    const made = new Function("esc", "hhmm", "ui", "api", "$", "renderHome", body + "\nreturn { todayCard, refreshTodayCard };")(
+      esc, (ms) => `${String(Math.floor(ms / 3600000)).padStart(2, '0')}:${String(Math.floor(ms / 60000) % 60).padStart(2, '0')}`,
+      ui, { today_briefing: async () => view }, () => el, () => {});
+    await made.refreshTodayCard(); out.html = el.innerHTML;
+    out.empty = made.todayCard({ ok: true, date: view.date, classes: [], dues: [], exams: [] });
+    out.error = made.todayCard({ ok: false });
+    ui.view = "live"; el.innerHTML = "untouched"; await made.refreshTodayCard(); out.live = el.innerHTML;
   } else if (mode === "etlrows") {  // the start screen's 마감·시험 list with eTL submission state (D-077)
     const settingsView = { folds: {} }, el = { innerHTML: "" };
     const helpers = cut(src, "  const evMissing = (e) =>", "  async function renderHome() {");
@@ -1006,6 +1030,44 @@ def test_UI_ETL_002_start_screen_shows_missing_in_red_and_folds_handed_in_work(t
     assert 'data-fold="todo-submitted" open' in seen["todo_open"]  # the fold state is kept
     assert seen["age"] == "eTL 3시간 전에 받은 정보" and seen["none"] == ""
     assert "eTL 3시간 전에 받은 정보" in todo
+
+
+@needs_node
+def test_UI_REMIND_001_alerts_mute_fold_all_at_once_and_saved_switches(tmp_path):
+    seen = _node(tmp_path, "groups")
+    basic = seen["html_basic"]
+    assert 'data-local-alert="deadlines" checked' in basic and 'data-local-alert="briefing" checked' in basic
+    assert "알림 끄기" in basic and 'data-fold="mute-courses"' in basic
+    assert 'data-mute-course="합성과목 2" checked' in basic and 'data-mute-course="합성과목 1">' in basic
+    assert 'data-id="mute" data-to="on"' in basic and 'data-id="mute" data-to="off"' in basic
+    assert seen["all_muted"] == 10 and seen["none_muted"] == 0
+    calls = seen["reminder_calls"]
+    assert len(calls) == 5 and all(c[0] == "reminders" for c in calls)  # no external-transfer consent dialogs
+    assert calls[-3:] == [["reminders", {"muted_courses": ["합성과목 1"]}],
+                          ["reminders", {"briefing": False}], ["reminders", {"deadlines": False}]]
+    assert 'data-local-alert="briefing">' in seen["reminders_after"]
+    assert 'data-local-alert="deadlines">' in seen["reminders_after"]
+    assert 'data-fold="mute-courses" open' in seen["mute_open"]
+
+
+@needs_node
+def test_UI_REMIND_002_today_card_shows_muted_courses_makeups_and_escapes_text(tmp_path):
+    view = {"ok": True, "date": "2026-11-25",
+            "classes": [{"course": "합성과목 가", "start_ms": 50_399_999, "kind": "보강"}],
+            "dues": [{"course": "합성과목 가", "at": "2026-11-26T08:00:00+09:00", "timed": True,
+                      "title": "합성 과제 <img>"}],
+            "exams": [{"course": "합성과목 나", "at": "2026-11-30T23:59:00+09:00", "timed": False,
+                       "title": "합성 퀴즈"}]}
+    seen = _node(tmp_path, "todaycard", view)
+    html = seen["html"]
+    assert "오늘" in html and "수업 1개" in html and "13:59 합성과목 가 · 보강" in html  # floor, no rounding
+    assert "24시간 안 마감" in html and "11/26 08:00 합성과목 가" in html
+    assert "7일 안 시험·퀴즈" in html and "11/30 · 시각 미정 합성과목 나" in html
+    assert "&lt;img&gt;" in html and "<img>" not in html
+    assert "오늘은 수업이 없습니다" in seen["empty"] and "남은 마감이 없습니다" in seen["empty"]
+    assert "불러오지 못했습니다" in seen["error"] and seen["live"] == "untouched"
+    page = (WEB / "index.html").read_text(encoding="utf-8")
+    assert page.index('id="todayCard"') < page.index('id="homeTitle"')
 
 
 def _buttons(html: str, action: str) -> list:
