@@ -3594,7 +3594,8 @@
       ${moreText("ailink-write-how", "켜면 AI 앱에 'OO 시험 12월 9일 넣어 줘', '이 회차 정리본 써서 저장해 줘'라고 할 수 있습니다. 종류마다 처음에는 Lecture Hub가 화면에 확인 창을 띄워 무엇을 바꾸는지 보여 주고 묻습니다. '자동'으로 둔 종류는 묻지 않고 바로 들어갑니다. 고른 과목에만, AI 앱이 넣은 일정만 고치거나 지울 수 있고(eTL·직접 넣은 일정은 못 건드림), 정리본은 언제나 새 파일로 저장해 기존 것을 덮어쓰지 않습니다. 바뀐 것은 아래 'AI가 바꾼 것'에 남고 하나씩 되돌릴 수 있습니다. 켜거나 끈 뒤에는 AI 앱을 다시 시작하세요.")}
       ${autoBlock}
       <div class="pick-head"><b>보여 줄 과목</b>${items.length ? pickAll("ailink", { ailink: L }, !L.enabled) : ""}</div>${courses}
-      <small>건네는 것: 고른 과목의 전사 글, 정리본, 강의자료 글, 달력 일정, 앱이 받아 둔 eTL 공지와 과제 목록(제출 상태, 점수 없음). 건네지 않는 것: 녹음 파일(소리), 고르지 않은 과목, 과목 없는 개인 일정, eTL 토큰·API 키. 건넨 글을 AI 앱이 어떻게 보관하고 쓰는지는 그 앱과 계정의 약관을 따릅니다.</small>
+      <small>건네는 것: 고른 과목의 전사 글, 정리본, 강의자료 글, 달력 일정, 앱이 받아 둔 eTL 공지와 과제 목록(제출 상태, 점수 없음), 비밀값 없는 설정 개요, 시간표(강의자 이름 없음), 회차 처리·공지 읽기 상태와 AI 변경 기록. 건네지 않는 것: 녹음 파일(소리), 고르지 않은 과목, 과목 없는 개인 일정, eTL 토큰·API 키·계정 이름·절대 경로. 건넨 글을 AI 앱이 어떻게 보관하고 쓰는지는 그 앱과 계정의 약관을 따릅니다.</small>
+      ${moreText("ailink-ask", "이렇게 부탁해 보세요: '앱 설정이 잘 되어 있는지 점검해 줘'(app-checkup · get_app_status), '이번 주 휴강·보강 반영 시간표 보여 줘'(get_timetable), '이 회차에서 공지를 빠뜨리거나 잘못 읽은 게 있는지 전사와 대조해 줘'(check-notices · get_lecture_status), 'AI가 바꾼 것 알려 줘'(list_ai_changes). week-brief는 한 주 브리핑, review-plan은 복습 계획, note-from-lecture는 회차 정리본을 돕습니다. 누락 일정 추가는 비교 결과를 보고 사용자가 부탁할 때만 합니다. 되돌리기는 아래 AI가 바꾼 것에서 합니다.")}
       <b>AI 앱에 연결</b>${apps}
       <small>[연결]은 확인 창에 보이는 Lecture Hub 부분만 그 앱의 설정 파일에 넣습니다(처음 한 번 원래 파일을 .lecturehub-bak으로 남김). 넣은 뒤 그 앱을 다시 시작하세요.</small>
       <div class="ca ailink-open">${codexBtn}<small>${L.codex_found === false ? "Codex(ChatGPT)가 이 PC에 없습니다. '연결 › 프로그램'의 설치 안내를 보세요." : "이 PC의 Codex를 열고, 이번 실행에만 Lecture Hub를 연결합니다."}</small></div>

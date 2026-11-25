@@ -1188,3 +1188,12 @@ def test_claude_desktop_in_the_store_build_says_paste(tmp_path):
     html = seen["html"]
     assert "스토어판에서는 붙여 넣기로" in html
     assert len(_buttons(html, "ailink-connect")) == 1  # Codex only
+
+
+@needs_node
+def test_UI_MCP_INSPECT_001_settings_help_lists_inspection_tools_and_skills(tmp_path):
+    """D-082: the real rendered settings card explains inspection and its privacy boundary."""
+    html = _node(tmp_path, "ailink", {"enabled": True})["html"]
+    for name in ("get_app_status", "get_timetable", "get_lecture_status", "list_ai_changes", "check-notices", "app-checkup"):
+        assert name in html
+    assert "강의자 이름 없음" in html and "비밀값 없는 설정 개요" in html
