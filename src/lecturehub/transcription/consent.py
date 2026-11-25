@@ -76,7 +76,7 @@ NOTICES = {
     "claude_note": TEXT_RIGHTS +"이 과목의 전사본·강의자료 글을 Claude Code(Anthropic)로 보내 노트를 만듭니다. HTML 도우미에서는 자료 파일·그림도 읽을 수 있습니다.\n" + CLAUDE_POLICY,
     "claude_qa": TEXT_RIGHTS + "발표 자료 글과 실시간 자막 글을 Claude Code(Anthropic)로 보내 답할 거리를 받습니다.\n" + CLAUDE_POLICY,
     "ai_app_link": TEXT_RIGHTS + (
-        "이 과목의 전사 글, 정리본, 강의자료 글, 달력 일정, 앱이 받아 둔 eTL 공지를 내가 연결한 AI 앱"
+        "이 과목의 전사 글, 정리본, 강의자료 글, 달력 일정, 앱이 받아 둔 eTL 공지와 과제 목록(제목·마감·제출 상태, 점수 없음)을 내가 연결한 AI 앱"
         "(ChatGPT 데스크톱·Codex, Claude 데스크톱 등)이 물어볼 때 건넵니다. 녹음 파일(소리)은 건네지 않습니다.\n"
         "건넨 글이 어느 회사로 가고 어떻게 보관·사용되는지는 연결한 AI 앱과 그 계정의 약관·설정을 따릅니다. "
         "앱에서 이 과목의 허용을 거두면 다음 요청부터 바로 건네지 않습니다. 이미 건넨 글은 되돌릴 수 없습니다."),
