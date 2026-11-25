@@ -134,7 +134,9 @@ def test_owner_login_is_refused_except_as_the_public_repository_address():
     pattern = re.compile(export.PATTERNS["owner github"])
     assert not pattern.search(f'REPO = "{owner}/lecturehub"')
     assert not pattern.search(f"github.com/{owner}/lecturehub/releases")
-    for leak in (owner, f"github.com/{owner}", f"{owner}/lecture-hub", f"{owner}/lecturehub-dev", f"{owner}/lecturehubx"):
+    assert not pattern.search(f"https://{owner}.github.io/lecture-hub-demo/")  # the public look-around page (README)
+    for leak in (owner, f"github.com/{owner}", f"{owner}/lecture-hub", f"{owner}/lecturehub-dev", f"{owner}/lecturehubx",
+                 f"{owner}.github.io", f"{owner}.github.io/lecture-hub-demo-old", f"{owner}.github.io/notes"):
         assert pattern.search(leak), leak
 
 
