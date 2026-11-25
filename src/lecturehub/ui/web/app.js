@@ -2705,7 +2705,7 @@
     const draw = () => {
       box.innerHTML = results.length ? results.map((r, i) => {
         const where = r.lecture_id ? `${esc(r.course)} ${esc(r.label || "")} · ${r.date ? mdText(r.date) : ""}` : esc(r.course);
-        const at = r.start_ms !== null && r.start_ms !== undefined ? ` · ${clock(r.start_ms)}` : r.page ? ` · ${r.page}쪽` : "";
+        const at = r.start_ms !== null && r.start_ms !== undefined ? ` · ${clock(r.start_ms)}` : r.page ? (r.unit === "구간" ? ` · 구간 ${r.page}` : ` · ${r.page}쪽`) : "";
         const tag = r.kind === "material_title" ? "자료" : r.kind === "material" ? "자료 본문" : esc(r.engine || "전사");
         return `<div class="r${i === on ? " on" : ""}" data-i="${i}"><div class="h"><span>${where}${at}</span><span class="b">${tag}</span></div><div class="x">${snippet(r.text, input.value.trim())}</div></div>`;
       }).join("") : `<div class="hint">${input.value.trim().length < 2 ? "두 글자 이상 입력하세요." : "결과가 없습니다."}</div>`;

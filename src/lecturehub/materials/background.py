@@ -7,11 +7,12 @@ While the link is switched on, the app starts this module as a windowless, low-p
 while a recording runs (ui/app.py ``Api._material_text_kick``, which also stops a running helper when a recording
 starts).
 
-A file that gave no text (a format without text such as HWP or binary .ppt, a file that could not be read, a file
-past the size bounds of ``extract``, a file changed or gone since indexing) is written down in
-``_lecturehub\\cache\\material_text.json`` with its sha256 as soon as it is done, so it is not tried again and
-again; a changed file is a new Material (new id) after re-indexing, and a newer extractor version tries everything
-again. Uses pypdfium2 / python-pptx only: no PowerPoint, no network.
+A file that gave no text (a format without text such as binary .ppt, an encrypted or distribution-protected HWP,
+a file that could not be read, a file past the size bounds of ``extract``, a file changed or gone since indexing) is
+written down in ``_lecturehub\\cache\\material_text.json`` with its sha256 and the reason as soon as it is done, so
+it is not tried again and again; a changed file is a new Material (new id) after re-indexing, and a newer extractor
+version tries everything again (version 2, D-078: .hwp/.hwpx/.docx are read now). Uses pypdfium2 / python-pptx and
+the in-repo readers of materials/doctext.py only: no PowerPoint, no Hancom Office, no network.
 
 Review 2026-11-24:
 - H1: before each file the helper writes ``material_text.inprogress.json`` (material id, sha256) and clears it

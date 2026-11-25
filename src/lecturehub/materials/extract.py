@@ -4,7 +4,12 @@
 - PPTX/PPSX/PPT: the PowerPoint export already cached by S3 when there is one, so page N is
   the same page Chrome opens at ``#page=N``; otherwise the slide XML with python-pptx,
   skipping hidden slides the way PowerPoint's PDF export does. PowerPoint is never started here.
-- HWP and other formats: no text (reported, nothing stored).
+- HWP (5.x) / HWPX / DOCX (D-078): the document's own text read in-process (doctext.py, a bounded OLE reader in
+  cfb.py for .hwp). These have no fixed pages, so the text is cut into pieces of about units.CHUNK_CHARS
+  characters (a new piece at each section) and the piece number is stored as page_no; it is shown as 구간, not 쪽
+  (units.page_unit). Material.page_count is left as it was for them (a piece count is not a page count).
+  Password-encrypted, distribution-protected or DRM-protected HWP files are not read (a clear reason).
+- Binary .ppt without an export, .doc and other formats: no text (reported, nothing stored).
 Originals are only read. A material whose file changed since indexing (sha256) is skipped;
 re-indexing makes it a new Material. Pages with no text layer (scans) are stored as empty
 text so page numbers stay complete; OCR is a later step.
@@ -21,12 +26,16 @@ from pathlib import Path
 from lecturehub.core.events import append
 
 from .opener import SLIDES, cached_pdf
+from .units import CHUNK_CHARS, is_chunked
 
-EXTRACTOR_VERSION = 1
+# 2 (D-078): .hwp/.hwpx/.docx are read now; a newer version makes the background helper try every file again
+# that an older one wrote down as giving no text.
+EXTRACTOR_VERSION = 2
+WORD_FILES = {".hwp", ".hwpx", ".docx"}
 # Bounds for lecture material (review 2026-11-24, H2): a bigger file, or a slide file that would unpack into more
 # than this, is not read and is written down as skipped; a longer document keeps its first MAX_PAGES pages.
 MAX_FILE_BYTES = 200 * 1024 * 1024
-MAX_UNZIPPED_BYTES = 1024 * 1024 * 1024  # .pptx/.ppsx: total size of the zip's entries once unpacked
+MAX_UNZIPPED_BYTES = 1024 * 1024 * 1024  # .pptx/.ppsx/.hwpx/.docx: total size of the zip's entries once unpacked
 MAX_ZIP_ENTRIES = 20_000
 MAX_PAGES = 2_000
 # ``busy()`` (a look at the recordings folder, a few ms) is asked before each file and every few pages, so a
@@ -38,6 +47,11 @@ PAGES_BETWEEN_CHECKS = 5
 
 class TooLarge(ValueError):
     """The file is past one of the bounds above; ``str()`` says which."""
+
+
+class NotReadable(ValueError):
+    """The file is given up with a reason of its own (an encrypted or protected document, not the format it
+    claims, damaged, no text at all); ``str()`` is the reason as shown."""
 
 
 class Interrupted(Exception):
@@ -98,22 +112,22 @@ def pdf_pages(path: Path) -> list[str]:
         return texts
 
 
-def _zip_guard(path: Path) -> None:
-    """A .pptx is a zip: check what it would unpack into before python-pptx loads it (zip-bomb guard)."""
+def zip_guard(path: Path, what: str = "슬라이드 파일") -> None:
+    """A .pptx/.hwpx/.docx is a zip: check what it would unpack into before anything loads it (zip-bomb guard)."""
     import zipfile
 
     try:
         with zipfile.ZipFile(path) as archive:
             entries = archive.infolist()
     except zipfile.BadZipFile as exc:
-        raise ValueError(f"슬라이드 파일을 열 수 없음: {exc}") from None
+        raise NotReadable(f"{what} — 열 수 없음: {exc}") from None
     if len(entries) > MAX_ZIP_ENTRIES or sum(entry.file_size for entry in entries) > MAX_UNZIPPED_BYTES:
-        raise TooLarge("슬라이드 파일을 풀면 너무 큼(읽지 않음)")
+        raise TooLarge(f"{what} — 풀면 너무 큼(읽지 않음)")
 
 
 def slide_pages(path: Path) -> list[str]:
     """Visible slides in order (PowerPoint's PDF export leaves hidden slides out)."""
-    _zip_guard(path)
+    zip_guard(path)
     from pptx import Presentation
 
     pages = []
@@ -135,9 +149,69 @@ def slide_pages(path: Path) -> list[str]:
     return pages
 
 
+def chunks(sections: list[list[str]], size: int = CHUNK_CHARS) -> list[str]:
+    """Lines of a document without pages into pieces of at most ``size`` characters, cut between lines (a longer
+    line is cut inside), each section starting a new piece; blank lines dropped as in ``clean``."""
+    pieces: list[str] = []
+    for lines in sections:
+        current: list[str] = []
+        length = 0
+        for raw in lines:
+            for line in clean(raw).split("\n"):
+                if not line:
+                    continue
+                while len(line) > size:
+                    if current:
+                        pieces.append("\n".join(current))
+                        current, length = [], 0
+                    pieces.append(line[:size])
+                    line = line[size:]
+                if current and length + 1 + len(line) > size:
+                    pieces.append("\n".join(current))
+                    current, length = [], 0
+                length += len(line) + (1 if current else 0)
+                current.append(line)
+        if current:
+            pieces.append("\n".join(current))
+    return pieces
+
+
+def word_format(path: Path) -> str:
+    """"hwp", "hwpx" or "docx" by the file's suffix, except that a Hancom file is read by what it is: an HWP 5
+    file saved under a .hwpx name (an OLE file; seen among real course files) is read as .hwp and the other way
+    round. An OLE .docx stays docx (that is an encrypted Word file and is given up as such)."""
+    kind = path.suffix.lower().lstrip(".")
+    if kind in ("hwp", "hwpx"):
+        with path.open("rb") as stream:
+            head = stream.read(8)
+        if head == bytes.fromhex("D0CF11E0A1B11AE1"):
+            return "hwp"
+        if head[:4] == b"PK\x03\x04":
+            return "hwpx"
+    return kind
+
+
+def word_pages(path: Path, kind: str | None = None) -> list[str]:
+    """Pieces of a .hwp/.hwpx/.docx (see the module text); the busy check runs between sections."""
+    from . import doctext
+
+    reader = {"hwp": doctext.hwp_sections, "hwpx": doctext.hwpx_sections,
+              "docx": doctext.docx_sections}[kind or word_format(path)]
+    pieces = chunks(reader(path, _between_pages))
+    if not pieces:
+        raise NotReadable("글이 없는 문서(그림만 있거나 빈 문서)")
+    if len(pieces) > MAX_PAGES:
+        _run["capped"] = True
+        pieces = pieces[:MAX_PAGES]
+    return pieces
+
+
 def page_texts(path: Path, root: Path) -> tuple[list[str], str] | None:
     """(texts, source) or None when the format has no extractable text."""
     suffix = path.suffix.lower()
+    if suffix in WORD_FILES:
+        kind = word_format(path)
+        return word_pages(path, kind), kind
     if suffix == ".pdf":
         return pdf_pages(path), "pdf"
     if suffix in SLIDES:
@@ -212,12 +286,12 @@ def _one(connection: sqlite3.Connection, root: Path, material_id: str, raw_path:
         result = page_texts(path, root)
     except Interrupted as stop:
         return skipped(f"녹음 중({stop}) — 녹음이 끝난 뒤 다시 실행", interrupted=True)
-    except TooLarge as exc:
+    except (TooLarge, NotReadable) as exc:
         return skipped(str(exc))
     except Exception as exc:  # noqa: BLE001 - one broken file must not stop the rest
         return skipped(f"읽기 실패: {exc}")
     if result is None:
-        return skipped("이 형식은 본문을 읽지 않음(한글·ppt는 기본 프로그램으로 보기)")
+        return skipped("이 형식은 본문을 읽지 않음(ppt·doc 등은 기본 프로그램으로 보기)")
     texts, source = result
     capped = bool(_run["capped"])  # only the first MAX_PAGES pages were read: said in the event and the report
     empty = sum(1 for text in texts if not text)
@@ -227,11 +301,14 @@ def _one(connection: sqlite3.Connection, root: Path, material_id: str, raw_path:
         connection.executemany(
             "INSERT INTO MaterialPage (material_id, page_no, text, image_path, terms) VALUES (?, ?, ?, NULL, '[]')",
             [(material_id, number, text) for number, text in enumerate(texts, 1)])
-        if not capped:  # after a capped read the real count is larger: the indexed one stays
+        # after a capped read the real count is larger, and a piece count of a .hwp/.docx is not a page count:
+        # the indexed one stays
+        if not capped and not is_chunked(source):
             connection.execute("UPDATE Material SET page_count = ? WHERE id = ?", (len(texts), material_id))
         append(connection, "MATERIAL_TEXT_EXTRACTED", "Material", material_id,
                {"pages": len(texts), "empty_pages": empty, "source": source,
-                "extractor_version": EXTRACTOR_VERSION} | ({"capped_at": MAX_PAGES} if capped else {}))
+                "extractor_version": EXTRACTOR_VERSION} | ({"capped_at": MAX_PAGES} if capped else {})
+               | ({"page_unit": "구간", "chunk_chars": CHUNK_CHARS} if is_chunked(source) else {}))
     item = {"material_id": material_id, "path": raw_path, "pages": len(texts), "empty_pages": empty, "source": source}
     if capped:
         item["capped_at"] = MAX_PAGES

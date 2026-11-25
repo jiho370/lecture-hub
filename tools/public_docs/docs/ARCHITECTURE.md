@@ -5,7 +5,7 @@ src/lecturehub/
   recorder/       녹음(마이크·PC 소리), 이어 쓰기 복구, 마무리(MP3), 원본 소리 무손실 사본(FLAC, 기본은 꺼짐: `keep_lossless`를 켤 때만)
   transcription/  전사 엔진(Gemini, Groq Whisper, 실시간 자막), 조각 나누기, 동의, 한도 관리
   index/          학기 폴더 색인(SQLite), 회차 연결, 강의자료 연결, eTL, 시험 준비, 폴더 정리, 수업 중 공지 찾기(class_notices.py)
-  materials/      PDF·슬라이드 글 뽑기와 쪽 이미지(pypdfium2)
+  materials/      PDF·슬라이드·한글(HWP·HWPX)·워드(DOCX) 글 뽑기와 쪽 이미지(pypdfium2)
   parsers/        엔진별 전사본 형식 읽기
   core/           설정(학기 폴더, 선택 기능), 연결(키 테스트), 프로그램 찾기, DB와 마이그레이션
   ui/             창(pywebview) + 화면(ui/web) + 첫 실행 마법사 + 설정 화면

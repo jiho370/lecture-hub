@@ -13,6 +13,7 @@ import typer
 from lecturehub.core import db
 from lecturehub.core.paths import app_dir
 from lecturehub.core.timeutil import format_timestamp
+from lecturehub.materials.units import is_chunked
 
 
 def _json(value: object) -> str:
@@ -163,7 +164,7 @@ def register(app: typer.Typer) -> None:
         for result in results:
             position = format_timestamp(result.start_ms) if result.start_ms is not None else "시각 없음"
             if result.page_no is not None:
-                position = f"p.{result.page_no}"
+                position = f"구간 {result.page_no}" if is_chunked(result.path) else f"p.{result.page_no}"
             typer.echo(f"{result.course} · {result.date or '-'} · {position} · {result.engine or result.source_kind}")
             if result.no_media:
                 typer.echo("  연결된 원음 없음 (no_media)")
