@@ -915,6 +915,9 @@ def test_MCP_MORE_073_review_M4_texts_promise_a_dialog_only_when_not_automatic(l
     assert "자동으로 두지 않았다면" in message and "하루 동안" in message
     skill = (agent_workspace.SKILLS_SRC / "timetable-from-photo" / "SKILL.md").read_text(encoding="utf-8")
     assert "자동으로 두지 않았다면" in skill and "자동이어도 늘 묻는다" in skill
-    docs = Path(__file__).resolve().parents[1] / "tools" / "public_docs" / "docs"
+    root = Path(__file__).resolve().parents[1]
+    docs = root / "tools" / "public_docs" / "docs"
+    if not docs.is_dir():  # the public export puts these documents at docs/
+        docs = root / "docs"
     for name in ("PRIVACY.md", "INSTALL.md"):
         assert "자동으로 두지 않았다면" in (docs / name).read_text(encoding="utf-8"), name
