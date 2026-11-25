@@ -1,7 +1,7 @@
 """Trial semester: built in a scratch folder, the real pipeline runs and throws out the made-up sentence."""
 import shutil
 from contextlib import closing
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -43,3 +43,35 @@ def test_trial_writes_a_recorder_config_and_leaving_it_replaces_that_config(tmp_
     assert done["ok"] and not settings.get("trial")
     config = (tmp_path / "app" / "recorder.toml").read_text(encoding="utf-8")
     assert "체험" not in config and str(real / "26-2").replace("\\", "/") in config.replace("\\\\", "/").replace("\\", "/")
+
+
+def test_trial_110_showcase_has_quotes_submissions_week_and_real_undo(tmp_path):
+    """D-077, D-079, WEEK-001: synthetic examples feed the real read models."""
+    from lecturehub.index import etl_submissions
+    from lecturehub.mcp import changes
+    from lecturehub.ui.library import Library
+
+    now = datetime(2026, 11, 26, 10, 0).astimezone()
+    dest = tmp_path / "한글 공백 (체험)"
+    demo.make(dest, now=now)
+    lib = Library(dest)
+    week = lib.week_view(now)
+    classes = [c for d in week["days"] for c in d["classes"]]
+    assert {"휴강", "보강"} <= {c["kind"] for c in classes}
+    assert len({c["course"] for c in classes}) == 3
+    today = lib.today_briefing(now)
+    assert today["ok"]
+    calendar = lib.calendar(now.year, now.month, now.date())
+    assert len(calendar["submitted"]) == 2
+    assert len(calendar["candidates"]) >= 2
+    assert {c["source"] for c in calendar["candidates"]} == {"transcript", "etl"}
+    assert all(c["evidence"]["quote"] for c in calendar["candidates"])
+    items = etl_submissions.items(dest)
+    assert sum(etl_submissions.state(i["submission"]) == "submitted" for i in items) == 2
+    assert datetime.fromisoformat(items[0]["due"]) - now.replace(tzinfo=None) == timedelta(hours=12)
+    rows = changes.recent(dest)
+    assert len(rows) == 3 and all(r["undoable"] for r in rows)
+    assert changes.undo(dest, rows[0]["id"])["ok"]
+    assert changes.recent(dest)[0]["undone"]
+    assert demo.make(dest, now=now)["state"] == "ready"
+    assert len(changes.recent(dest)) == 3

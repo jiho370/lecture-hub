@@ -1,9 +1,10 @@
-"""Trial semester (2026-11-13): a new user sees the whole flow in a minute without their own data.
+"""Trial semester (1.1.0): a new user sees the whole flow without their own data.
 
 ``make(dest)`` builds a small, fully synthetic semester in an app-private folder (never the user's library):
-one course in the timetable, a 3-page slide PDF, one short app recording (generated tone), its transcript
+three courses in the timetable, a 3-page slide PDF, one short app recording (generated tone), its transcript
 (prepared synthetic lecture text, labelled as the trial's), and a 정리본 made by running the real note pipeline
 with a prepared answer — so the evidence check really runs, and one made-up sentence is really thrown out.
+It includes dated cancellations, makeup classes, assignments, quote-backed candidates and undoable AI changes.
 Nothing is sent anywhere. Running it again on the same folder reuses what is there.
 """
 from __future__ import annotations
@@ -101,6 +102,58 @@ def _answer(prompt_text: str, schema: dict) -> dict:
     ]}
 
 
+def _showcase(connection, dest: Path, now: datetime) -> None:
+    """D-077/079/081: only invented, dated examples; no settings or network access."""
+    from lecturehub.core.ids import new_ulid
+    from lecturehub.mcp import changes
+    from . import calendar_events as cal, schedule
+
+    course_id = schedule.resolve_course(connection, COURSE)
+    today = now.date()
+    schedule.add_exceptions(connection, [today], course_id=course_id, kind="휴강", note="체험용: 오전 수업 휴강")
+    schedule.add_exceptions(connection, [today], course_id=course_id, kind="보강",
+                            note="14:00-15:15 체험용 보강 · 강의실: 공학관 201")
+    etl = dest / "_lecturehub" / "etl"
+    etl.mkdir(parents=True, exist_ok=True)
+    assignments = [{"id": f"trial-{n}", "course": COURSE, "title": title,
+                    "due": due.strftime("%Y-%m-%dT%H:%M"), "submission": submission}
+                   for n, title, due, submission in [
+                       (1, "관수로 손실수두 계산", now + timedelta(hours=12), {"workflow_state": "unsubmitted"}),
+                       (2, "연속방정식 연습", now - timedelta(days=2),
+                        {"workflow_state": "submitted", "submitted_at": (now - timedelta(days=3)).isoformat()}),
+                       (3, "레이놀즈 수 실습", now - timedelta(days=1),
+                        {"workflow_state": "submitted", "submitted_at": (now - timedelta(days=2)).isoformat()}),
+                   ]]
+    (etl / "assignments.json").write_text(json.dumps(assignments, ensure_ascii=False), encoding="utf-8")
+    (etl / "sync.json").write_text(json.dumps({"ok_at": now.timestamp(), "count": 3, "with_submission": True}),
+                                   encoding="utf-8")
+    cal.import_etl(connection, etl / "assignments.json")
+    cal.scan_transcripts(connection)
+    # A quote-backed eTL notice candidate, distinct from the transcript candidate above.
+    quote = f"{today + timedelta(days=5):%m월 %d일}에는 실습 결과 발표를 진행합니다. 발표 자료를 준비해 오세요."
+    announcement = {"id": "trial-notice", "course": COURSE, "title": "실습 발표 일정 안내",
+                    "posted": now.isoformat(), "text": quote, "attachments": []}
+    (etl / "announcements.json").write_text(json.dumps([announcement], ensure_ascii=False), encoding="utf-8")
+    candidate = cal.add(connection, kind="presentation", title="실습 결과 발표", day=str(today + timedelta(days=5)),
+                        course_id=course_id, source="etl", source_ref="ain:trial-notice:presentation", status="candidate",
+                        note="합성 eTL 공지에서 찾은 후보 · 확인 필요")
+    connection.execute("INSERT INTO Evidence(id,subject_type,subject_id,kind,detail,source,created_at) "
+                       "VALUES (?,?,?,?,?,?,?)", (new_ulid(), "CalendarEvent", candidate, "board_quote",
+                       json.dumps({"post_id": "trial-notice", "announcement": True, "board": "공지",
+                                   "title": announcement["title"], "posted": now.isoformat(), "quote": quote,
+                                   "quotes": [quote], "url": ""}, ensure_ascii=False), "metadata", int(now.timestamp() * 1000)))
+    # Actual calendar writes with valid undo snapshots: the app's change list is honest and undo works.
+    for n, (title, kind, days) in enumerate([("관수로 중간 점검", "exam", 3), ("유체역학 복습", "personal", 2),
+                                            ("실습 보고서 마감", "report", 6)]):
+        event_id = cal.add(connection, kind=kind, title=title, day=str(today + timedelta(days=days)),
+                           course_id=course_id, start="10:00", source_ref=f"ai_app:trial-{n}", by="ai_app")
+        record = changes.entry("add_calendar_event", COURSE, f"{title} 일정 추가",
+                               {"kind": "calendar", "event_id": event_id, "after": cal.snapshot(connection, event_id)})
+        stamp = now - timedelta(minutes=30 - n * 5)
+        record.update(at=stamp.isoformat(timespec="seconds"), at_ms=int(stamp.timestamp() * 1000))
+        changes.append(dest, record)
+
+
 def make(dest: Path | None = None, *, now: datetime | None = None) -> dict:
     """Build (or reuse) the trial semester and return where it is and what is in it."""
     from lecturehub.core import db, timetable
@@ -119,7 +172,14 @@ def make(dest: Path | None = None, *, now: datetime | None = None) -> dict:
     started = (now - timedelta(days=1)).replace(hour=9, minute=5, second=0, microsecond=0)
     weekday = timetable.DAYS[started.weekday()]
     dest.mkdir(parents=True, exist_ok=True)
-    timetable.write(dest, [{"name": COURSE, "slots": [{"day": weekday, "start": "09:00", "end": "10:15"}]}], now=now)
+    timetable.write(dest, [
+        {"name": COURSE, "slots": [{"day": d, "start": "09:00", "end": "10:15"}
+                                    for d in dict.fromkeys([weekday, timetable.DAYS[now.weekday()]])]},
+        {"name": "환경계획 체험", "slots": [{"day": "월", "start": "11:00", "end": "12:15"},
+                                            {"day": "수", "start": "11:00", "end": "12:15"}]},
+        {"name": "자료분석 체험", "slots": [{"day": "화", "start": "13:00", "end": "14:15"},
+                                            {"day": "금", "start": "13:00", "end": "14:15"}]},
+    ], now=now)
     course_dir = dest / timetable.folder_name(COURSE)
     _slides_pdf(course_dir / "강의자료" / "1주차 관수로 마찰손실.pdf")
     index_root(dest)
@@ -136,6 +196,7 @@ def make(dest: Path | None = None, *, now: datetime | None = None) -> dict:
             "preset": {"verified_at": "trial"}, "chunks": []})
         connection.commit()
         note = note_job.run(connection, dest, linked["lecture_id"], executor=_answer, executor_label="app")
+        _showcase(connection, dest, now)
         connection.commit()
     return {"root": str(dest), "state": "made", "course": COURSE, "lecture_id": linked["lecture_id"], "note": note.get("html"),
             "rejected": note.get("rejected")}
