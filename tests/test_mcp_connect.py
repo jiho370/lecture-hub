@@ -59,7 +59,7 @@ def test_codex_connect_then_disconnect_leaves_every_other_byte(plain, name):
     written = codex_file().read_bytes()
     data = tomllib.loads(written.decode("utf-8-sig"))
     assert data["mcp_servers"]["lecturehub"] == {"command": PROGRAM, "args": ["-m", "lecturehub.mcp"],
-                                                 "default_tools_approval_mode": "approve"}
+                                                 "default_tools_approval_mode": "approve", "tool_timeout_sec": 120}
     before = tomllib.loads(original.decode("utf-8-sig"))
     data["mcp_servers"].pop("lecturehub")
     if not data["mcp_servers"]:
@@ -116,7 +116,7 @@ def test_a_hand_typed_codex_table_is_replaced_where_it_is(plain):
 
 
 @pytest.mark.parametrize("extra", [b'startup_timeout_sec = 30\n', b'[mcp_servers.lecturehub.env]\nX = "1"\n',
-                                   b'default_tools_approval_mode = "prompt"\n'])
+                                   b'default_tools_approval_mode = "prompt"\n', b'tool_timeout_sec = 30\n'])
 def test_a_hand_typed_table_with_keys_of_its_own_is_refused_and_shown(plain, extra):
     """Integration review: replacing it dropped startup_timeout_sec / env / the user's approval choice. Now nothing
     is written and the dialog shows the user's own text."""
@@ -357,6 +357,7 @@ def test_codex_args_set_the_server_for_one_run(plain, tmp_path):
     assert f"mcp_servers.lecturehub.command='{PROGRAM}'" in args
     assert "mcp_servers.lecturehub.args=['-m','lecturehub.mcp']" in args
     assert "mcp_servers.lecturehub.default_tools_approval_mode='approve'" in args
+    assert "mcp_servers.lecturehub.tool_timeout_sec=120" in args  # D-080: room for Lecture Hub's 50 s dialog
     assert "--sandbox read-only" in joined and args[args.index("-C") + 1] == str(tmp_path)
     assert "01JSYNTHETIC" in args[-1]
     for bad in ("x y", "a&b", "../x"):
@@ -410,6 +411,8 @@ def test_the_connect_dialog_warns_about_writes_and_shows_a_refused_hand_table(pl
     assert AI_WRITES_WARNING in message and CODEX_APPROVE_NOTE in message
     assert "따로 묻지 않고" in message and "휴강은 후보로만" in message and "10분에 30건" in message
     assert "모두 되돌릴 수 있습니다" in message
+    # D-080: Lecture Hub asks first per kind; Codex's own prompt is replaced by that dialog
+    assert "처음에는 Lecture Hub가 화면에 확인 창" in message and "Lecture Hub의 확인 창이 맡습니다" in message
     api.ai_link_connect_confirm("claude_desktop")
     message = api._main.asked[-1][1]
     assert AI_WRITES_WARNING in message and CODEX_APPROVE_NOTE not in message
