@@ -665,11 +665,103 @@ def undo_reminders(connection: sqlite3.Connection, root: Path, info: dict, rever
     return "알림 설정을 AI 앱이 바꾸기 전으로 되돌렸습니다." + (f" {left}개는 그 뒤에 바뀌어 그대로 두었습니다." if left else "")
 
 
+# ------------------------------------------------------------------ request_notice_rescan
+RESCAN_ALLOW = {"codex": "Lecture Hub 앱의 설정 › AI › '수업 중 공지 찾기'에서 이 과목의 ChatGPT(Codex) 전송을 허용",
+                "google": "Lecture Hub 앱에서 이 과목의 Google 전사 전송 동의"}
+RESCAN_OFF = ("Lecture Hub 앱의 '수업 중 공지 찾기'가 꺼져 있어 요청하지 않았습니다. 사용자가 설정 › AI › '수업 중 공지 찾기'를 "
+              "켜면 요청할 수 있습니다.")
+RESCAN_FULL = "다시 찾기 요청이 이미 {n}개 기다리고 있습니다. Lecture Hub 앱이 그것들을 읽은 뒤 다시 요청하세요."
+RESCAN_EMPTY = "이 회차에는 아직 전사가 없어 다시 찾을 것이 없습니다."
+
+DEFINITIONS.append(
+    _tool("request_notice_rescan", "수업 중 공지 다시 찾기",
+          "허용한 과목의 한 회차 전사에서 수업 중 공지(휴강·보강·시험·과제 마감 등)를 Lecture Hub 앱이 다시 찾게 요청합니다. "
+          "이 도구는 요청만 남기고, 실행 중인 앱이 몇 분 안에 앱의 '수업 중 공지 찾기' 엔진과 그 과목에 이미 있는 전송 허용으로 "
+          "읽습니다. 찾은 일정은 앱 달력에 '확인 전 후보'로 들어갑니다(이 도구의 답에는 결과가 없습니다). 녹음 중이면 녹음이 끝난 뒤 "
+          "읽습니다. " + _UNDO + " " + _UNTRUSTED,
+          {"type": "object", "additionalProperties": False, "required": ["lecture_id"],
+           "properties": {"lecture_id": {"type": "string", "minLength": 1, "maxLength": 100,
+                                         "description": "회차 id(list_lectures의 lecture_id)"}}},
+          destructive=False, idempotent=True))
+
+
+def _rescan_plan(connection: sqlite3.Connection, gate: Gate, arguments: dict) -> dict:
+    from lecturehub.index import class_notices, lectures
+
+    from . import rescan_queue
+    from .tools import _lecture
+
+    lecture, item = _lecture(connection, gate, arguments["lecture_id"])
+    course = gate.name(lecture[1])
+    if not class_notices.enabled():
+        raise Refusal(RESCAN_OFF)
+    name = class_notices.engine()
+    if not access._ReadOnlyConsent(access.consent_path(gate.root)).granted(class_notices.PROVIDERS[name], course):
+        raise Refusal(f"'{course}' 과목은 {class_notices.ENGINES[name]}(으)로 보내는 것이 허용되어 있지 않아 요청하지 "
+                      f"않았습니다. 사용자가 {RESCAN_ALLOW[name]}하면 요청할 수 있습니다.")
+    if not any(t["segments"] for t in lectures._transcripts(connection, lecture[0])):
+        raise Refusal(RESCAN_EMPTY)
+    already = rescan_queue.is_pending(gate.root, lecture[0])
+    if not already and rescan_queue.count(gate.root) >= rescan_queue.MAX_PENDING:
+        raise Refusal(RESCAN_FULL.format(n=rescan_queue.MAX_PENDING))
+    return {"lecture_id": lecture[0], "course": course, "date": lecture[2], "label": item.get("label") or "",
+            "engine": name, "already": already}
+
+
+def fingerprint_rescan(connection: sqlite3.Connection, gate: Gate, arguments: dict) -> str:
+    plan = _rescan_plan(connection, gate, arguments)
+    return _hash(["request_notice_rescan", plan["lecture_id"], plan["course"], plan["engine"], plan["already"]])
+
+
+def prepare_rescan(connection: sqlite3.Connection, gate: Gate, arguments: dict, context: Context) -> None:
+    from lecturehub.index import class_notices
+
+    plan = _rescan_plan(connection, gate, arguments)
+    if plan["already"]:
+        context.prepared = {"nothing": True}
+        return
+    context.prepared = {"fields": [
+        ("과목", plan["course"]), ("회차", f"{plan['date']} {plan['label']}".strip()),
+        ("하는 일", "이 회차 전사 전체를 다시 읽어 휴강·보강·시험·과제 마감 같은 공지를 찾고, 찾은 것은 달력에 확인 전 후보로 넣음"),
+        ("보내는 곳", f"{class_notices.ENGINES[plan['engine']]} — 이 과목에 이미 허용한 전송"),
+        ("언제", "Lecture Hub 앱이 몇 분 안에(녹음 중이면 녹음이 끝난 뒤)")],
+        "fingerprint": fingerprint_rescan(connection, gate, arguments)}
+
+
+def request_notice_rescan(connection: sqlite3.Connection, gate: Gate, arguments: dict, context: Context) -> dict:
+    from . import rescan_queue
+
+    plan = _rescan_plan(connection, gate, arguments)
+    reply = {"ok": True, "lecture_id": plan["lecture_id"], "course": plan["course"], "date": plan["date"]}
+    queued = "Lecture Hub 앱이 몇 분 안에 읽고, 찾은 일정은 앱 달력에 '확인 전 후보'로 들어갑니다."
+    if plan["already"]:
+        return {**reply, "already": True, "queued": True, "message": "이 회차는 이미 다시 찾기를 기다리고 있습니다. " + queued}
+    record = changes.entry("request_notice_rescan", plan["course"], f"수업 중 공지 다시 찾기: {plan['date']} {plan['label']}",
+                           {"kind": "rescan", "lecture_id": plan["lecture_id"]})
+    record["undo"]["change_id"] = record["id"]  # undo removes only this very request
+    path = rescan_queue.add(gate.root, plan["lecture_id"], record["id"], plan["course"])
+    if path is None:  # another call left one between the check and now
+        return {**reply, "already": True, "queued": True, "message": "이 회차는 이미 다시 찾기를 기다리고 있습니다. " + queued}
+    context.on_fail.append(lambda: rescan_queue.remove(gate.root, plan["lecture_id"], record["id"]))
+    context.log.append(record)
+    return {**reply, "change_id": record["id"], "queued": True,
+            "message": "다시 찾기를 요청했습니다. " + queued + " 아직 읽기 전이면 앱의 'AI가 바꾼 것'에서 취소할 수 있습니다."}
+
+
+def undo_rescan(connection: sqlite3.Connection, root: Path, info: dict, reverts: list) -> str:
+    from . import rescan_queue
+
+    if not rescan_queue.remove(root, str(info.get("lecture_id")), info.get("change_id")):
+        raise changes.WriteRefused("이미 읽었거나 없어진 요청이라 취소할 것이 없습니다. 찾은 일정은 달력의 후보에서 지우세요.")
+    return "수업 중 공지 다시 찾기 요청을 취소했습니다."
+
+
 # ------------------------------------------------------------------ registry (writes.py merges these)
 HANDLERS = {"set_timetable": set_timetable, "add_schedule_change": add_schedule_change,
-            "set_reminder_settings": set_reminder_settings}
+            "set_reminder_settings": set_reminder_settings, "request_notice_rescan": request_notice_rescan}
 PREPARE = {"set_timetable": prepare_timetable, "add_schedule_change": prepare_change,
-           "set_reminder_settings": prepare_reminders}
+           "set_reminder_settings": prepare_reminders, "request_notice_rescan": prepare_rescan}
 FINGERPRINTS = {"set_timetable": fingerprint_timetable, "add_schedule_change": fingerprint_change,
-                "set_reminder_settings": fingerprint_reminders}
-UNDO = {"timetable": undo_timetable, "schedule_change": undo_change, "settings": undo_reminders}
+                "set_reminder_settings": fingerprint_reminders, "request_notice_rescan": fingerprint_rescan}
+UNDO = {"timetable": undo_timetable, "schedule_change": undo_change, "settings": undo_reminders,
+        "rescan": undo_rescan}

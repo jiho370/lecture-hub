@@ -1123,6 +1123,29 @@ class Library:
         finally:
             lock.release()
 
+    def notices_requested(self, today: date, *, busy=None, stop=None) -> dict:
+        """D-083: lectures an AI app asked to read again (``request_notice_rescan``, files under
+        ``_lecturehub/ai_link/rescan``). Each is read through ``notices_scan`` like any reading — the engine chosen
+        in settings, the course's consent checked again inside ``class_notices.scan`` — then its request is removed.
+        A request held back (another reading running, a recording, the app closing) stays for the next minute."""
+        from lecturehub.mcp import rescan_queue
+
+        rescan_queue.drop_stale(self.root)
+        added, done, errors = [], [], []
+        for request in rescan_queue.pending(self.root):
+            if (stop is not None and stop.is_set()) or (busy and busy()):
+                break
+            result = self.notices_scan(today, force=True, lecture_ids=[request["lecture_id"]], busy=busy, stop=stop)
+            if result.get("busy") or result.get("recording") or result.get("stopped"):
+                break
+            rescan_queue.remove(self.root, request["lecture_id"], request.get("change_id"))
+            done.append(request["lecture_id"])
+            added += list(result.get("added") or [])
+            if not result.get("ok") or result.get("errors") or result.get("unavailable"):
+                errors.append({"lecture_id": request["lecture_id"],
+                               "error": result.get("error") or result.get("unavailable") or "읽지 못함"})
+        return {"ok": True, "read": len(done), "added": added, "errors": errors}
+
     @staticmethod
     def notices_wait(timeout: float) -> bool:
         """Wait up to ``timeout`` seconds for a running reading to end (the app is closing: a cancelled Codex

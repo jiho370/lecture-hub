@@ -508,3 +508,142 @@ def test_MCP_MORE_044_reminders_never_write_over_a_broken_settings_file(library,
     monkeypatch.setattr(settings, "save_from_ai_strict", lambda key, value: False)
     payload, is_error, _ = call("set_reminder_settings", {"deadlines": False})
     assert is_error and payload == {"error": more_writes.SETTINGS_UNREADABLE} and changes.recent(library) == []
+
+
+# ------------------------------------------------------------------ request_notice_rescan
+def allow_codex(root, course=ALLOWED):
+    from lecturehub.transcription.consent import ConsentStore
+
+    ConsentStore(root / "_lecturehub" / "consent.json").grant("codex_notices", course, 5, "n")
+
+
+def queued(root) -> list:
+    from lecturehub.mcp import rescan_queue
+
+    return [r["lecture_id"] for r in rescan_queue.pending(root)]
+
+
+def test_MCP_MORE_050_rescan_asks_names_the_engine_and_leaves_one_request(library, monkeypatch):
+    allow_codex(library)
+    fake = answer(monkeypatch, approve.ONCE)
+    payload, is_error, _ = call("request_notice_rescan", {"lecture_id": "a1"})
+    assert not is_error, payload
+    assert fake.shown[0]["instruction"] == "수업 중 공지 다시 찾기 — 허용할까요?"
+    body = fake.shown[0]["body"]
+    for part in (f"과목: {ALLOWED}", "회차: 2026-09-07", "보내는 곳: ChatGPT Edu (Codex)", "언제: Lecture Hub 앱이"):
+        assert part in body, (part, body)
+    assert payload["queued"] and "확인 전 후보" in payload["message"] and queued(library) == ["a1"]
+    # the same again: already waiting, no dialog, still one request
+    monkeypatch.setattr(approve, "dialog", lambda *a: pytest.fail("asked about a request already waiting"))
+    again, is_error, _ = call("request_notice_rescan", {"lecture_id": "a1"})
+    assert not is_error and again["already"] and queued(library) == ["a1"] and len(changes.recent(library)) == 1
+
+
+def test_MCP_MORE_051_rescan_gate_consent_switch_empty_lecture_and_the_cap(library, monkeypatch):
+    from lecturehub.index import class_notices
+    from lecturehub.mcp import rescan_queue
+
+    monkeypatch.setattr(approve, "dialog", lambda *a: pytest.fail("asked for a request that cannot be made"))
+    for lecture in ("b1", "u1", "없는회차"):  # a course that is not allowed answers like one that does not exist
+        payload, is_error, _ = call("request_notice_rescan", {"lecture_id": lecture})
+        assert is_error and payload == {"error": access.NOT_FOUND}
+    payload, is_error, _ = call("request_notice_rescan", {"lecture_id": "a1"})  # no codex_notices consent yet
+    assert is_error and "설정 › AI › '수업 중 공지 찾기'" in payload["error"] and "허용" in payload["error"]
+    class_notices.set_engine("google")
+    payload, is_error, _ = call("request_notice_rescan", {"lecture_id": "a1"})
+    assert is_error and "Google 전사 전송 동의" in payload["error"]
+    class_notices.set_engine("codex")
+    allow_codex(library)
+    payload, is_error, _ = call("request_notice_rescan", {"lecture_id": "a2"})  # no transcript
+    assert is_error and payload == {"error": more_writes.RESCAN_EMPTY}
+    class_notices.set_enabled(False)
+    payload, is_error, _ = call("request_notice_rescan", {"lecture_id": "a1"})
+    assert is_error and payload == {"error": more_writes.RESCAN_OFF}
+    class_notices.set_enabled(True)
+    for n in range(rescan_queue.MAX_PENDING):
+        rescan_queue.add(library, f"other{n}", f"c{n}", ALLOWED)
+    payload, is_error, _ = call("request_notice_rescan", {"lecture_id": "a1"})
+    assert is_error and "기다리고" in payload["error"] and "a1" not in queued(library)
+
+
+def test_MCP_MORE_052_rescan_reject_automatic_caps_and_undo_while_waiting(library, monkeypatch):
+    allow_codex(library)
+    answer(monkeypatch, approve.REJECT)
+    payload, is_error, _ = call("request_notice_rescan", {"lecture_id": "a1"})
+    assert is_error and payload == {"error": approve.REJECTED} and queued(library) == []
+    answer(monkeypatch, approve.ONCE, during=lambda: allow_codex(library, HIDDEN))  # not about this course: goes ahead
+    settings.set_ai_link_auto("request_notice_rescan", True)
+    monkeypatch.setattr(approve, "dialog", lambda *a: pytest.fail("asked about an automatic kind"))
+    payload, is_error, _ = call("request_notice_rescan", {"lecture_id": "a1"})
+    assert not is_error and queued(library) == ["a1"]
+    assert changes.undo(library, payload["change_id"])["ok"] and queued(library) == []
+    with pytest.raises(changes.WriteRefused):
+        changes.undo(library, payload["change_id"])
+    payload, _, _ = call("request_notice_rescan", {"lecture_id": "a1"})
+    from lecturehub.mcp import rescan_queue
+
+    rescan_queue.remove(library, "a1")  # the app read it
+    with pytest.raises(changes.WriteRefused, match="이미 읽었"):
+        changes.undo(library, payload["change_id"])
+    monkeypatch.setattr(writes, "DAILY", 0)
+    payload, is_error, _ = call("request_notice_rescan", {"lecture_id": "a1"})
+    assert is_error and payload == {"error": writes.TOO_MANY_TODAY}
+    monkeypatch.setattr(writes, "DAILY", 200)
+    settings.set_ai_link_write(False)
+    payload, is_error, _ = call("request_notice_rescan", {"lecture_id": "a1"})
+    assert is_error and payload == {"error": access.WRITE_OFF} and queued(library) == []
+
+
+def test_MCP_MORE_053_rescan_consent_withdrawn_while_the_dialog_was_open(library, monkeypatch):
+    from lecturehub.transcription.consent import ConsentStore
+
+    allow_codex(library)
+    answer(monkeypatch, approve.ONCE,
+           during=lambda: ConsentStore(library / "_lecturehub" / "consent.json").revoke("codex_notices", ALLOWED, 6))
+    payload, is_error, _ = call("request_notice_rescan", {"lecture_id": "a1"})
+    assert is_error and queued(library) == []
+
+
+def test_MCP_MORE_054_the_app_reads_requests_with_its_own_engine_and_removes_them(library, monkeypatch):
+    import threading
+    from datetime import date
+    from types import SimpleNamespace
+
+    from lecturehub.mcp import rescan_queue
+    from lecturehub.ui.app import Api
+    from lecturehub.ui.library import Library
+
+    import itertools
+    import time
+
+    ticks = itertools.count(int(time.time() * 1000))
+    monkeypatch.setattr(rescan_queue, "_now_ms", lambda: next(ticks))  # oldest first: a1 was asked before a2
+    rescan_queue.add(library, "a1", "c1", ALLOWED)
+    rescan_queue.add(library, "a2", "c2", ALLOWED)
+    calls, answers = [], [{"ok": True, "added": [{"course": ALLOWED, "summary": "합성 휴강"}]}, {"ok": True, "busy": True}]
+
+    def scan(today, force=False, lecture_ids=None, *, busy=None, stop=None):
+        calls.append((force, lecture_ids))
+        return answers.pop(0)
+
+    fake = SimpleNamespace(root=library, notices_scan=scan)
+    result = Library.notices_requested(fake, date(2026, 11, 25), busy=lambda: False, stop=threading.Event())
+    assert calls == [(True, ["a1"]), (True, ["a2"])]  # each through the app's ordinary reading, forced, one lecture
+    assert result["read"] == 1 and result["added"][0]["summary"] == "합성 휴강"
+    assert queued(library) == ["a2"]  # another reading was running: stays for the next minute
+    calls.clear()
+    Library.notices_requested(fake, date(2026, 11, 25), busy=lambda: True, stop=threading.Event())
+    assert calls == [] and queued(library) == ["a2"]  # nothing is read while recording
+    # the window's minute loop: picks up a waiting request only when nothing records
+    window = SimpleNamespace(_library=SimpleNamespace(root=library, notices_requested=None), _busy=lambda: False)
+    assert Api._rescan_waiting(window) is True
+    window._busy = lambda: True
+    assert Api._rescan_waiting(window) is False
+    rescan_queue.remove(library, "a2")
+    window._busy = lambda: False
+    assert Api._rescan_waiting(window) is False
+    # a broken or very old file is dropped, never read
+    (rescan_queue.folder(library) / "junk.json").write_text("{", encoding="utf-8")
+    assert rescan_queue.pending(library) == []
+    rescan_queue.drop_stale(library)
+    assert list(rescan_queue.folder(library).glob("*.json")) == []

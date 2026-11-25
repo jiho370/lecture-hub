@@ -1562,8 +1562,30 @@ class Api:
                 worker = threading.Thread(target=self._notice_round, daemon=True)
                 worker.start()
                 next_scan = time.monotonic() + max(1, every_seconds)
+            elif (worker is None or not worker.is_alive()) and self._rescan_waiting():
+                # D-083: a lecture an AI app asked to read again is picked up within the minute, not the ten
+                worker = threading.Thread(target=self._rescan_round, daemon=True)
+                worker.start()
             if self._notice_stop.wait(min(60, max(1, every_seconds))):
                 return
+
+    def _rescan_waiting(self) -> bool:
+        """D-083: an AI app left a ``request_notice_rescan`` request and nothing is recording (files only)."""
+        try:
+            from lecturehub.mcp import rescan_queue
+
+            return (not self._busy() and hasattr(self._library, "notices_requested")
+                    and bool(rescan_queue.pending(self._library.root)))
+        except Exception:  # noqa: BLE001 - looked at again next minute
+            applog.swallowed("AI 앱 다시 찾기 요청 확인")
+            return False
+
+    def _rescan_round(self):
+        """D-083: read the requested lectures with the app's own engine and consent; findings are told like any."""
+        try:
+            self._announce(self._library.notices_requested(_now().date(), busy=self._busy, stop=self._notice_stop))
+        except Exception:  # noqa: BLE001 - the request stays and is tried next minute
+            applog.swallowed("AI 앱 다시 찾기 요청 읽기")
 
     def _notice_round(self):
         """Existing class/eTL scan; optional AI/network work stays outside the minute timer."""
