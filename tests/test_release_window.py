@@ -597,7 +597,9 @@ function miniPage() {  // mini.html: its inline script against a stub page and a
     const calls = [], toasts = [], handlers = {}, dialogs = [];
     const scrim = { className: "", innerHTML: "", addEventListener(name, fn) { handlers[name] = fn; }, remove() {}, querySelector: () => null };
     const press = (a, data = {}) => handlers.click({ target: { closest: (sel) => (sel === "button[data-a]" ? { dataset: { a, ...data }, closest: () => null } : null) } });
-    const state = { enabled: opts.enabled, write: false };
+    const state = { enabled: opts.enabled, write: !!opts.write, auto: Object.assign({}, opts.auto || {}) };
+    const KINDS = [["add_calendar_event", "일정 넣기"], ["update_calendar_event", "AI가 넣은 일정 고치기"], ["delete_calendar_event", "AI가 넣은 일정 지우기"],
+      ["resolve_candidate", "일정 후보 확정·무시"], ["save_note", "정리본 새로 저장"]];
     const apps = () => [{ app: "codex", label: "Codex · ChatGPT 데스크톱", state: opts.codex_state || "off", path: "C:\\합성\\.codex\\config.toml" },
       { app: "claude_desktop", label: "Claude 데스크톱", state: opts.claude_state || "off", path: "C:\\합성\\claude_desktop_config.json", message: opts.claude_message || "" }];
     const api = {
@@ -609,6 +611,7 @@ function miniPage() {  // mini.html: its inline script against a stub page and a
       notices_setting_get: async () => ({ ok: true, on: false }),
       ai_link_status: async () => ({ ok: true, enabled: state.enabled, write: state.write, courses: [{ course: "합성과목", allowed: true }],
         codex: "CODEX SNIPPET", claude_desktop: "CLAUDE SNIPPET", claude_code: "CODE SNIPPET", apps: apps(), codex_found: opts.codex_found !== false,
+        auto: KINDS.map(([kind, label]) => ({ kind, label, auto: !!state.auto[kind] })),
         changes: [{ id: "c1", tool: "add_calendar_event", course: "합성과목", summary: "일정 넣음: 합성 시험", at: "2026-11-25T10:00:00", undoable: true },
           { id: "c0", tool: "save_note", course: "합성과목", summary: "정리본 저장", at: "2026-11-24T09:00:00", undoable: false, undone: true }] }),
       ai_link_write: async (on) => { calls.push(["write", on]); state.write = !!on; return { ok: true, enabled: state.enabled, write: state.write }; },
@@ -618,6 +621,10 @@ function miniPage() {  // mini.html: its inline script against a stub page and a
       ai_link_connect_confirm: async (app) => { calls.push(["confirm", app]); return { ok: true, yes: opts.say_yes !== false, token: opts.say_yes !== false ? "TOKEN" : null }; },
       ai_link_connect: async (app, token) => { calls.push(["connect", app, token]); return { ok: true }; },
       ai_link_disconnect: async (app) => { calls.push(["disconnect", app]); return { ok: true }; },
+      // D-080: 묻기 / 자동 per kind; 자동 only with the native dialog's one-time token
+      ai_link_auto_confirm: async (kind) => { calls.push(["auto_confirm", kind]); return { ok: true, yes: opts.auto_yes !== false, token: opts.auto_yes !== false ? "AUTO-TOKEN" : null }; },
+      ai_link_auto: async (kind, on, token) => { calls.push(["auto", kind, on, token || null]); if (on && token !== "AUTO-TOKEN") return { ok: false, error: "확인 창을 거치지 않아" }; state.auto[kind] = !!on; return { ok: true }; },
+      ai_link_auto_reset: async () => { calls.push(["auto_reset"]); state.auto = {}; return { ok: true }; },
     };
     const env = { document: { createElement: () => scrim, body: { appendChild() {} } }, keepFocus() {}, loadEngines() {}, renderLive() {},
       toast: (m) => toasts.push(m), esc, FEATURE_BADGE: {}, ui: { info: { edition: { name: "full" } } }, api,
@@ -629,7 +636,15 @@ function miniPage() {  // mini.html: its inline script against a stub page and a
     const openSettings = new Function(...names, body + "\n return openSettings;")(...names.map((n) => env[n]));
     await openSettings("ai");
     out.html = scrim.innerHTML;
-    if (state.enabled) {
+    if (opts.kinds_flow) {  // the per-kind rows: to 자동 (dialog first), back to 묻기, then [모두 다시 묻기]
+      const pick = (kind, value) => { const t = { matches: () => false, value, dataset: { ailinkAuto: kind } }; t.closest = (sel) => (sel === "[data-ailink-auto]" ? t : null); return handlers.change({ target: t }); };
+      await pick("save_note", "auto");
+      out.html_after_auto = scrim.innerHTML;
+      await pick("add_calendar_event", "auto");
+      await pick("save_note", "ask");
+      await press("ailink-auto-reset");
+      out.html_after_reset = scrim.innerHTML;
+    } else if (state.enabled) {
       await handlers.change({ target: { matches: (sel) => sel === "[data-ailink-write]", checked: true, closest: () => null, dataset: {} } });
       out.html_after_write = scrim.innerHTML;
       await press("ailink-connect", { id: "codex" });
@@ -1100,6 +1115,51 @@ def test_ai_link_on_write_switch_connect_disconnect_codex_and_undo(tmp_path):
     assert seen["dialogs"] == ["AI가 바꾼 것 모두 되돌리기"] and "2건을 되돌렸습니다." in seen["toasts"]
     assert seen["ui_ailink"] == {"enabled": True, "write": True}
     assert "연결했습니다 · 그 앱을 다시 시작하세요" in seen["toasts"] and "되돌렸습니다" in seen["toasts"]
+
+
+def _kind_select(html: str, kind: str) -> str:
+    found = re.search(rf'<select data-ailink-auto="{re.escape(kind)}"[^>]*>(.*?)</select>', html)
+    assert found, kind
+    return found.group(0)
+
+
+@needs_node
+def test_ai_link_kinds_rows_ask_by_default_and_follow_the_switches(tmp_path):
+    """D-080: one row per kind, 묻기 selected on a new install; disabled until both switches are on."""
+    seen = _node(tmp_path, "ailink", {"enabled": True, "write": True})
+    html = seen["html"]
+    assert "바꾸기 전에 묻기" in html and html.count("data-ailink-auto=") == 5
+    for kind, label in (("add_calendar_event", "일정 넣기"), ("update_calendar_event", "AI가 넣은 일정 고치기"),
+                        ("delete_calendar_event", "AI가 넣은 일정 지우기"), ("resolve_candidate", "일정 후보 확정·무시"),
+                        ("save_note", "정리본 새로 저장")):
+        row = _kind_select(html, kind)
+        assert '<option value="ask" selected>묻기</option>' in row and '<option value="auto">자동</option>' in row
+        assert " disabled" not in row and label in html
+    assert " disabled" in _buttons(html, "ailink-auto-reset")[0]  # nothing to reset yet
+    assert "50초 안에 고르지 않으면 바꾸지 않음" in html and "[이 종류는 앞으로 자동]" in html
+    off = _node(tmp_path, "ailink", {"enabled": True, "write": False})["html"]
+    assert all(" disabled" in _kind_select(off, k) for k in ("add_calendar_event", "save_note"))
+    on = _node(tmp_path, "ailink", {"enabled": True, "write": True, "auto": {"save_note": True}})["html"]
+    assert '<option value="auto" selected>자동</option>' in _kind_select(on, "save_note")
+    assert " disabled" not in _buttons(on, "ailink-auto-reset")[0]
+
+
+@needs_node
+def test_ai_link_kind_to_automatic_needs_the_native_dialog_and_back_and_reset_do_not(tmp_path):
+    seen = _node(tmp_path, "ailink", {"enabled": True, "write": True, "kinds_flow": True})
+    assert seen["calls"] == [["auto_confirm", "save_note"], ["auto", "save_note", True, "AUTO-TOKEN"],
+                             ["auto_confirm", "add_calendar_event"], ["auto", "add_calendar_event", True, "AUTO-TOKEN"],
+                             ["auto", "save_note", False, None], ["auto_reset"]]
+    assert '<option value="auto" selected>자동</option>' in _kind_select(seen["html_after_auto"], "save_note")
+    assert "정리본 새로 저장: 앞으로 묻지 않고 바로 바꿉니다" in seen["toasts"]
+    assert "정리본 새로 저장: 바꾸기 전에 묻습니다" in seen["toasts"]
+    assert any(t.startswith("모든 종류를 다시 묻습니다") for t in seen["toasts"])
+    after = seen["html_after_reset"]
+    assert after.count('<option value="ask" selected>묻기</option>') == 5
+    # the native dialog said no: nothing stored, the row shows 묻기 again
+    no = _node(tmp_path, "ailink", {"enabled": True, "write": True, "kinds_flow": True, "auto_yes": False})
+    assert ["auto_confirm", "save_note"] in no["calls"] and not [c for c in no["calls"] if c[0] == "auto" and c[2]]
+    assert '<option value="ask" selected>묻기</option>' in _kind_select(no["html_after_auto"], "save_note")
 
 
 @needs_node

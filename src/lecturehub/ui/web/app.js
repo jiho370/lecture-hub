@@ -3580,12 +3580,19 @@
       (c.undoable ? `<span class="ca"><button class="ghost" data-a="ai-undo" data-id="${esc(c.id)}">되돌리기</button>` +
         `<button class="ghost" data-a="ai-undo-since" data-id="${esc(c.id)}" data-at="${esc((c.at || "").replace("T", " ").slice(0, 16))}" title="이 항목과 그 뒤에 AI 앱이 바꾼 것을 새것부터 모두 되돌립니다">이 시각 이후 모두 되돌리기</button></span>` : "") + `</div>`;
     const changed = (L.changes || []).map(changeRow);
+    // D-080: per kind of change "묻기" (Lecture Hub's own dialog first) or "자동"; going to 자동 needs a native dialog
+    const kinds = L.auto || [], kindOff = L.enabled && L.write ? "" : " disabled";
+    const autoRows = kinds.map((k) => `<label class="permission-row ailink-auto">${esc(k.label)}<select data-ailink-auto="${esc(k.kind)}"${kindOff}>` +
+      `<option value="ask"${k.auto ? "" : " selected"}>묻기</option><option value="auto"${k.auto ? " selected" : ""}>자동</option></select></label>`).join("");
+    const autoBlock = kinds.length ? `<div class="pick-head"><b>바꾸기 전에 묻기</b><button class="ghost" data-a="ailink-auto-reset"${kinds.some((k) => k.auto) ? "" : " disabled"}>모두 다시 묻기</button></div>${autoRows}` +
+      `<small>묻기: AI 앱이 바꾸려 할 때마다 Lecture Hub가 화면에 확인 창을 띄웁니다(50초 안에 고르지 않으면 바꾸지 않음). 확인 창에서 [이 종류는 앞으로 자동]을 누르거나 여기서 '자동'으로 바꾼 종류는 묻지 않고 바로 바꿉니다.</small>` : "";
     // ChatGPT · Codex first (D-073); the paste-in texts fold together for other apps
     return `<h5>AI 앱 연결</h5><div class="ailink">
       <label class="dlg-check"><input type="checkbox" data-ailink${L.enabled ? " checked" : ""}> ChatGPT(Edu)·Codex, Claude 같은 AI 앱이 고른 과목의 수업 자료를 읽게 하기 (MCP)</label>
       ${moreText("ailink-how", "AI 앱이 이 PC에서 Lecture Hub를 직접 실행해 물어봅니다. 중간에 인터넷 서버를 거치지 않습니다. 끄면 바로 아무것도 건네지 않습니다. 켜 두면 강의자료(PDF·PPTX)의 글을 앱이 뒤에서 미리 뽑아 둡니다. 녹음 중에는 쉬고, 끝나면 이어서 합니다.")}
       <label class="dlg-check"><input type="checkbox" data-ailink-write${L.write ? " checked" : ""}${L.enabled ? "" : " disabled"}> AI 앱이 고칠 수 있게 (말하면 일정 넣기·고치기, 정리본 새로 저장)</label>
-      ${moreText("ailink-write-how", "켜면 AI 앱에 'OO 시험 12월 9일 넣어 줘', '이 회차 정리본 써서 저장해 줘'라고 하면 따로 묻지 않고 바로 들어갑니다. 고른 과목에만, AI 앱이 넣은 일정만 고치거나 지울 수 있고(eTL·직접 넣은 일정은 못 건드림), 정리본은 언제나 새 파일로 저장해 기존 것을 덮어쓰지 않습니다. 바뀐 것은 아래 'AI가 바꾼 것'에 남고 하나씩 되돌릴 수 있습니다. 켜거나 끈 뒤에는 AI 앱을 다시 시작하세요.")}
+      ${moreText("ailink-write-how", "켜면 AI 앱에 'OO 시험 12월 9일 넣어 줘', '이 회차 정리본 써서 저장해 줘'라고 할 수 있습니다. 종류마다 처음에는 Lecture Hub가 화면에 확인 창을 띄워 무엇을 바꾸는지 보여 주고 묻습니다. '자동'으로 둔 종류는 묻지 않고 바로 들어갑니다. 고른 과목에만, AI 앱이 넣은 일정만 고치거나 지울 수 있고(eTL·직접 넣은 일정은 못 건드림), 정리본은 언제나 새 파일로 저장해 기존 것을 덮어쓰지 않습니다. 바뀐 것은 아래 'AI가 바꾼 것'에 남고 하나씩 되돌릴 수 있습니다. 켜거나 끈 뒤에는 AI 앱을 다시 시작하세요.")}
+      ${autoBlock}
       <div class="pick-head"><b>보여 줄 과목</b>${items.length ? pickAll("ailink", { ailink: L }, !L.enabled) : ""}</div>${courses}
       <small>건네는 것: 고른 과목의 전사 글, 정리본, 강의자료 글, 달력 일정, 앱이 받아 둔 eTL 공지와 과제 목록(제출 상태, 점수 없음). 건네지 않는 것: 녹음 파일(소리), 고르지 않은 과목, 과목 없는 개인 일정, eTL 토큰·API 키. 건넨 글을 AI 앱이 어떻게 보관하고 쓰는지는 그 앱과 계정의 약관을 따릅니다.</small>
       <b>AI 앱에 연결</b>${apps}
@@ -3790,6 +3797,20 @@
         await load(); return;
       }
       if (e.target.matches("[data-update-check]")) { await api.update_set(e.target.checked); return; }
+      const autoKind = e.target.closest("[data-ailink-auto]");
+      if (autoKind) {  // D-080: 자동 is a standing permission, stored only with the native dialog's one-time token
+        const kind = autoKind.dataset.ailinkAuto;
+        const label = (((last && last.ailink && last.ailink.auto) || []).find((k) => k.kind === kind) || {}).label || kind;
+        let r;
+        if (autoKind.value === "auto") {
+          const q = await api.ai_link_auto_confirm(kind);
+          if (!q.ok) { toast(q.error); await load(); return; }
+          if (!q.yes) { await load(); return; }
+          r = await api.ai_link_auto(kind, true, q.token);
+        } else r = await api.ai_link_auto(kind, false);
+        toast(r.ok ? (autoKind.value === "auto" ? `${label}: 앞으로 묻지 않고 바로 바꿉니다` : `${label}: 바꾸기 전에 묻습니다`) : r.error);
+        await load(); return;
+      }
       if (e.target.matches("[data-ailink-write]")) {
         const r = await api.ai_link_write(e.target.checked);
         toast(r.ok ? (r.write ? "AI 앱이 일정·정리본을 바꿀 수 있습니다 · AI 앱을 다시 시작하세요" : "AI 앱이 더는 바꾸지 못합니다(읽기는 그대로)") : r.error);
@@ -3889,6 +3910,7 @@
         return;
       }
       if (a === "ai-undo") { const r = await api.ai_change_undo(b.dataset.id); toast(r.ok ? r.message : r.error); await load(); return; }
+      if (a === "ailink-auto-reset") { const r = await api.ai_link_auto_reset(); toast(r.ok ? "모든 종류를 다시 묻습니다 · AI 앱이 바꾸기 전에 확인 창을 띄웁니다" : r.error); await load(); return; }
       if (a === "ai-undo-since") {  // after a run that went wrong: this item and everything after it, newest first
         if (!(await dialog({ title: "AI가 바꾼 것 모두 되돌리기", body: `${b.dataset.at || "이 항목"} 이후 AI 앱이 바꾼 것을 새것부터 모두 되돌립니다. 그 뒤에 내가 고친 항목은 건너뜁니다.`, ok: "모두 되돌리기", cancel: "취소" }))) return;
         const r = await api.ai_change_undo_since(b.dataset.id); toast(r.ok ? r.message : r.error); await load(); return;

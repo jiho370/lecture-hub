@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from lecturehub.core import db, settings
-from lecturehub.mcp import access, changes, note_page, server, writes
+from lecturehub.mcp import access, approve, changes, note_page, server, writes
 from lecturehub.transcription.consent import ConsentStore
 
 from test_mcp_access import ALLOWED, HIDDEN, MARKER, build_library
@@ -32,6 +32,8 @@ def library(tmp_path, monkeypatch):
     monkeypatch.setenv("LECTUREHUB_EDITION", "full")
     settings.set_ai_link(True)
     settings.set_ai_link_write(True)
+    # D-080: the confirmation dialog answers [이번만 허용] in these tests (test_mcp_approve tests the dialog itself)
+    monkeypatch.setattr(approve, "dialog", lambda *args, **kwargs: approve.ONCE)
     return root
 
 
@@ -467,6 +469,8 @@ def test_MCP_WRITE_060_as_a_child_process_stdout_stays_json_and_nothing_is_left_
     build_library(root)
     settings.set_ai_link(True)
     settings.set_ai_link_write(True)
+    for kind in settings.AI_AUTO_KINDS:  # D-080: a child process would show the real dialog; every kind automatic
+        settings.set_ai_link_auto(kind, True)
     init = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}
     messages = [init, {"jsonrpc": "2.0", "method": "notifications/initialized"},
                 {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},

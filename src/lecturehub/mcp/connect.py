@@ -32,8 +32,11 @@ BEGIN = "# >>> Lecture Hub (AI 앱 연결) — Lecture Hub 앱의 [Codex에 연�
 END = "# <<< Lecture Hub (AI 앱 연결)"
 GAP = re.compile(r" gap=(\d)$")
 BACKUP_SUFFIX = ".lecturehub-bak"
-# Codex 0.162: tools of this server run without asking each time (the user turned writes on in the app on purpose)
+# Codex 0.162: tools of this server run without asking each time (the user turned writes on in the app on purpose);
+# D-080: the asking is Lecture Hub's own confirmation dialog, which waits up to 50 s for the user. Codex gives a tool
+# call 60 s by default; 120 leaves room for the dialog and the write after it.
 APPROVAL = "approve"
+TOOL_TIMEOUT_S = 120
 APPS = ("codex", "claude_desktop")
 LABEL = {"codex": "Codex · ChatGPT 데스크톱", "claude_desktop": "Claude 데스크톱"}
 _HEADER = re.compile(r'^\s*\[\s*mcp_servers\s*\.\s*(?:lecturehub|"lecturehub"|\'lecturehub\')\s*(?:\.[^\]]*)?\]\s*(?:#.*)?$')
@@ -49,7 +52,7 @@ class ConfigError(Exception):
         self.original = original
 
 
-HAND_KEYS = frozenset({"command", "args", "env", "default_tools_approval_mode"})
+HAND_KEYS = frozenset({"command", "args", "env", "default_tools_approval_mode", "tool_timeout_sec"})
 HAND_TABLE = ("config.toml에 직접 넣은 [mcp_servers.lecturehub] 설정에 Lecture Hub가 넣지 않는 항목(시작 시간 제한·환경 변수 등)이 "
               "있어 바꾸지 않았습니다. 그 설정을 지우거나 고친 뒤 다시 눌러 주세요. 지금 들어 있는 내용:")
 
@@ -105,7 +108,7 @@ def codex_block(program: str | None = None, newline: str = "\n", gap: int = 0) -
     value = entry(program)
     lines = [BEGIN + (f" gap={gap}" if gap else ""), f"[mcp_servers.{SERVER_NAME}]", f"command = {_toml_str(value['command'])}",
              "args = [" + ", ".join(_toml_str(a) for a in value["args"]) + "]",
-             f"default_tools_approval_mode = {_toml_str(APPROVAL)}"]
+             f"default_tools_approval_mode = {_toml_str(APPROVAL)}", f"tool_timeout_sec = {TOOL_TIMEOUT_S}"]
     if value.get("env"):
         lines.append(f"[mcp_servers.{SERVER_NAME}.env]")
         lines += [f"{key} = {_toml_str(v)}" for key, v in value["env"].items()]
@@ -324,7 +327,8 @@ def _check_hand_table(text: str, path: Path) -> None:
     extra = set(current) - HAND_KEYS
     env_differs = (current.get("env") or None) != (entry().get("env") or None)
     approval_differs = current.get("default_tools_approval_mode", APPROVAL) != APPROVAL
-    if extra or env_differs or approval_differs:
+    timeout_differs = current.get("tool_timeout_sec", TOOL_TIMEOUT_S) != TOOL_TIMEOUT_S
+    if extra or env_differs or approval_differs or timeout_differs:
         _, _, original = _codex_hand_table(text)
         raise ConfigError(HAND_TABLE + "\n" + (original.strip() or f"[mcp_servers.{SERVER_NAME}]"), original=original)
 
@@ -359,7 +363,7 @@ def connect_codex(program: str | None = None) -> dict:
         new = rest[:at] + codex_block(program, newline) + rest[at:]
     after = _parse_toml(new, path)
     if (after.get("mcp_servers") or {}).get(SERVER_NAME) != {k: v for k, v in entry(program).items()} | {
-            "default_tools_approval_mode": APPROVAL} or _without(after, "mcp_servers", SERVER_NAME) != _without(
+            "default_tools_approval_mode": APPROVAL, "tool_timeout_sec": TOOL_TIMEOUT_S} or _without(after, "mcp_servers", SERVER_NAME) != _without(
             before, "mcp_servers", SERVER_NAME):
         raise ConfigError("config.toml을 안전하게 고칠 수 없어 그대로 두었습니다.")
     if new != text:
@@ -542,7 +546,8 @@ def codex_args(exe: str, workspace: Path, lecture_id: str | None = None, program
     value = entry(program)
     args = [exe, "-c", f"mcp_servers.{SERVER_NAME}.command={_toml_literal(value['command'])}",
             "-c", f"mcp_servers.{SERVER_NAME}.args=[" + ",".join(_toml_literal(a) for a in value["args"]) + "]",
-            "-c", f"mcp_servers.{SERVER_NAME}.default_tools_approval_mode={_toml_literal(APPROVAL)}"]
+            "-c", f"mcp_servers.{SERVER_NAME}.default_tools_approval_mode={_toml_literal(APPROVAL)}",
+            "-c", f"mcp_servers.{SERVER_NAME}.tool_timeout_sec={TOOL_TIMEOUT_S}"]
     for key, item in (value.get("env") or {}).items():
         args += ["-c", f"mcp_servers.{SERVER_NAME}.env.{key}={_toml_literal(item)}"]
     args += ["--sandbox", "read-only", "-C", str(workspace)]

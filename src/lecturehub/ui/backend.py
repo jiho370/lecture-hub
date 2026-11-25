@@ -929,10 +929,14 @@ class Backend:
         from lecturehub.ai.codex import CodexEngine
         from lecturehub.mcp import changes, connect
 
+        from lecturehub.mcp.approve import KINDS
+
         store = ConsentStore(self.root / "_lecturehub" / "consent.json")
         courses = [{"course": c, "allowed": store.granted(PROVIDER, c)} for c in self._ai_link_courses()]
         state = settings.ai_link()
+        auto = settings.ai_link_auto()  # D-080: per kind "묻기" (false) or "자동" (true)
         return {"ok": True, "enabled": state["enabled"], "write": state["write"], "courses": courses,
+                "auto": [{"kind": kind, "label": label, "auto": auto[kind]} for kind, label in KINDS.items()],
                 "changes": changes.recent(self.root, 20), "apps": [connect.status(a) for a in connect.APPS],
                 "codex_found": CodexEngine().available(), **config.snippets()}
 
@@ -951,6 +955,25 @@ class Backend:
             return {"ok": False, "error": "AI 앱 연결을 먼저 켜세요."}
         state = settings.set_ai_link_write(bool(on))
         applog.LOG.info("AI 앱 연결: 고치기 %s", "켬" if state["write"] else "끔")
+        return {"ok": True, **self.ai_link_status()}
+
+    def ai_link_auto(self, kind: str, on: bool) -> dict:
+        """D-080: one kind of AI app change to "자동" (on) or back to "묻기". Going to 자동 is allowed only through
+        ``Api.ai_link_auto`` with the native dialog's token; going back needs nothing (it only narrows)."""
+        from lecturehub.core import settings
+
+        if kind not in settings.AI_AUTO_KINDS:
+            return {"ok": False, "error": "알 수 없는 종류입니다."}
+        settings.set_ai_link_auto(kind, bool(on))
+        applog.LOG.info("AI 앱 연결: %s → %s", kind, "자동" if on else "묻기")
+        return {"ok": True, **self.ai_link_status()}
+
+    def ai_link_auto_reset(self) -> dict:
+        """[모두 다시 묻기]."""
+        from lecturehub.core import settings
+
+        settings.reset_ai_link_auto()
+        applog.LOG.info("AI 앱 연결: 모든 종류를 다시 묻기로")
         return {"ok": True, **self.ai_link_status()}
 
     def ai_change_undo(self, change_id: str) -> dict:

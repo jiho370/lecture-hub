@@ -166,14 +166,29 @@ def writer(database: Path):
         connection.close()
 
 
-@contextmanager
-def transaction(connection: sqlite3.Connection):
+def _begin(connection: sqlite3.Connection) -> None:
     try:
         connection.execute("BEGIN IMMEDIATE")
     except sqlite3.OperationalError as exc:
         if "locked" in str(exc) or "busy" in str(exc):
             raise WriteRefused(BUSY) from exc
         raise
+
+
+@contextmanager
+def trial(connection: sqlite3.Connection):
+    """A write tried out and always rolled back (D-080): what it would change, for the confirmation dialog. As short
+    as a real write, and over before the dialog is shown."""
+    _begin(connection)
+    try:
+        yield connection
+    finally:
+        connection.execute("ROLLBACK")
+
+
+@contextmanager
+def transaction(connection: sqlite3.Connection):
+    _begin(connection)
     try:
         yield connection
     except BaseException:
