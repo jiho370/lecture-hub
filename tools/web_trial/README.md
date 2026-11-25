@@ -12,7 +12,7 @@ No `uv run`, PowerShell script, real semester or real settings are involved.
 
 ```powershell
 $trialPython = 'C:\dev\lecture-hub-stable\.venv\Scripts\python.exe'
-$publicWeb = 'C:\Users\JH\AppData\Local\Temp\claude\9cede32da8ad333b\65a8987e-474e-4ef7-8f60-845417435fd3\scratchpad\pii\export_111\src\lecturehub\ui\web'
+$publicWeb = '<public export>\src\lecturehub\ui\web'  # the folder tools/export_public.py wrote
 $env:PYTHONPATH = 'C:\dev\lh-trial\src'
 $env:PYTHONDONTWRITEBYTECODE = '1'
 git branch --show-current
