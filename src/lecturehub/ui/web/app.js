@@ -2268,7 +2268,6 @@
           `<div class="hint">이름에 '대비'·'시험'·'문제'가 든 HTML이 과목 폴더나 정리본에 없습니다.</div>`) + `</div>` +
         `<div class="exsec"><h5>수업 중 발언<small>전사에 실제로 있는 말만 — 누르면 그 대목으로 갑니다</small></h5>` + (c.cues.map((u) => `<div class="exrow cue" data-lecture="${u.lecture_id}" data-at="${u.at_ms}"><b class="num">${esc(mdText(u.date))} ${clock(u.at_ms)}</b><span class="b cue">${esc(u.kind_label)}</span><small>${esc(u.by_label)}</small><p>“${esc(u.quote)}”${u.note ? `\n${esc(u.note)}` : ""}</p></div>`).join("") ||
           `<div class="hint">전사에서 찾은 시험 관련 발언이 없습니다.</div>`) + `</div>`;
-      if (window.LHGerman) window.LHGerman.mountExam(box, c.folder, toast);  // 암기장 열기(german.js, P-037)
       const input = S.adding && box.querySelector("[data-page-target]"); if (input) input.focus();
     };
     const load = async () => {
@@ -3071,7 +3070,6 @@
     $("htmlFrame").addEventListener("load", noteFrameLoaded);
     $("htmlOpen").onclick = async () => { const n = ui.htmlPages && ui.htmlPages[+$("htmlSel").value || 0]; if (n) { const r = await api.open_path(n.path); if (!r.ok) toast(r.error); } };
     $("roomBtn").onclick = () => openRoom();
-    $("memBtn").onclick = () => { if (window.LHGerman) window.LHGerman.openFromRail($("memBtn"), toast, openExam); };  // 암기장 바로 열기(german.js)
     $("examChip").onclick = () => openExam();
     $("capBtn").onclick = () => onCaptions();
     $("sideViewBtn").onclick = () => sideView(true);
@@ -3339,7 +3337,7 @@
     // the public edition has no 질의응답 and no 자막 buttons (user 2026-11-14); the owner's app keeps both
     [["qaBtn", "qa"], ["capBtn", "captions"], ["maiHint", "mai"]].forEach(([id, k]) => { const el = $(id); if (el && !ed(k)) { el.hidden = true; el.style.display = "none"; } });
     const labs = (ui.info && ui.info.labs) || {}, feats = (ui.info && ui.info.features) || {};
-    const rules = [["roomBtn", "gsr", "gsr"], ["memBtn", "memorizer", null]];
+    const rules = [["roomBtn", "gsr", "gsr"]];  // the 암기장 button is gone (user 2026-11-25)
     rules.forEach(([id, lab, feat]) => {
       const el = $(id); if (!el) return;
       el.hidden = !labs[lab] || !ed(lab);

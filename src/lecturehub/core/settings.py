@@ -153,7 +153,7 @@ def course_abbreviations() -> dict[str, str]:
     return {str(k).strip(): str(v).strip() for k, v in stored.items() if str(k).strip() and str(v).strip()}
 
 
-LABS = {"gsr": "그스룸 예약", "memorizer": "단어 암기장", "clova": "Clova 가져오기"}  # optional features, off until switched on
+LABS = {"gsr": "그스룸 예약", "clova": "Clova 가져오기"}  # optional features, off until switched on
 
 
 def labs() -> dict[str, bool]:

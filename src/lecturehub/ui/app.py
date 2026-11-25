@@ -1695,37 +1695,6 @@ class Api:
     def open_folder(self, path):
         return self._backend.open_folder(path)
 
-    # 단어 암기장 아티팩트 창 (P-037 제안): claude.ai 주소를 바깥 브라우저 앱 창으로 연다. 코드는 memorizer_link.py
-    def _memorizer(self):
-        from lecturehub.core import edition
-
-        if not edition.has("memorizer"):
-            raise ValueError("공개판에 포함되지 않은 기능입니다.")
-        from .memorizer_link import MemorizerLink
-
-        return MemorizerLink(self._backend.root)
-
-    def memorizer_status(self):
-        from lecturehub.core import edition
-
-        if not edition.has("memorizer"):
-            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
-        return self._memorizer().status()
-
-    def memorizer_config(self, url=None, browser=None, course=None):
-        from lecturehub.core import edition
-
-        if not edition.has("memorizer"):
-            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
-        return self._memorizer().configure(url=url, browser=browser, course=course)
-
-    def memorizer_open(self):
-        from lecturehub.core import edition
-
-        if not edition.has("memorizer"):
-            return {"ok": False, "error": "공개판에 포함되지 않은 기능입니다.", "reason": "공개판에 포함되지 않은 기능입니다.", "state": "disabled", "running": False}
-        return self._memorizer().open()
-
     # windows
     def show_main(self):
         """The small window's [크게], and closing it: back to the main window, visible and not minimized."""

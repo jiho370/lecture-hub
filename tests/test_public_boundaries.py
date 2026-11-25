@@ -13,7 +13,7 @@ def public(monkeypatch):
 
 @pytest.mark.parametrize("method,args", [
     ("qa_status", ()), ("qa_check", ()), ("qa_start", ()), ("qa_packs", ()), ("qa_ask", ()), ("qa_stop", ()),
-    ("memorizer_status", ()), ("memorizer_config", ()), ("memorizer_open", ()), ("mai_prepare", ("synthetic",))])
+    ("mai_prepare", ("synthetic",))])
 def test_EDITION_002_api_refuses_excluded_features_before_delegate(method, args):
     api = Api(object())
     result = getattr(api, method)(*args)
@@ -33,7 +33,7 @@ def test_EDITION_002_absent_module_helpers_and_native_consent_are_gated():
     api = Api(object())
     for provider in ("claude_assignment", "claude_qa", "mai_playground"):
         assert api.consent_confirm(provider, "synthetic")["ok"] is False
-    with pytest.raises(ValueError): api._memorizer()
+    assert not hasattr(api, "_memorizer")  # the 암기장 is gone in every edition (user 2026-11-25)
 
 
 def test_EDITION_002_public_edition_has_no_course_board_reader(tmp_path, monkeypatch):
