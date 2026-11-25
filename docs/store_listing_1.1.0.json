@@ -1,0 +1,32 @@
+{
+ "ko": {
+  "description": "Lecture Hub는 수업을 녹음하고 전사와 강의자료를 연결해 근거가 달린 정리본을 만드는 무료 Windows 앱입니다.\n- 대상과 언어: 서울대학교 학생을 위한 앱이며 eTL(서울대 Canvas) 연동이 중심입니다. 화면은 한국어로 제공하며 외국어는 지원하지 않습니다.\n- eTL 연동: 내 토큰으로 공지와 과제, 강의자료를 읽습니다. 과제의 제출 상태를 표시하고 새 자료와 마감 변경을 알립니다. 다른 학교 Canvas도 주소를 넣어 연결합니다. 확인한 곳은 서울대 eTL입니다.\n- 녹음과 전사: 마이크와 PC 소리를 함께 녹음하고 선택한 서비스로 글을 만듭니다. 전송 전 과목별 동의를 확인합니다.\n- 정리본: ChatGPT(Codex)가 전사와 강의자료를 읽어 작성합니다. 앱이 녹음 시각과 자료 쪽 등 인용 근거를 검사합니다. 내용은 원문과 대조해야 합니다.\n- 일정: 주간 시간표는 휴강과 보강을 반영합니다. 월 달력에서 일정을 확인합니다. 전사나 별도로 허용한 eTL 공지에서 찾은 일정은 확인 전 후보로 넣습니다.\n- 알림: 미제출 과제 마감과 시험을 미리 알립니다. 창을 닫아도 앱을 실행해 두면 알림을 받습니다. 앱 종료나 PC 꺼짐·절전 중에는 알리지 않습니다.\n- AI 앱 연결: 기본은 꺼져 있습니다. 허용한 과목의 글을 건네며 소리 파일은 건네지 않습니다. 예시 학기에서 Codex 명령줄 도구와 Claude Code로 확인했습니다.\n- 예시 학기: 키나 녹음 없이 준비된 수업 기록을 둘러봅니다.\n- 비용: 앱은 무료입니다. 정리본과 공지 찾기는 이 PC의 Codex에 로그인한 ChatGPT 계정(학교 ChatGPT Edu 포함)을 씁니다. Codex를 따로 설치하고 로그인해야 합니다. 전사는 Groq와 Google의 무료 한도 안에서 쓰며, 한도를 넘으면 해당 서비스의 정책을 따릅니다.\n- 수업 녹음은 교수님의 허락이나 강의계획서의 허용을 확인한 수업에서만 합니다.",
+  "whats_new": "- 홈이 주간 시간표로 열립니다. 휴강과 보강을 반영하며 월 달력으로 전환합니다. 오늘 할 일에는 수업 시각, 미제출 마감과 남은 시간, 가까운 시험을 표시합니다.\n- eTL 과제의 제출·누락·지연 상태를 표시합니다. 제출한 과제는 접힌 목록으로 옮깁니다. 새 과제와 강의자료, 마감 변경을 알리고 제출 파일이 비었거나 형식이 맞지 않으면 알려 줍니다.\n- 미제출 마감과 시험·퀴즈를 미리 알리고 아침에 오늘 일정을 알립니다. 종류별·과목별로 알림을 끕니다.\n- 창을 닫은 뒤에도 앱을 실행해 두고 알림을 받도록 선택합니다. Store판의 자동 시작은 Windows 시작 앱 설정에서 켭니다. 앱 종료나 PC 꺼짐·절전 중에는 알림이 오지 않습니다.\n- 수업 중 공지 찾기의 기본을 ChatGPT(Codex)로 바꿨습니다. 별도로 허용한 eTL 공지에서도 일정을 찾습니다. 찾은 일정은 달력 후보로 넣습니다.\n- AI 앱 연결을 추가했습니다. 기본은 꺼져 있고 허용한 과목의 글을 건넵니다. 예시 학기에서 Codex 명령줄 도구와 Claude Code로 확인했습니다. ChatGPT·Claude 데스크톱 앱은 직접 시험하지 않았습니다.\n- 변경 권한을 따로 켜면 AI 앱이 일정과 시간표를 넣거나 정리본을 새 판으로 저장합니다. 종류마다 처음에는 확인을 요청하고, 변경 기록에서 되돌립니다. 시간표 사진 입력과 Codex로 처음 설정하기도 추가했습니다. Codex로 처음 설정하기는 실제 AI 앱에서 끝까지 시험하지 않았습니다.\n- HWP·HWPX·DOCX의 본문과 표 안 글을 검색과 정리본에 씁니다.\n- 설정을 메뉴로 나눴습니다. 확인함은 이미 등록된 파일 등을 먼저 정리하며 되돌리기를 지원합니다.\n- 예시 학기를 수문학·토질역학·관개배수공학의 수업 기록으로 구성했습니다.",
+  "features": [
+   "서울대학교 학생을 위한 eTL 연동 앱으로, 한국어 화면을 제공하며 외국어 화면은 지원하지 않습니다.",
+   "서울대 eTL의 공지와 강의자료를 읽고 과제 제출 상태를 표시하며 새 자료와 마감 변경을 알립니다.",
+   "마이크와 PC 소리를 함께 녹음하고 과목별 전송 동의를 확인한 뒤 선택한 서비스로 전사합니다.",
+   "ChatGPT(Codex)가 전사와 강의자료로 정리본을 만들고 앱이 녹음 시각과 자료 쪽 근거를 검사합니다.",
+   "휴강과 보강을 반영한 주간 시간표를 제공하고 월 달력에서 일정과 확인 전 후보를 표시합니다.",
+   "앱 실행 중 과제 마감과 시험을 알리며 창을 닫은 뒤에도 계속 실행해 알림을 받도록 선택합니다.",
+   "AI 앱 연결은 기본 꺼짐이며, 허용한 과목의 글을 건네고 별도로 허용한 변경은 기록에서 되돌립니다.",
+   "키나 녹음 없이 예시 학기를 열어 준비된 수업 일정과 전사, 강의자료 및 정리본을 살펴봅니다."
+  ],
+  "short_description": "서울대학교 학생을 위한 무료 한국어 Windows 앱으로, eTL 과제와 일정을 확인하고 수업 녹음을 전사해 근거가 달린 정리본을 만듭니다."
+ },
+ "en": {
+  "description": "Lecture Hub is a free Windows app that records lectures and builds notes from transcripts and materials.\n- For SNU students. The UI is Korean only. eTL features work only at Seoul National University.\n- Reads eTL notices, assignments and materials with your token; shows submission status and alerts to new materials or deadline changes. Other Canvas URLs are accepted; only SNU eTL is verified.\n- Records microphone and PC audio; transcribes with your chosen service. Sending requires course consent.\n- ChatGPT (Codex) writes notes. The app checks citations to recording times or material pages. Notes need checking against originals.\n- Weekly timetable reflects cancellations and make-up classes. A month calendar shows events. Dates found in transcripts or separately approved eTL notices await confirmation.\n- Deadline and exam reminders continue with the window closed, but stop if the app quits or the PC is off or asleep.\n- AI link is off by default; shares allowed course text, not audio. Tested in a sample semester with Codex CLI and Claude Code.\n- Sample records open without keys or recording.\n- Notes and notice finding use the ChatGPT account signed in to Codex on this PC, including university ChatGPT Edu. Install Codex and sign in. Transcription uses Groq and Google's free quotas; excess use follows each service's policy.\n- Record only with instructor or syllabus permission.",
+  "whats_new": "- Home opens on a weekly timetable reflecting cancellations and make-up classes. Switch to a month calendar; today's tasks show classes, time to deadlines and upcoming exams.\n- eTL shows submitted, missing and late work, and collapses submitted tasks. Alerts cover new tasks or materials, changed deadlines and empty or invalid submission files.\n- Added deadline, exam and morning reminders, with controls by type and course.\n- Choose to keep running after closing the window. Enable Store app launch in Windows Startup apps. Reminders stop if the app quits or the PC is off or asleep.\n- Class notice finding now defaults to ChatGPT (Codex). Separately approved eTL notices also supply calendar candidates.\n- Added AI app linking, off by default, for allowed course text. Tested in a sample semester with Codex CLI and Claude Code; ChatGPT and Claude desktop apps untested.\n- Separately enable AI changes to add events or timetables and save new note versions. Each type asks first; undo is available. Added timetable photo input and initial setup with Codex. Initial Codex setup is untested end to end in an AI app.\n- HWP, HWPX and DOCX body and table text is used in search and notes.\n- Settings now has menus. The inbox sorts out already registered files and similar items, with undo.\n- The sample semester includes hydrology, soil mechanics and irrigation and drainage engineering records.",
+  "features": [
+   "For Seoul National University students, with eTL integration and a Korean interface only.",
+   "Read SNU eTL notices and materials; view submission status and new material or deadline alerts.",
+   "Record microphone and PC audio; transcribe with your chosen service after course consent.",
+   "ChatGPT (Codex) writes notes; the app checks citations to recording times and material pages.",
+   "View a weekly timetable with cancellations and make-up classes, plus calendar events and candidates.",
+   "Get deadline and exam reminders while running, with an option to continue after closing the window.",
+   "AI linking is off by default; share allowed course text and undo separately permitted changes.",
+   "Browse sample class schedules, transcripts, course materials and notes without keys or recording."
+  ],
+  "short_description": "A free Windows app for SNU students with an interface in Korean for eTL assignments and schedules, lecture recording, transcription and notes with citations."
+ }
+}
