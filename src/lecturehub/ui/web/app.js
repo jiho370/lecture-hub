@@ -1329,11 +1329,12 @@
     document.querySelector(".center").classList.toggle("has-html", pages.length > 0);
     $("htmlFrame").hidden = !pages.length; $("noteEmpty").hidden = !!pages.length;
     if (pages.length) {
-      $("htmlSel").innerHTML = pages.map((n, i) => `<option value="${i}">${esc(n.path.split("\\").pop())}</option>`).join("");
+      $("htmlSel").innerHTML = pages.map((n, i) => `<option value="${i}">${esc(n.path.split("\\").pop())}${n.by_ai_app ? " · ChatGPT가 씀" : ""}</option>`).join("");
       $("htmlSel").hidden = pages.length < 2;
       ui.htmlPages = pages;
       const job = ui.noteJob || {}, running = job.state === "running" && job.lecture_id === L.id;
       setp($("noteRemake"), "disabled", running || !L.transcripts.some((t) => t.segments));
+      $("noteCodex").hidden = !(ui.aiLink && ui.aiLink.enabled);
       sett($("noteRemake"), running ? "만드는 중…" : "다시 만들기");
       if (document.querySelector('.seg[data-group="c"] button.on')?.dataset.t !== "c-files") selectTab("c", "c-html");
       if ($("htmlFrame").dataset.path !== pages[0].path) { showHtml(pages[0]); setHtmlSize(ui.noFullHtml ? "pane" : "full"); }  // default: full window
@@ -1360,6 +1361,7 @@
     return `${icon}<div class="big">이 회차는 아직 정리본이 없습니다</div>` +
       `<div>전사를 ${engine}로 읽어 읽기 쉬운 글로 정리하고, 근거가 된 전사 시각과 원문은 각주로 남깁니다.<br>각주가 실제 전사와 맞을 때만 저장합니다.</div>` +
       `<button class="ghost primary" data-note="make">정리본 만들기</button>` +
+      (ui.aiLink && ui.aiLink.enabled ? `<button class="ghost" data-note="codex" title="이 PC의 Codex를 열어 이 회차를 Lecture Hub 도구로 읽게 합니다">ChatGPT(Codex)로 열기</button>` : "") +
       (job.state && job.lecture_id === L.id && job.state !== "running" && job.error ? `<div class="err">지난번에 만들지 못했습니다: ${esc(job.error)}</div>` : "");
   }
 
@@ -1387,6 +1389,11 @@
   }
   async function noteAction(el) {
     if (el.dataset.note === "make" && ui.lecture) { el.disabled = true; if (!(await makeNote(ui.lecture.id))) el.disabled = false; }
+    if (el.dataset.note === "codex" && ui.lecture) await openCodex(ui.lecture.id);
+  }
+  async function openCodex(lectureId) {  // D-076: the user's own Codex, with Lecture Hub connected for that run
+    const r = await api.ai_link_open_codex(lectureId);
+    toast(r.ok ? "Codex를 열었습니다 · 이 회차를 Lecture Hub 도구로 읽게 했습니다" : r.error);
   }
   async function pollNote() {
     const s = await api.note_status();
@@ -2261,7 +2268,7 @@
     scrim.className = "scrim cal-scrim";
     scrim.innerHTML = `<div class="cal-panel compact"><div class="cal-head"><b id="calTitle">일정</b><span class="grow"></span><button class="ghost" data-c="add">+ 일정 추가</button><button class="ibtn" data-c="close" title="닫기">${ic("x")}</button></div><div class="cal-body"><div class="cal-grid" id="calGrid"></div><div class="cal-side" id="calSide"></div></div></div>`;
     document.body.appendChild(scrim); keepFocus(scrim);
-    const close = () => { scrim.remove(); document.removeEventListener("keydown", key); loadNotices(); if (ui.view === "home") renderHome(); else loadExamChip(); };
+    const close = () => { scrim.remove(); ui.calendarReload = null; document.removeEventListener("keydown", key); loadNotices(); if (ui.view === "home") renderHome(); else loadExamChip(); };
     const key = (e) => { if (e.key === "Escape" && isTop(scrim)) close(); };
     document.addEventListener("keydown", key);
     const load = async () => {
@@ -2274,6 +2281,7 @@
       }
       draw();
     };
+    ui.calendarReload = () => { if (document.body.contains(scrim)) load(); else ui.calendarReload = null; };
     const ago = (s) => { const m = Math.round((Date.now() / 1000 - s) / 60); return m < 1 ? "방금" : m < 60 ? `${m}분 전` : m < 1440 ? `${Math.round(m / 60)}시간 전` : `${Math.round(m / 1440)}일 전`; };
     const etlLine = () => {
       const e = state.etl;
@@ -2359,7 +2367,7 @@
       }
       scrim.querySelector("#calGrid").innerHTML = html;
       const masked = document.body.classList.contains("masked");
-      const up = r.upcoming.map((e) => `<div class="up" data-edit="${e.id}"><span class="dd">${dday(e.d_day)}</span><span>${e.course ? esc(e.course) + " · " : ""}${esc(e.title)}<small>${mdText(e.date)}${e.start_ms !== null ? " " + hhmm(e.start_ms) : ""}${e.source === "etl" ? " · eTL" : ""}${e.note && e.source !== "etl" ? " · " + esc(e.note) : ""}</small></span></div>`).join("") || `<div class="hint">60일 안에 잡힌 일정이 없습니다.</div>`;
+      const up = r.upcoming.map((e) => `<div class="up" data-edit="${e.id}"><span class="dd">${dday(e.d_day)}</span><span>${e.course ? esc(e.course) + " · " : ""}${esc(e.title)}<small>${mdText(e.date)}${e.start_ms !== null ? " " + hhmm(e.start_ms) : ""}${e.source === "etl" ? " · eTL" : ""}${e.by_ai_app ? " · AI 앱이 넣음" : ""}${e.note && e.source !== "etl" ? " · " + esc(e.note) : ""}</small></span></div>`).join("") || `<div class="hint">60일 안에 잡힌 일정이 없습니다.</div>`;
       const cand = r.candidates.map((c) => {
         const ev = c.evidence || {};
         const where = ev.post_id ? ` · eTL 게시판 '${esc(ev.board)}' ${esc(mdText((ev.posted || "").slice(0, 10)))}` : ev.engines_agree > 1 ? ` · 엔진 ${ev.engines_agree}개 일치` : " · 한 엔진만";
@@ -2974,6 +2982,7 @@
       if (!r.ok) toast(r.reason || "시작하지 못했습니다");
     };
     $("htmlSel").onchange = () => showHtml(ui.htmlPages[+$("htmlSel").value]);
+    $("noteCodex").onclick = () => { if (ui.lecture) openCodex(ui.lecture.id); };
     $("noteRemake").onclick = async () => {
       if (!ui.lecture) return;
       const ok = await dialog({ title: "정리본을 다시 만들까요?", body: "전사를 다시 읽어 정리본을 새로 씁니다. 앱이 만든 정리본은 새 내용으로 바뀌고, 직접 고친 정리본 파일은 그대로 두고 새 파일로 만듭니다.", ok: "다시 만들기" });
@@ -3215,6 +3224,8 @@
         if (!first) {
           await loadSidebar();
           if (ui.view === "lecture" && ui.lecture) openLecture(ui.lecture.id);
+          if (ui.calendarReload) ui.calendarReload();  // D-076: an AI app may have changed the calendar
+          else if (ui.view === "home") renderHome();
         }
       }
       if (ui.state.phase !== ui.lastPhase) {
@@ -3442,23 +3453,43 @@
   }
 
   /* AI app link (D-072): the master switch, the courses an AI app may read (each one stored only through the native
-     consent dialog), and what to paste into the AI app. The app never edits another app's settings file. */
+     consent dialog), and what to paste into the AI app. D-076: [연결] writes only Lecture Hub's own entry into that
+     app's settings file, after one native dialog; [연결 해제] takes out exactly that. */
   function aiLinkSection(L) {
     if (!L || !L.ok) return `<h5>AI 앱 연결</h5><p class="err">${esc((L && L.error) || "AI 앱 연결 상태를 읽지 못했습니다")}</p>`;
     const items = (L.courses || []).map((c) => `<label class="dlg-check"><input type="checkbox" data-ailink-course="${esc(c.course)}"${c.allowed ? " checked" : ""}${L.enabled ? "" : " disabled"}> ${esc(c.course)}</label>`);
     const courses = items.length ? foldList("ailink-courses", items, "하나씩 고르기", { wrap: "ailink-courses" }) : "<small>시간표에 과목을 먼저 추가하세요.</small>";
     const snip = (key, title, hint) => `<div class="ailink-snip"><div class="ca ailink-head"><b>${title}</b><button data-a="ailink-copy" data-id="${key}">${ic("copy")} 복사</button></div>` +
       `<small>${hint}</small><pre class="ailink-code">${esc(L[key])}</pre></div>`;
-    // ChatGPT · Codex first and open (D-073); the other two apps' snippets fold together
+    // D-076: [연결] writes only Lecture Hub's own entry into that app's settings file, after a native dialog
+    const APP_STATE = { connected: ["on", "연결됨"], manual: ["on", "연결됨(직접 넣은 설정)"], elsewhere: ["warn", "다른 경로로 연결됨"], off: ["off", "연결 안 됨"], unsupported: ["off", "붙여 넣기로"], error: ["warn", "파일을 읽지 못함"] };
+    const appRow = (x) => {
+      const [cls, txt] = APP_STATE[x.state] || ["off", x.state], off = L.enabled ? "" : " disabled";
+      const acts = x.state === "unsupported" ? "" : x.state === "connected" ? `<button class="ghost" data-a="ailink-disconnect" data-id="${x.app}">연결 해제</button>`
+        : x.state === "manual" ? "" : `<button data-a="ailink-connect" data-id="${x.app}"${off || (x.state === "error" ? " disabled" : "")}>${x.state === "elsewhere" ? "다시 연결" : esc(x.label.split(" ·")[0]) + "에 연결"}</button>`;
+      const why = x.message ? `<small>${esc(x.message)}</small>` : x.state === "elsewhere" ? `<small>지금 설정은 다른 프로그램(${esc(x.command || "")})을 가리킵니다. [다시 연결]은 이 부분만 이 앱으로 바꿉니다.</small>` : x.state === "manual" ? `<small>직접 넣은 설정이라 [연결 해제]로 지우지 않습니다.</small>` : "";
+      return `<div class="permission-row ailink-app"><span><b>${esc(x.label)}</b> <span class="pill ${cls}">${txt}</span><br><small class="num">${esc(x.path)}</small>${why}</span><span class="ca">${acts}</span></div>`;
+    };
+    const apps = (L.apps || []).map(appRow).join("");
+    const codexBtn = `<button data-a="ailink-codex"${L.enabled ? "" : " disabled"}>ChatGPT(Codex)로 열기</button>`;
+    const changeRow = (c) => `<div class="permission-row consent-row ai-change"><span>${esc(c.summary || c.tool)}<small> · ${esc(c.course || "")} · ${esc((c.at || "").replace("T", " ").slice(0, 16))}${c.undone ? " · 되돌림" : ""}</small></span>` +
+      (c.undoable ? `<button class="ghost" data-a="ai-undo" data-id="${esc(c.id)}">되돌리기</button>` : "") + `</div>`;
+    const changed = (L.changes || []).map(changeRow);
+    // ChatGPT · Codex first (D-073); the paste-in texts fold together for other apps
     return `<h5>AI 앱 연결</h5><div class="ailink">
       <label class="dlg-check"><input type="checkbox" data-ailink${L.enabled ? " checked" : ""}> ChatGPT(Edu)·Codex, Claude 같은 AI 앱이 고른 과목의 수업 자료를 읽게 하기 (MCP)</label>
-      ${moreText("ailink-how", "AI 앱이 이 PC에서 Lecture Hub를 직접 실행해 물어보고, Lecture Hub는 읽기만 합니다. 중간에 인터넷 서버를 거치지 않습니다. 끄면 바로 아무것도 건네지 않습니다. 켜 두면 강의자료(PDF·PPTX)의 글을 앱이 뒤에서 미리 뽑아 둡니다. 녹음 중에는 쉬고, 끝나면 이어서 합니다.")}
+      ${moreText("ailink-how", "AI 앱이 이 PC에서 Lecture Hub를 직접 실행해 물어봅니다. 중간에 인터넷 서버를 거치지 않습니다. 끄면 바로 아무것도 건네지 않습니다. 켜 두면 강의자료(PDF·PPTX)의 글을 앱이 뒤에서 미리 뽑아 둡니다. 녹음 중에는 쉬고, 끝나면 이어서 합니다.")}
+      <label class="dlg-check"><input type="checkbox" data-ailink-write${L.write ? " checked" : ""}${L.enabled ? "" : " disabled"}> AI 앱이 고칠 수 있게 (말하면 일정 넣기·고치기, 정리본 새로 저장)</label>
+      ${moreText("ailink-write-how", "켜면 AI 앱에 'OO 시험 12월 9일 넣어 줘', '이 회차 정리본 써서 저장해 줘'라고 하면 따로 묻지 않고 바로 들어갑니다. 고른 과목에만, AI 앱이 넣은 일정만 고치거나 지울 수 있고(eTL·직접 넣은 일정은 못 건드림), 정리본은 언제나 새 파일로 저장해 기존 것을 덮어쓰지 않습니다. 바뀐 것은 아래 'AI가 바꾼 것'에 남고 하나씩 되돌릴 수 있습니다. 켜거나 끈 뒤에는 AI 앱을 다시 시작하세요.")}
       <div class="pick-head"><b>보여 줄 과목</b>${items.length ? pickAll("ailink", { ailink: L }, !L.enabled) : ""}</div>${courses}
       <small>건네는 것: 고른 과목의 전사 글, 정리본, 강의자료 글, 달력 일정, 앱이 받아 둔 eTL 공지. 건네지 않는 것: 녹음 파일(소리), 고르지 않은 과목, 과목 없는 개인 일정, eTL 토큰·API 키. 건넨 글을 AI 앱이 어떻게 보관하고 쓰는지는 그 앱과 계정의 약관을 따릅니다.</small>
-      <b>AI 앱에 붙여 넣기</b>
-      ${snip("codex", "ChatGPT 데스크톱 · Codex", "Codex 설정 파일(사용자 폴더의 .codex\\config.toml)에 넣으세요.")}
-      ${fold("ailink-snips", "Claude 데스크톱 · Claude Code", snip("claude_desktop", "Claude 데스크톱", "Claude 설정 → 개발자 → 설정 편집으로 연 파일에 넣고 Claude를 다시 켜세요. 이미 mcpServers가 있으면 그 안에 lecturehub 부분만 넣으세요.") +
-        snip("claude_code", "Claude Code", "터미널에서 한 번 실행하세요."), { count: "2개" })}
+      <b>AI 앱에 연결</b>${apps}
+      <small>[연결]은 확인 창에 보이는 Lecture Hub 부분만 그 앱의 설정 파일에 넣습니다(처음 한 번 원래 파일을 .lecturehub-bak으로 남김). 넣은 뒤 그 앱을 다시 시작하세요.</small>
+      <div class="ca">${codexBtn}<small>${L.codex_found === false ? "Codex(ChatGPT)가 이 PC에 없습니다. '연결 › 프로그램'의 설치 안내를 보세요." : "이 PC의 Codex를 열고, 이번 실행에만 Lecture Hub를 연결합니다."}</small></div>
+      <div class="pick-head"><b>AI가 바꾼 것</b></div>${changed.length ? foldList("ai-changes", changed, "AI가 바꾼 것", { limit: 6 }) : "<small>아직 AI 앱이 바꾼 것이 없습니다.</small>"}
+      ${fold("ailink-snips", "다른 AI 앱 · 직접 붙여 넣기", snip("codex", "ChatGPT 데스크톱 · Codex", "Codex 설정 파일(사용자 폴더의 .codex\\config.toml)에 넣으세요.") +
+        snip("claude_desktop", "Claude 데스크톱", "Claude 설정 → 개발자 → 설정 편집으로 연 파일에 넣고 Claude를 다시 켜세요. 이미 mcpServers가 있으면 그 안에 lecturehub 부분만 넣으세요.") +
+        snip("claude_code", "Claude Code", "터미널에서 한 번 실행하세요."), { count: "3개" })}
       <small>확인한 것은 Codex 명령줄 도구와 Claude Code입니다. ChatGPT 데스크톱 앱과 Claude 데스크톱 앱은 직접 해 보지 않았습니다.</small></div>`;
   }
 
@@ -3609,8 +3640,15 @@
         await load(); return;
       }
       if (e.target.matches("[data-update-check]")) { await api.update_set(e.target.checked); return; }
+      if (e.target.matches("[data-ailink-write]")) {
+        const r = await api.ai_link_write(e.target.checked);
+        toast(r.ok ? (r.write ? "AI 앱이 일정·정리본을 바꿀 수 있습니다 · AI 앱을 다시 시작하세요" : "AI 앱이 더는 바꾸지 못합니다(읽기는 그대로)") : r.error);
+        ui.aiLink = { enabled: !!(r.enabled), write: !!(r.write) };
+        await load(); return;
+      }
       if (e.target.matches("[data-ailink]")) {
         const r = await api.ai_link_enable(e.target.checked);
+        ui.aiLink = { enabled: !!(r.enabled), write: !!(r.write) };
         toast(r.ok ? (r.enabled ? "AI 앱 연결을 켰습니다 · 보여 줄 과목을 고르세요(자료 글은 뒤에서 준비합니다)" : "AI 앱 연결을 껐습니다 · AI 앱에 아무것도 건네지 않습니다") : r.error);
         await load(); return;
       }
@@ -3699,6 +3737,16 @@
         const text = last && last.ailink ? last.ailink[b.dataset.id] : "";
         toast(text && (await copyText(text, scrim)) ? "복사했습니다 · AI 앱의 설정에 붙여 넣으세요" : "복사하지 못했습니다 · 글을 직접 골라 복사하세요");
         return;
+      }
+      if (a === "ai-undo") { const r = await api.ai_change_undo(b.dataset.id); toast(r.ok ? r.message : r.error); await load(); return; }
+      if (a === "ailink-codex") { const r = await api.ai_link_open_codex(null); toast(r.ok ? "Codex를 열었습니다 · Lecture Hub 도구가 이번 실행에 연결되어 있습니다" : r.error); return; }
+      if (a === "ailink-disconnect") { const r = await api.ai_link_disconnect(b.dataset.id); toast(r.ok ? "연결을 뺐습니다 · 그 앱을 다시 시작하세요" : r.error); await load(); return; }
+      if (a === "ailink-connect") {
+        const q = await api.ai_link_connect_confirm(b.dataset.id);
+        if (!q.ok) { toast(q.error); return; }
+        if (!q.yes) return;
+        const r = await api.ai_link_connect(b.dataset.id, q.token);
+        toast(r.ok ? "연결했습니다 · 그 앱을 다시 시작하세요" : r.error); await load(); return;
       }
       if (a === "consent-revoke") { const r = await api.consent_revoke(b.dataset.provider, b.dataset.course); toast(r.ok ? "동의를 철회했습니다 · 다음에 보낼 때 다시 묻습니다" : r.error); await load(); return; }
       if (a === "update-open") { const r = await api.update_open(); if (!r.ok) toast(r.error); return; }
@@ -4010,6 +4058,7 @@
     api = window.pywebview.api;
     flushReports();  // what was blocked or failed while the page loaded, before the bridge existed
     const [info, appearance, ai] = await Promise.all([api.init(), api.appearance(), api.ai_status()]);
+    api.ai_link_state().then((x) => { ui.aiLink = x; }).catch(() => {});
     ui.info = info;
     applyAppearance(appearance);
     ui.ai = ai;

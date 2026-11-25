@@ -290,6 +290,45 @@ def test_MCP_WRITE_033_markdown_is_escaped_and_links_never_leave_the_page():
     assert "&lt;b&gt;x&lt;/b&gt;" in out and "&lt;script&gt;" in out and "<table>" in out and "<blockquote>" in out
 
 
+# ------------------------------------------------------------------ the app: switch, change list, live refresh
+def _fake_backend(root: Path):
+    import threading as _threading
+    from types import SimpleNamespace
+
+    from lecturehub.ui.backend import Backend
+
+    fake = SimpleNamespace(root=root, needs_setup=False, courses=[SimpleNamespace(folder=ALLOWED)], extras=lambda: [],
+                           _lock=_threading.Lock(), _state={"library_version": 0})
+    for name in ("_ai_link_courses", "ai_link_status", "ai_link_enable", "ai_link_write", "ai_change_undo",
+                 "_ai_changes_check", "_bump_library"):
+        setattr(fake, name, getattr(Backend, name).__get__(fake))
+    return fake
+
+
+def test_MCP_WRITE_045_the_app_switch_the_change_list_undo_and_live_refresh(library):
+    app = _fake_backend(library)
+    status = app.ai_link_status()
+    assert status["write"] is True and status["changes"] == [] and [a["app"] for a in status["apps"]] == ["codex", "claude_desktop"]
+    app._ai_changes_check()  # the first look only remembers
+    added, _, _ = call("add_calendar_event", ADD)
+    app._ai_seen_at = 0.0
+    app._ai_changes_check()
+    assert app._state["library_version"] == 1  # an AI app's write shows in the running app without a restart
+    app._ai_seen_at = 0.0
+    app._ai_changes_check()
+    assert app._state["library_version"] == 1  # nothing new: no redraw
+    listed = app.ai_link_status()["changes"]
+    assert [(c["id"], c["undoable"]) for c in listed] == [(added["change_id"], True)] and "기말 발표" in listed[0]["summary"]
+    undone = app.ai_change_undo(added["change_id"])
+    assert undone["ok"] and app._state["library_version"] == 2 and undone["changes"][0]["undone"] is True
+    assert app.ai_change_undo(added["change_id"])["ok"] is False  # once
+    assert app.ai_change_undo("없는 것")["ok"] is False
+    # the second switch: a plain switch, only with the link on
+    assert app.ai_link_write(False)["write"] is False
+    app.ai_link_enable(False)
+    assert app.ai_link_write(True)["ok"] is False and settings.ai_link() == {"enabled": False, "write": False}
+
+
 # ------------------------------------------------------------------ log and undo
 def test_MCP_WRITE_040_undo_puts_each_change_back(library):
     added, _, _ = call("add_calendar_event", ADD)

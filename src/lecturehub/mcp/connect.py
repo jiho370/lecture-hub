@@ -1,0 +1,522 @@
+"""[Codex에 연결] / [Claude 데스크톱에 연결] (D-076, owner 2026-11-25: users must not hand-edit config files).
+
+Replaces D-072's "the app never edits another app's files" for one user-clicked action, confirmed in a native
+dialog that shows the exact text and the file. Only Lecture Hub's own entry is ever written or removed:
+
+- Codex (``%USERPROFILE%\\.codex\\config.toml``, or ``%CODEX_HOME%``): a ``[mcp_servers.lecturehub]`` table (and its
+  ``.env`` subtable when needed) between two marker comments. The file is parsed first (``tomllib``) and left alone
+  when it is not valid TOML; an entry the user typed in another shape (inline table, dotted keys) is not rewritten.
+  The new text is parsed again and must equal the old content plus/minus that one table, or nothing is written.
+- Claude desktop (``%APPDATA%\\Claude\\claude_desktop_config.json``): only ``mcpServers.lecturehub``, inserted or
+  removed as text at the right place so every other byte stays as it was. Invalid JSON is left alone. Not offered in
+  the Store (MSIX) build: Windows redirects the packaged app's writes under ``%APPDATA%``, so the real file Claude
+  reads cannot be changed reliably from there — the copy-paste text stays for it.
+
+Every write is atomic (temporary file + replace) and the first write keeps a copy of the file as it was
+(``<file>.lecturehub-bak``). Removing takes out exactly what was added. The command written is
+``proc.console_python()`` (in the Store build the worker's execution alias), so it survives app updates.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import tomllib
+from pathlib import Path
+
+from .config import ARGS, SERVER_NAME, command
+
+BEGIN = "# >>> Lecture Hub (AI 앱 연결) — Lecture Hub 앱의 [Codex에 연결]이 넣은 부분입니다. [연결 해제]가 지웁니다."
+END = "# <<< Lecture Hub (AI 앱 연결)"
+GAP = re.compile(r" gap=(\d)$")
+BACKUP_SUFFIX = ".lecturehub-bak"
+# Codex 0.162: tools of this server run without asking each time (the user turned writes on in the app on purpose)
+APPROVAL = "approve"
+APPS = ("codex", "claude_desktop")
+LABEL = {"codex": "Codex · ChatGPT 데스크톱", "claude_desktop": "Claude 데스크톱"}
+_HEADER = re.compile(r'^\s*\[\s*mcp_servers\s*\.\s*(?:lecturehub|"lecturehub"|\'lecturehub\')\s*(?:\.[^\]]*)?\]\s*(?:#.*)?$')
+_ANY_HEADER = re.compile(r"^\s*\[")
+
+
+class ConfigError(Exception):
+    """The file cannot be changed safely; ``str()`` says why, in Korean."""
+
+
+def codex_path() -> Path:
+    home = os.environ.get("CODEX_HOME")
+    return (Path(home) if home else Path.home() / ".codex") / "config.toml"
+
+
+def claude_path() -> Path:
+    if os.environ.get("LECTUREHUB_CLAUDE_DESKTOP_CONFIG"):  # tests and scratch runs: never the real file
+        return Path(os.environ["LECTUREHUB_CLAUDE_DESKTOP_CONFIG"])
+    base = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+    return Path(base) / "Claude" / "claude_desktop_config.json"
+
+
+def path_of(app: str) -> Path:
+    return codex_path() if app == "codex" else claude_path()
+
+
+def supported(app: str) -> str | None:
+    """None when the button works for this app here, else why not (shown instead of the button)."""
+    if app == "claude_desktop":
+        from lecturehub.core import package
+
+        if package.packaged():
+            return ("Store판에서는 Windows가 앱의 %APPDATA% 쓰기를 따로 보관해 Claude 데스크톱 설정 파일을 확실히 고칠 수 없습니다. "
+                    "아래 설정 문구를 복사해 붙여 넣어 주세요.")
+    return None
+
+
+def _env() -> dict[str, str]:
+    """What the server needs besides the command: only the overrides this app itself runs with (a trial semester,
+    a test settings file). A normal install has none."""
+    from lecturehub.core import settings
+
+    return {key: os.environ[key] for key in (settings.ENV_SETTINGS, settings.ENV_ROOT) if os.environ.get(key)}
+
+
+def entry(program: str | None = None) -> dict:
+    value = {"command": program or command(), "args": list(ARGS)}
+    env = _env()
+    if env:
+        value["env"] = env
+    return value
+
+
+def _toml_str(text: str) -> str:
+    return json.dumps(text, ensure_ascii=False)  # a TOML basic string (JSON escaping is a valid subset)
+
+
+def codex_block(program: str | None = None, newline: str = "\n", gap: int = 0) -> str:
+    value = entry(program)
+    lines = [BEGIN + (f" gap={gap}" if gap else ""), f"[mcp_servers.{SERVER_NAME}]", f"command = {_toml_str(value['command'])}",
+             "args = [" + ", ".join(_toml_str(a) for a in value["args"]) + "]",
+             f"default_tools_approval_mode = {_toml_str(APPROVAL)}"]
+    if value.get("env"):
+        lines.append(f"[mcp_servers.{SERVER_NAME}.env]")
+        lines += [f"{key} = {_toml_str(v)}" for key, v in value["env"].items()]
+    lines.append(END)
+    return newline.join(lines) + newline
+
+
+def claude_value(program: str | None = None) -> str:
+    return json.dumps(entry(program), ensure_ascii=False, indent=2).replace("\n", "\n    ")
+
+
+# ------------------------------------------------------------------ reading
+def _read(path: Path) -> tuple[str, bool]:
+    """(text, had_bom). A missing file is empty. Not UTF-8: ConfigError."""
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return "", False
+    except OSError as exc:
+        raise ConfigError(f"설정 파일을 읽지 못했습니다: {path}") from exc
+    bom = raw.startswith(b"\xef\xbb\xbf")
+    try:
+        return raw[3 if bom else 0:].decode("utf-8"), bom
+    except UnicodeDecodeError as exc:
+        raise ConfigError(f"설정 파일이 UTF-8이 아니라 고치지 않았습니다: {path}") from exc
+
+
+def _parse_toml(text: str, path: Path) -> dict:
+    try:
+        return tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfigError(f"설정 파일({path})이 올바른 TOML이 아니라 아무것도 고치지 않았습니다. 파일을 먼저 고쳐 주세요. ({exc})") from exc
+
+
+def _parse_json(text: str, path: Path) -> dict:
+    if not text.strip():
+        return {}
+    try:
+        data = json.loads(text)
+    except ValueError as exc:
+        raise ConfigError(f"설정 파일({path})이 올바른 JSON이 아니라 아무것도 고치지 않았습니다. 파일을 먼저 고쳐 주세요.") from exc
+    if not isinstance(data, dict):
+        raise ConfigError(f"설정 파일({path})의 모양이 예상과 달라 고치지 않았습니다.")
+    if "mcpServers" in data and not isinstance(data["mcpServers"], dict):
+        raise ConfigError(f"설정 파일({path})의 mcpServers 모양이 예상과 달라 고치지 않았습니다.")
+    return data
+
+
+def _ours(value) -> bool:
+    if not isinstance(value, dict):
+        return False
+    return os.path.normcase(str(value.get("command") or "")) == os.path.normcase(command()) \
+        and list(value.get("args") or []) == list(ARGS)
+
+
+def status(app: str) -> dict:
+    """{"app", "label", "path", "state", "message"?}: state is "connected" (our entry, our command), "elsewhere" (an
+    entry named lecturehub that runs another program — an older install, a copy), "manual" (the right command but
+    typed in by hand, so [연결 해제] leaves it), "off", "unsupported" or "error" (the file cannot be read)."""
+    path = path_of(app)
+    out = {"app": app, "label": LABEL[app], "path": str(path)}
+    why = supported(app)
+    if why:
+        return {**out, "state": "unsupported", "message": why}
+    try:
+        text, _ = _read(path)
+        if app == "codex":
+            current = (_parse_toml(text, path).get("mcp_servers") or {}).get(SERVER_NAME)
+            marked = BEGIN in text and END in text
+        else:
+            current = (_parse_json(text, path).get("mcpServers") or {}).get(SERVER_NAME)
+            marked = current is not None  # JSON has no comments: the entry itself is what was added
+    except ConfigError as exc:
+        return {**out, "state": "error", "message": str(exc)}
+    if current is None:
+        return {**out, "state": "off"}
+    if not _ours(current):
+        return {**out, "state": "elsewhere", "command": str(current.get("command") if isinstance(current, dict) else "")}
+    if app == "codex" and isinstance(current, dict) and current.get("env") != (entry().get("env")):
+        return {**out, "state": "elsewhere", "command": str(current.get("command"))}
+    return {**out, "state": "connected" if marked else "manual"}
+
+
+def preview(app: str) -> dict:
+    """What [연결] will write: {"path", "text", "digest"} for the confirmation dialog and its one-time token."""
+    if supported(app):
+        raise ConfigError(supported(app))
+    text = codex_block() if app == "codex" else f'"{SERVER_NAME}": {claude_value()}'
+    path = path_of(app)
+    digest = hashlib.sha256(f"{app}\0{path}\0{text}".encode()).hexdigest()
+    return {"app": app, "label": LABEL[app], "path": str(path), "text": text, "digest": digest}
+
+
+# ------------------------------------------------------------------ writing
+def _write(path: Path, text: str, bom: bool, original: bytes | None) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    backup = path.with_name(path.name + BACKUP_SUFFIX)
+    if original is not None and not backup.exists():
+        shutil.copy2(path, backup)  # once: the file as it was before Lecture Hub first touched it
+    part = path.with_name(path.name + ".lecturehub-part")
+    part.write_bytes((b"\xef\xbb\xbf" if bom else b"") + text.encode("utf-8"))
+    os.replace(part, path)
+
+
+def _original(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def _without(data: dict, table: str, key: str) -> dict:
+    copy = json.loads(json.dumps(data, default=str))
+    inner = copy.get(table)
+    if isinstance(inner, dict):
+        inner.pop(key, None)
+        if not inner:
+            copy.pop(table)
+    return copy
+
+
+def _marked(text: str) -> tuple[int, int, int] | None:
+    """(start, stop, gap) of our marked block: the block is ``text[start:stop]``; ``gap`` line breaks in front of it
+    were added with it (when it was put at the end of the file)."""
+    start = text.find(BEGIN)
+    end = text.find(END, start + 1) if start >= 0 else -1
+    if start < 0 or end < 0:
+        return None
+    line_end = text.find("\n", end)
+    stop = len(text) if line_end < 0 else line_end + 1
+    first_end = text.find("\n", start)
+    gap = GAP.search(text[start:first_end if first_end >= 0 else len(text)].rstrip("\r"))
+    return start, stop, int(gap.group(1)) if gap else 0
+
+
+def _codex_strip(text: str) -> tuple[str, int | None]:
+    """Text without our marked block (and the line breaks added with it), and where it was, or (text, None)."""
+    span = _marked(text)
+    if span is None:
+        return text, None
+    start, stop, gap = span
+    begin = start
+    for _ in range(gap):
+        if text[:begin].endswith("\r\n"):
+            begin -= 2
+        elif text[:begin].endswith("\n"):
+            begin -= 1
+    return text[:begin] + text[stop:], begin
+
+
+def _codex_strip_hand_table(text: str) -> tuple[str, int | None]:
+    """Remove a ``[mcp_servers.lecturehub]`` table (and its subtables) the user typed in, as whole lines. Blank lines
+    at the end of it stay (they separate the next table)."""
+    lines = text.splitlines(keepends=True)
+    out, at, inside, found, blanks = [], None, False, False, []
+    for line in lines:
+        if _HEADER.match(line.rstrip("\r\n")):
+            inside, found, blanks = True, True, []
+            if at is None:
+                at = sum(len(x) for x in out)
+            continue
+        if inside and _ANY_HEADER.match(line):
+            inside = False
+            out += blanks
+        if not inside:
+            out.append(line)
+        else:
+            blanks = blanks + [line] if not line.strip() else []
+    return ("".join(out), at) if found else (text, None)
+
+
+def connect_codex(program: str | None = None) -> dict:
+    path = codex_path()
+    original = _original(path)
+    text, bom = _read(path)
+    before = _parse_toml(text, path)
+    newline = "\r\n" if "\r\n" in text else "\n"
+    span = _marked(text)
+    rest, at = _codex_strip(text)
+    if at is None:
+        rest, at = _codex_strip_hand_table(text)
+    remaining = _parse_toml(rest, path)
+    if (remaining.get("mcp_servers") or {}).get(SERVER_NAME) is not None:
+        raise ConfigError("config.toml에 lecturehub 설정이 다른 모양(한 줄 표 등)으로 들어 있어 고치지 않았습니다. "
+                          "그 줄을 지운 뒤 다시 눌러 주세요.")
+    if span is not None:  # our block again: replaced where it is, with the same line breaks in front
+        new = text[:span[0]] + codex_block(program, newline, span[2]) + text[span[1]:]
+    elif at is None:  # at the end, after a blank line
+        gap = 0
+        if rest and not rest.endswith("\n"):
+            rest += newline
+            gap += 1
+        if rest.strip():
+            rest += newline
+            gap += 1
+        new = rest + codex_block(program, newline, gap)
+    else:
+        new = rest[:at] + codex_block(program, newline) + rest[at:]
+    after = _parse_toml(new, path)
+    if (after.get("mcp_servers") or {}).get(SERVER_NAME) != {k: v for k, v in entry(program).items()} | {
+            "default_tools_approval_mode": APPROVAL} or _without(after, "mcp_servers", SERVER_NAME) != _without(
+            before, "mcp_servers", SERVER_NAME):
+        raise ConfigError("config.toml을 안전하게 고칠 수 없어 그대로 두었습니다.")
+    if new != text:
+        _write(path, new, bom, original)
+    return status("codex")
+
+
+def disconnect_codex() -> dict:
+    path = codex_path()
+    text, bom = _read(path)
+    before = _parse_toml(text, path)
+    rest, at = _codex_strip(text)
+    if at is None:
+        return status("codex")  # nothing of ours (a hand-typed entry stays)
+    after = _parse_toml(rest, path)
+    if _without(after, "mcp_servers", SERVER_NAME) != _without(before, "mcp_servers", SERVER_NAME):
+        raise ConfigError("config.toml을 안전하게 고칠 수 없어 그대로 두었습니다.")
+    _write(path, rest, bom, _original(path))
+    return status("codex")
+
+
+# ---------- JSON as text: find members without re-writing anything else
+_WS = " \t\r\n"
+
+
+def _skip_ws(text: str, i: int) -> int:
+    while i < len(text) and text[i] in _WS:
+        i += 1
+    return i
+
+
+def _string_end(text: str, i: int) -> int:
+    """Index after the JSON string starting at ``text[i] == '"'``."""
+    i += 1
+    while i < len(text):
+        if text[i] == "\\":
+            i += 2
+            continue
+        if text[i] == '"':
+            return i + 1
+        i += 1
+    raise ValueError("unterminated string")
+
+
+def _value_end(text: str, i: int) -> int:
+    i = _skip_ws(text, i)
+    if text[i] == '"':
+        return _string_end(text, i)
+    if text[i] in "{[":
+        depth = 0
+        while i < len(text):
+            ch = text[i]
+            if ch == '"':
+                i = _string_end(text, i)
+                continue
+            if ch in "{[":
+                depth += 1
+            elif ch in "}]":
+                depth -= 1
+                if depth == 0:
+                    return i + 1
+            i += 1
+        raise ValueError("unterminated value")
+    while i < len(text) and text[i] not in ",}] \t\r\n":
+        i += 1
+    return i
+
+
+def _members(text: str, brace: int) -> list[tuple[str, int, int, int]]:
+    """(key, key_start, value_start, value_end) of each member of the object whose "{" is at ``brace``."""
+    out = []
+    i = _skip_ws(text, brace + 1)
+    while i < len(text) and text[i] != "}":
+        key_end = _string_end(text, i)
+        key = json.loads(text[i:key_end])
+        colon = _skip_ws(text, key_end)
+        value = _skip_ws(text, colon + 1)
+        end = _value_end(text, value)
+        out.append((key, i, value, end))
+        i = _skip_ws(text, end)
+        if i < len(text) and text[i] == ",":
+            i = _skip_ws(text, i + 1)
+    return out
+
+
+def _remove_member(text: str, brace: int, key: str) -> str:
+    members = _members(text, brace)
+    index = next(n for n, m in enumerate(members) if m[0] == key)
+    _, start, _, end = members[index]
+    if index == 0:
+        comma = _skip_ws(text, end)
+        if len(members) > 1 and text[comma] == ",":
+            return text[:brace + 1] + text[comma + 1:]  # what an insert after "{" added, comma included
+        return text[:brace + 1] + text[end:]
+    previous_end = members[index - 1][3]
+    return text[:previous_end] + text[end:]
+
+
+def _servers_brace(text: str) -> int | None:
+    top = _skip_ws(text, 0)
+    for key, _, value, _ in _members(text, top):
+        if key == "mcpServers":
+            return value
+    return None
+
+
+def connect_claude(program: str | None = None) -> dict:
+    path = claude_path()
+    if supported("claude_desktop"):
+        raise ConfigError(supported("claude_desktop"))
+    original = _original(path)
+    text, bom = _read(path)
+    before = _parse_json(text, path)
+    value = claude_value(program)
+    if not text.strip():
+        new = '{\n  "mcpServers": {\n    "' + SERVER_NAME + '": ' + value + "\n  }\n}\n"
+    else:
+        brace = _servers_brace(text)
+        if brace is None:
+            top = _skip_ws(text, 0)
+            filled = bool(_members(text, top))
+            member = '\n  "mcpServers": {\n    "' + SERVER_NAME + '": ' + value + "\n  }" + ("," if filled else "")
+            new = text[:top + 1] + member + text[top + 1:]
+        else:
+            members = _members(text, brace)
+            mine = next((m for m in members if m[0] == SERVER_NAME), None)
+            if mine is not None:
+                new = text[:mine[2]] + value + text[mine[3]:]
+            else:
+                member = '\n    "' + SERVER_NAME + '": ' + value + ("," if members else "")
+                new = text[:brace + 1] + member + text[brace + 1:]
+    after = _parse_json(new, path)
+    if after.get("mcpServers", {}).get(SERVER_NAME) != entry(program) or \
+            _without(after, "mcpServers", SERVER_NAME) != _without(before, "mcpServers", SERVER_NAME):
+        raise ConfigError("Claude 설정 파일을 안전하게 고칠 수 없어 그대로 두었습니다.")
+    if new != text:
+        _write(path, new, bom, original)
+    return status("claude_desktop")
+
+
+def disconnect_claude() -> dict:
+    path = claude_path()
+    text, bom = _read(path)
+    before = _parse_json(text, path)
+    brace = _servers_brace(text) if text.strip() else None
+    if brace is None or SERVER_NAME not in before.get("mcpServers", {}):
+        return status("claude_desktop")
+    new = _remove_member(text, brace, SERVER_NAME)
+    after = _parse_json(new, path)
+    if after.get("mcpServers") == {}:  # "mcpServers" was added with our entry: take it out too
+        backup = path.with_name(path.name + BACKUP_SUFFIX)
+        try:
+            had = "mcpServers" in _parse_json(_read(backup)[0], backup) if backup.exists() else False
+        except ConfigError:
+            had = True
+        if not had:
+            new = _remove_member(new, _skip_ws(new, 0), "mcpServers")
+            after = _parse_json(new, path)
+    if _without(after, "mcpServers", SERVER_NAME) != _without(before, "mcpServers", SERVER_NAME):
+        raise ConfigError("Claude 설정 파일을 안전하게 고칠 수 없어 그대로 두었습니다.")
+    _write(path, new, bom, _original(path))
+    return status("claude_desktop")
+
+
+# ------------------------------------------------------------------ [ChatGPT(Codex)로 열기]
+def _toml_literal(text: str) -> str:
+    if "'" in text or "\n" in text:
+        raise ValueError("도우미 경로에 작은따옴표가 있어 Codex에 넘길 수 없습니다. 다른 폴더를 사용하세요.")
+    return f"'{text}'"
+
+
+def codex_args(exe: str, workspace: Path, lecture_id: str | None = None, program: str | None = None) -> list[str]:
+    """The interactive Codex command with this server set for the run only (``-c``, the user's config.toml is not
+    changed). TOML literal strings ('...') so no double quote has to cross cmd.exe."""
+    value = entry(program)
+    args = [exe, "-c", f"mcp_servers.{SERVER_NAME}.command={_toml_literal(value['command'])}",
+            "-c", f"mcp_servers.{SERVER_NAME}.args=[" + ",".join(_toml_literal(a) for a in value["args"]) + "]",
+            "-c", f"mcp_servers.{SERVER_NAME}.default_tools_approval_mode={_toml_literal(APPROVAL)}"]
+    for key, item in (value.get("env") or {}).items():
+        args += ["-c", f"mcp_servers.{SERVER_NAME}.env.{key}={_toml_literal(item)}"]
+    args += ["--sandbox", "read-only", "-C", str(workspace)]
+    if lecture_id:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", lecture_id):
+            raise ValueError("회차 ID를 확인하세요.")
+        args.append(f"Lecture Hub 회차 {lecture_id} 이야기를 할게요. lecturehub 도구로 그 회차의 전사와 강의자료를 먼저 읽고 "
+                    "제 말을 기다려 주세요")
+    return args
+
+
+def open_codex(lecture_id: str | None = None, *, launcher=None) -> None:
+    """Open the user's Codex in a new console (as the note button does, ``ai/process.py``)."""
+    import subprocess
+
+    from lecturehub.ai.codex import CodexEngine
+    from lecturehub.core import agent_workspace
+
+    exe = CodexEngine().executable()
+    if not exe:
+        raise FileNotFoundError("Codex(codex.cmd)를 찾지 못했습니다. 설정에서 설치 안내를 확인하세요.")
+    workspace = agent_workspace.ensure()
+    args = codex_args(exe, workspace, lecture_id)
+    if any(any(c in str(a) for c in '\r\n"&|<>^%!') for a in args):
+        raise ValueError("도우미 경로에 명령 기호가 있습니다. 해당 기호가 없는 폴더를 사용하세요.")
+    command = 'cmd.exe /d /s /k "' + " ".join('"' + str(a) + '"' for a in args) + '"'
+    if launcher:
+        launcher(command, workspace)
+        return
+    env = dict(os.environ)
+    env.pop("OPENAI_API_KEY", None)
+    env.pop("CODEX_API_KEY", None)
+    subprocess.Popen(command, cwd=workspace, env=env, creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+
+
+def connect(app: str) -> dict:
+    if app not in APPS:
+        raise ConfigError("알 수 없는 앱입니다.")
+    return connect_codex() if app == "codex" else connect_claude()
+
+
+def disconnect(app: str) -> dict:
+    if app not in APPS:
+        raise ConfigError("알 수 없는 앱입니다.")
+    return disconnect_codex() if app == "codex" else disconnect_claude()

@@ -924,9 +924,15 @@ class Backend:
         from lecturehub.mcp.access import PROVIDER
         from lecturehub.transcription.consent import ConsentStore
 
+        from lecturehub.ai.codex import CodexEngine
+        from lecturehub.mcp import changes, connect
+
         store = ConsentStore(self.root / "_lecturehub" / "consent.json")
         courses = [{"course": c, "allowed": store.granted(PROVIDER, c)} for c in self._ai_link_courses()]
-        return {"ok": True, "enabled": settings.ai_link()["enabled"], "courses": courses, **config.snippets()}
+        state = settings.ai_link()
+        return {"ok": True, "enabled": state["enabled"], "write": state["write"], "courses": courses,
+                "changes": changes.recent(self.root, 20), "apps": [connect.status(a) for a in connect.APPS],
+                "codex_found": CodexEngine().available(), **config.snippets()}
 
     def ai_link_enable(self, on: bool) -> dict:
         from lecturehub.core import settings
@@ -934,6 +940,67 @@ class Backend:
         state = settings.set_ai_link(bool(on))
         applog.LOG.info("AI 앱 연결 %s", "켬" if state["enabled"] else "끔")
         return {"ok": True, **self.ai_link_status()}
+
+    def ai_link_write(self, on: bool) -> dict:
+        """D-076: "AI 앱이 고칠 수 있게" — a plain switch (no dialog, owner 2026-11-25). Only with the link on."""
+        from lecturehub.core import settings
+
+        if on and not settings.ai_link()["enabled"]:
+            return {"ok": False, "error": "AI 앱 연결을 먼저 켜세요."}
+        state = settings.set_ai_link_write(bool(on))
+        applog.LOG.info("AI 앱 연결: 고치기 %s", "켬" if state["write"] else "끔")
+        return {"ok": True, **self.ai_link_status()}
+
+    def ai_change_undo(self, change_id: str) -> dict:
+        """[되돌리기] of one item of "AI가 바꾼 것" (the app does undo, never the AI app)."""
+        from lecturehub.mcp import changes
+
+        if self.needs_setup:
+            return {"ok": False, "error": "처음 설정을 먼저 마치세요."}
+        try:
+            result = changes.undo(self.root, str(change_id))
+        except changes.WriteRefused as exc:
+            return {**self.ai_link_status(), "ok": False, "error": str(exc)}
+        applog.LOG.info("AI 앱 연결: AI가 바꾼 것 하나를 되돌림")
+        self._bump_library()
+        return {**self.ai_link_status(), **result}
+
+    def ai_link_disconnect(self, app: str) -> dict:
+        """[연결 해제]: takes out exactly what [연결] added (no dialog: it only narrows)."""
+        from lecturehub.mcp import connect
+
+        try:
+            connect.disconnect(str(app))
+        except connect.ConfigError as exc:
+            return {**self.ai_link_status(), "ok": False, "error": str(exc)}
+        applog.LOG.info("AI 앱 연결: %s 설정에서 뺌", app)
+        return {"ok": True, **self.ai_link_status()}
+
+    def ai_link_connect(self, app: str) -> dict:
+        """[연결] after the native dialog (only through ``Api.ai_link_connect``, which takes the dialog's token)."""
+        from lecturehub.mcp import connect
+
+        try:
+            connect.connect(str(app))
+        except connect.ConfigError as exc:
+            return {**self.ai_link_status(), "ok": False, "error": str(exc)}
+        applog.LOG.info("AI 앱 연결: %s 설정에 넣음", app)
+        return {"ok": True, **self.ai_link_status()}
+
+    def _ai_changes_check(self) -> None:
+        """A running app shows what an AI app changed without a restart: the MCP process rewrites a marker after every
+        commit; a cheap stat here (at most every 1.5 s, on the state poll) bumps the library version."""
+        now = time.monotonic()
+        if now - getattr(self, "_ai_seen_at", 0.0) < 1.5 or self.needs_setup or not self.root:
+            return
+        self._ai_seen_at = now
+        from lecturehub.mcp import changes
+
+        mark = changes.signature(self.root)
+        seen = getattr(self, "_ai_mark", "unset")
+        self._ai_mark = mark
+        if seen != "unset" and mark != seen:
+            self._bump_library()
 
     def ai_link_allow(self, course: str) -> dict:
         """Store this course's consent. Only through ``Api.ai_link_allow``, which takes the native dialog's token."""
@@ -1240,6 +1307,10 @@ class Backend:
 
     # ---------- state
     def state(self) -> dict:
+        try:
+            self._ai_changes_check()
+        except OSError:
+            pass
         with self._lock:
             return json.loads(json.dumps(self._state))
 

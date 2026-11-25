@@ -10,6 +10,7 @@ where node is not installed. Nothing here opens a window, a sound device or the 
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -535,6 +536,51 @@ function miniPage() {  // mini.html: its inline script against a stub page and a
     await press("pick-all", { id: "ailink", to: "on" });
     await press("pick-all", { id: "notices", to: "off" });  // none allowed: nothing to take back
     out.calls = calls; out.toasts = toasts;
+  } else if (mode === "ailink") {  // settings > AI > AI 앱 연결: second switch, [연결]/[연결 해제], Codex button, undo (D-076)
+    const body = cut(src, "  function layoutSection(L, mode, pick) {", "  /* ---------- timetable and term editor (TT-001)");
+    const opts = JSON.parse(fs.readFileSync(process.argv[5], "utf8"));
+    const calls = [], toasts = [], handlers = {};
+    const scrim = { className: "", innerHTML: "", addEventListener(name, fn) { handlers[name] = fn; }, remove() {}, querySelector: () => null };
+    const press = (a, data = {}) => handlers.click({ target: { closest: (sel) => (sel === "button[data-a]" ? { dataset: { a, ...data }, closest: () => null } : null) } });
+    const state = { enabled: opts.enabled, write: false };
+    const apps = () => [{ app: "codex", label: "Codex · ChatGPT 데스크톱", state: opts.codex_state || "off", path: "C:\\합성\\.codex\\config.toml" },
+      { app: "claude_desktop", label: "Claude 데스크톱", state: opts.claude_state || "off", path: "C:\\합성\\claude_desktop_config.json", message: opts.claude_message || "" }];
+    const api = {
+      conn_status: async () => ({ ok: true, features: [], keys: [], tools: [], labs: {}, lab_names: {} }),
+      recording_permissions: async () => ({ courses: [], states: {} }), appearance: async () => ({ theme: "system", text_size: "normal" }),
+      ai_status: async () => ({ choices: {}, settings: {} }), folder_layout_get: async () => ({}), audio_cleanup_get: async () => ({}),
+      live_engine_get: async () => null, about: async () => ({ ok: true, version: "0", folders: {}, notices: [] }),
+      consent_list: async () => ({ rows: [] }), update_status: async () => ({ possible: false }),
+      notices_setting_get: async () => ({ ok: true, on: false }),
+      ai_link_status: async () => ({ ok: true, enabled: state.enabled, write: state.write, courses: [{ course: "합성과목", allowed: true }],
+        codex: "CODEX SNIPPET", claude_desktop: "CLAUDE SNIPPET", claude_code: "CODE SNIPPET", apps: apps(), codex_found: opts.codex_found !== false,
+        changes: [{ id: "c1", tool: "add_calendar_event", course: "합성과목", summary: "일정 넣음: 합성 시험", at: "2026-11-25T10:00:00", undoable: true },
+          { id: "c0", tool: "save_note", course: "합성과목", summary: "정리본 저장", at: "2026-11-24T09:00:00", undoable: false, undone: true }] }),
+      ai_link_write: async (on) => { calls.push(["write", on]); state.write = !!on; return { ok: true, enabled: state.enabled, write: state.write }; },
+      ai_change_undo: async (id) => { calls.push(["undo", id]); return { ok: true, message: "되돌렸습니다" }; },
+      ai_link_open_codex: async (id) => { calls.push(["codex", id]); return opts.codex_found === false ? { ok: false, error: "Codex(codex.cmd)를 찾지 못했습니다." } : { ok: true }; },
+      ai_link_connect_confirm: async (app) => { calls.push(["confirm", app]); return { ok: true, yes: opts.say_yes !== false, token: opts.say_yes !== false ? "TOKEN" : null }; },
+      ai_link_connect: async (app, token) => { calls.push(["connect", app, token]); return { ok: true }; },
+      ai_link_disconnect: async (app) => { calls.push(["disconnect", app]); return { ok: true }; },
+    };
+    const env = { document: { createElement: () => scrim, body: { appendChild() {} } }, keepFocus() {}, loadEngines() {}, renderLive() {},
+      toast: (m) => toasts.push(m), esc, FEATURE_BADGE: {}, ui: { info: { edition: { name: "full" } } }, api,
+      matesFrom: () => [], matesHtml: () => "", matesInput() {}, matesClick() {}, matesText() {}, applyAppearance() {}, applyLabs() {},
+      openTimetable: async () => false, dialog: async () => false, askText: async () => "", ic: (n) => `<svg data-i="${n}"></svg>` };
+    const names = Object.keys(env);
+    const openSettings = new Function(...names, body + "\n return openSettings;")(...names.map((n) => env[n]));
+    await openSettings("ai");
+    out.html = scrim.innerHTML;
+    if (state.enabled) {
+      await handlers.change({ target: { matches: (sel) => sel === "[data-ailink-write]", checked: true, closest: () => null, dataset: {} } });
+      out.html_after_write = scrim.innerHTML;
+      await press("ailink-connect", { id: "codex" });
+      await press("ailink-disconnect", { id: "claude_desktop" });
+      await press("ailink-codex");
+      await press("ai-undo", { id: "c1" });
+    }
+    out.ui_ailink = env.ui.aiLink || null;
+    out.calls = calls; out.toasts = toasts;
   } else if (mode === "range") {  // the range card's [끝 지점 조정]: a typed clock time becomes an audio position
     const body = cut(src, "  const wall = (t0, ms) =>", "  /* manual cut of any recording");
     const MIN = 60000, t0 = new Date(2026, 10, 17, 10, 0, 0).getTime();
@@ -845,8 +891,8 @@ def test_long_lists_fold_with_a_count_and_keep_their_state(tmp_path):
     assert seen["fold_after"] == ['data-fold="permission" open', " open"]  # opened, then a reload: still open
     assert "하나씩 고르기" in seen["html_record"] and "10개" in seen["html_record"]
     ai = seen["html_ai"]
-    # the ChatGPT · Codex snippet stays open, the other two apps fold together; what is handed over stays in view
-    assert ai.index("ChatGPT 데스크톱 · Codex") < ai.index('data-fold="ailink-snips"')
+    # the [연결] rows stay open; every paste-in snippet folds together (D-076); what is handed over stays in view
+    assert ai.index("AI 앱에 연결") < ai.index('data-fold="ailink-snips"') < ai.index("ChatGPT 데스크톱 · Codex")
     assert "건네는 것: 고른 과목의 전사 글" in ai and "허용이 필요한 과목: 합성과목 1" in ai
     assert ai.index("허용이 필요한 과목") < ai.index('data-fold="notices-courses"')
     assert 'data-fold="consents"' in seen["html_consent"] and "10건" in seen["html_consent"]
@@ -876,3 +922,54 @@ def test_every_per_course_list_has_an_all_at_once_control(tmp_path):
     assert seen["states_after_allowed"] == ["allowed"] and seen["states_after_forbidden"] == ["forbidden"]
     assert seen["toasts"][0] == "모든 과목에 줄 상태를 먼저 고르세요"
     assert "이미 모든 과목이 '금지'입니다" in seen["toasts"] and seen["toasts"][-1] == "고른 과목이 없습니다"
+
+
+def _buttons(html: str, action: str) -> list:
+    return re.findall(r'<button[^>]*data-a="%s"[^>]*>' % re.escape(action), html)
+
+
+@needs_node
+def test_ai_link_off_disables_the_write_switch_connect_and_codex_buttons(tmp_path):
+    seen = _node(tmp_path, "ailink", {"enabled": False})
+    html = seen["html"]
+    assert re.search(r'<input type="checkbox" data-ailink-write[^>]* disabled>', html)
+    assert len(_buttons(html, "ailink-connect")) == 2 and all(" disabled" in b for b in _buttons(html, "ailink-connect"))
+    assert " disabled" in _buttons(html, "ailink-codex")[0]
+    assert seen["calls"] == []
+
+
+@needs_node
+def test_ai_link_on_write_switch_connect_disconnect_codex_and_undo(tmp_path):
+    seen = _node(tmp_path, "ailink", {"enabled": True, "claude_state": "connected"})
+    html = seen["html"]
+    assert re.search(r'<input type="checkbox" data-ailink-write>', html)  # on, not yet checked
+    assert "data-ailink-write checked" in seen["html_after_write"]
+    assert "Codex에 연결" in html and "연결 해제" in html and "연결됨" in html
+    assert " disabled" not in _buttons(html, "ailink-codex")[0]
+    # the change list: undo only where it can still be undone
+    assert html.count('data-a="ai-undo"') == 1 and "일정 넣음: 합성 시험" in html and "되돌림" in html
+    assert seen["calls"] == [["write", True], ["confirm", "codex"], ["connect", "codex", "TOKEN"],
+                             ["disconnect", "claude_desktop"], ["codex", None], ["undo", "c1"]]
+    assert seen["ui_ailink"] == {"enabled": True, "write": True}
+    assert "연결했습니다 · 그 앱을 다시 시작하세요" in seen["toasts"] and "되돌렸습니다" in seen["toasts"]
+
+
+@needs_node
+def test_connect_needs_the_native_dialog_yes(tmp_path):
+    seen = _node(tmp_path, "ailink", {"enabled": True, "say_yes": False})
+    assert ["confirm", "codex"] in seen["calls"] and not [c for c in seen["calls"] if c[0] == "connect"]
+
+
+@needs_node
+def test_codex_missing_shows_the_install_message(tmp_path):
+    seen = _node(tmp_path, "ailink", {"enabled": True, "codex_found": False})
+    assert "Codex(ChatGPT)가 이 PC에 없습니다" in seen["html"]
+    assert "Codex(codex.cmd)를 찾지 못했습니다." in seen["toasts"]
+
+
+@needs_node
+def test_claude_desktop_in_the_store_build_says_paste(tmp_path):
+    seen = _node(tmp_path, "ailink", {"enabled": False, "claude_state": "unsupported", "claude_message": "스토어판에서는 붙여 넣기로"})
+    html = seen["html"]
+    assert "스토어판에서는 붙여 넣기로" in html
+    assert len(_buttons(html, "ailink-connect")) == 1  # Codex only
