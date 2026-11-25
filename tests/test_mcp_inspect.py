@@ -7,12 +7,15 @@ from datetime import date, datetime
 
 import keyring
 import pytest
-from test_mcp_access import ALLOWED, HIDDEN, MARKER, call, library  # noqa: F401 - shared synthetic fixture
+import test_mcp_access
+from test_mcp_access import ALLOWED, HIDDEN, MARKER, call
 
 import lecturehub
 from lecturehub.core import db, settings, timetable
 from lecturehub.index import class_notices, etl_sync, lectures
 from lecturehub.mcp import access, changes, server, tools, writes
+
+library = test_mcp_access.library  # the shared synthetic fixture (an assignment, so test arguments do not redefine an import)
 
 
 def database(root):
