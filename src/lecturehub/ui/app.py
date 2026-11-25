@@ -261,14 +261,14 @@ class Api:
         return self._backend.class_reminder_set(bool(on))
 
     def reminders_get(self):
-        from lecturehub.index import reminders
+        from lecturehub.core import reminder_settings as reminders
 
         prefs = reminders.preferences()
         return {"ok": True, **prefs, "courses": [{"course": c.folder, "muted": c.folder in prefs["muted_courses"]}
                                                 for c in self._backend.ordered_courses()]}
 
     def reminders_set(self, changes):
-        from lecturehub.index import reminders
+        from lecturehub.core import reminder_settings as reminders
 
         try:
             reminders.set_preferences(dict(changes or {}))
@@ -1375,7 +1375,7 @@ class Api:
 
     def _announce(self, result):
         """New notices: Windows notification + taskbar flash + the page's banner."""
-        from lecturehub.index.reminders import audible
+        from lecturehub.core.reminder_settings import audible
 
         added = audible([item for item in (result or {}).get("added") or [] if not item.get("seen")])
         if not added:
@@ -1401,7 +1401,7 @@ class Api:
     def _tell_board(self, posts):
         """New eTL board posts, with or without files (user 2026-11-20): what was posted, by a Windows
         notification, and the page's banner (it shows the text until 확인함)."""
-        from lecturehub.index.reminders import audible
+        from lecturehub.core.reminder_settings import audible
 
         posts = audible(posts or [])
         if not posts:
@@ -1435,7 +1435,7 @@ class Api:
 
     def _tell_etl(self, news):
         """Windows notification + taskbar flash + the page's banner, the path of the other notices."""
-        from lecturehub.index.reminders import audible
+        from lecturehub.core.reminder_settings import audible
 
         news = audible(news or [])
         if not news:

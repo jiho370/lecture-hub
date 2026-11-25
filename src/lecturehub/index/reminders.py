@@ -12,42 +12,20 @@ from dataclasses import asdict
 from datetime import datetime, time, timedelta
 from pathlib import Path
 
-from lecturehub.core import settings
 from lecturehub.core.fileio import atomic_write_json
+from lecturehub.core.reminder_settings import (  # noqa: F401 - re-exported
+    SETTING,
+    audible,
+    preferences,
+    set_preferences,
+)
+
 from . import calendar_events, etl_submissions, schedule
 
 _LOCK = threading.Lock()
-SETTING = "reminders"
 DEADLINES = {"assignment", "report", "presentation"}
 EXAMS = {"exam", "quiz"}
 BRIEFING_UNTIL = 14  # the morning briefing toast is shown from 07:00 until 14:00, once a day
-
-
-def preferences() -> dict:
-    raw = settings.get(SETTING)
-    raw = raw if isinstance(raw, dict) else {}
-    muted = raw.get("muted_courses")
-    return {"deadlines": raw.get("deadlines") is not False, "briefing": raw.get("briefing") is not False,
-            "muted_courses": sorted({c for c in muted if isinstance(c, str)}) if isinstance(muted, list) else []}
-
-
-def set_preferences(changes: dict) -> dict:
-    prefs = preferences()
-    for key in ("deadlines", "briefing"):
-        if key in changes:
-            prefs[key] = bool(changes[key])
-    if "muted_courses" in changes:
-        names = changes["muted_courses"]
-        if not isinstance(names, list) or any(not isinstance(c, str) for c in names):
-            raise ValueError("알림을 끌 과목 목록이 필요합니다.")
-        prefs["muted_courses"] = sorted(set(names))
-    settings.save({SETTING: prefs})
-    return prefs
-
-
-def audible(rows: list[dict]) -> list[dict]:
-    muted = set(preferences()["muted_courses"])
-    return [r for r in rows if r.get("course") not in muted]
 
 
 def _when(day: str, ms: int | None, now: datetime) -> datetime:
@@ -161,7 +139,7 @@ def _tick(connection, root: Path, now: datetime, toast) -> int:
         if due <= now:
             continue
         for slot, at in _slots(row):
-            key = hashlib.sha256(f"{row['id']}|{slot}|{due.isoformat()}".encode("utf-8")).hexdigest()
+            key = hashlib.sha256(f"{row['id']}|{slot}|{due.isoformat()}".encode()).hexdigest()
             if key in sent or at > now:
                 continue
             sent[key], changed = int(now.timestamp() * 1000), True
