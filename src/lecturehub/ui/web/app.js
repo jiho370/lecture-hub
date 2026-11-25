@@ -1000,8 +1000,8 @@
       return `<button class="day-row" ${colour(e.course)} data-day="${esc(e.at.slice(0, 10))}"><span class="day-chip num">${badge}</span><span class="day-what"><strong>${esc(e.title)}</strong><small>${esc(e.course || "일정")} · ${esc(e.at.slice(5, 10).replace("-", "/"))} ${e.timed ? esc(e.at.slice(11, 16)) : "시각 미정"}</small></span></button>`;
     };
     return `<section><h4>수업 ${classes.length}개</h4>${rows || `<p class="hint">오늘은 수업이 없습니다</p>`}</section>` +
-      `<section><h4>24시간 안 마감</h4>${dues.map((e) => event(e, false)).join("") || `<p class="hint">남은 마감이 없습니다</p>`}</section>` +
-      `<section><h4>7일 안 시험·퀴즈</h4>${exams.map((e) => event(e, true)).join("") || `<p class="hint">예정된 시험이 없습니다</p>`}</section>`;
+      `<section><h4${dues.length ? ` class="urgent"` : ""}>D-DAY 마감</h4>${dues.map((e) => event(e, false)).join("") || `<p class="hint">남은 마감이 없습니다</p>`}</section>` +
+      `<section><h4>7일 내 시험·퀴즈</h4>${exams.map((e) => event(e, true)).join("") || `<p class="hint">예정된 시험이 없습니다</p>`}</section>`;
   }
   /* The whole week's hour range is shown without scrolling when the card has room for it: between 30px (a 75-minute
      class still holds its name and time) and 44px an hour; only a longer day scrolls inside the card. */

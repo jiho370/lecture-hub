@@ -1309,8 +1309,8 @@ def test_UI_REMIND_002_today_card_shows_muted_courses_makeups_and_escapes_text(t
     seen = _node(tmp_path, "todaycard", view)
     html = seen["html"]
     assert "수업 1개" in html and "13:59–15:30" in html and "보강" in html  # floor, no rounding
-    assert "24시간 안 마감" in html and "11/26 08:00" in html
-    assert "7일 안 시험·퀴즈" in html and "11/30 시각 미정" in html and "D-5" in html
+    assert "D-DAY 마감" in html and "11/26 08:00" in html
+    assert "7일 내 시험·퀴즈" in html and "11/30 시각 미정" in html and "D-5" in html
     assert "&lt;img&gt;" in html and "<img>" not in html
     assert "오늘은 여유로운 하루예요" in seen["empty"]
     assert "불러오지 못했습니다" in seen["error"] and seen["live"] == "untouched"

@@ -1251,6 +1251,7 @@ body.home-view .todo{display:none}
 .day-view .live-head .num{font-size:12px;font-weight:400;color:var(--sub);margin-left:6px}
 .day-view .live-body{padding:8px 12px 12px;line-height:1.5;min-height:0}
 .day-view h4{font-size:12px;font-weight:600;color:var(--sub);margin:12px 4px 6px}
+.day-view h4.urgent{color:var(--rec)}  /* "D-DAY 마감" while something is due (user 2026-11-26) */
 .day-row{display:flex;align-items:center;gap:10px;width:100%;text-align:left;border-left:3px solid rgb(var(--course-rgb));border-radius:4px;background:rgba(var(--course-rgb),.08);padding:9px 8px;margin:5px 0;min-width:0;font-size:13px}
 .day-row:hover{background:rgba(var(--course-rgb),.17)}
 .day-time{font-size:12px;white-space:nowrap;flex:none;color:var(--sub)}
