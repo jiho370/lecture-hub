@@ -63,6 +63,168 @@ def no_briefing():
     reminders.set_preferences({"briefing": False})
 
 
+def test_WEEK_001_week_picture_uses_daily_exceptions_and_exact_ms(semester):
+    """D-081 / WEEK-001: original cancelled slots are display-only, not recording classes."""
+    root, connection = semester
+    connection.execute("INSERT INTO Schedule(course_id,weekday,start,end) VALUES ('a',2,33300000,38700000)")
+    connection.execute("INSERT INTO Schedule(course_id,weekday,start,end) VALUES ('b',4,63900000,67500001)")
+    schedule.add_exceptions(connection, [NOW.date()], course_id="a", kind="휴강", note="합성 휴강")
+    schedule.add_exceptions(connection, [NOW.date()], course_id="a", kind="보강", note="합성 보강 14:00-15:30; 강의실: 합성 101호")
+    schedule.add_exceptions(connection, [NOW.date() + timedelta(days=1)], course_id="b", kind="시간변경", note="13:00-14:00")
+    connection.commit()
+    view = Library(root).week_view(NOW)
+    assert view["ok"] and view["start"] == "2026-11-23" and view["end"] == "2026-11-29"
+    assert len(view["days"]) == 5 and view["now_ms"] == 36_000_000
+    assert (view["start_ms"], view["end_ms"]) == (9 * 3_600_000, 19 * 3_600_000)
+    classes = view["days"][2]["classes"]
+    assert [(c["kind"], c["start_ms"], c["end_ms"]) for c in classes] == [
+        ("휴강", 33_300_000, 38_700_000), ("보강", 50_400_000, 55_800_000)]
+    assert view["days"][3]["classes"][0]["kind"] == "시간변경"
+    assert classes[1]["room"] == "합성 101호" and "room" not in classes[0]
+    assert [c.kind for c in schedule.daily_schedule(connection, NOW.date())] == ["보강"]
+
+
+def test_WEEK_002_chips_share_reminder_filters_and_keep_past_dates(semester):
+    """D-081 / WEEK-002: confirmed only, submitted never shown, including imported duplicates."""
+    root, connection = semester
+    monday = NOW - timedelta(days=2)
+    assignment(root, monday, ident="past", submission={"missing": True})
+    for ident, submission in (("done", {"workflow_state": "submitted"}), ("excused", {"excused": True}),
+                              ("graded", {"workflow_state": "graded"}), ("open", None)):
+        assignment(root, NOW, ident=ident, submission=submission)
+    cal.import_etl(connection, root / "_lecturehub" / "etl" / "assignments.json")
+    past = event(connection, monday, kind="quiz")
+    exam = event(connection, NOW + timedelta(days=3), kind="exam", start=None)
+    event(connection, NOW, status="candidate")
+    event(connection, NOW, status="cancelled")
+    event(connection, NOW, date_precision="approx")
+    connection.commit()
+    view = Library(root).week_view(NOW)
+    assert view["ok"]
+    assert [d["date"] for d in view["days"]][-1] == "2026-11-28"  # only Saturday has an item
+    items = [e for d in view["days"] for e in d["items"]]
+    assert {e["id"] for e in items} == {f"etl:{COURSE_A}:{ident}" for ident in ("past", "graded", "open")} | {
+        f"calendar:{past}", f"calendar:{exam}"}
+    assert next(e for e in items if e["id"] == f"calendar:{exam}")["timed"] is False
+    assert all("submission" not in e for e in items)  # past dates carry no missing-warning state
+
+
+@pytest.mark.parametrize("closure", ["calendar", "exception", "all-calendar", "all-exception"])
+def test_WEEK_003_closures_keep_faded_regular_slot_only_in_picture(semester, closure):
+    """D-081 / WEEK-003: per-course and whole-day closures preserve real slots for display."""
+    root, connection = semester
+    connection.execute("INSERT INTO Schedule(course_id,weekday,start,end) VALUES ('a',2,32400000,36000000)")
+    cid = None if closure.startswith("all-") else "a"
+    if closure.endswith("calendar"):
+        event(connection, NOW, kind="closure", course=cid, start=None)
+    else:
+        schedule.add_exceptions(connection, [NOW.date()], course_id=cid, kind="휴강", note="합성 휴강")
+    connection.commit()
+    assert schedule.daily_schedule(connection, NOW.date()) == []
+    assert Library(root).week_view(NOW)["days"][2]["classes"][0]["kind"] == "휴강"
+
+
+def test_WEEK_004_browsing_month_boundary_weekends_and_axis_minimum(semester):
+    """D-081 / WEEK-004: signed offsets, Sunday classes and a minimum span ending at midnight."""
+    root, connection = semester
+    event(connection, NOW + timedelta(days=5), kind="quiz")  # next Monday, November 30
+    schedule.add_exceptions(connection, [NOW.date() + timedelta(days=11)], course_id="a", kind="대체", note="23:00-23:30")
+    connection.commit()
+    library = Library(root)
+    next_week = library.week_view(NOW, 1)
+    assert (next_week["start"], next_week["end"]) == ("2026-11-30", "2026-12-06")
+    assert [d["date"] for d in next_week["days"]] == ["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-06"]
+    assert next_week["days"][0]["items"] and next_week["days"][-1]["classes"][0]["kind"] == "대체"
+    assert (next_week["start_ms"], next_week["end_ms"]) == (20 * 3_600_000, 24 * 3_600_000)
+    previous = library.week_view(NOW, -1)
+    assert previous["start"] == "2026-11-16" and len(previous["days"]) == 5
+    assert (previous["start_ms"], previous["end_ms"]) == (9 * 3_600_000, 17 * 3_600_000)
+
+
+def test_WEEK_007_ordinary_week_five_columns_then_saturday_exam(semester):
+    """D-081 / WEEK-007: a regular weekday semester has no empty weekend columns."""
+    root, connection = semester
+    connection.execute("INSERT INTO Schedule(course_id,weekday,start,end) VALUES ('a',2,32400000,37800000)")
+    connection.commit()
+    library = Library(root)
+    ordinary = library.week_view(NOW)
+    assert [d["date"] for d in ordinary["days"]] == [f"2026-11-{d}" for d in range(23, 28)]
+    event(connection, NOW + timedelta(days=3), kind="exam")
+    connection.commit()
+    saturday = library.week_view(NOW)
+    assert [d["date"] for d in saturday["days"]] == [f"2026-11-{d}" for d in range(23, 29)]
+    assert saturday["days"][-1]["items"][0]["kind"] == "exam"
+    assert ordinary["days"] == saturday["days"][:-1]
+
+
+def test_WEEK_008_day_panel_keeps_cancelled_classes_without_changing_reminders(semester, monkeypatch):
+    """D-081 / WEEK-008 / D-050: UI-only cancellations, readonly, no recorder access."""
+    root, connection = semester
+    connection.execute("INSERT INTO Schedule(course_id,weekday,start,end) VALUES ('a',2,32400000,37800000)")
+    schedule.add_exceptions(connection, [NOW.date()], course_id="a", kind="휴강", note="합성 휴강")
+    schedule.add_exceptions(connection, [NOW.date()], course_id="a", kind="보강", note="14:00-15:00")
+    connection.commit()
+    library = Library(root)
+    monkeypatch.setattr(library, "_ensure", lambda: pytest.fail("no setup"))
+    before = connection.total_changes
+    shown = library.today_briefing(NOW)
+    assert shown["ok"] and shown["now"] == NOW.isoformat()
+    assert [c["kind"] for c in shown["classes"]] == ["휴강", "보강"]
+    assert [c["kind"] for c in reminders.today(connection, root, NOW)["classes"]] == ["보강"]
+    assert connection.total_changes == before
+
+
+def test_WEEK_005_one_readonly_connection_and_api_delegation(semester, monkeypatch):
+    """D-081 / D-050 / WEEK-005: no initialization, short timeout, no writes or notifications."""
+    import lecturehub.ui.app as app_module
+
+    root, connection = semester
+    connection.commit()
+    library, calls = Library(root), []
+    monkeypatch.setattr(library, "_ensure", lambda: pytest.fail("must never initialize"))
+    real_connect = db.connect_readonly
+
+    def readonly(path, *, timeout):
+        calls.append((path, timeout))
+        return real_connect(path, timeout=timeout)
+
+    monkeypatch.setattr(db, "connect_readonly", readonly)
+    monkeypatch.setattr(app_module, "_now", lambda: NOW)
+    before = {p.name: p.read_bytes() for p in library.path.parent.iterdir() if p.is_file() and not p.name.endswith("-shm")}
+    api = Api(SimpleNamespace(), library=library)
+    assert api.week_view(1)["start"] == "2026-11-30"
+    assert calls == [(library.path, 0.05)]
+    after = {p.name: p.read_bytes() for p in library.path.parent.iterdir() if p.is_file() and not p.name.endswith("-shm")}
+    assert after == before
+
+
+@pytest.mark.parametrize("damage", ["missing", "garbage", "newer", "busy"])
+def test_WEEK_006_bad_database_fails_softly_without_setup(tmp_path, monkeypatch, damage):
+    """D-081 / D-050 / WEEK-006: optional picture errors do not initialize or change any file."""
+    import sqlite3
+
+    root = tmp_path / "합성 학기 (읽기 전용)"
+    library = Library(root)
+    if damage in {"garbage", "newer"}:
+        library.path.parent.mkdir(parents=True)
+        if damage == "garbage":
+            library.path.write_bytes(b"synthetic broken database")
+        else:
+            db.init_db(library.path)
+            with closing(db.connect(library.path)) as connection:
+                connection.execute("INSERT INTO schema_version(version) VALUES (?)", (db.known_schema_version() + 1,))
+                connection.commit()
+    if damage == "busy":
+        def busy(*args, **kw):
+            assert kw["timeout"] == 0.05
+            raise sqlite3.OperationalError("synthetic busy database")
+        monkeypatch.setattr(db, "connect_readonly", busy)
+    before = {str(p): p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+    monkeypatch.setattr(library, "_ensure", lambda: pytest.fail("must never initialize"))
+    assert library.week_view(NOW)["ok"] is False
+    assert {str(p): p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == before
+
+
 def test_REMIND_001_deadline_slots_restart_and_changed_due(semester):
     root, _ = semester
     no_briefing()

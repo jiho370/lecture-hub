@@ -51,6 +51,7 @@ The interface is in Korean. Some features (eTL, study-room booking) work only at
 
 한국어:
 
+- 홈에서 주·월·일 일정을 함께 봅니다. 왼쪽 위 주간 시간표는 월~금 5열을 기본으로 일정 있는 주말만 더하고, 아래 월 달력에서 일정을 넣거나 후보를 확인합니다. 과목별 색, 휴강·보강 표시, 현재 시각과 마감·시험 칩을 유지합니다. 오른쪽에는 오늘 수업의 시작–종료, 24시간 안 미제출 마감과 남은 시간, 7일 안 시험·퀴즈와 D-day를 보여 줍니다. 수업은 과목 화면, 마감·시험은 그날 달력으로 연결됩니다. 녹음·실시간 전사 중에는 전사가 같은 자리를 쓰고 녹음 버튼과 입력 선택은 그대로입니다. 좁은 창에서는 오늘·주간·월 달력 순으로 쌓입니다.
 - 놓치지 않게: 앱이 켜져 있을 때 미제출 과제 마감을 24시간·3시간 전에, 시험·퀴즈를 전날 21시와 시작 1시간 전에 알려 줍니다(시각 미정이면 당일 8시). 오전 7시 이후 하루 한 번 오늘 수업·마감·시험을 알려 주고, 홈의 '오늘' 카드에서 수업·24시간 안 마감·7일 안 시험을 봅니다. 종류별 스위치와 과목별 '알림 끄기'(모두 선택·해제)를 지원합니다. 모두 이 PC에서만 계산하고 밖으로 보내지 않습니다.
 - AI 앱 연결: 쓰던 AI 앱(ChatGPT 데스크톱·Codex, Claude 데스크톱, Claude Code)이 내가 허용한 과목의 전사, 정리본, 강의자료 글, 일정, 공지를 물어볼 수 있습니다. 기본은 꺼져 있고(설정 → AI → AI 앱 연결), 과목마다 허용하며, 소리 파일은 건네지 않습니다. [Codex에 연결] 버튼 한 번으로 연결하고(확인 창에서 넣을 내용을 보여 줌), [ChatGPT(Codex)로 열기]로 바로 열 수 있습니다. 확인한 것은 Codex 명령줄 도구와 Claude Code입니다.
 - AI 앱이 고칠 수 있게(기본 꺼짐): 켜면 AI 앱에 말해서 일정을 넣고, AI 앱이 넣은 일정만 고치거나 취소하고, 후보를 확정하고, 정리본을 새 판으로 저장합니다. 기존 정리본과 eTL 일정은 건드리지 않고, 바뀐 것은 "AI가 바꾼 것"에서 되돌립니다.
@@ -62,6 +63,7 @@ The interface is in Korean. Some features (eTL, study-room booking) work only at
 
 English:
 
+- Weekly timetable: the home Today card now shows classes at their actual times, with course colours, cancelled and rescheduled classes, a today highlight, a current-time line, and daily deadline and exam chips. Weekends appear when they have classes or items. Open a course from a class or that day's calendar from a chip, browse adjacent weeks, or switch back to the compact Today list. Your view choice is remembered.
 - Stay on top of deadlines: while the app is open, get reminders 24 and 3 hours before unsubmitted assignment deadlines, and at 21:00 the evening before an exam or quiz and 1 hour before it starts (08:00 that day when no start time is known). A daily briefing after 07:00 and a Today card show classes, deadlines within 24 hours and exams within 7 days. Turn reminders off by type or mute individual courses, with select-all controls. Everything is computed locally; nothing is sent outside this PC.
 - AI app link: an AI app on this PC (ChatGPT desktop/Codex, Claude desktop, Claude Code) can read the transcripts, notes, slide text, schedule and announcements of the courses you allow. Off by default (Settings → AI app link), allowed course by course, and no audio files are handed over. Connect Codex with one button (a confirmation shows exactly what is added), or open Codex with the link for one run. Checked with the Codex CLI and Claude Code.
 - Let AI apps make changes (off by default): ask your AI app to add an event, change or cancel the events it added, confirm a candidate, or save a lecture note as a new version. Existing notes and eTL events are never touched, and every change can be undone in the app.

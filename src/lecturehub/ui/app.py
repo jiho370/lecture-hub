@@ -276,6 +276,9 @@ class Api:
     def today_briefing(self):
         return self._library.today_briefing(_now())
 
+    def week_view(self, offset=0):
+        return self._library.week_view(_now(), offset)
+
     def _reminder_tick(self, *, clock=None, toast=None):
         try:
             if toast is None:
