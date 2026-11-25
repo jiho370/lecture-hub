@@ -60,7 +60,7 @@ Get-FileHash .\LectureHub-<버전>-win64-setup.exe -Algorithm SHA256
 
 키는 이 PC의 Windows 자격 증명 관리자에만 저장되고, 앱 화면이나 파일로 다시 나오지 않습니다.
 
-설정의 **AI 엔진**에서 기본값과 정리본·그스룸 지시 해석별 값을 고릅니다(처음은 Codex).
+설정의 **AI 엔진**에서 기본값과 정리본별 값을 고릅니다(처음은 Codex).
 프로그램 발견과 로그인은 별개이며, [프로그램 다시 찾기]에서 Codex 로그인 상태를 확인할 수 있습니다.
 CLI 상태로 Edu 작업 공간인지 판별할 수는 없습니다. 제공자 동의창의 설명을 읽고 개인정보를 뺀 자료만 보내세요.
 과목별 **녹음 허락**도 따로 표시하세요. 금지는 녹음·자막을 막고, 미확인은 시작 때 경고합니다.
@@ -128,9 +128,9 @@ AI 앱에 도구가 보이지 않으면 4번을 다시 해 보세요. 도구는 
 | 프로그램 | 쓰임 |
 |---|---|
 | Codex CLI (ChatGPT 로그인) | 기본 정리본 엔진·HTML 도우미·수업 중 공지 찾기(공개판 기본). Edu 여부는 계정에서 직접 확인 |
-| Claude Code | 설정에서 선택할 수 있는 호환 엔진·그스룸 브라우저 대체 경로 |
+| Claude Code | 설정에서 선택할 수 있는 호환 엔진 |
 | Google Cloud CLI | 실시간 자막(선택 기능) |
-| Aside | Clova 가져오기·그스룸 예약. 그스룸만 Claude in Chrome 대체 경로를 제공 |
+| Aside | Clova 가져오기 |
 
 Codex는 Node.js 설치 후 `npm install -g @openai/codex`, `codex login`으로 본인의 ChatGPT 계정에 로그인합니다.
 학교 Edu를 사용할 때는 해당 계정·작업 공간의 Codex 사용 권한을 확인하세요. Windows 앱은 `codex.cmd`를 찾습니다.
