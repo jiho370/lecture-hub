@@ -1071,7 +1071,7 @@
       const label = `${d}`;
       const exceptions = exc[iso] || [], count = exceptions.length + list.length;
       const items = list.map((e) => `<div class="${evClass(e)}" style="--course-rgb:${weekColour(e.course)}" data-ev="${e.id}" title="${esc(e.title + (evMissing(e) ? " — 누락(eTL에서 아직 안 냄)" : "") + (e.note ? " — " + e.note : ""))}">${e.course ? esc(e.course) + " " : ""}${esc(evLabel(e))}</div>`);
-      const ex = exceptions.map((e) => `<div class="ex" style="--course-rgb:${weekColour(e.course)}" title="${esc(e.note)}">${esc(e.course)} ${esc(e.kind)}${e.confirmation === "confirmed_by_user" ? "" : "(추정)"}</div>`);
+      const ex = exceptions.map((e) => `<div class="ex" style="--course-rgb:${weekColour(e.course)}" title="${esc([e.course + " " + e.kind, e.confirmation === "confirmed_by_user" ? "" : "확인 전(추정)", e.note].filter(Boolean).join(" · "))}">${esc(e.course)} ${esc(e.kind)}</div>`);
       html += `<div class="day${iso === r.today ? " today" : ""}${iso < r.today ? " past" : ""}" data-day="${iso}"${dayAttrs(iso, r.today, count)}><span class="n">${label}</span>${[...ex, ...items].slice(0, 3).join("")}${count > 3 ? `<div class="more" title="이 날짜의 일정 모두 보기">+${count - 3}</div>` : ""}</div>`;
     });
     $("homeGrid").innerHTML = html;
@@ -2563,14 +2563,14 @@
       let html = "월화수목금토일".split("").map((d) => `<div class="dow">${d}</div>`).join("") + "<div></div>".repeat(lead);
       for (let d = 1; d <= days; d++) {
         const iso = `${state.year}-${String(state.month).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-        const items = (byDay[iso] || []).slice(0, 3).map((e) => `<div class="${evClass(e)}" data-edit="${e.id}" title="${esc(e.title + (evMissing(e) ? " — 누락(eTL에서 아직 안 냄)" : "") + (e.note ? " — " + e.note : ""))}">${e.start_ms !== null ? hhmm(e.start_ms) + " " : ""}${e.course ? esc(e.course) + " " : ""}${esc(evLabel(e))}${e.date_precision === "approx" ? "(쯤)" : ""}</div>`).join("");
+        const items = (byDay[iso] || []).slice(0, 3).map((e) => `<div class="${evClass(e)}" data-edit="${e.id}" title="${esc(e.title + (evMissing(e) ? " — 누락(eTL에서 아직 안 냄)" : "") + (e.date_precision === "approx" ? " — 날짜는 대략" : "") + (e.note ? " — " + e.note : ""))}">${e.start_ms !== null ? hhmm(e.start_ms) + " " : ""}${e.course ? esc(e.course) + " " : ""}${esc(evLabel(e))}</div>`).join("");
         const more = (byDay[iso] || []).length > 3 ? `<div class="more">+${byDay[iso].length - 3}</div>` : "";
-        const ex = (exc[iso] || []).map((e) => `<div class="ex" title="${esc(e.note)}">${esc(e.course)} ${esc(e.kind)}${e.confirmation === "confirmed_by_user" ? "" : "(추정)"}</div>`).join("");
+        const ex = (exc[iso] || []).map((e) => `<div class="ex" title="${esc([e.course + " " + e.kind, e.confirmation === "confirmed_by_user" ? "" : "확인 전(추정)", e.note].filter(Boolean).join(" · "))}">${esc(e.course)} ${esc(e.kind)}</div>`).join("");
         html += `<div class="day${iso === r.today ? " today" : ""}" data-day="${iso}"${dayAttrs(iso, r.today, (byDay[iso] || []).length)}><span class="n">${d}</span>${ex}${items}${more}</div>`;
       }
       scrim.querySelector("#calGrid").innerHTML = html;
       const masked = document.body.classList.contains("masked");
-      const up = r.upcoming.map((e) => `<div class="up" data-edit="${e.id}"><span class="dd${evMissing(e) ? " missing" : ""}">${evMissing(e) ? "누락" : dday(e.d_day)}</span><span>${e.course ? esc(e.course) + " · " : ""}${esc(e.title)}<small>${mdText(e.date)}${e.start_ms !== null ? " " + hhmm(e.start_ms) : ""}${e.source === "etl" ? " · eTL" : ""}${e.by_ai_app ? " · AI 앱이 넣음" : ""}${e.submission && e.submission.state === "graded" ? " · " + esc(e.submission.label) : ""}${e.note && e.source !== "etl" ? " · " + esc(e.note) : ""}</small></span></div>`).join("") || `<div class="hint">60일 안에 잡힌 일정이 없습니다.</div>`;
+      const up = r.upcoming.map((e) => `<div class="up" data-edit="${e.id}"><span class="dd${evMissing(e) ? " missing" : ""}">${evMissing(e) ? "누락" : dday(e.d_day)}</span><span>${e.course ? esc(e.course) + " · " : ""}${esc(e.title)}<small>${mdText(e.date)}${e.date_precision === "approx" ? " 쯤" : ""}${e.start_ms !== null ? " " + hhmm(e.start_ms) : ""}${e.source === "etl" ? " · eTL" : ""}${e.by_ai_app ? " · AI 앱이 넣음" : ""}${e.submission && e.submission.state === "graded" ? " · " + esc(e.submission.label) : ""}${e.note && e.source !== "etl" ? " · " + esc(e.note) : ""}</small></span></div>`).join("") || `<div class="hint">60일 안에 잡힌 일정이 없습니다.</div>`;
       const cand = r.candidates.map((c) => {
         const ev = c.evidence || {};
         const where = ev.announcement ? ` · eTL 공지 '${esc(ev.title || "")}' ${esc(mdText((ev.posted || "").slice(0, 10)))} · ChatGPT(Codex)가 읽음`
