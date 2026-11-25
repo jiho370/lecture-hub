@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 from contextlib import closing
+from pathlib import Path
 
 import pytest
 from test_mcp_access import ALLOWED, HIDDEN, build_library
@@ -223,6 +224,7 @@ def test_MCP_MORE_011_the_running_app_reloads_its_courses_after_an_ai_change(lib
 
 
 # ------------------------------------------------------------------ [사진으로 시간표 넣기 (ChatGPT·Codex)]
+PNG = b"\x89PNG\r\n\x1a\n synthetic"
 class _PhotoWindow:
     def __init__(self, picked, answer=True):
         self.picked, self.answer, self.asked, self.pick_calls = picked, answer, [], 0
@@ -259,7 +261,7 @@ def test_MCP_MORE_020_photo_button_needs_both_switches_and_the_native_dialogs_to
     from lecturehub.ui.app import PHOTO_SWITCHES
 
     picture = tmp_path / "사진 (합성).png"
-    picture.write_bytes(b"\x89PNG synthetic")
+    picture.write_bytes(PNG)
     api, launched = _photo_api(library, monkeypatch, picture)
     settings.set_ai_link_write(False)
     assert api.timetable_photo_confirm() == {"ok": False, "error": PHOTO_SWITCHES} and api._main.pick_calls == 0
@@ -291,12 +293,12 @@ def test_MCP_MORE_021_photo_button_refuses_other_files_big_files_and_a_no(librar
     api, launched = _photo_api(library, monkeypatch, text)
     assert "그림 파일" in api.timetable_photo_confirm()["error"] and api._main.asked == []
     big = tmp_path / "큰 사진.jpg"
-    big.write_bytes(b"x" * 2048)
+    big.write_bytes(b"\xff\xd8\xff" + b"x" * 2048)
     monkeypatch.setattr(connect, "PHOTO_MAX_BYTES", 1024)
     api, launched = _photo_api(library, monkeypatch, big)
     assert "너무 큽니다" in api.timetable_photo_confirm()["error"]
     small = tmp_path / "사진.webp"
-    small.write_bytes(b"RIFF synthetic")
+    small.write_bytes(b"RIFF\x10\x00\x00\x00WEBPVP8 synthetic")
     api, launched = _photo_api(library, monkeypatch, small, answer=False)
     assert api.timetable_photo_confirm() == {"ok": True, "yes": False} and launched == []
     api, launched = _photo_api(library, monkeypatch, None)  # the picker was closed
@@ -310,7 +312,7 @@ def test_MCP_MORE_022_photo_codex_start_takes_api_keys_out_and_refuses_command_c
     monkeypatch.setattr(CodexEngine, "executable", lambda self: "C:/합성 도구/codex.cmd")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-synthetic-not-real")
     picture = tmp_path / "사진.jpg"
-    picture.write_bytes(b"\xff\xd8 synthetic")
+    picture.write_bytes(b"\xff\xd8\xff\xe0 synthetic")
     started = []
     copy = connect.open_codex_photo(picture, popen=lambda command, **kw: started.append((command, kw)))
     command, kw = started[0]
@@ -838,3 +840,81 @@ def test_MCP_MORE_067_review_L6_a_rolled_back_write_leaves_no_backup(library, mo
     assert is_error
     backups = library / "_lecturehub" / "backups"
     assert not list(backups.glob("시간표_*.csv")) if backups.exists() else True
+
+
+# ------------------------------------------------------------------ review of 2026-11-25 (photo, app, wording)
+def test_MCP_MORE_070_review_L4_the_launch_sends_the_confirmed_copy_only(library, tmp_path, monkeypatch):
+    import os
+    import time
+
+    from lecturehub.mcp import connect
+
+    picture = tmp_path / "사진.png"
+    picture.write_bytes(PNG)
+    api, launched = _photo_api(library, monkeypatch, picture)
+    q = api.timetable_photo_confirm()
+    picture.write_bytes(b"\x89PNG\r\n\x1a\n swapped!!")  # the same size, other bytes, inside the token's time
+    assert api.timetable_photo_open(q["token"]) == {"ok": True}
+    sent = list(launched[0][1].glob("timetable_photo_*.png"))
+    assert len(sent) == 1 and sent[0].read_bytes() == PNG  # what was confirmed, not the swapped file
+    # a copy changed after the confirmation is refused and removed
+    q = api.timetable_photo_confirm()
+    staged = api._consent_tokens[q["token"]][1].split("|", 1)[1]
+    with open(staged, "ab") as handle:
+        handle.write(b"x")
+    assert "바뀌었습니다" in api.timetable_photo_open(q["token"])["error"] and not os.path.exists(staged)
+    # not an image, whatever its name; copies older than a day are swept at the next use
+    fake = tmp_path / "가짜.png"
+    fake.write_bytes(b"MZ not a picture")
+    assert connect.photo_problem(fake) == connect.NOT_AN_IMAGE
+    old = sent[0]
+    os.utime(old, (time.time() - 2 * 86_400, time.time() - 2 * 86_400))
+    q = api.timetable_photo_confirm()
+    assert not old.exists() and q["yes"]
+
+
+def test_MCP_MORE_071_review_L4_a_link_named_png_is_refused(library, tmp_path, monkeypatch):
+    from lecturehub.mcp import connect
+
+    target = tmp_path / "진짜.png"
+    target.write_bytes(PNG)
+    link = tmp_path / "링크.png"
+    try:
+        link.symlink_to(target)
+    except OSError:
+        monkeypatch.setattr(connect, "_reparse_point", lambda path: Path(path) == link)  # no symlink right here
+        link.write_bytes(PNG)
+    assert "링크" in connect.photo_problem(link)
+    assert connect.photo_problem(target) is None
+
+
+def test_MCP_MORE_072_review_L5_an_unreadable_timetable_keeps_the_old_courses(library, monkeypatch):
+    from types import SimpleNamespace
+
+    from lecturehub.ui import backend
+    from lecturehub.ui.backend import Backend
+
+    fake = SimpleNamespace(root=library, timetable_path=library / "시간표.csv", courses=["예전"],
+                           _lock=__import__("threading").Lock(), _state={})
+    check = Backend._timetable_check.__get__(fake)
+    check(reload=False)
+    (library / "시간표.csv").write_bytes("폴더,과목\n".encode("cp949") + b"\xb0\xa1\xff\xfe,x\n")
+    monkeypatch.setattr(backend, "load_courses", lambda *a: (_ for _ in ()).throw(ValueError("encoding suspect")))
+    check()
+    assert fake.courses == ["예전"] and "timetable_version" not in fake._state
+
+
+def test_MCP_MORE_073_review_M4_texts_promise_a_dialog_only_when_not_automatic(library, tmp_path, monkeypatch):
+    from lecturehub.core import agent_workspace
+
+    picture = tmp_path / "사진.png"
+    picture.write_bytes(PNG)
+    api, _ = _photo_api(library, monkeypatch, picture)
+    api.timetable_photo_confirm()
+    message = api._main.asked[-1][1]
+    assert "자동으로 두지 않았다면" in message and "하루 동안" in message
+    skill = (agent_workspace.SKILLS_SRC / "timetable-from-photo" / "SKILL.md").read_text(encoding="utf-8")
+    assert "자동으로 두지 않았다면" in skill and "자동이어도 늘 묻는다" in skill
+    docs = Path(__file__).resolve().parents[1] / "tools" / "public_docs" / "docs"
+    for name in ("PRIVACY.md", "INSTALL.md"):
+        assert "자동으로 두지 않았다면" in (docs / name).read_text(encoding="utf-8"), name

@@ -1063,7 +1063,14 @@ class Backend:
         self._timetable_seen = signature
         if not reload:
             return
-        self.courses = load_courses(self.timetable_path, self.root)
+        try:
+            courses = load_courses(self.timetable_path, self.root)
+        except Exception:  # noqa: BLE001 - review L5: a file that cannot be read (cp949, ...) keeps the old timetable
+            from lecturehub.core import applog
+
+            applog.swallowed("시간표 다시 읽기")
+            return
+        self.courses = courses
         with self._lock:
             self._state["timetable_version"] = self._state.get("timetable_version", 0) + 1
 

@@ -638,12 +638,20 @@ class Api:
         problem = connect.photo_problem(path)
         if problem:
             return {"ok": False, "error": problem}
-        size = path.stat().st_size
+        try:  # review L4: copied now; the dialog names this copy's size and the launch sends exactly these bytes
+            copy, digest, size = connect.stage_photo(path)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        except OSError:
+            applog.swallowed("사진으로 시간표 넣기: 사본")
+            return {"ok": False, "error": "그림 파일을 읽지 못했습니다."}
         message = (f"파일: {path.name} ({max(1, size // 1024):,}KB)\n\n"
                    "이 사진을 이 PC의 Codex(ChatGPT)에 붙여 엽니다. 사진은 내 Codex 로그인으로 OpenAI에 보내지고, 그 처리는 "
-                   "OpenAI와 내 계정의 약관을 따릅니다. Codex가 읽은 시간표를 먼저 보여 주면 확인한 뒤 넣으라고 하세요. 넣을 때도 "
-                   "Lecture Hub가 바뀌는 내용을 보여 주고 다시 묻습니다.")
+                   "OpenAI와 내 계정의 약관을 따릅니다. Codex가 읽은 시간표를 먼저 보여 주면 확인한 뒤 넣으라고 하세요. "
+                   "'시간표 바꾸기'를 자동으로 두지 않았다면 넣을 때 Lecture Hub가 바뀌는 내용을 보여 주고 다시 묻습니다"
+                   "(과목을 빼는 변경은 자동이어도 묻습니다). 사본은 앱의 Codex 작업 폴더에 하루 동안 남았다가 지워집니다.")
         if not window.create_confirmation_dialog("사진으로 시간표 넣기", message):
+            copy.unlink(missing_ok=True)
             return {"ok": True, "yes": False}
         import secrets
         import time
@@ -651,7 +659,7 @@ class Api:
         token = secrets.token_urlsafe(18)
         now = time.monotonic()
         self._consent_tokens = {t: v for t, v in self._consent_tokens.items() if now - v[2] < CONSENT_TOKEN_TTL_S}
-        self._consent_tokens[token] = ("timetable_photo", f"{size}|{path}", now)
+        self._consent_tokens[token] = ("timetable_photo", f"{digest}|{copy}", now)
         return {"ok": True, "yes": True, "token": token, "name": path.name}
 
     def timetable_photo_open(self, token=None):
@@ -662,15 +670,13 @@ class Api:
         bound = entry[1] if entry and entry[0] == "timetable_photo" else ""
         if not bound or not self._take_consent_token(token, "timetable_photo", bound):
             return {"ok": False, "error": CONSENT_UNCONFIRMED, "needs_confirm": True}
-        state = settings.ai_link()  # turned off since the dialog: nothing is opened
+        digest, _, name = bound.partition("|")
+        state = settings.ai_link()  # turned off since the dialog: nothing is opened, the copy goes
         if not (state["enabled"] and state["write"]):
+            Path(name).unlink(missing_ok=True)
             return {"ok": False, "error": PHOTO_SWITCHES}
-        size, _, name = bound.partition("|")
-        path = Path(name)
-        try:
-            if path.stat().st_size != int(size):
-                return {"ok": False, "error": "확인한 뒤 그림 파일이 바뀌었습니다. 다시 골라 주세요."}
-            connect.open_codex_photo(path, launcher=getattr(self, "_codex_launcher", None),
+        try:  # the copy made at the confirmation, still those bytes (sha256 bound into the token, review L4)
+            connect.open_codex_photo(Path(name), sha256=digest, launcher=getattr(self, "_codex_launcher", None),
                                      popen=getattr(self, "_codex_popen", None))
         except (FileNotFoundError, ValueError) as exc:
             return {"ok": False, "error": str(exc)}
