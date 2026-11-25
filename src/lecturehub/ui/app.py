@@ -36,6 +36,7 @@ CONSENT_TITLES = {"gemini_transcribe": "Google로 녹음을 보낼까요?",
                   "whisper_groq": "Groq로 녹음을 보낼까요?", "mai_playground": "Microsoft로 녹음을 보낼까요?",
                   "codex_note": "OpenAI Codex로 자료 글을 보낼까요?", "claude_note": "Anthropic으로 자료 글을 보낼까요?",
                   "codex_notices": "OpenAI Codex로 전사 글을 보내 수업 중 공지를 찾을까요?",
+                  "codex_etl_notices": "OpenAI Codex로 eTL 공지를 보내 일정을 찾을까요?",
                   "ai_app_link": "연결한 AI 앱이 이 과목 자료를 읽게 할까요?"}
 
 
@@ -193,13 +194,20 @@ class Api:
         return self._notices_courses(self._library.notices_setting(_now().date(), engine=str(name or "")))
 
     def _notices_courses(self, result):
-        """The courses and whether each has the ``codex_notices`` consent (the per-course boxes of the card)."""
+        """The courses and whether each has the ``codex_notices`` consent (the per-course boxes of the card), and
+        the same for eTL announcements (``codex_etl_notices``, D-077) as ``etl_courses``."""
         if isinstance(result, dict) and result.get("ok", True) and hasattr(self._backend, "notices_courses"):
             try:
                 result["courses"] = self._backend.notices_courses()
             except Exception:  # noqa: BLE001 - the switch stays on screen without the list
                 applog.swallowed("수업 공지 과목 목록")
                 result["courses"] = []
+        if isinstance(result, dict) and result.get("ok", True) and hasattr(self._backend, "etl_notices_courses"):
+            try:
+                result["etl_courses"] = self._backend.etl_notices_courses()
+            except Exception:  # noqa: BLE001 - the switch stays on screen without the list
+                applog.swallowed("eTL 공지 과목 목록")
+                result["etl_courses"] = []
         return result
 
     def notices_allow(self, course, token=None):
@@ -209,6 +217,36 @@ class Api:
         if not self._take_consent_token(token, "codex_notices", course):
             return {"ok": False, "reason": CONSENT_UNCONFIRMED, "error": CONSENT_UNCONFIRMED, "needs_confirm": True}
         return self._backend.notices_allow(course)
+
+    def etl_notices_allow(self, course, token=None):
+        """Store this course's ``codex_etl_notices`` consent (eTL announcements to Codex, D-077): only with the
+        native dialog's one-time token (consent_confirm("codex_etl_notices", course)). Taking it back is
+        consent_revoke."""
+        course = str(course or "")
+        if not self._take_consent_token(token, "codex_etl_notices", course):
+            return {"ok": False, "reason": CONSENT_UNCONFIRMED, "error": CONSENT_UNCONFIRMED, "needs_confirm": True}
+        return self._backend.etl_notices_allow(course)
+
+    # eTL notifications (D-077): one switch per kind in settings › 기본 › 알림
+    def etl_notify_get(self):
+        from lecturehub.index import etl_news
+
+        return {"ok": True, "switches": etl_news.switches(), "labels": dict(etl_news.SWITCHES)}
+
+    def etl_notify_set(self, kind, on):
+        from lecturehub.index import etl_news
+
+        try:
+            return {"ok": True, "switches": etl_news.set_switch(str(kind or ""), bool(on)),
+                    "labels": dict(etl_news.SWITCHES)}
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def etl_news_new(self):
+        return self._library.etl_news_new()
+
+    def etl_news_seen(self, keys):
+        return self._library.etl_news_seen(list(keys or []))
 
     def class_reminder_set(self, on):
         return self._backend.class_reminder_set(bool(on))
@@ -621,9 +659,9 @@ class Api:
 
     # ---------- several courses in one confirmation ([모두 선택] of the per-course cards, user 2026-11-25).
     # One native dialog names every course; the consent is still stored per course, for those courses only.
-    # It is not a standing consent: a course added later is asked again. Only the two text-only, per-course
-    # providers whose cards have the button take it; audio providers keep one dialog per course.
-    MANY_PROVIDERS = ("ai_app_link", "codex_notices")
+    # It is not a standing consent: a course added later is asked again. Only the text-only, per-course providers
+    # whose cards have the button take it (eTL announcements since D-077); audio providers keep one dialog per course.
+    MANY_PROVIDERS = ("ai_app_link", "codex_notices", "codex_etl_notices")
     MANY_MAX = 200
 
     @staticmethod
@@ -683,6 +721,9 @@ class Api:
 
     def notices_allow_all(self, courses, token=None):
         return self._allow_many("codex_notices", courses, token, self._backend.notices_allow_many)
+
+    def etl_notices_allow_all(self, courses, token=None):
+        return self._allow_many("codex_etl_notices", courses, token, self._backend.etl_notices_allow_many)
 
     # ---------- every course's recording permission at once (settings › 녹음·전사, user 2026-11-25). Setting all to
     # 허락함 or 강의계획서 허용 is the user stating that every lecturer allowed recording: one native dialog names the
@@ -1147,6 +1188,7 @@ class Api:
                 refreshed = self._library.calendar_refresh()  # eTL deadlines + notices heard in class (candidates)
                 self._announce((refreshed or {}).get("notices"))
                 self._tell_board((refreshed or {}).get("board_new"))
+                self._etl_news()
             if not self._busy() and hasattr(self._library, "audio_cleanup"):
                 self._library.audio_cleanup()  # recordings whose Google transcript is N days old → Recycle Bin
             if not self._busy() and hasattr(self._library, "prewarm"):
@@ -1190,10 +1232,12 @@ class Api:
         def line(item):
             when = f"{item['date'][5:].replace('-', '/')}" if item.get("date") else "날짜 미정"
             return f"{item['course']} {when} {item['kind_label']}: {item['summary']}"
+        written = sum(1 for item in added if item.get("source") == "etl")  # found in eTL announcements (D-077)
+        what = "eTL 공지에서 찾은 일정" if written == len(added) else "수업 중 공지" if not written else "수업·eTL 공지"
         try:
             from .notify import toast
 
-            toast(f"수업 중 공지 {len(added)}건 — 확인해 주세요", "\n".join(line(i) for i in added[:3]),
+            toast(f"{what} {len(added)}건 — 확인해 주세요", "\n".join(line(i) for i in added[:3]),
                   icon=str(ICON) if ICON.exists() else None)
         except Exception:  # noqa: BLE001 - the banner below still shows it
             applog.swallowed("수업 공지 Windows 알림")
@@ -1224,6 +1268,44 @@ class Api:
         except Exception:  # noqa: BLE001 - the page reads the list when it opens
             applog.swallowed("게시판 새 글 화면 갱신")
 
+    def _etl_news(self):
+        """eTL news since the last look (index/etl_news.py, D-077): a new assignment, a changed due date, new course
+        files, a submission whose files look wrong. Not while a recording runs, like the other notices: they stay
+        in the stored lists and are told after it. Never raises."""
+        try:
+            if self._busy() or not hasattr(self._library, "etl_news_collect"):
+                return
+            self._tell_etl(self._library.etl_news_collect())
+        except Exception:  # noqa: BLE001 - tried again next round
+            applog.swallowed("eTL 새 소식")
+
+    def _tell_etl(self, news):
+        """Windows notification + taskbar flash + the page's banner, the path of the other notices."""
+        if not news:
+            return
+        from lecturehub.index import etl_news
+
+        kinds = {n.get("kind") for n in news}
+        if len(news) == 1:
+            title = {"assignment_new": "eTL 새 과제", "due_changed": "eTL 과제 마감이 바뀌었습니다",
+                     "files_new": "eTL에 새 강의자료", "submit_check": "제출한 파일을 확인해 주세요"}.get(news[0].get("kind"),
+                                                                                          "eTL 새 소식")
+        elif kinds == {"submit_check"}:
+            title = f"제출한 파일을 확인해 주세요 ({len(news)}건)"
+        else:
+            title = f"eTL 새 소식 {len(news)}건"
+        try:
+            from .notify import toast
+
+            toast(title, "\n".join(etl_news.line(n) for n in news[:3]), icon=str(ICON) if ICON.exists() else None)
+        except Exception:  # noqa: BLE001 - the banner below still shows it
+            applog.swallowed("eTL 새 소식 Windows 알림")
+        try:
+            if self._main is not None:
+                self._main.evaluate_js("window.__lecturehubNotices && window.__lecturehubNotices()")
+        except Exception:  # noqa: BLE001 - the page reads the list when it opens
+            applog.swallowed("eTL 새 소식 화면 갱신")
+
     def etl_board_new(self):
         return self._library.etl_board_new()
 
@@ -1231,8 +1313,9 @@ class Api:
         return self._library.etl_board_seen(list(ids or []))
 
     def _notice_loop(self, every_seconds=600):
-        """Every 10 minutes: read lectures whose transcripts changed, and once a day the eTL course boards (not while
-        recording, AGENTS §2.7). The Google reading is network only, so it runs while recording; the Codex reading
+        """Every 10 minutes: read lectures whose transcripts changed (and, with Codex, recent eTL announcements), once
+        a day the eTL course boards and every few hours the eTL assignment and file lists, telling what changed
+        (not while recording, AGENTS §2.7). The Google reading is network only, so it runs while recording; the Codex reading
         starts a local CLI process, so it is not started while recording and a running one is cancelled when a
         recording starts or the app closes (``busy``/``stop``, D-073). Recording start never waits for it (D-050)."""
         import time
@@ -1248,6 +1331,12 @@ class Api:
                     self._tell_board(self._library.etl_board_auto())
             except Exception:  # noqa: BLE001 - tried again next round
                 applog.swallowed("게시판 읽기")
+            try:  # eTL lists when due (every few hours), then what changed is told (D-077); not while recording
+                if not self._busy() and hasattr(self._library, "etl_auto"):
+                    self._library.etl_auto()
+                    self._etl_news()
+            except Exception:  # noqa: BLE001 - tried again next round
+                applog.swallowed("eTL 목록 읽기")
             try:  # AI app link: material text for newly indexed files (no-op when off, recording or nothing new)
                 self._material_text_kick()
             except Exception:  # noqa: BLE001 - tried again next round
@@ -1327,7 +1416,10 @@ class Api:
         return self._library.etl_status()
 
     def etl_sync(self, force=False, token=None):
-        return self._library.etl_sync(force, token)
+        result = self._library.etl_sync(force, token)
+        if isinstance(result, dict) and result.get("ok", True) and result.get("state") == "synced":
+            self._etl_news()  # what [지금 가져오기] brought is told like the automatic fetch (not while recording)
+        return result
 
     def etl_board(self):
         return self._library.etl_board()

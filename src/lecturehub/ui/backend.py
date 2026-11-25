@@ -27,6 +27,7 @@ WEEKDAYS = "월화수목금토일"
 # class notices through Codex (D-073): = index.class_notices.CODEX_PROVIDER, not imported (this module stays
 # clear of index/ and the database, D-050)
 NOTICES_PROVIDER = "codex_notices"
+ETL_NOTICES_PROVIDER = "codex_etl_notices"  # eTL announcements through Codex (D-077) = index.etl_notices.PROVIDER
 CLASS_OVER_GRACE_MIN = 5      # "수업이 끝난 것 같아요": timetable end + 5 minutes…
 CLASS_OVER_QUIET_MIN = 5      # …or this long with almost no sound
 CLASS_OVER_SNOOZE_MIN = 10
@@ -890,6 +891,7 @@ class Backend:
     CONSENT_LABELS = {"gemini_transcribe": "Google · 녹음 전사", "whisper_groq": "Groq · 녹음 전사",
                       "google_live": "Google · 실시간 자막", "mai_playground": "Microsoft · MAI 전사",
                       "codex_note": "OpenAI Codex · 정리본", "codex_notices": "OpenAI Codex · 수업 중 공지 찾기",
+                      "codex_etl_notices": "OpenAI Codex · eTL 공지에서 일정 찾기",
                       "claude_note": "Anthropic · 정리본",
                       "claude_qa": "Anthropic · 질의응답 도우미", "ai_app_link": "AI 앱 연결 · 내가 연결한 AI 앱",
                       # the assignment helper was removed (2026-11-22); an old consent still shows so it can be taken back
@@ -1012,6 +1014,36 @@ class Backend:
             NOTICES_PROVIDER, course, int(time.time() * 1000), NOTICES[NOTICES_PROVIDER], by="user_app_dialog")
         applog.LOG.info("수업 중 공지 찾기(Codex): 과목 하나를 허용함")
         return {"ok": True, "courses": self.notices_courses()}
+
+    # ---------- eTL announcements through ChatGPT (Codex), D-077: per-course consent ``codex_etl_notices``
+    def etl_notices_courses(self) -> list[dict]:
+        """The courses and whether each may send its eTL announcements to Codex."""
+        from lecturehub.transcription.consent import ConsentStore
+
+        store = ConsentStore(self.root / "_lecturehub" / "consent.json")
+        return [{"course": c, "allowed": store.granted(ETL_NOTICES_PROVIDER, c)} for c in self._ai_link_courses()]
+
+    def etl_notices_allow(self, course: str) -> dict:
+        """Store this course's ``codex_etl_notices`` consent. Only through ``Api.etl_notices_allow`` (native dialog
+        token)."""
+        from lecturehub.transcription.consent import NOTICES, ConsentStore
+
+        if self.needs_setup:
+            return {"ok": False, "error": "처음 설정을 먼저 마치세요."}
+        if course not in self._ai_link_courses():
+            return {"ok": False, "error": "시간표나 수업 외 목록에 있는 과목만 허용할 수 있습니다."}
+        ConsentStore(self.root / "_lecturehub" / "consent.json").grant(
+            ETL_NOTICES_PROVIDER, course, int(time.time() * 1000), NOTICES[ETL_NOTICES_PROVIDER], by="user_app_dialog")
+        applog.LOG.info("eTL 공지 일정 찾기(Codex): 과목 하나를 허용함")
+        return {"ok": True, "etl_courses": self.etl_notices_courses()}
+
+    def etl_notices_allow_many(self, courses: list[str]) -> dict:
+        """Only through ``Api.etl_notices_allow_all`` (the token of the dialog that named these courses)."""
+        error = self._grant_many(ETL_NOTICES_PROVIDER, list(courses))
+        if error:
+            return {"ok": False, "error": error}
+        applog.LOG.info("eTL 공지 일정 찾기(Codex): 과목 %d개를 허용함", len(courses))
+        return {"ok": True, "etl_courses": self.etl_notices_courses()}
 
     def captions_check(self, course: str) -> dict:
         from lecturehub.transcription import captions
