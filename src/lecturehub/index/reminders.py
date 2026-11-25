@@ -20,6 +20,7 @@ _LOCK = threading.Lock()
 SETTING = "reminders"
 DEADLINES = {"assignment", "report", "presentation"}
 EXAMS = {"exam", "quiz"}
+BRIEFING_UNTIL = 14  # the morning briefing toast is shown from 07:00 until 14:00, once a day
 
 
 def preferences() -> dict:
@@ -173,7 +174,7 @@ def _tick(connection, root: Path, now: datetime, toast) -> int:
     brief_day = raw.get("briefing_day")
     if now.hour >= 7 and brief_day != day:
         brief_day, changed = day, True
-        if prefs["briefing"]:
+        if prefs["briefing"] and now.hour < BRIEFING_UNTIL:  # a first start late in the day is no "morning" briefing
             pending.append(("오늘 일정", briefing(today(connection, root, now, listed=rows), muted)))
     if changed:
         atomic_write_json(path, {"sent": sent, "briefing_day": brief_day})

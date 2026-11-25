@@ -162,6 +162,12 @@ def test_REMIND_009_briefing_once_after_seven_per_semester_and_day(semester, tmp
     assert reminders.tick(connection, tmp_path / "다른 학기", clock=lambda: NOW, toast=lambda *a: None) == 1
 
 
+def test_REMIND_019_no_morning_briefing_on_a_first_start_late_in_the_day(semester):
+    assert run(semester, NOW.replace(hour=reminders.BRIEFING_UNTIL)) == []  # first start at 14:00: no "오늘" toast
+    assert run(semester, NOW.replace(hour=20)) == []  # and that day stays done
+    assert len(run(semester, (NOW + timedelta(days=1)).replace(hour=8))) == 1  # the next morning it comes
+
+
 def test_REMIND_010_home_and_briefing_use_closures_makeups_and_time_windows(semester):
     root, connection = semester
     connection.execute("INSERT INTO Schedule(course_id,weekday,start,end) VALUES ('a',2,32400000,36000000)")
