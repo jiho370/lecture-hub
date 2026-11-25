@@ -26,7 +26,7 @@ Partner Center의 "스토어 목록"에 붙여 넣을 글이다. 한국어를 �
 - 체험 학기: 녹음 없이도 만들어 둔 예시 학기로 전체 흐름을 둘러볼 수 있습니다.
 - 내 PC 우선: 녹음과 노트는 사용자가 고른 폴더에만 저장됩니다. 앱 개발자에게 보내는 정보는 없습니다.
 - 수업 중 공지 찾기: 전사 글에서 휴강·시험·과제 마감 공지를 ChatGPT(이 PC의 Codex, 로그인한 ChatGPT 계정)로 찾아 달력 후보로 넣습니다. 보낼 과목은 하나씩 허용하고, 설정에서 Google Gemini로 바꾸거나 끌 수 있습니다.
-- AI 앱 연결(선택, 기본 꺼짐): 이 PC의 AI 앱(ChatGPT 데스크톱·Codex, Claude 데스크톱, Claude Code)이 내가 허용한 과목의 전사와 정리본을 읽기 전용으로 볼 수 있게 합니다. 소리 파일은 건네지 않습니다.
+- AI 앱 연결(선택, 기본 꺼짐): 이 PC의 AI 앱(ChatGPT 데스크톱·Codex, Claude 데스크톱, Claude Code)이 내가 허용한 과목의 전사와 정리본을 볼 수 있게 합니다. Codex는 버튼 한 번으로 연결합니다. 따로 켜면 AI 앱에 말해서 일정을 넣거나 정리본을 새로 저장할 수 있고, 바뀐 것은 앱에서 되돌립니다. 소리 파일은 건네지 않습니다.
 
 수업 녹음은 교수님의 허락을 받은 수업에서만 하세요. eTL 과제 연동과 그룹스터디룸 예약 기능은 서울대학교 전용입니다.
 
@@ -51,8 +51,9 @@ The interface is in Korean. Some features (eTL, study-room booking) work only at
 
 한국어:
 
-- AI 앱 연결: 쓰던 AI 앱(ChatGPT 데스크톱·Codex, Claude 데스크톱, Claude Code)이 내가 허용한 과목의 전사, 정리본, 강의자료 글, 일정, 공지를 읽기 전용으로 물어볼 수 있습니다. 기본은 꺼져 있고(설정 → AI → AI 앱 연결), 과목마다 허용하며, 소리 파일은 건네지 않습니다. 확인한 것은 Codex 명령줄 도구와 Claude Code입니다.
-- AI 앱용 스킬: 이번 주 수업 브리핑(week-brief)과 복습 계획(review-plan). 줄마다 출처(과목, 날짜, 녹음 시각이나 자료 쪽)를 붙입니다.
+- AI 앱 연결: 쓰던 AI 앱(ChatGPT 데스크톱·Codex, Claude 데스크톱, Claude Code)이 내가 허용한 과목의 전사, 정리본, 강의자료 글, 일정, 공지를 물어볼 수 있습니다. 기본은 꺼져 있고(설정 → AI → AI 앱 연결), 과목마다 허용하며, 소리 파일은 건네지 않습니다. [Codex에 연결] 버튼 한 번으로 연결하고(확인 창에서 넣을 내용을 보여 줌), [ChatGPT(Codex)로 열기]로 바로 열 수 있습니다. 확인한 것은 Codex 명령줄 도구와 Claude Code입니다.
+- AI 앱이 고칠 수 있게(기본 꺼짐): 켜면 AI 앱에 말해서 일정을 넣고, AI 앱이 넣은 일정만 고치거나 취소하고, 후보를 확정하고, 정리본을 새 판으로 저장합니다. 기존 정리본과 eTL 일정은 건드리지 않고, 바뀐 것은 "AI가 바꾼 것"에서 되돌립니다.
+- AI 앱용 스킬: 이번 주 수업 브리핑(week-brief), 복습 계획(review-plan), 회차 정리본(note-from-lecture). 줄마다 출처(과목, 날짜, 녹음 시각이나 자료 쪽)를 붙입니다.
 - 수업 중 공지 찾기를 ChatGPT(Codex)로 합니다. 과목마다 허용하고, 과목 없는 일정과 소리는 보내지 않으며, 녹음 중에는 쉽니다. Codex가 없으면 보내지 않고 설정에 그렇게 나옵니다. 설정에서 Google Gemini로 바꾸거나 끌 수 있습니다.
 - 연결을 켜 두면 강의자료(PDF·PPTX)의 글을 앱이 뒤에서 미리 뽑아 둡니다(녹음 중에는 쉽니다).
 - 확인함: 이미 등록된 같은 파일처럼 규칙으로 정할 수 있는 것은 앱이 먼저 정리하고, [되돌리기]로 다시 꺼낼 수 있습니다. 어느 수업에 연결할지는 추천만 합니다.
@@ -60,8 +61,9 @@ The interface is in Korean. Some features (eTL, study-room booking) work only at
 
 English:
 
-- AI app link: an AI app on this PC (ChatGPT desktop/Codex, Claude desktop, Claude Code) can read the transcripts, notes, slide text, schedule and announcements of the courses you allow, read-only. Off by default (Settings → AI app link), allowed course by course, and no audio files are handed over. Checked with the Codex CLI and Claude Code.
-- Skills for AI apps: a weekly class brief (week-brief) and a review plan (review-plan). Every line names its source (course, date, recording time or slide page).
+- AI app link: an AI app on this PC (ChatGPT desktop/Codex, Claude desktop, Claude Code) can read the transcripts, notes, slide text, schedule and announcements of the courses you allow. Off by default (Settings → AI app link), allowed course by course, and no audio files are handed over. Connect Codex with one button (a confirmation shows exactly what is added), or open Codex with the link for one run. Checked with the Codex CLI and Claude Code.
+- Let AI apps make changes (off by default): ask your AI app to add an event, change or cancel the events it added, confirm a candidate, or save a lecture note as a new version. Existing notes and eTL events are never touched, and every change can be undone in the app.
+- Skills for AI apps: a weekly class brief (week-brief), a review plan (review-plan) and a lecture note (note-from-lecture). Every line names its source (course, date, recording time or slide page).
 - Class notices are now found with ChatGPT (Codex). You allow each course; calendar entries without a course and audio are not sent, and nothing runs during a recording. Without Codex nothing is sent and Settings says so. You can switch to Google Gemini or turn it off.
 - While the link is on, the app prepares the text of your PDF and PPTX slides in the background (not during a recording).
 - Inbox: the app now sorts out what plain rules can decide, such as a file that is already registered, and you can bring any of it back with Undo. Which lecture a file belongs to is only recommended, never decided for you.

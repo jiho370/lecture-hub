@@ -10,9 +10,9 @@ src/lecturehub/
   core/           설정(학기 폴더, 선택 기능), 연결(키 테스트), 프로그램 찾기, DB와 마이그레이션
   ui/             창(pywebview) + 화면(ui/web) + 첫 실행 마법사 + 설정 화면
   booking/        그스룸 예약(선택 기능)
-  mcp/            AI 앱 연결: 읽기 전용 로컬 MCP 서버(`-m lecturehub.mcp`, 별칭 `lecturehub mcp serve`·`config`). 보이는 범위는 access.py 한 곳에서만 정함
+  mcp/            AI 앱 연결: 로컬 MCP 서버(`-m lecturehub.mcp`, 별칭 `lecturehub mcp serve`·`config`). 보이는 범위는 access.py 한 곳에서만 정함. 쓰기 도구 writes.py, 변경 기록·되돌리기 changes.py, 다른 앱 설정에 연결 connect.py
   ai/             Engine 프로토콜, Codex·Claude 호출, 기능별 엔진 선택
-  agent_skills/   AI 도우미용 스킬(강의 정리본 lecture-note, AI 앱 연결을 쓰는 week-brief·review-plan)
+  agent_skills/   AI 도우미용 스킬(강의 정리본 lecture-note, AI 앱 연결을 쓰는 week-brief·review-plan·note-from-lecture)
   presets/        전사 엔진 설정
 ```
 
@@ -21,7 +21,7 @@ src/lecturehub/
 - **자동 노트**: `study/note_job.py`가 동의를 확인하고 전사·자료 글을 선택한 `Engine.run_json`에 넘깁니다. 기본 Codex는 빈 폴더·읽기 전용으로 실행합니다. JSON 형식을 맞춘 뒤 `notes.validate`가 실제 인용 ID·구간·쪽을 검사합니다. 검증 실패 결과는 기존 노트를 대신하지 않습니다.
 - **HTML 도우미**: 패키지 스킬을 `%LOCALAPPDATA%\LectureHub\agent-workspace`의 `.agents/skills`와 `.claude/skills`에 복사합니다. Codex 콘솔은 `$lecture-note <ID>`를 실행하며, 완성 HTML은 사용자 확인이 필요합니다.
 - **수업 중 공지 찾기**: `index/class_notices.py`. 전사가 바뀐 회차를 AI가 읽어 일정 공지를 찾습니다. 엔진은 `class_notices.engine()`이 정합니다(settings.json `class_notices_engine`, 공개판 기본 `codex`, 전체판 기본 `google`). `codex`는 `ai/codex.CodexEngine.run_json`(빈 폴더·읽기 전용·도구 끔)으로 한 번 실행하고 과목별 동의 `codex_notices`가 있는 과목만, 그 과목의 달력 항목만 보냅니다(과목 없는 항목 제외). `google`은 Gemini text와 `gemini_transcribe` 동의를 씁니다. 한쪽이 안 될 때 다른 쪽으로 보내지 않습니다. Codex 쪽은 녹음 중에 시작하지 않고, 녹음 시작·앱 종료 때 멈춥니다(`Halt`). 답은 어느 쪽이든 인용이 전사에 그대로 있을 때만 남고 달력 후보로만 들어갑니다. 앱은 10분마다 한 번 돌립니다(한 번에 하나).
-- **AI 앱 연결**: AI 앱이 `-m lecturehub.mcp`를 직접 실행해 표준 입출력(JSON-RPC)으로 묻습니다. 이 시작 경로는 다른 명령·HTTP/TLS 라이브러리를 불러오지 않습니다. 네트워크·eTL 토큰·API 키를 쓰지 않고, 수업 목록은 읽기 전용으로 열며(`core/db.connect_readonly`), 호출마다 설정 스위치와 과목별 동의(`ai_app_link`)를 새로 읽어 허용한 과목만 보입니다. 도구는 여덟 개(과목·회차 목록, 검색, 전사, 정리본, 자료 쪽 글, 일정, 공지)이고 모두 읽기 전용이며 그렇게 표시합니다(MCP annotations). 응답 하나는 약 2만 자 이내이고 이어 읽을 위치를 함께 줍니다. 자료 쪽 글은 켜져 있는 동안 앱이 뒤에서 낮은 우선순위 도우미(`materials/background.py`)로 채웁니다. 앱 기록에는 도구 이름과 건수만 남깁니다. 설정 화면과 `lecturehub mcp config`는 붙여 넣을 문구를 ChatGPT 데스크톱·Codex, Claude 데스크톱, Claude Code 순서로 보여 줍니다(`mcp/config.ORDER`).
+- **AI 앱 연결**: AI 앱이 `-m lecturehub.mcp`를 직접 실행해 표준 입출력(JSON-RPC)으로 묻습니다. 이 시작 경로는 다른 명령·HTTP/TLS 라이브러리를 불러오지 않습니다. 네트워크·eTL 토큰·API 키를 쓰지 않고, 수업 목록은 읽기 전용으로 열며(`core/db.connect_readonly`), 호출마다 설정 스위치와 과목별 동의(`ai_app_link`)를 새로 읽어 허용한 과목만 보입니다. 읽기 도구는 여덟 개(과목·회차 목록, 검색, 전사, 정리본, 자료 쪽 글, 일정, 공지)이고 그렇게 표시합니다(MCP annotations). 두 번째 스위치(`ai_link.write`)를 켜면 쓰기 도구 다섯 개(`mcp/writes.py`: 일정 넣기·고치기·취소, 후보 확정/버리기, 정리본 저장)가 보입니다. 쓰기 호출마다 짧은 쓰기 연결(`BEGIN IMMEDIATE`, busy_timeout 2초, WAL·스키마 버전 확인)을 열고 닫으며, AI 앱이 넣은 일정만 고치고(source_ref `ai_app:`), 정리본은 정리기(`mcp/note_page.py`)를 거친 새 파일·새 판으로만 저장합니다. 바뀐 것은 `_lecturehub/ai_link/changes.jsonl`에 남고 앱이 되돌립니다(`mcp/changes.py`). 앱은 표시 파일을 보고 화면을 다시 그립니다. [Codex에 연결]·[Claude 데스크톱에 연결]은 OS 확인 창의 1회 토큰을 받아 그 앱의 설정 파일에 Lecture Hub 부분만 넣고 빼며(`mcp/connect.py`), [ChatGPT(Codex)로 열기]는 `-c mcp_servers.lecturehub.*`로 그 실행에만 연결합니다. 응답 하나는 약 2만 자 이내이고 이어 읽을 위치를 함께 줍니다. 자료 쪽 글은 켜져 있는 동안 앱이 뒤에서 낮은 우선순위 도우미(`materials/background.py`)로 채웁니다. 앱 기록에는 도구 이름과 건수만 남깁니다. 설정 화면과 `lecturehub mcp config`는 붙여 넣을 문구를 ChatGPT 데스크톱·Codex, Claude 데스크톱, Claude Code 순서로 보여 줍니다(`mcp/config.ORDER`).
 - **그스룸**: AI 해석과 브라우저 조작을 분리합니다. 모델의 계획은 서비스에서 다시 검사합니다. 공개판은 자동·정기 예약과 3시간 초과 체인을 막고, 방·시각을 매번 확인합니다.
 - **원칙**: 원본 보호 · 시간은 정수 ms · 근거 검사 · 제공자·과목별 전송 동의 · 금지된 과목 녹음·자막 차단.
 
