@@ -160,7 +160,8 @@ def test_MCP_WRITE_020_add_goes_straight_in_marked_as_the_ai_apps(library):
     assert payload["status"] == "confirmed" and payload["start"] == "13:00" and payload["place"] == "39동 101호"
     row = rows(library, "SELECT source, source_ref, status, note, course_id FROM CalendarEvent WHERE id = ?",
                (payload["event_id"],))[0]
-    assert row[:3] == ("user", "ai_app:ca:req-1", "confirmed")  # the request id counts per course and row[3] == "장소: 39동 101호\n조별 10분" and row[4] == "ca"
+    assert row[:3] == ("user", "ai_app:ca:req-1", "confirmed")  # the request id counts per course
+    assert row[3] == "장소: 39동 101호\n조별 10분" and row[4] == "ca"
     assert rows(library, "SELECT kind, source FROM Evidence WHERE subject_id = ?", (payload["event_id"],)) == [("ai_app_source", "agent")]
     # the same request again, or the same item without a request id: in once
     again, _, _ = call("add_calendar_event", {**ADD, "request_id": "req-1"})
@@ -309,7 +310,7 @@ def _fake_backend(root: Path):
     fake = SimpleNamespace(root=root, needs_setup=False, courses=[SimpleNamespace(folder=ALLOWED)], extras=lambda: [],
                            _lock=_threading.Lock(), _state={"library_version": 0})
     for name in ("_ai_link_courses", "ai_link_status", "ai_link_enable", "ai_link_write", "ai_change_undo",
-                 "_ai_changes_check", "_bump_library"):
+                 "ai_change_undo_since", "_ai_changes_check", "_bump_library"):
         setattr(fake, name, getattr(Backend, name).__get__(fake))
     return fake
 
@@ -486,3 +487,230 @@ def test_MCP_WRITE_060_as_a_child_process_stdout_stays_json_and_nothing_is_left_
     note = json.loads(replies[3]["result"]["content"][0]["text"])
     assert "한글 정리" in (root / note["path"]).read_text(encoding="utf-8")
     assert not any(p.name.endswith(("-wal", "-shm")) for p in (root / "_lecturehub").iterdir())
+
+
+# ------------------------------------------------------------------ integration review (one test per finding)
+@pytest.mark.parametrize("content,fmt", [("<a " * 4000, "html"), ("<" * 90_000, "html"), ("<!--" * 20_000, "html"),
+                                         ("<svg>" * 15_000, "html"), ("[" * 20_000 + "](", "markdown"),
+                                         (" *a" * 60_000, "markdown"), ("`" * 150_000, "markdown"),
+                                         ("> " * 90_000, "markdown")],
+                         ids=["open-tags", "lt", "comments", "svg", "brackets", "stars", "backticks", "quotes"])
+def test_MCP_WRITE_070_pathological_notes_convert_in_bounded_time(content, fmt):
+    """Finding 1: the sanitizer was super-linear (html.parser on "<a " repeated, nested regexes on "[" and " *a")."""
+    started = time.monotonic()
+    try:
+        note_page.page(content, fmt, title="t", subtitle="s", written_by="w", change_id="c")
+    except ValueError:
+        pass  # empty after cleaning, or the time bound: refused, never hanging
+    assert time.monotonic() - started < 3
+
+
+def test_MCP_WRITE_071_the_note_is_prepared_before_the_write_lock_is_taken(library, monkeypatch):
+    """Finding 1: the slow part (note_pack + conversion) ran inside BEGIN IMMEDIATE and held the app's writes."""
+    from lecturehub.index import note_pack
+
+    seen = []
+
+    def free(real):
+        def probe(*args, **kwargs):
+            other = sqlite3.connect(library / "_lecturehub" / "lecturehub.sqlite", timeout=0, isolation_level=None)
+            try:
+                other.execute("BEGIN IMMEDIATE")  # "database is locked" if this call already held the writer
+                other.execute("ROLLBACK")
+                seen.append(real.__name__)
+            finally:
+                other.close()
+            return real(*args, **kwargs)
+        return probe
+
+    monkeypatch.setattr(note_page, "page", free(note_page.page))
+    monkeypatch.setattr(note_pack, "pack", free(note_pack.pack))
+    saved, is_error, _ = call("save_note", {"lecture_id": "a1", "content": "# 정리\n\n본문"})
+    assert not is_error, saved
+    assert sorted(seen) == ["pack", "page"]
+
+
+def test_MCP_WRITE_072_a_request_id_counts_per_course_and_never_answers_for_another(library):
+    """Finding 2: one global request key answered course B's call with course A's event (and failed once A was
+    no longer allowed)."""
+    first, is_error, _ = call("add_calendar_event", {**ADD, "request_id": "same"})
+    assert not is_error
+    store = ConsentStore(access.consent_path(library))
+    store.grant(access.PROVIDER, HIDDEN, 1, "합성", by="user_app_dialog")
+    other, is_error, _ = call("add_calendar_event", {**ADD, "course": HIDDEN, "request_id": "same"})
+    assert not is_error and not other.get("already") and other["event_id"] != first["event_id"]
+    assert other["course"] == HIDDEN
+    store.revoke(access.PROVIDER, ALLOWED, 2)
+    again, is_error, raw = call("add_calendar_event", {**ADD, "course": HIDDEN, "request_id": "same"})
+    assert not is_error and again["already"] and again["event_id"] == other["event_id"]
+    assert ALLOWED not in raw and first["event_id"] not in raw
+
+
+def test_MCP_WRITE_073_a_closure_is_only_a_candidate_and_the_ai_app_cannot_confirm_it(library):
+    """Finding 3: a closure takes the class off the timetable, so one an AI app adds waits for the user's yes."""
+    from datetime import date
+
+    from lecturehub.index import schedule
+
+    closure = {"course": ALLOWED, "title": "휴강(합성)", "kind": "closure", "date": "2026-12-07"}
+    added, is_error, _ = call("add_calendar_event", closure)
+    assert not is_error and added["status"] == "candidate" and added["message"].startswith(writes.CLOSURE_CANDIDATE)
+    assert rows(library, "SELECT status, kind FROM CalendarEvent WHERE id = ?", (added["event_id"],)) == [("candidate", "closure")]
+    with closing(db.connect_readonly(library / "_lecturehub" / "lecturehub.sqlite")) as c:
+        assert schedule._calendar_closures(c, date(2026, 12, 7)) == []  # the timetable is unchanged
+    again, _, _ = call("add_calendar_event", closure)
+    assert again["already"] and again["event_id"] == added["event_id"]
+    confirm, is_error, _ = call("resolve_candidate", {"event_id": added["event_id"], "action": "confirm"})
+    assert is_error and "AI 앱이 확정하지 않습니다" in confirm["error"]
+    assert rows(library, "SELECT status FROM CalendarEvent WHERE id = ?", (added["event_id"],)) == [("candidate",)]
+    exam, _, _ = call("add_calendar_event", ADD)
+    turned, is_error, _ = call("update_calendar_event", {"event_id": exam["event_id"], "kind": "closure"})
+    assert is_error and "휴강으로 바꾸지" in turned["error"]
+    assert rows(library, "SELECT kind FROM CalendarEvent WHERE id = ?", (exam["event_id"],)) == [("presentation",)]
+    dismissed, is_error, _ = call("resolve_candidate", {"event_id": added["event_id"], "action": "dismiss"})
+    assert not is_error and dismissed["status"] == "cancelled"  # taking its own candidate back is fine
+
+
+def test_MCP_WRITE_074_writes_are_capped_per_process_and_per_day(library, monkeypatch):
+    """Finding 3: Codex runs the tools without asking; a planted instruction must not rewrite a semester."""
+    srv = _server()
+    srv.burst = writes.Burst(limit=3)
+    refused, is_error, _ = call("delete_calendar_event", {"event_id": "없는일정"}, srv)
+    assert is_error  # a refused call does not count
+    for n in range(3):
+        payload, is_error, _ = call("add_calendar_event", {**ADD, "title": f"발표 {n}"}, srv)
+        assert not is_error, payload
+    before = dump(library)
+    payload, is_error, _ = call("add_calendar_event", {**ADD, "title": "넷째"}, srv)
+    assert is_error and payload == {"error": writes.TOO_MANY} and dump(library) == before
+    listed, is_error, _ = call("list_courses", None, srv)
+    assert not is_error  # reads go on
+    clock = [0.0]
+    burst = writes.Burst(limit=2, window_s=600, clock=lambda: clock[0])
+    burst.note()
+    burst.note()
+    assert burst.full()
+    clock[0] = 601.0
+    assert not burst.full()  # the window moves on
+    # the daily cap counts the log, so a new server process does not start from zero
+    assert changes.count_since(library, writes._midnight_ms()) == 3
+    monkeypatch.setattr(writes, "DAILY", 3)
+    payload, is_error, _ = call("add_calendar_event", {**ADD, "title": "다섯째"})
+    assert is_error and payload == {"error": writes.TOO_MANY_TODAY} and dump(library) == before
+
+
+def test_MCP_WRITE_075_undo_everything_from_a_time_on_newest_first_skipping_what_changed(library):
+    """Finding 3: "이 시각 이후 AI가 바꾼 것 모두 되돌리기" — one click after a bad run."""
+    from lecturehub.index import calendar_events
+
+    early, _, _ = call("add_calendar_event", {**ADD, "title": "먼저 넣은 것"})
+    time.sleep(0.02)  # a later millisecond than the starting point
+    start, _, _ = call("add_calendar_event", {**ADD, "title": "기점"})
+    call("update_calendar_event", {"event_id": start["event_id"], "title": "기점 고침"})
+    kept, _, _ = call("add_calendar_event", {**ADD, "title": "사용자가 고칠 것"})
+    note, _, _ = call("save_note", {"lecture_id": "a1", "content": "# 정리"})
+    with closing(db.connect(library / "_lecturehub" / "lecturehub.sqlite")) as c, c:
+        calendar_events.update(c, kept["event_id"], note="내 메모")
+    app = _fake_backend(library)
+    result = app.ai_change_undo_since(start["change_id"])
+    assert result["ok"] and result["undone"] == 3 and [s["id"] for s in result["skipped"]] == [kept["change_id"]]
+    assert "1건은" in result["message"] and app._state["library_version"] == 1
+    status = lambda eid: rows(library, "SELECT status, title FROM CalendarEvent WHERE id = ?", (eid,))[0]  # noqa: E731
+    assert status(start["event_id"]) == ("cancelled", "기점")  # the edit went back before the add it edited
+    assert status(kept["event_id"]) == ("confirmed", "사용자가 고칠 것")  # changed since: left alone
+    assert status(early["event_id"]) == ("confirmed", "먼저 넣은 것")  # before that time: untouched
+    assert not (library / note["path"]).exists()
+    assert app.ai_change_undo_since("없는 것")["ok"] is False
+
+
+def test_MCP_WRITE_076_an_ai_note_is_neither_the_style_nor_the_note_revised_and_an_edited_one_stays(library):
+    """Finding 6: [정리본 만들기] took the AI page as its style/target (…_ChatGPT_ChatGPT), and undo removed a page
+    the user had edited since."""
+    import os
+
+    from lecturehub.index import note_pack
+
+    database = library / "_lecturehub" / "lecturehub.sqlite"
+    with closing(db.connect_readonly(database)) as c:
+        before = note_pack.pack(c, library, "a1")
+    saved, _, _ = call("save_note", {"lecture_id": "a1", "content": "# 정리"})
+    page = library / saved["path"]
+    later = time.time() + 60
+    os.utime(page, (later, later))  # the newest page of the folder
+    with closing(db.connect_readonly(database)) as c:
+        after = note_pack.pack(c, library, "a1")
+    assert after["style_from"] == before["style_from"] and after["target"] == before["target"]
+    assert str(page) not in after["attached_notes"]
+    second, _, _ = call("save_note", {"lecture_id": "a1", "content": "# 둘째"})
+    assert second["path"].endswith("_ChatGPT_2.html") and "ChatGPT_ChatGPT" not in second["path"]
+    page.write_text(page.read_text(encoding="utf-8") + "<!-- 내가 고침 -->", encoding="utf-8")
+    with pytest.raises(changes.WriteRefused, match="그 뒤에 바뀐"):
+        changes.undo(library, saved["change_id"])
+    assert page.is_file() and "내가 고침" in page.read_text(encoding="utf-8")
+    assert rows(library, "SELECT lecture_ids, path FROM StudyArtifact WHERE id = ?", (saved["note_id"],)) == [('["a1"]', str(page))]
+
+
+def test_MCP_WRITE_077_a_marker_that_cannot_be_written_does_not_turn_a_saved_change_into_an_error(library, monkeypatch):
+    """Finding 7: touch() raising OSError after the commit answered "nothing changed" for a change that landed."""
+    def locked(root):
+        raise PermissionError("marker locked")
+
+    monkeypatch.setattr(changes, "touch", locked)
+    payload, is_error, _ = call("add_calendar_event", ADD)
+    assert not is_error and payload["change_id"] and payload["status"] == "confirmed"
+    assert [r["id"] for r in changes.recent(library)] == [payload["change_id"]]
+
+
+def test_MCP_WRITE_078_list_calendar_does_not_offer_what_the_user_edited(library):
+    """Finding 8: ai_app_can_change was true for an AI event the user had edited since (the tools then refused)."""
+    from lecturehub.index import calendar_events
+
+    added, _, _ = call("add_calendar_event", ADD)
+    item = lambda: call("list_calendar", {"from_date": "2026-12-01", "to_date": "2026-12-31"})[0]["events"][0]  # noqa: E731
+    assert item()["ai_app_can_change"] is True
+    with closing(db.connect(library / "_lecturehub" / "lecturehub.sqlite")) as c, c:
+        calendar_events.update(c, added["event_id"], title="내가 고친 발표")
+    assert not item().get("ai_app_can_change")
+
+
+def test_MCP_WRITE_079_a_write_with_the_switch_off_is_answered_without_opening_anything(library, monkeypatch):
+    """Finding 9: the refusal went through writes.run (settings, database path) instead of being answered directly."""
+    from lecturehub.mcp import tools
+
+    listed = {t["name"] for t in _server().handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]}
+    assert len(tools.DEFINITIONS) == 9 and "list_assignments" in listed and WRITE_TOOLS <= listed
+    settings.set_ai_link_write(False)
+    monkeypatch.setattr(writes, "run", lambda *a, **k: pytest.fail("writes.run was called"))
+    monkeypatch.setattr(db, "connect_readonly", lambda *a, **k: pytest.fail("the database was opened"))
+    payload, is_error, _ = call("add_calendar_event", {"not": "checked either"})
+    assert is_error and payload == {"error": access.WRITE_OFF}
+
+
+def test_MCP_WRITE_080_nul_unclosed_containers_and_a_void_embed():
+    """Finding 10: a NUL in Markdown broke the code placeholders (IndexError); an unclosed <svg>/<head> ate the rest
+    of the page; <embed> (a void element) was treated as a container."""
+    assert "\x00" not in note_page.markdown_html("`a`\x00b `c`\n\n\x00 text \x000\x00")
+    assert note_page.markdown_html("\x000\x00 x `y`") == "<p>0 x <code>y</code></p>"
+    for text, kept in (("<p>앞</p><svg><p>본문은 남음</p>", "본문은 남음"), ("<head><p>머리 뒤 본문</p>", "머리 뒤 본문"),
+                       ("<embed src=x><p>뒤 문단</p>", "뒤 문단"), ("<object><p>닫히지 않은 개체 뒤</p>", "닫히지 않은 개체 뒤")):
+        out = note_page.clean_html(text)
+        assert kept in out and "<svg" not in out and "<embed" not in out and "<object" not in out, text
+    closed = note_page.clean_html("<svg><p>그림 안</p></svg><p>밖</p>")
+    assert "그림 안" not in closed and "<p>밖</p>" in closed
+
+
+def test_MCP_WRITE_081_the_author_comes_from_the_ai_apps_name(library):
+    """Finding 12: every note said "ChatGPT가 씀" unless the client was Claude; the app showed the same label."""
+    from lecturehub.index import lectures
+
+    assert writes.author_for("claude-ai") == "Claude가 씀" and writes.author_for("Codex") == "ChatGPT가 씀"
+    assert writes.author_for("some-other-client") == writes.author_for(None) == writes.DEFAULT_AUTHOR == "AI 앱이 씀"
+    other, _, _ = call("save_note", {"lecture_id": "a1", "content": "# 다른 앱"}, _server("cursor-mcp"))
+    text = (library / other["path"]).read_text(encoding="utf-8")
+    assert other["path"].endswith("_AI.html") and other["written_by"] == "AI 앱이 씀"
+    assert "AI 앱이 씀" in text and "ChatGPT가 씀" not in text and "Claude가 씀" not in text
+    claude, _, _ = call("save_note", {"lecture_id": "a2", "content": "# 클로드"}, _server("claude-ai"))
+    assert claude["path"].endswith("_Claude.html") and claude["written_by"] == "Claude가 씀"
+    with closing(db.connect_readonly(library / "_lecturehub" / "lecturehub.sqlite")) as c:
+        notes = lectures.lecture_detail(c, "a1")["notes"]
+    assert [n["written_by"] for n in notes if n.get("by_ai_app")] == ["AI 앱이 씀"]

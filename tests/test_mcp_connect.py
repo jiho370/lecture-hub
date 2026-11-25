@@ -395,3 +395,51 @@ def test_open_codex_button_is_refused_while_the_link_is_off(plain, tmp_path, mon
     assert api.ai_link_open_codex("01JSYNTHETIC") == {"ok": True} and len(seen) == 1
     monkeypatch.setattr(CodexEngine, "executable", lambda self: None)
     assert "찾지 못했습니다" in api.ai_link_open_codex()["error"]
+
+
+# ---------- integration review
+def test_the_connect_dialog_warns_about_writes_and_shows_a_refused_hand_table(plain, tmp_path):
+    """Finding 3: the dialog said nothing about Codex running the write tools without asking. Finding 5: a hand-typed
+    table that would lose keys is shown in a dialog, not replaced."""
+    from lecturehub.ui.app import AI_WRITES_WARNING, CODEX_APPROVE_NOTE, Api
+
+    api = Api(_Backend(), _Library(tmp_path))
+    api._main = _Window(False)
+    api.ai_link_connect_confirm("codex")
+    message = api._main.asked[-1][1]
+    assert AI_WRITES_WARNING in message and CODEX_APPROVE_NOTE in message
+    assert "따로 묻지 않고" in message and "휴강은 후보로만" in message and "10분에 30건" in message
+    assert "모두 되돌릴 수 있습니다" in message
+    api.ai_link_connect_confirm("claude_desktop")
+    message = api._main.asked[-1][1]
+    assert AI_WRITES_WARNING in message and CODEX_APPROVE_NOTE not in message
+    put(codex_file(), b'[mcp_servers.lecturehub]\ncommand = "x"\nstartup_timeout_sec = 30\n')
+    before = codex_file().read_bytes()
+    out = api.ai_link_connect_confirm("codex")
+    title, message = api._main.asked[-1]
+    assert out["ok"] is False and title == "연결하지 않았습니다" and "startup_timeout_sec = 30" in message
+    assert codex_file().read_bytes() == before
+
+
+def test_open_codex_takes_the_api_keys_out_and_refuses_command_characters(plain, tmp_path, monkeypatch):
+    """The console runs on the user's ChatGPT login (no API key), and a workspace path with cmd.exe symbols is
+    refused before anything starts."""
+    import os
+
+    from lecturehub.ai.codex import CodexEngine
+
+    monkeypatch.setattr(CodexEngine, "executable", lambda self: r"C:\npm\codex.cmd")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-synthetic-not-a-key")
+    monkeypatch.setenv("CODEX_API_KEY", "synthetic-not-a-key")
+    started = []
+    connect.open_codex(popen=lambda command, **kw: started.append((command, kw)))
+    command, kw = started[0]
+    assert "OPENAI_API_KEY" not in kw["env"] and "CODEX_API_KEY" not in kw["env"]
+    assert kw["env"]["LECTUREHUB_SETTINGS"] == os.environ["LECTUREHUB_SETTINGS"]
+    assert os.environ["OPENAI_API_KEY"] == "sk-synthetic-not-a-key"  # only the console's copy loses it
+    assert command.startswith('cmd.exe /d /s /k ""C:\\npm\\codex.cmd"') and Path(kw["cwd"]).is_dir()
+    for bad in ("a&b", "x%PATH%y", "c^d"):
+        monkeypatch.setenv("LECTUREHUB_AGENT_WORKSPACE", str(tmp_path / bad))
+        with pytest.raises(ValueError, match="명령 기호"):
+            connect.open_codex(popen=lambda *a, **k: started.append(a))
+    assert len(started) == 1 and not codex_file().exists()
