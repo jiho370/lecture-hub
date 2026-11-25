@@ -591,6 +591,7 @@ function miniPage() {  // mini.html: its inline script against a stub page and a
     const press = (dataset) => made.todayCardClick({ target: { closest: () => ({ dataset }) } });
     await made.refreshTodayCard(); out.html = el.innerHTML; out.classes = { ...classes };
     out.colour = [made.weekColour("합성과목 가"), made.weekColour("합성과목 가")];
+    out.distinct = ["가", "나", "다", "라", "마", "바", "사", "아", "자", "차"].map((x) => made.weekColour("합성과목 " + x));
     out.outside = made.weekGrid({ ...view, now_ms: view.end_ms });
     out.empty = made.weekGrid({ ...view, days: view.days.map((d) => ({ ...d, classes: [], items: [] })) });
     out.error = made.todayCard({ ok: false });
@@ -1194,6 +1195,7 @@ def test_UI_WEEK_001_picture_positions_exceptions_chips_and_now_line(tmp_path):
     assert 'data-day="2026-11-23" title="합성과목 가 · 합성 과제 &lt;img&gt; · 마감 13:59"' in html
     assert '퀴즈 시각 미정' in html and 'week-chip exam' in html and '<img>' not in html and '누락' not in html
     assert seen["colour"][0] == seen["colour"][1]
+    assert len(set(seen["distinct"])) == 10  # ten courses, ten colours (similar names used to share one)
     colours = re.findall(r'--course-rgb:([\d,]+)', html)
     assert colours[0] == colours[2]  # same course before/after makeup, independent of its position
     assert seen["classes"] == {"with-week": True}

@@ -917,10 +917,24 @@
   }
   // A course keeps its colour across days, weeks, redraws and restarts. Ink stays
   // on the app's theme tokens; the fixed palette supplies a translucent tint.
+  // Each course gets the next unused palette colour the first time it is drawn (a hash of the name made
+  // similar names share one colour, user 2026-11-25); the choice is remembered in localStorage.
   function weekColour(course) {
-    let h = 0;
-    for (const c of String(course || "")) h = (Math.imul(h, 31) + c.codePointAt(0)) >>> 0;
-    return ["76,135,92", "66,132,170", "173,113,56", "153,101,149", "61,142,140", "174,98,104"][h % 6];
+    const palette = ["66,132,170", "196,112,54", "76,135,92", "153,101,149", "190,92,104", "52,150,148",
+      "168,140,40", "104,112,196", "140,96,64", "112,150,60", "196,98,160", "88,128,128"];
+    const name = String(course || "");
+    if (!name) return "128,128,128";
+    if (!weekColour.map) {
+      weekColour.map = {};
+      try { const saved = JSON.parse(localStorage.getItem("lh.courseColours") || "{}"); if (saved && typeof saved === "object") weekColour.map = saved; } catch (err) { /* no storage: this run only */ }
+    }
+    const map = weekColour.map;
+    if (!(Number.isInteger(map[name]) && map[name] >= 0 && map[name] < palette.length)) {
+      const used = new Set(Object.values(map)), free = palette.findIndex((_c, i) => !used.has(i));
+      map[name] = free >= 0 ? free : Object.keys(map).length % palette.length;
+      try { localStorage.setItem("lh.courseColours", JSON.stringify(map)); } catch (err) { /* no storage */ }
+    }
+    return palette[map[name]];
   }
   function weekGrid(r) {
     if (!r || !r.ok) return `<p class="hint">이번 주 일정을 불러오지 못했습니다.</p>`;
