@@ -314,6 +314,16 @@ def test_STAY_010_recording_started_during_first_close_dialog_takes_existing_rec
     assert not made._notice_stop.is_set() and not made._quitting
 
 
+def test_STAY_012_a_recording_still_holds_the_window_at_shutdown(api):
+    """Before D-084 a recording kept the window open whatever asked to close it; the session flag must not change that."""
+    made, calls = api
+    made._backend.recording = True
+    made._keep_open_while_recording = lambda: calls.append("original-recording-path")
+    made._session_end(True)
+    assert made._on_main_closing() is False and calls == ["original-recording-path"]
+    assert not made._quitting and not made._notice_stop.is_set()
+
+
 def test_STAY_011_system_shutdown_before_tray_message_does_not_prompt_or_hide(api, monkeypatch):
     made, calls = api
     monkeypatch.setattr(tray, "session_ending", lambda: True)

@@ -1885,8 +1885,10 @@ class Api:
         return None
 
     def _on_main_closing(self):
-        if self._backend.recording and not self._quitting and not self._session_ending:
-            # a recording nobody can see runs for hours (user 2026-09-30): the window goes to the taskbar instead
+        if self._backend.recording and not self._quitting:
+            # a recording nobody can see runs for hours (user 2026-09-30): the window goes to the taskbar instead.
+            # Also at logoff/shutdown, exactly as before D-084: Windows then shows that Lecture Hub holds it up, and
+            # the user decides (review 2026-11-25: the tray's session flag must not end a recording silently)
             self._keep_open_while_recording()
             return False
         if not self._quitting and not self._session_ending:
