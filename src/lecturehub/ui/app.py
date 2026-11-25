@@ -32,18 +32,15 @@ CONSENT_UNCONFIRMED = "동의 확인 창을 거치지 않아 동의를 저장하
 PERMISSION_UNCONFIRMED = "확인 창을 거치지 않아 녹음 허락을 바꾸지 않았습니다. 다시 눌러 주세요."
 CONSENT_TOKEN_TTL_S = 300
 # [Codex에 연결] / [Claude 데스크톱에 연결]: what connecting means once "AI 앱이 고칠 수 있게" is on (integration review)
-AI_WRITES_WARNING = ("주의: 설정 › AI의 'AI 앱이 고칠 수 있게'를 켜 두면, 연결한 AI 앱이 허용한 과목의 일정 넣기·고치기, 후보 확정·무시, "
-                     "정리본 저장을 할 수 있습니다. 종류마다 처음에는 Lecture Hub가 화면에 확인 창을 띄워 묻고, 사용자가 '자동'으로 둔 "
-                     "종류는 묻지 않고 바로 합니다. 전사·공지·자료에 숨은 문장이 AI 앱을 속여 바꾸게 할 수도 있으니, 직접 부탁한 변경일 "
-                     "때만 허용하세요. 휴강은 후보로만 들어가고, 10분에 30건·하루 200건까지만 바꾸며, 바뀐 것은 'AI가 바꾼 것'에서 하나씩 "
-                     "또는 어느 시각 이후 모두 되돌릴 수 있습니다.")
-CODEX_APPROVE_NOTE = (" Codex는 이 도우미의 도구를 따로 묻지 않고 실행하도록 설정됩니다(default_tools_approval_mode = \"approve\"). "
-                      "묻는 일은 Lecture Hub의 확인 창이 맡습니다.")
+AI_WRITES_WARNING = ("AI 앱이 일정·정리본을 바꾸려 하면 종류마다 처음에 Lecture Hub가 묻습니다. 자료에 숨은 문장에 AI가 속을 수 "
+                     "있으니 직접 부탁한 변경만 허용하세요. 바뀐 것은 'AI가 바꾼 것'에서 되돌릴 수 있습니다.")
+CODEX_APPROVE_NOTE = " (Codex의 자체 확인 대신 이 창이 묻습니다.)"
 # D-080: turning one kind of AI app change to "자동" in the settings (native dialog, one-time token)
 AI_AUTO_WARNING = ("앞으로 이 종류는 Lecture Hub가 묻지 않고, 연결한 AI 앱이 말하는 대로 바로 바꿉니다. 전사·공지·자료에 숨은 문장이 "
                    "AI 앱을 속여 바꾸게 할 수도 있습니다. 10분에 30건·하루 200건까지만 바꾸고, 바뀐 것은 'AI가 바꾼 것'에서 되돌릴 수 "
                    "있으며, 언제든 '묻기'로 되돌릴 수 있습니다.")
 AUTO_UNCONFIRMED = "확인 창을 거치지 않아 '자동'으로 바꾸지 않았습니다. 다시 골라 주세요."
+ALL_KINDS = "*"  # D-080 [모두 자동]: every kind at once, behind one native dialog
 CONSENT_TITLES = {"gemini_transcribe": "Google로 녹음을 보낼까요?",
                   "google_live": "Google로 수업 소리를 보낼까요?", "claude_qa": "Anthropic으로 자료 글을 보낼까요?",
                   "whisper_groq": "Groq로 녹음을 보낼까요?", "mai_playground": "Microsoft로 녹음을 보낼까요?",
@@ -505,12 +502,16 @@ class Api:
         from lecturehub.mcp.approve import KINDS
 
         kind = str(kind or "")
-        if kind not in KINDS:
+        if kind not in KINDS and kind != ALL_KINDS:
             return {"ok": False, "error": "알 수 없는 종류입니다."}
         window = self._main
         if window is None or not hasattr(window, "create_confirmation_dialog"):
             return {"ok": False, "error": "확인 창을 띄우지 못했습니다."}
-        if not window.create_confirmation_dialog(f"'{KINDS[kind]}'을(를) 자동으로", f"종류: {KINDS[kind]}\n\n{AI_AUTO_WARNING}"):
+        if kind == ALL_KINDS:  # [모두 자동] (user 2026-11-25): one dialog that names every kind
+            title, named = "모든 종류를 자동으로", "종류: " + ", ".join(KINDS.values())
+        else:
+            title, named = f"'{KINDS[kind]}'을(를) 자동으로", f"종류: {KINDS[kind]}"
+        if not window.create_confirmation_dialog(title, f"{named}\n\n{AI_AUTO_WARNING}"):
             return {"ok": True, "yes": False}
         import secrets
         import time
@@ -557,10 +558,16 @@ class Api:
             return {"ok": False, "error": str(exc)}
         if window is None or not hasattr(window, "create_confirmation_dialog"):
             return {"ok": False, "error": "확인 창을 띄우지 못했습니다."}
-        message = (f"{shown['label']} 설정 파일에 Lecture Hub 연결을 넣을까요?\n\n파일: {shown['path']}\n\n넣을 내용:\n{shown['text']}\n"
-                   "다른 설정은 건드리지 않고, 처음 고칠 때 원래 파일을 같은 폴더에 .lecturehub-bak으로 남깁니다. "
-                   "[연결 해제]를 누르면 이 부분만 지웁니다. 넣은 뒤 그 앱을 다시 시작하세요.\n\n" + AI_WRITES_WARNING
-                   + (CODEX_APPROVE_NOTE if app == "codex" else ""))
+        # short on purpose (user 2026-11-25 "사족이 길다"): the file, how to undo, one line on AI changes
+        try:  # the program the AI app will start, in plain form (the full block stays out: user 2026-11-25)
+            started = connect.entry()
+            program = " ".join([str(started.get("command") or ""), *map(str, started.get("args") or [])]).strip()
+        except Exception:  # noqa: BLE001 - the line is only shown, the write itself checks again
+            program = ""
+        message = (f"{shown['label']} 설정에 Lecture Hub를 연결할까요?\n\n파일: {shown['path']}\n"
+                   + (f"실행할 프로그램: {program}\n" if program else "")
+                   + "원래 파일은 .lecturehub-bak으로 남고, [연결 해제]로 이 부분만 지웁니다. 연결한 뒤 그 앱을 다시 시작하세요.\n\n"
+                   + AI_WRITES_WARNING + (CODEX_APPROVE_NOTE if app == "codex" else ""))
         if not window.create_confirmation_dialog(f"{shown['label']}에 연결", message):
             return {"ok": True, "yes": False}
         import secrets

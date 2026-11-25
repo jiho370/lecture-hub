@@ -336,8 +336,8 @@ def test_connect_needs_the_native_dialogs_token(plain, tmp_path, monkeypatch):
     api._main = _Window(True)
     q = api.ai_link_connect_confirm("codex")
     title, message = api._main.asked[-1]
-    assert "Codex" in title and str(codex_file()) in message and "[mcp_servers.lecturehub]" in message
-    assert json.dumps(PROGRAM, ensure_ascii=False) in message  # the exact line that will be written
+    assert "Codex" in title and str(codex_file()) in message and "[mcp_servers.lecturehub]" not in message  # short
+    assert f"실행할 프로그램: {PROGRAM}" in message  # the program that will be started, in plain form
     assert api.ai_link_connect("claude_desktop", q["token"])["ok"] is False  # another app's token
     q = api.ai_link_connect_confirm("codex")
     monkeypatch.setattr(connect, "command", lambda: OTHER)  # what would be written is not what was shown
@@ -409,10 +409,11 @@ def test_the_connect_dialog_warns_about_writes_and_shows_a_refused_hand_table(pl
     api.ai_link_connect_confirm("codex")
     message = api._main.asked[-1][1]
     assert AI_WRITES_WARNING in message and CODEX_APPROVE_NOTE in message
-    assert "따로 묻지 않고" in message and "휴강은 후보로만" in message and "10분에 30건" in message
-    assert "모두 되돌릴 수 있습니다" in message
+    assert "숨은 문장" in message and "되돌릴 수 있습니다" in message and ".lecturehub-bak" in message
     # D-080: Lecture Hub asks first per kind; Codex's own prompt is replaced by that dialog
-    assert "처음에는 Lecture Hub가 화면에 확인 창" in message and "Lecture Hub의 확인 창이 맡습니다" in message
+    assert "처음에 Lecture Hub가 묻습니다" in message and "Codex의 자체 확인 대신" in message
+    fixed = message.replace(str(codex_file()), "").split("실행할 프로그램:")[0] + message.split(".lecturehub-bak", 1)[1]
+    assert len(fixed) < 320 and "넣을 내용" not in message  # user 2026-11-25: keep it short (paths not counted)
     api.ai_link_connect_confirm("claude_desktop")
     message = api._main.asked[-1][1]
     assert AI_WRITES_WARNING in message and CODEX_APPROVE_NOTE not in message

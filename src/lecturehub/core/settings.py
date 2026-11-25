@@ -224,6 +224,14 @@ def set_ai_link_auto(kind: str, on: bool) -> dict[str, bool]:
     return ai_link_auto()
 
 
+def set_ai_link_auto_all() -> dict[str, bool]:
+    """[모두 자동]: every kind automatic (the native dialog's token is checked in ``ui/app.py``)."""
+    saved = load().get("ai_link")
+    saved = saved if isinstance(saved, dict) else {}
+    save({"ai_link": {**saved, "auto": {kind: True for kind in AI_AUTO_KINDS}}})
+    return ai_link_auto()
+
+
 def reset_ai_link_auto() -> dict[str, bool]:
     """[모두 다시 묻기]."""
     saved = load().get("ai_link")

@@ -623,7 +623,7 @@ function miniPage() {  // mini.html: its inline script against a stub page and a
       ai_link_disconnect: async (app) => { calls.push(["disconnect", app]); return { ok: true }; },
       // D-080: 묻기 / 자동 per kind; 자동 only with the native dialog's one-time token
       ai_link_auto_confirm: async (kind) => { calls.push(["auto_confirm", kind]); return { ok: true, yes: opts.auto_yes !== false, token: opts.auto_yes !== false ? "AUTO-TOKEN" : null }; },
-      ai_link_auto: async (kind, on, token) => { calls.push(["auto", kind, on, token || null]); if (on && token !== "AUTO-TOKEN") return { ok: false, error: "확인 창을 거치지 않아" }; state.auto[kind] = !!on; return { ok: true }; },
+      ai_link_auto: async (kind, on, token) => { calls.push(["auto", kind, on, token || null]); if (on && token !== "AUTO-TOKEN") return { ok: false, error: "확인 창을 거치지 않아" }; if (kind === "*") { for (const k of ["add_calendar_event", "update_calendar_event", "delete_calendar_event", "resolve_candidate", "save_note"]) state.auto[k] = true; } else state.auto[kind] = !!on; return { ok: true }; },
       ai_link_auto_reset: async () => { calls.push(["auto_reset"]); state.auto = {}; return { ok: true }; },
     };
     const env = { document: { createElement: () => scrim, body: { appendChild() {} } }, keepFocus() {}, loadEngines() {}, renderLive() {},
@@ -642,6 +642,8 @@ function miniPage() {  // mini.html: its inline script against a stub page and a
       out.html_after_auto = scrim.innerHTML;
       await pick("add_calendar_event", "auto");
       await pick("save_note", "ask");
+      await press("ailink-auto-all");
+      out.html_after_all = scrim.innerHTML;
       await press("ailink-auto-reset");
       out.html_after_reset = scrim.innerHTML;
     } else if (state.enabled) {
@@ -1149,7 +1151,12 @@ def test_ai_link_kind_to_automatic_needs_the_native_dialog_and_back_and_reset_do
     seen = _node(tmp_path, "ailink", {"enabled": True, "write": True, "kinds_flow": True})
     assert seen["calls"] == [["auto_confirm", "save_note"], ["auto", "save_note", True, "AUTO-TOKEN"],
                              ["auto_confirm", "add_calendar_event"], ["auto", "add_calendar_event", True, "AUTO-TOKEN"],
-                             ["auto", "save_note", False, None], ["auto_reset"]]
+                             ["auto", "save_note", False, None],
+                             ["auto_confirm", "*"], ["auto", "*", True, "AUTO-TOKEN"], ["auto_reset"]]
+    every = seen["html_after_all"]  # [모두 자동]: one dialog, every row 자동, the button itself greyed out
+    assert every.count('<option value="auto" selected>자동</option>') == 5
+    assert " disabled" in _buttons(every, "ailink-auto-all")[0]
+    assert any(t.startswith("모든 종류를 자동으로") for t in seen["toasts"])
     assert '<option value="auto" selected>자동</option>' in _kind_select(seen["html_after_auto"], "save_note")
     assert "정리본 새로 저장: 앞으로 묻지 않고 바로 바꿉니다" in seen["toasts"]
     assert "정리본 새로 저장: 바꾸기 전에 묻습니다" in seen["toasts"]

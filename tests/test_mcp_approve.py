@@ -415,6 +415,26 @@ def test_MCP_APPROVE_040_settings_rows_need_the_native_dialog_to_go_automatic(li
     assert back["ok"] and not access.auto("save_note") and len(api._main.asked) == 2
 
 
+def test_MCP_APPROVE_042_all_kinds_automatic_in_one_click_behind_one_dialog(library):
+    """[모두 자동] (user 2026-11-25): one native dialog that names every kind; its token is for "*" only."""
+    api = _app(library)
+    assert api.ai_link_auto("*", True)["needs_confirm"] and not any(settings.ai_link_auto().values())  # page script
+    api._main = _Window(True)
+    single = api.ai_link_auto_confirm("save_note")["token"]
+    assert api.ai_link_auto("*", True, single)["ok"] is False  # a one-kind token is not an all-kinds token
+    q = api.ai_link_auto_confirm("*")
+    title, message = api._main.asked[-1]
+    assert q["yes"] and "모든 종류" in title and all(label in message for label in approve.KINDS.values())
+    assert api.ai_link_auto("save_note", True, q["token"])["ok"] is False  # and the other way round
+    q = api.ai_link_auto_confirm("*")
+    done = api.ai_link_auto("*", True, q["token"])
+    assert done["ok"] and all(k["auto"] for k in done["auto"]) and all(access.auto(k) for k in settings.AI_AUTO_KINDS)
+    assert api.ai_link_auto("*", True, q["token"])["ok"] is False  # one time only
+    assert settings.ai_link() == {"enabled": True, "write": True}  # nothing else changed
+    api._main = _Window(False)
+    assert api.ai_link_auto_confirm("*") == {"ok": True, "yes": False}
+
+
 def test_MCP_APPROVE_041_reset_asks_again_for_every_kind(library):
     api = _app(library)
     for kind in settings.AI_AUTO_KINDS:

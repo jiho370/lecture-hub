@@ -962,6 +962,10 @@ class Backend:
         ``Api.ai_link_auto`` with the native dialog's token; going back needs nothing (it only narrows)."""
         from lecturehub.core import settings
 
+        if kind == "*" and on:  # [모두 자동] (the Api checked its one dialog's token)
+            settings.set_ai_link_auto_all()
+            applog.LOG.info("AI 앱 연결: 모든 종류 → 자동")
+            return {"ok": True, **self.ai_link_status()}
         if kind not in settings.AI_AUTO_KINDS:
             return {"ok": False, "error": "알 수 없는 종류입니다."}
         settings.set_ai_link_auto(kind, bool(on))

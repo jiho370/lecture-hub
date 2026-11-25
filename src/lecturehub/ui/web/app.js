@@ -3584,7 +3584,8 @@
     const kinds = L.auto || [], kindOff = L.enabled && L.write ? "" : " disabled";
     const autoRows = kinds.map((k) => `<label class="permission-row ailink-auto">${esc(k.label)}<select data-ailink-auto="${esc(k.kind)}"${kindOff}>` +
       `<option value="ask"${k.auto ? "" : " selected"}>묻기</option><option value="auto"${k.auto ? " selected" : ""}>자동</option></select></label>`).join("");
-    const autoBlock = kinds.length ? `<div class="pick-head"><b>바꾸기 전에 묻기</b><button class="ghost" data-a="ailink-auto-reset"${kinds.some((k) => k.auto) ? "" : " disabled"}>모두 다시 묻기</button></div>${autoRows}` +
+    const autoBlock = kinds.length ? `<div class="pick-head"><b>바꾸기 전에 묻기</b><span><button class="ghost" data-a="ailink-auto-all"${kinds.every((k) => k.auto) || kindOff ? " disabled" : ""}>모두 자동</button>` +
+      `<button class="ghost" data-a="ailink-auto-reset"${kinds.some((k) => k.auto) ? "" : " disabled"}>모두 다시 묻기</button></span></div>${autoRows}` +
       `<small>묻기: AI 앱이 바꾸려 할 때마다 Lecture Hub가 화면에 확인 창을 띄웁니다(50초 안에 고르지 않으면 바꾸지 않음). 확인 창에서 [이 종류는 앞으로 자동]을 누르거나 여기서 '자동'으로 바꾼 종류는 묻지 않고 바로 바꿉니다.</small>` : "";
     // ChatGPT · Codex first (D-073); the paste-in texts fold together for other apps
     return `<h5>AI 앱 연결</h5><div class="ailink">
@@ -3910,6 +3911,13 @@
         return;
       }
       if (a === "ai-undo") { const r = await api.ai_change_undo(b.dataset.id); toast(r.ok ? r.message : r.error); await load(); return; }
+      if (a === "ailink-auto-all") {  // [모두 자동]: one native dialog naming every kind, then its one-time token
+        const q = await api.ai_link_auto_confirm("*");
+        if (!q.ok) { toast(q.error); return; }
+        if (!q.yes) return;
+        const r = await api.ai_link_auto("*", true, q.token);
+        toast(r.ok ? "모든 종류를 자동으로 · AI 앱이 묻지 않고 바로 바꿉니다(되돌리기는 'AI가 바꾼 것')" : r.error); await load(); return;
+      }
       if (a === "ailink-auto-reset") { const r = await api.ai_link_auto_reset(); toast(r.ok ? "모든 종류를 다시 묻습니다 · AI 앱이 바꾸기 전에 확인 창을 띄웁니다" : r.error); await load(); return; }
       if (a === "ai-undo-since") {  // after a run that went wrong: this item and everything after it, newest first
         if (!(await dialog({ title: "AI가 바꾼 것 모두 되돌리기", body: `${b.dataset.at || "이 항목"} 이후 AI 앱이 바꾼 것을 새것부터 모두 되돌립니다. 그 뒤에 내가 고친 항목은 건너뜁니다.`, ok: "모두 되돌리기", cancel: "취소" }))) return;
