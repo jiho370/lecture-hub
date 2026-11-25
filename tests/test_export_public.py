@@ -5,9 +5,14 @@ from pathlib import Path
 
 import pytest
 
-spec = importlib.util.spec_from_file_location("export_public", Path(__file__).parents[1] / "tools/export_public.py")
-export = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(export)
+REPO = Path(__file__).parents[1]
+EXPORT_TOOL = REPO / "tools/export_public.py"
+export = None
+if EXPORT_TOOL.is_file():  # intentionally absent from the public tree
+    spec = importlib.util.spec_from_file_location("export_public", EXPORT_TOOL)
+    export = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(export)
+needs_export = pytest.mark.skipif(export is None, reason="owner-only export tool is absent")
 
 
 @pytest.mark.parametrize("raw", [
@@ -15,6 +20,7 @@ spec.loader.exec_module(export)
     "합성 문서\n다음 줄\n".encode(),
     codecs.BOM_UTF16_LE + "합성 전사\r\n".encode("utf-16-le"),
 ])
+@needs_export
 def test_PARSE_001_export_preserves_encoding_and_line_endings(tmp_path, monkeypatch, raw):
     source = tmp_path / "source"
     rel = Path("tests/fixtures/transcripts/synthetic.txt")
@@ -28,6 +34,7 @@ def test_PARSE_001_export_preserves_encoding_and_line_endings(tmp_path, monkeypa
 
 
 @pytest.mark.parametrize("raw", [codecs.BOM_UTF8 + b"00:01\r\nsynthetic\r\n", b"synthetic\r\n", codecs.BOM_UTF16_LE + "합성\r\n".encode("utf-16-le")])
+@needs_export
 def test_PARSE_001_public_git_keeps_fixture_bytes_under_autocrlf(tmp_path, raw):
     import hashlib
     import subprocess
@@ -42,6 +49,7 @@ def test_PARSE_001_public_git_keeps_fixture_bytes_under_autocrlf(tmp_path, raw):
     assert output.stdout.decode().strip() == expected
 
 
+@needs_export
 def test_PUB_scan_covers_sql_spec_and_private_terms(tmp_path):
     assert {".sql", ".spec"} <= export.TEXT
     private = tmp_path / "terms.txt"
@@ -58,6 +66,7 @@ def test_PUB_scan_covers_sql_spec_and_private_terms(tmp_path):
     assert any(h.startswith("packaging/app.spec") for h in hits) and any(h.startswith("schema.sql") for h in hits)
 
 
+@needs_export
 def test_PUB_scan_flags_a_generic_course_only_next_to_a_date(tmp_path):
     """A generic subject word may stay alone, but a dated file name built from the timetable names a real lecture."""
     generic = sorted(export.GENERIC)[0]
@@ -79,6 +88,7 @@ def _build_app():
     return module
 
 
+@needs_export
 def test_PUB_build_passes_private_terms_and_warns_without_them(tmp_path, monkeypatch, capsys):
     build = _build_app()
     monkeypatch.setenv("LECTUREHUB_SETTINGS", str(tmp_path / "settings.json"))  # no configured semester
@@ -101,6 +111,7 @@ def test_PUB_build_passes_private_terms_and_warns_without_them(tmp_path, monkeyp
     with pytest.raises(SystemExit):
         build.private_term_sources()
 
+@needs_export
 def test_public_export_keeps_the_same_app_icon(tmp_path, monkeypatch):
     repo = Path(__file__).parents[1]
     rels = [Path("src/lecturehub/ui/assets/app.png"), Path("src/lecturehub/ui/assets/app.ico")]
@@ -112,6 +123,7 @@ def test_public_export_keeps_the_same_app_icon(tmp_path, monkeypatch):
     assert not list((out / "src/lecturehub/ui/assets").glob("app_public.*"))
 
 
+@needs_export
 def test_owner_login_is_refused_except_as_the_public_repository_address():
     """core/update.py names the public repository so the app can ask it for the latest version. That one address
     is public by definition; the login anywhere else (the private development repository, a profile link) is not.
@@ -124,3 +136,68 @@ def test_owner_login_is_refused_except_as_the_public_repository_address():
     assert not pattern.search(f"github.com/{owner}/lecturehub/releases")
     for leak in (owner, f"github.com/{owner}", f"{owner}/lecture-hub", f"{owner}/lecturehub-dev", f"{owner}/lecturehubx"):
         assert pattern.search(leak), leak
+
+
+@pytest.fixture(scope="module")
+def public_tree(tmp_path_factory):
+    if export is None:
+        return REPO
+    out = tmp_path_factory.mktemp("공개판 (D-087)")
+    export.copy_tree(out)
+    export.add_public_files(out)
+    return out
+
+
+def test_PUBLIC_GSR_005_export_drops_package_assets_and_owner_tests(public_tree):
+    assert not (public_tree / "src/lecturehub/booking").exists()
+    assert not list((public_tree / "tests").glob("test_booking*.py"))
+    assert (public_tree / "tests/test_first_run_setup.py").is_file()
+    assert "lecturehub.booking" not in (public_tree / "tests/test_first_run_setup.py").read_text(encoding="utf-8")
+    assert (public_tree / "src/lecturehub/core/aside_cli.py").is_file()  # Clova still needs it
+
+
+def test_PUBLIC_GSR_006_export_page_and_documents_have_no_room_strings(public_tree):
+    import re
+    import shutil
+    import subprocess
+
+    page = public_tree / "src/lecturehub/ui/web"
+    paths = list(page.rglob("*")) + list((public_tree / "docs").rglob("*.md"))
+    paths += list(public_tree.glob("*.md"))
+    for path in paths:
+        if not path.is_file() or path.suffix.lower() not in {".html", ".js", ".css", ".md"}:
+            continue
+        for line in path.read_text(encoding="utf-8-sig").splitlines():
+            if path.name == "CHANGELOG.md" and "더 이상 포함되지 않습니다" in line:
+                continue
+            assert not re.search("gsr|그스룸|그룹스터디룸", line, re.I), str(path.relative_to(public_tree))
+    html = (page / "index.html").read_text(encoding="utf-8")
+    js = (page / "app.js").read_text(encoding="utf-8")
+    assert "roomBtn" not in html and "openRoom" not in js and "api.room" not in js
+    if shutil.which("node"):
+        subprocess.run(["node", "--check", str(page / "app.js")], check=True, capture_output=True)
+
+
+@needs_export
+def test_PUBLIC_GSR_006_scan_rejects_room_ui_or_docs_but_allows_removal_line(tmp_path):
+    (tmp_path / "README.md").write_text("그룹스터디룸 예약", encoding="utf-8")
+    (tmp_path / "CHANGELOG.md").write_text("그룹스터디룸 예약은 공개판에 더 이상 포함되지 않습니다.", encoding="utf-8")
+    hits = export.scan(tmp_path, [])
+    assert len(hits) == 1 and hits[0].startswith("README.md:")
+
+
+@needs_export
+def test_PUBLIC_GSR_005_nested_booking_files_are_dropped():
+    for name in ("src/lecturehub/booking/__init__.py", "src/lecturehub/booking/assets/gsr_core.js",
+                 "src/lecturehub/booking/assets/nested/example.json", "tests/test_booking.py",
+                 "tests/test_booking_public.py"):
+        assert export.dropped(Path(name)), name
+
+
+@pytest.mark.skipif(export is not None, reason="run this check in the actual public export")
+def test_PUBLIC_GSR_007_public_selfcheck_imports_every_module():
+    import sys
+    from lecturehub.core import selfcheck
+
+    assert selfcheck._all_modules()
+    assert not any(name.startswith("lecturehub.booking") for name in sys.modules)

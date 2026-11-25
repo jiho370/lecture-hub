@@ -12,7 +12,7 @@ Partner Center의 "스토어 목록"에 붙여 넣을 글이다. 한국어를 �
 | 웹사이트 | https://github.com/jiho370/lecturehub |
 | 지원 연락처 | https://github.com/jiho370/lecturehub/issues |
 | 가격 | 무료, 앱 내 구매 없음 |
-| 시장 | 대한민국만 (eTL·그스룸이 서울대 전용이고, 화면이 한국어뿐이므로). 넓히는 것은 나중에 |
+| 시장 | 대한민국만 (화면이 한국어뿐이므로). 넓히는 것은 나중에 |
 | 연령 등급 설문 | 폭력·성적 내용·도박 없음. 사용자 간 소통 없음. 인터넷을 쓰고(전사 서비스, 사용자가 동의한 경우), 마이크를 쓴다. 개인 정보를 수집하지 않음(앱 개발자에게 보내는 것 없음) |
 | 제한된 기능(runFullTrust) 사유 | 데스크톱 앱(PyInstaller + WebView2)이라 전체 신뢰 실행이 필요하다. 녹음(WASAPI), 사용자가 고른 학기 폴더의 파일 읽기·쓰기, ffmpeg로 소리 변환을 한다 |
 
@@ -29,7 +29,7 @@ Partner Center의 "스토어 목록"에 붙여 넣을 글이다. 한국어를 �
 - 수업 중 공지 찾기: 전사 글에서 휴강·시험·과제 마감 공지를 ChatGPT(이 PC의 Codex, 로그인한 ChatGPT 계정)로 찾아 달력 후보로 넣습니다. 보낼 과목은 하나씩 허용하고, 설정에서 Google Gemini로 바꾸거나 끌 수 있습니다.
 - AI 앱 연결(선택, 기본 꺼짐): 이 PC의 AI 앱(ChatGPT 데스크톱·Codex, Claude 데스크톱, Claude Code)이 내가 허용한 과목의 전사와 정리본을 볼 수 있게 합니다. Codex는 버튼 한 번으로 연결합니다. 따로 켜면 AI 앱에 말해서 일정을 넣거나 정리본을 새로 저장할 수 있고, 바뀐 것은 앱에서 되돌립니다. 소리 파일은 건네지 않습니다.
 
-수업 녹음은 교수님의 허락을 받은 수업에서만 하세요. eTL 과제 연동과 그룹스터디룸 예약 기능은 서울대학교 전용입니다.
+수업 녹음은 교수님의 허락을 받은 수업에서만 하세요. eTL 과제 연동은 서울대학교 전용입니다.
 
 ## Description (English)
 
@@ -43,7 +43,7 @@ Record lectures, turn them into text, and build lecture notes that cite the tran
 - Finds schedule notices spoken in class (cancelled classes, exams, deadlines) with ChatGPT through the Codex CLI on this PC and your ChatGPT login, and adds them to the calendar as candidates. You allow each course; you can switch to Google Gemini or turn it off in Settings.
 - Optional and off by default: let an AI app on this PC (ChatGPT desktop/Codex, Claude desktop, Claude Code) read the courses you allow, read-only, without an internet server in between.
 
-The interface is in Korean. Some features (eTL, study-room booking) work only at Seoul National University.
+The interface is in Korean. Some features (eTL) work only at Seoul National University.
 
 ## 스크린샷 (최소 1장, 1366×768 이상)
 
@@ -63,7 +63,6 @@ The interface is in Korean. Some features (eTL, study-room booking) work only at
 - 수업 중 공지 찾기를 ChatGPT(Codex)로 합니다. 과목마다 허용하고, 과목 없는 일정과 소리는 보내지 않으며, 녹음 중에는 쉽니다. Codex가 없으면 보내지 않고 설정에 그렇게 나옵니다. 설정에서 Google Gemini로 바꾸거나 끌 수 있습니다.
 - 연결을 켜 두면 강의자료(PDF·PPTX)의 글을 앱이 뒤에서 미리 뽑아 둡니다(녹음 중에는 쉽니다).
 - 확인함: 이미 등록된 같은 파일처럼 규칙으로 정할 수 있는 것은 앱이 먼저 정리하고, [되돌리기]로 다시 꺼낼 수 있습니다. 어느 수업에 연결할지는 추천만 합니다.
-- 그스룸: 시작 시간 목록을 펼쳐 둔 동안 닫히던 문제를 고쳤고, 자동반납은 끝나기 10분 전에 합니다.
 
 English:
 
@@ -77,7 +76,6 @@ English:
 - Class notices are now found with ChatGPT (Codex). You allow each course; calendar entries without a course and audio are not sent, and nothing runs during a recording. Without Codex nothing is sent and Settings says so. You can switch to Google Gemini or turn it off.
 - While the link is on, the app prepares the text of your PDF and PPTX slides in the background (not during a recording).
 - Inbox: the app now sorts out what plain rules can decide, such as a file that is already registered, and you can bring any of it back with Undo. Which lecture a file belongs to is only recommended, never decided for you.
-- Room booking (SNU only): the start-time list no longer closes while it is open, and auto-return now happens 10 minutes before the end.
 
 ## 새로운 기능 (1.0.2, Store에서는 1.0.0 다음 버전)
 

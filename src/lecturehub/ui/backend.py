@@ -194,7 +194,7 @@ def _mai_uploader() -> str:
     """Who uploads MAI chunks: the app through Aside (default when the CLI is there), a Claude window, or the user.
 
     Remembered for two minutes: each answer costs two PATH scans (~60 ms) and init/engines ask on every call."""
-    from lecturehub.booking import aside_cli
+    from lecturehub.core import aside_cli
 
     key = (aside_cli.find_aside, *(os.environ.get(name, "") for name in (
         "LECTUREHUB_MAI_BROWSER", "LECTUREHUB_ASIDE_EXE", "LECTUREHUB_CLAUDE_EXE", "PATH", "PYTEST_CURRENT_TEST")))
@@ -502,11 +502,11 @@ class Backend:
         except Exception:  # noqa: BLE001 - the window still opens without it
             return {}
 
-    # 그스룸 saved companions and room order: the full (owner's) build only; the public build types companions per booking
+    # Saved companions and room order: the full build only.
     def _gsr_prefs_off(self) -> dict | None:
         from lecturehub.core import edition
 
-        return None if edition.has("gsr_prefs") else {"ok": False, "error": "공개판에는 없는 기능입니다"}
+        return None if edition.has("gsr") and edition.has("gsr_prefs") else {"ok": False, "state": "disabled", "error": "공개판에는 없는 기능입니다"}
 
     def gsr_companions_get(self) -> dict:
         from lecturehub.core import settings

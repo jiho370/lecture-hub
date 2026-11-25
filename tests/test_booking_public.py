@@ -41,8 +41,8 @@ def test_GSR_018_a_preview_cannot_book_without_native_confirmation(service):
     preview = svc.book("2026-11-13", "10:00", room="G405", hours=1.5)
     assert preview["needs_confirmation"] and preview["booking"]["end"] == "11:30" and calls == []
     api = Api(object(), room=svc)
-    assert api.room_book("2026-11-13", "10:00", room="G405", companions=CREW_TEXT)["needs_confirmation"]
-    assert "3명 이상" in api.room_book("2026-11-13", "10:00", room="G405")["error"]  # nothing typed: asked before any dialog
+    assert api.room_book("2026-11-13", "10:00", room="G405", companions=CREW_TEXT)["state"] == "disabled"
+    assert api.room_book("2026-11-13", "10:00", room="G405")["state"] == "disabled"  # nothing typed: asked before any dialog
     assert calls == []
 
 
@@ -59,10 +59,8 @@ def test_GSR_018_native_confirmation_names_the_room_and_exact_times(service, yes
     api = Api(object(), room=svc)
     api._main = Window()
     result = api.room_book("2026-11-13", "10:00", room="G405", hours=1.5, companions=CREW_TEXT)
-    assert all(value in prompts[0] for value in ("G405", "2026-11-13", "10:00~11:30"))
-    assert bool(result["ok"]) == yes and len(calls) == int(yes)
-    if yes:
-        assert calls[0]["maxHours"] == 3 and calls[0]["user_confirmed"] is True
+    assert result["ok"] is False and result["state"] == "disabled"
+    assert prompts == [] and calls == []
 
 
 def test_GSR_018_adjacent_cached_bookings_cannot_be_used_to_extend_a_chain(service):

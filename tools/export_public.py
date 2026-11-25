@@ -9,7 +9,7 @@ What it does:
   1. copies the tracked files of an allowlist (src, tests, tools, pyproject, LICENSE, notices, .gitignore) - never the
      owner's docs, skills, runbooks, screenshots or history;
   2. deletes the modules and tests of the features the public edition does not have (MAI automation,
-     live Q&A helper, the owner's 암기장 link, the eTL course-board reader) and writes ``edition.json`` so the app hides their buttons;
+     live Q&A helper, the owner's 암기장 link, the eTL course-board reader, room booking) and writes ``edition.json`` so the app hides their buttons;
   3. replaces the few course names that identify one person's timetable with neutral ones;
   4. adds the public docs from tools/public_docs (README, AGENTS.md, install, privacy, responsible use) and the skills pack;
   5. scans the result for personal data (paths, e-mails, student numbers, ids, the course names in ``--terms-from``)
@@ -46,7 +46,8 @@ DROP = [
     "src/lecturehub/ui/memorizer_link.py", "src/lecturehub/ui/web/german.js",
     "tests/test_mai_aside.py", "tests/test_qa_*.py", "tests/test_memorizer_link.py",
     "tools/ui_verify.py", "tools/shortcut_app_id.py", "tools/export_public.py",
-    "tests/test_export_public.py",
+    "src/lecturehub/booking/**",  # D-087: package, adapters and site assets
+    "tests/test_booking*.py",
 ]
 
 # Course names that point at one person's timetable become neutral (longest first). Generic subject words stay.
@@ -78,7 +79,8 @@ def tracked(paths: list[str]) -> list[Path]:
 
 def dropped(rel: Path) -> bool:
     text = rel.as_posix()
-    return any(Path(text).match(pattern) for pattern in DROP)
+    return any((pattern.endswith("/**") and text.startswith(pattern[:-2])) or Path(text).match(pattern)
+               for pattern in DROP)
 
 
 REGEX_SUBS = [  # the owner's folder in the one test that checks "this is not a synthetic root"
@@ -140,6 +142,19 @@ def add_public_files(out: Path) -> None:
         for ending in (b"\r\n", b"\n", b""):
             text = text.replace(b'<script src="german.js"></script>' + ending, b"")
         page.write_bytes(text)
+    if not (out / "src/lecturehub/booking").exists():
+        # Like the absent german.js script above, owner-only page code must not ship. The marked spans keep
+        # source behaviour intact while removing the room screen, settings controls and CSS from public files.
+        for path in (page, page.with_name("app.js"), page.with_name("app.css")):
+            if not path.is_file():
+                continue
+            text = path.read_bytes().decode("utf-8")
+            text = re.sub(r"/\* owner-room:start \*/.*?/\* owner-room:end \*/|"
+                          r"<!-- owner-room:start -->.*?<!-- owner-room:end -->", "", text, flags=re.S)
+            if path == page:
+                text = re.sub(r'^[ \t]*<button[^>]*id="roomBtn"[^>]*>.*?</button>[^\S\r\n]*\r?\n?',
+                              "", text, flags=re.M)
+            path.write_bytes(text.encode("utf-8"))
     (out / "src" / "lecturehub" / "core" / "edition.json").write_text(
         json.dumps({"edition": "public"}, ensure_ascii=False) + "\n", encoding="utf-8")
 
@@ -191,6 +206,12 @@ def scan(out: Path, terms: list[str], dated: list[str] = ()) -> list[str]:
         except UnicodeDecodeError:
             continue
         rel = path.relative_to(out).as_posix()
+        if (rel.startswith("src/lecturehub/ui/web/") or path.suffix.lower() == ".md"):
+            for number, line in enumerate(text.splitlines(), 1):
+                if re.search(r"gsr|그스룸|그룹스터디룸", line, re.I):
+                    if rel == "CHANGELOG.md" and "더 이상 포함되지 않습니다" in line:
+                        continue
+                    found.append(f"{rel}:{number}: removed room-booking feature")
         for label, pattern in PATTERNS.items():
             for match in re.finditer(pattern, text):
                 found.append(f"{rel}:{text.count(chr(10), 0, match.start()) + 1}: {label}")
@@ -214,12 +235,14 @@ def main(argv: list[str] | None = None) -> int:
     if out.exists() and any(out.iterdir()):
         print(f"{out} is not empty; give a new folder.", file=sys.stderr)
         return 2
-    if out == REPO or REPO in out.parents:
-        print("OUT_DIR must be outside the repository.", file=sys.stderr)
+    if out == REPO or (REPO in out.parents and not out.is_relative_to(REPO / "work")):
+        print("OUT_DIR must be outside the repository or in its work folder.", file=sys.stderr)
         return 2
     out.mkdir(parents=True, exist_ok=True)
     copied = copy_tree(out)
     add_public_files(out)
+    if not args.terms_from:
+        print("WARNING: no --terms-from supplied; private course names are not checked.", file=sys.stderr)
     problems = scan(out, course_terms(args.terms_from), dated_courses(args.terms_from))
     print(f"copied {len(copied)} files to {out}")
     if problems:

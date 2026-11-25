@@ -31,7 +31,11 @@ _REGISTERED_MODULES: set[str] = set()
 
 
 def _register_all() -> None:
+    from lecturehub.core import edition
+
     for name in _TRACK_CLI_MODULES:
+        if name == "lecturehub.booking.cli" and not edition.has("gsr"):
+            continue
         if name in _REGISTERED_MODULES:
             continue
         try:

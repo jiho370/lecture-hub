@@ -521,7 +521,7 @@ class Library:
     def clova_sync(self, auto: bool = False) -> dict:
         """[클로바노트 확인] or the weekly check: new notes go to Downloads (1~2 minutes, network only: allowed while
         recording). One check at a time; the weekly one runs only when ``clova_fetch.due`` and Aside CLI is there."""
-        from lecturehub.booking import aside_cli
+        from lecturehub.core import aside_cli
         from lecturehub.core import settings
         from lecturehub.index import clova_fetch
 

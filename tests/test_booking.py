@@ -1065,3 +1065,45 @@ def test_GSR_017_aside_retries_once_when_the_tab_detaches_before_acting(monkeypa
     assert not res["ok"] and "acted" not in res and len(outs) == 1
     outs[:] = [early, early]  # a second detach is reported, not retried forever
     assert "detached" in aside_cli.run({"action": "list"})["error"] and not outs
+
+
+def test_gsr_companions_are_parsed_not_saved_and_kept_out_of_the_code(tmp_path):
+    from lecturehub.core import settings
+
+    rows = settings.parse_companions("홍 길동 20201234\n김철수,20211111\n\n")
+    assert rows == [["홍 길동", "20201234"], ["김철수", "20211111"]]
+    assert "gsr" not in settings.load()
+    for bad in ("이름만", "이름 abc", "이름 123", "\n".join(f"a{i} 2020000{i}" for i in range(9))):
+        with pytest.raises(ValueError):
+            settings.parse_companions(bad)
+    from pathlib import Path
+
+    core = Path(settings.__file__).parents[1] / "booking" / "assets" / "gsr_core.js"
+    assert "companions: []" in core.read_text(encoding="utf-8")
+
+
+def test_browser_run_hands_the_typed_companions_to_the_adapter(monkeypatch):
+    from lecturehub.booking import browser
+    seen = {}
+
+    class Fake:
+        @staticmethod
+        def run(action, stop=None):
+            seen.update(action)
+            return {"ok": True}
+
+    monkeypatch.setattr(browser, "aside_cli", Fake)
+    crew = [["가나", "20200001"], ["다라", "20200002"]]
+    # user_confirmed: the public edition books only what the user confirmed (booking/browser.py); the full one ignores it
+    result = browser.run({"action": "book", "companions": crew, "user_confirmed": True}, which="aside")
+    assert result["ok"] and seen["companions"] == crew  # rooms: full build only (test_booking)
+
+def test_gsr_prefers_aside_then_claude_in_chrome_then_says_what_is_missing():
+    from test_connections import connections, feature, tool_rows
+
+    keys = connections.status()
+    assert feature(tool_rows(aside=1, claude=1), keys, "gsr")["via"] == "aside"
+    fallback = feature(tool_rows(claude=1), keys, "gsr")
+    assert fallback["state"] == "fallback" and fallback["via"] == "chrome"
+    missing = feature(tool_rows(), keys, "gsr")
+    assert missing["state"] == "missing" and "Aside" in missing["hint"]
