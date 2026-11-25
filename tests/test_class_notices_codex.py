@@ -477,9 +477,7 @@ def test_NOTICE_CODEX_APP_closing_cancels_and_waits(tmp_path):
     assert api._end_background_ai(3.0) is True and waited == [3.0]
 
 
-def test_NOTICE_CODEX_APP_loop_passes_the_recording_check_and_the_stop(tmp_path, monkeypatch):
-    import time
-
+def test_NOTICE_CODEX_APP_round_passes_the_recording_check_and_the_stop(tmp_path, monkeypatch):
     from lecturehub.ui.app import Api
 
     seen = {}
@@ -497,8 +495,7 @@ def test_NOTICE_CODEX_APP_loop_passes_the_recording_check_and_the_stop(tmp_path,
 
     api = Api(SimpleNamespace(state=lambda: {"phase": "idle"}), Lib())
     monkeypatch.setattr(api, "_material_text_kick", lambda: "off")
-    monkeypatch.setattr(time, "sleep", lambda s: None)  # _notice_loop imports time inside
-    api._notice_loop(every_seconds=0)
+    api._notice_round()  # D-079: the minute scheduler runs this scan in its own worker
     assert seen["stop"] is api._notice_stop and seen["busy"] == api._busy
 
 

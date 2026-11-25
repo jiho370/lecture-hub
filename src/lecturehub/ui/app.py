@@ -253,6 +253,33 @@ class Api:
     def class_reminder_set(self, on):
         return self._backend.class_reminder_set(bool(on))
 
+    def reminders_get(self):
+        from lecturehub.index import reminders
+
+        prefs = reminders.preferences()
+        return {"ok": True, **prefs, "courses": [{"course": c.folder, "muted": c.folder in prefs["muted_courses"]}
+                                                for c in self._backend.ordered_courses()]}
+
+    def reminders_set(self, changes):
+        from lecturehub.index import reminders
+
+        try:
+            reminders.set_preferences(dict(changes or {}))
+            return self.reminders_get()
+        except (TypeError, ValueError, OSError) as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def today_briefing(self):
+        return self._library.today_briefing(_now())
+
+    def _reminder_tick(self, *, clock=None, toast=None):
+        try:
+            if toast is None:
+                from .notify import toast
+            self._library.reminder_tick(clock=clock or _now, toast=toast)
+        except Exception:  # noqa: BLE001 - optional, no recorder access or initialization
+            applog.swallowed("오늘 일정 알림")
+
     # connections (settings screen)
     def conn_status(self, check_login=False):
         return self._backend.conn_status(bool(check_login))
@@ -1310,7 +1337,9 @@ class Api:
 
     def _announce(self, result):
         """New notices: Windows notification + taskbar flash + the page's banner."""
-        added = [item for item in (result or {}).get("added") or [] if not item.get("seen")]
+        from lecturehub.index.reminders import audible
+
+        added = audible([item for item in (result or {}).get("added") or [] if not item.get("seen")])
         if not added:
             return
         def line(item):
@@ -1334,6 +1363,9 @@ class Api:
     def _tell_board(self, posts):
         """New eTL board posts, with or without files (user 2026-11-20): what was posted, by a Windows
         notification, and the page's banner (it shows the text until 확인함)."""
+        from lecturehub.index.reminders import audible
+
+        posts = audible(posts or [])
         if not posts:
             return
         def line(post):
@@ -1365,6 +1397,9 @@ class Api:
 
     def _tell_etl(self, news):
         """Windows notification + taskbar flash + the page's banner, the path of the other notices."""
+        from lecturehub.index.reminders import audible
+
+        news = audible(news or [])
         if not news:
             return
         kinds = {n.get("kind") for n in news}
@@ -1395,35 +1430,46 @@ class Api:
         return self._library.etl_board_seen(list(ids or []))
 
     def _notice_loop(self, every_seconds=600):
-        """Every 10 minutes: read lectures whose transcripts changed (and, with Codex, recent eTL announcements), once
-        a day the eTL course boards and every few hours the eTL assignment and file lists, telling what changed
-        (not while recording, AGENTS §2.7). The Google reading is network only, so it runs while recording; the Codex reading
-        starts a local CLI process, so it is not started while recording and a running one is cancelled when a
-        recording starts or the app closes (``busy``/``stop``, D-073). Recording start never waits for it (D-050)."""
+        """D-079: check local reminders each minute; start a notice scan every ten minutes.
+
+        A slow AI/network scan must not hold up reminders. Only one scan can run
+        at once; its existing busy/stop gates still apply (D-050, D-073).
+        """
         import time
 
-        time.sleep(30)  # after start-up (the calendar refresh reads once too)
+        if self._notice_stop.wait(30):  # after start-up (the calendar refresh reads once too)
+            return
+        worker, next_scan = None, 0.0
         while not self._quitting:
-            try:
-                self._announce(self._library.notices_scan(_now().date(), busy=self._busy, stop=self._notice_stop))
-            except Exception:  # noqa: BLE001 - tried again next round
-                applog.swallowed("수업 공지 읽기")
-            try:
-                if not self._busy() and hasattr(self._library, "etl_board_auto"):
-                    self._tell_board(self._library.etl_board_auto())
-            except Exception:  # noqa: BLE001 - tried again next round
-                applog.swallowed("게시판 읽기")
-            try:  # eTL lists when due (every few hours), then what changed is told (D-077); not while recording
-                if not self._busy() and hasattr(self._library, "etl_auto"):
-                    self._library.etl_auto()
-                    self._etl_news()
-            except Exception:  # noqa: BLE001 - tried again next round
-                applog.swallowed("eTL 목록 읽기")
-            try:  # AI app link: material text for newly indexed files (no-op when off, recording or nothing new)
-                self._material_text_kick()
-            except Exception:  # noqa: BLE001 - tried again next round
-                applog.swallowed("자료 글 준비")
-            time.sleep(every_seconds)
+            self._reminder_tick()  # D-079: local stored lists only, also while recording
+            if time.monotonic() >= next_scan and (worker is None or not worker.is_alive()):
+                worker = threading.Thread(target=self._notice_round, daemon=True)
+                worker.start()
+                next_scan = time.monotonic() + max(1, every_seconds)
+            if self._notice_stop.wait(min(60, max(1, every_seconds))):
+                return
+
+    def _notice_round(self):
+        """Existing class/eTL scan; optional AI/network work stays outside the minute timer."""
+        try:
+            self._announce(self._library.notices_scan(_now().date(), busy=self._busy, stop=self._notice_stop))
+        except Exception:  # noqa: BLE001 - tried again next round
+            applog.swallowed("수업 공지 읽기")
+        try:
+            if not self._busy() and hasattr(self._library, "etl_board_auto"):
+                self._tell_board(self._library.etl_board_auto())
+        except Exception:  # noqa: BLE001 - tried again next round
+            applog.swallowed("게시판 읽기")
+        try:  # eTL lists when due; not while recording
+            if not self._busy() and hasattr(self._library, "etl_auto"):
+                self._library.etl_auto()
+                self._etl_news()
+        except Exception:  # noqa: BLE001 - tried again next round
+            applog.swallowed("eTL 목록 읽기")
+        try:
+            self._material_text_kick()
+        except Exception:  # noqa: BLE001 - tried again next round
+            applog.swallowed("자료 글 준비")
 
     def _clova_loop(self, every_seconds=3600):
         """Weekly Clova check while the app is open (P-039, 사용자 결정 2026-11-06): looks every hour whether a

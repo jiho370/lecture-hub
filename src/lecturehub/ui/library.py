@@ -46,6 +46,20 @@ class Library:
         self._ensure()
         return closing(db.connect(self.path))
 
+    @_safe
+    def today_briefing(self, now) -> dict:
+        from lecturehub.index import reminders
+
+        with closing(db.connect_readonly(self.path, timeout=0.05)) as connection:
+            return reminders.today(connection, self.root, now)
+
+    def reminder_tick(self, *, clock, toast) -> None:
+        # D-050: never _ensure/index/upgrade here, even for a newly selected semester.
+        from lecturehub.index import reminders
+
+        with closing(db.connect_readonly(self.path, timeout=0.05)) as connection:
+            reminders.tick(connection, self.root, clock=clock, toast=toast)
+
     def _ensure(self) -> None:
         """Once per run, before the first use: build the library of a semester folder that has none yet (the
         window's setup only makes folders; before 2026-11-16 only the trial semester and the command line built
