@@ -43,6 +43,8 @@ def _no_real_confirmation_dialog(monkeypatch):
     from lecturehub.mcp import approve
 
     monkeypatch.setattr(approve, "dialog", lambda *args, **kwargs: approve.FAILED)
+    monkeypatch.setattr(approve, "notice", lambda *args, **kwargs: None)  # D-083 M1: the OK-only notice, never real
+    monkeypatch.setattr(approve, "_last_notice", [float("-inf")])
 
 
 @pytest.fixture(autouse=True)

@@ -110,9 +110,13 @@ class Server:
                 arguments = tools.check_arguments(name, params.get("arguments"),
                                                   writes.BY_NAME[name]["inputSchema"] if write else None)
             except tools.InvalidArguments as exc:
+                if write:  # D-083 review M1: a refused write counts too (no silent probing past the cap)
+                    self.burst.note()
                 return _error(request_id, INVALID_PARAMS, str(exc))
             payload, is_error = writes.run(name, arguments, self.written_by) if write else run_tool(name, arguments)
-            if write and not is_error and isinstance(payload, dict) and payload.get("change_id"):
+            # a change counts toward the 10-minute cap, and so does every refused write call (D-083 review M1: refusals
+            # before the dialog — a name, an overlap — must not let an AI app probe the timetable silently)
+            if write and (is_error or (isinstance(payload, dict) and payload.get("change_id"))):
                 self.burst.note()
         count = payload.get("count") if isinstance(payload, dict) else None
         applog.LOG.info("AI 앱 연결: %s · %s건%s", name, count if count is not None else "-", " · 거절/오류" if is_error else "")

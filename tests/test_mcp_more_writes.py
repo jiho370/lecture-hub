@@ -74,7 +74,7 @@ def test_MCP_MORE_001_set_timetable_merge_asks_shows_the_diff_and_writes_through
 
 def test_MCP_MORE_002_replace_keeps_courses_the_ai_app_cannot_see_and_a_new_course_stays_out_of_reach(library, monkeypatch):
     settings.set_ai_link_auto("set_timetable", True)
-    monkeypatch.setattr(approve, "dialog", lambda *a: pytest.fail("an automatic kind was asked about"))
+    fake = answer(monkeypatch, approve.ONCE, approve.ONCE)  # replace is asked about even when the kind is automatic (review H1)
     payload, is_error, _ = call("set_timetable", {"mode": "replace", "classes": [
         {"course": ALLOWED, "days": ["화", "목"], "start": "15:30", "end": "16:45"},
         {"course": NEW, "days": ["금"], "start": "09:00", "end": "10:15"}]})
@@ -84,11 +84,11 @@ def test_MCP_MORE_002_replace_keeps_courses_the_ai_app_cannot_see_and_a_new_cour
     # the new course is not allowed: a later replace leaves it alone, naming it answers like a hidden course
     payload, is_error, _ = call("set_timetable", {"mode": "replace", "classes": [
         {"course": ALLOWED, "days": ["월"], "start": "09:00", "end": "10:15"}]})
-    assert not is_error and NEW in table(library)
+    assert not is_error and NEW in table(library) and len(fake.shown) == 2, payload
     for name in (NEW, HIDDEN, "미분류"):
         refused, is_error, _ = call("set_timetable", {"mode": "merge", "classes": [
             {"course": name, "days": ["토"], "start": "09:00", "end": "10:00"}]})
-        assert is_error and refused == {"error": more_writes.NOT_FOR_AI.format(name=name)}
+        assert is_error and refused == {"error": more_writes.HIDDEN}, (name, refused)
     gone, is_error, _ = call("set_timetable", {"mode": "merge", "classes": [], "remove_courses": [HIDDEN]})
     assert is_error and gone == {"error": access.NOT_FOUND}
     missing, is_error, _ = call("set_timetable", {"mode": "merge", "classes": [], "remove_courses": ["없는 과목"]})
@@ -99,7 +99,7 @@ def test_MCP_MORE_003_overlap_with_a_hidden_course_does_not_name_it(library, mon
     settings.set_ai_link_auto("set_timetable", True)
     refused, is_error, _ = call("set_timetable", {"mode": "merge", "classes": [
         {"course": ALLOWED, "days": ["화"], "start": "13:30", "end": "14:00"}]})
-    assert is_error and refused == {"error": more_writes.OVERLAP_HIDDEN} and HIDDEN not in json.dumps(refused, ensure_ascii=False)
+    assert is_error and refused == {"error": more_writes.HIDDEN} and HIDDEN not in json.dumps(refused, ensure_ascii=False)
     bad, is_error, _ = call("set_timetable", {"mode": "merge", "classes": [
         {"course": ALLOWED, "days": ["월"], "start": "11:00", "end": "10:00"}]})
     assert is_error and "start가 end보다 앞" in bad["error"]
@@ -647,3 +647,131 @@ def test_MCP_MORE_054_the_app_reads_requests_with_its_own_engine_and_removes_the
     assert rescan_queue.pending(library) == []
     rescan_queue.drop_stale(library)
     assert list(rescan_queue.folder(library).glob("*.json")) == []
+
+
+# ------------------------------------------------------------------ review of 2026-11-25 (timetable)
+def test_MCP_MORE_060_review_H1_removals_are_never_folded_and_always_asked(library, monkeypatch):
+    many = [{"course": f"합성새과목 {n:02d}", "days": ["토"], "start": f"{8 + n // 2:02d}:{30 * (n % 2):02d}",
+             "end": f"{8 + n // 2:02d}:{30 * (n % 2) + 20:02d}"} for n in range(15)]
+    settings.set_ai_link_auto("set_timetable", True)
+    fake = answer(monkeypatch, approve.REJECT, approve.REJECT)
+    payload, is_error, _ = call("set_timetable", {"mode": "replace", "classes": many})
+    assert is_error and payload == {"error": approve.REJECTED}  # automatic, yet asked: it removes a course
+    lines = fake.shown[0]["body"].split("\n\n")[0].splitlines()
+    assert lines[1] == f"시간표에서 뺌: {ALLOWED} (폴더·녹음·자료는 그대로)", lines  # first, never folded
+    assert lines[-1] == "그 밖: 넣음 2건 더" and len([x for x in lines if x.startswith("넣음")]) == 13
+    fake.shown.clear()
+    payload, is_error, _ = call("set_timetable", {"mode": "merge", "classes": [], "remove_courses": [ALLOWED]})
+    assert is_error and len(fake.shown) == 1  # remove_courses: asked as well
+    monkeypatch.setattr(approve, "dialog", lambda *a: pytest.fail("a plain merge of an automatic kind was asked about"))
+    assert not call("set_timetable", MERGE)[1]
+    assert writes.ALWAYS_ASK["set_timetable"]({"mode": "merge", "classes": []}) is False
+    assert "매번" in writes.BY_NAME["set_timetable"]["description"]
+
+
+def test_MCP_MORE_061_review_M1_probing_counts_and_every_hidden_cause_reads_the_same(library, monkeypatch):
+    from test_mcp_write import _server
+
+    told = []
+    monkeypatch.setattr(approve, "notice", lambda title, text: told.append(text))
+    settings.set_ai_link_auto("set_timetable", True)
+    texts = set()
+    for classes in ([{"course": HIDDEN, "days": ["토"], "start": "09:00", "end": "10:00"}],  # a hidden name
+                    [{"course": ALLOWED, "days": ["화"], "start": "13:30", "end": "14:00"}],  # overlap with it
+                    [{"course": " 비밀과목  나 ", "days": ["토"], "start": "09:00", "end": "10:00"}]):
+        refused, is_error, _ = call("set_timetable", {"mode": "merge", "classes": classes})
+        assert is_error
+        texts.add(json.dumps(refused, ensure_ascii=False))
+    assert texts == {json.dumps({"error": more_writes.HIDDEN}, ensure_ascii=False)} and HIDDEN not in texts.pop()
+    assert len(told) == 1 and "보이지 않게 한 과목" in told[0] and HIDDEN not in told[0]  # once per minute
+    # every refused write counts toward the 10-minute cap
+    server = _server()
+    server.burst.limit = 3
+    for _ in range(3):
+        server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+            "name": "set_timetable", "arguments": {"mode": "merge", "classes": [
+                {"course": HIDDEN, "days": ["토"], "start": "09:00", "end": "10:00"}]}}})
+    reply = server.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+        "name": "set_timetable", "arguments": MERGE}})
+    assert writes.TOO_MANY in reply["result"]["content"][0]["text"]
+
+
+@pytest.mark.parametrize("name", ["비밀과목 나".replace("비밀", "비밀"), "NUL", "con.txt", "COM1", "aux", "LPT1", "녹음본",
+                                  "합성 폴더 있음"])
+def test_MCP_MORE_062_review_M2_case_reserved_and_existing_folder_names(library, monkeypatch, name):
+    (library / "합성 폴더 있음").mkdir()
+    settings.set_ai_link_auto("set_timetable", True)
+    refused, is_error, _ = call("set_timetable", {"mode": "merge", "classes": [
+        {"course": name, "days": ["토"], "start": "09:00", "end": "10:00"}]})
+    assert is_error, refused
+    assert not any(s.startswith("토") for s in table(library).get(name, []))
+    if name in ("비밀과목 나", "합성 폴더 있음"):
+        assert refused == {"error": more_writes.HIDDEN}  # an existing folder reads like a hidden course
+
+
+def test_MCP_MORE_063_review_M2_casefolded_names_and_no_folder_list_in_the_reply(library, monkeypatch):
+    from lecturehub.core import timetable as tt
+
+    (library / "Hydro Lab").mkdir()
+    (library / "시간표.csv").write_text(TABLE + "Hydro Lab,Hydro Lab,목,09:00,10:00\n", encoding="utf-8-sig")
+    settings.set_ai_link_auto("set_timetable", True)
+    refused, is_error, _ = call("set_timetable", {"mode": "merge", "classes": [
+        {"course": "hydro lab", "days": ["토"], "start": "09:00", "end": "10:00"}]})
+    assert is_error and refused == {"error": more_writes.HIDDEN}
+    payload, is_error, _ = call("set_timetable", MERGE)
+    assert not is_error and "new_folders" not in payload and "schedules" not in payload
+    for bad in ("NUL", "Com3.log", "녹음본", "전사본"):
+        with pytest.raises(tt.TimetableError):
+            tt.folder_name(bad)
+
+
+@pytest.mark.parametrize("name", ["합성\x00과목", "합성\x1b과목", "합성\u202e과목", "=HYPERLINK(1)", "+합성", "-합성", "@합성",
+                                  "합성[과목]", "합성\u200b과목"])
+def test_MCP_MORE_064_review_M3_control_format_and_formula_characters_are_refused(library, monkeypatch, name):
+    from lecturehub.core import timetable as tt
+
+    settings.set_ai_link_auto("set_timetable", True)
+    before = (library / "시간표.csv").read_bytes()
+    refused, is_error, _ = call("set_timetable", {"mode": "merge", "classes": [
+        {"course": name, "days": ["토"], "start": "09:00", "end": "10:00"}]})
+    assert is_error and "쓸 수 없는 글자" in refused["error"], refused
+    assert (library / "시간표.csv").read_bytes() == before
+    if name[0] not in "=+-@[" and "[" not in name:
+        with pytest.raises(tt.TimetableError):
+            tt.folder_name(name)
+
+
+def test_MCP_MORE_065_review_L2_fingerprint_follows_what_the_dialog_shows(library, monkeypatch):
+    from lecturehub.transcription.consent import ConsentStore
+
+    (library / "시간표.csv").write_text(TABLE + "합성 표만,합성 표만,목,09:00,10:00\n", encoding="utf-8-sig")
+    ConsentStore(library / "_lecturehub" / "consent.json").grant(access.PROVIDER, "합성 표만", 5, "n")
+
+    def user_withdraws():  # only in 시간표.csv: the replace would no longer remove it
+        ConsentStore(library / "_lecturehub" / "consent.json").revoke(access.PROVIDER, "합성 표만", 6)
+
+    answer(monkeypatch, approve.ONCE, during=user_withdraws)
+    payload, is_error, _ = call("set_timetable", {"mode": "replace", "classes": [
+        {"course": ALLOWED, "days": ["월"], "start": "09:00", "end": "10:15"}]})
+    assert is_error and payload == {"error": approve.CHANGED} and "합성 표만" in table(library)
+
+
+def test_MCP_MORE_066_review_L3_undo_waits_for_the_recording(library, monkeypatch):
+    settings.set_ai_link_auto("set_timetable", True)
+    payload, is_error, _ = call("set_timetable", MERGE)
+    assert not is_error
+    monkeypatch.setattr(more_writes, "recording_now", lambda root: True)
+    with pytest.raises(changes.WriteRefused, match="녹음 중"):
+        changes.undo(library, payload["change_id"])
+    assert table(library)[ALLOWED] == ["월 10:00~11:15"]
+
+
+def test_MCP_MORE_067_review_L6_a_rolled_back_write_leaves_no_backup(library, monkeypatch):
+    from lecturehub.index import ingest
+
+    settings.set_ai_link_auto("set_timetable", True)
+    monkeypatch.setattr(ingest, "sync_schedule", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("합성 실패")))
+    payload, is_error, _ = call("set_timetable", MERGE)
+    assert is_error
+    backups = library / "_lecturehub" / "backups"
+    assert not list(backups.glob("시간표_*.csv")) if backups.exists() else True

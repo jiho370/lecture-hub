@@ -578,9 +578,9 @@ def test_MCP_WRITE_073_a_closure_is_only_a_candidate_and_the_ai_app_cannot_confi
 def test_MCP_WRITE_074_writes_are_capped_per_process_and_per_day(library, monkeypatch):
     """Finding 3: Codex runs the tools without asking; a planted instruction must not rewrite a semester."""
     srv = _server()
-    srv.burst = writes.Burst(limit=3)
+    srv.burst = writes.Burst(limit=4)
     _, is_error, _ = call("delete_calendar_event", {"event_id": "없는일정"}, srv)
-    assert is_error  # a refused call does not count
+    assert is_error and len(srv.burst.times) == 1  # a refused call counts too (D-083 review M1: no silent probing)
     for n in range(3):
         payload, is_error, _ = call("add_calendar_event", {**ADD, "title": f"발표 {n}"}, srv)
         assert not is_error, payload

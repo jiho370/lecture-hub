@@ -98,6 +98,53 @@ def ask(kind: str, author: str, fields: list) -> str:
     return answer if answer in ANSWERS else FAILED
 
 
+# ------------------------------------------------------------------ D-083 review M1: a request that hit a hidden course
+HIDDEN_TITLE = "Lecture Hub — AI 앱의 요청을 막았습니다"
+HIDDEN_TEXT = ("{actor} 시간표를 바꾸려 했지만, AI 앱에 보이지 않게 한 과목(또는 그 폴더)과 겹쳐 아무것도 바꾸지 않았습니다. "
+               "직접 부탁한 일이 아니라면 AI 앱이 숨긴 과목을 알아내려는 것일 수 있습니다. 같은 일이 계속되면 설정 › AI › "
+               "AI 앱 연결에서 'AI 앱이 고칠 수 있게'를 끄세요.")
+NOTICE_EVERY_S = 60.0
+_last_notice = [float("-inf")]
+
+
+def tell_hidden(kind: str, author: str) -> bool:
+    """Tell the user — whatever the kind's automatic setting — that a request was refused because of a course the AI
+    app may not see. An [확인]-only notice, at most once per ``NOTICE_EVERY_S`` per process; True when shown."""
+    now = time.monotonic()
+    if now - _last_notice[0] < NOTICE_EVERY_S:
+        return False
+    _last_notice[0] = now
+    try:
+        notice(HIDDEN_TITLE, HIDDEN_TEXT.format(actor=actor(author)))
+    except Exception:  # noqa: BLE001 - the refusal stands either way
+        from lecturehub.core import applog
+
+        applog.LOG.error("AI 앱 연결: 알림 창 오류", exc_info=True)
+    return True
+
+
+def notice(title: str, text: str) -> None:
+    """The real notice: an OK-only message box, top-most, on its own thread so the AI app's reply is not held up;
+    it closes itself after two minutes (MessageBoxTimeoutW). Replaced in tests."""
+    if sys.platform != "win32":
+        return
+    import threading
+
+    def show() -> None:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        box = getattr(user32, "MessageBoxTimeoutW", None)
+        if box is None:
+            return
+        box.restype = ctypes.c_int
+        box.argtypes = [wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.UINT, wintypes.WORD, wintypes.DWORD]
+        box(None, text, title, 0x0 | 0x30 | 0x10000 | 0x40000, 0, 120_000)  # OK | ICONWARNING | SETFOREGROUND | TOPMOST
+
+    threading.Thread(target=show, name="lecturehub-ai-notice", daemon=False).start()
+
+
 # ------------------------------------------------------------------ the native dialog (replaced in tests)
 def dialog(title: str, instruction: str, body: str, timeout_s: float) -> str:
     """The real dialog: TaskDialogIndirect with three buttons, else MessageBox (Yes/No) with a timeout, else FAILED."""

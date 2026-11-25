@@ -181,6 +181,11 @@ class Refusal(Exception):
     """A write this tool will not do (not the AI app's event, already cancelled, ...); ``str()`` is the reply."""
 
 
+class HiddenConflict(Refusal):
+    """D-083 review M1: refused because of a course (or folder) the AI app may not see — one text that names nothing
+    and is the same for every such cause; the user is told on screen (``approve.tell_hidden``)."""
+
+
 # ------------------------------------------------------------------ helpers
 def _check_day(value: str, key: str = "date") -> None:
     try:
@@ -530,6 +535,7 @@ HANDLERS = {"add_calendar_event": add_calendar_event, "update_calendar_event": u
 # work done before the write connection is opened, on a read-only one (nothing slow under the write lock)
 PREPARE = {"save_note": prepare_note}
 FINGERPRINTS: dict = {}  # D-083 kinds: their own target check (filled from more_writes.py at the end of this module)
+ALWAYS_ASK: dict = {}  # D-083 review H1: name -> predicate(arguments); true = asked even when the kind is automatic
 
 
 def _midnight_ms() -> int:
@@ -688,7 +694,9 @@ def run(name: str, arguments: dict, written_by: str = DEFAULT_AUTHOR) -> tuple[d
         if name in PREPARE:
             _prepare(name, database, root, arguments, context)
         answer = None
-        approved = access.auto(name)  # D-080: a kind the user set to automatic is not asked about
+        # D-080: a kind the user set to automatic is not asked about — except a call that ALWAYS_ASK names (D-083
+        # review H1: removing courses from the timetable, or replacing it, is asked about every time)
+        approved = access.auto(name) and not (name in ALWAYS_ASK and ALWAYS_ASK[name](arguments))
         if not approved:
             preview = _preview(name, database, root, arguments, context)
             if preview is not None:  # nothing open, nothing locked while the person decides
@@ -722,6 +730,9 @@ def run(name: str, arguments: dict, written_by: str = DEFAULT_AUTHOR) -> tuple[d
         return {"error": str(exc)}, True
     except NotFound:
         return {"error": access.NOT_FOUND}, True
+    except HiddenConflict as exc:
+        approve.tell_hidden(name, written_by)
+        return {"error": str(exc)}, True
     except (InvalidArguments, Refusal, changes.WriteRefused) as exc:
         return {"error": str(exc)}, True
     except db.SchemaTooNewError:
@@ -760,3 +771,4 @@ BY_NAME.update({tool["name"]: tool for tool in _more.DEFINITIONS})
 HANDLERS.update(_more.HANDLERS)
 PREPARE.update(_more.PREPARE)
 FINGERPRINTS.update(_more.FINGERPRINTS)
+ALWAYS_ASK.update(_more.ALWAYS_ASK)

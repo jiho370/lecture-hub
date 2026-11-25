@@ -3589,7 +3589,7 @@
       `<option value="ask"${k.auto ? "" : " selected"}>묻기</option><option value="auto"${k.auto ? " selected" : ""}>자동</option></select></label>`).join("");
     const autoBlock = kinds.length ? `<div class="pick-head"><b>바꾸기 전에 묻기</b><span><button class="ghost" data-a="ailink-auto-all"${kinds.every((k) => k.auto) || kindOff ? " disabled" : ""}>모두 자동</button>` +
       `<button class="ghost" data-a="ailink-auto-reset"${kinds.some((k) => k.auto) ? "" : " disabled"}>모두 다시 묻기</button></span></div>${autoRows}` +
-      `<small>묻기: AI 앱이 바꾸려 할 때마다 Lecture Hub가 화면에 확인 창을 띄웁니다(50초 안에 고르지 않으면 바꾸지 않음). 확인 창에서 [이 종류는 앞으로 자동]을 누르거나 여기서 '자동'으로 바꾼 종류는 묻지 않고 바로 바꿉니다.</small>` : "";
+      `<small>묻기: AI 앱이 바꾸려 할 때마다 Lecture Hub가 화면에 확인 창을 띄웁니다(50초 안에 고르지 않으면 바꾸지 않음). 확인 창에서 [이 종류는 앞으로 자동]을 누르거나 여기서 '자동'으로 바꾼 종류는 묻지 않고 바로 바꿉니다. 시간표에서 과목을 빼거나 시간표 전체를 바꾸는 요청은 '자동'이어도 항상 묻습니다.</small>` : "";
     // ChatGPT · Codex first (D-073); the paste-in texts fold together for other apps
     return `<h5>AI 앱 연결</h5><div class="ailink">
       <label class="dlg-check"><input type="checkbox" data-ailink${L.enabled ? " checked" : ""}> ChatGPT(Edu)·Codex, Claude 같은 AI 앱이 고른 과목의 수업 자료를 읽게 하기 (MCP)</label>
