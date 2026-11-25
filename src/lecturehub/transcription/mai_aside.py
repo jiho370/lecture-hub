@@ -86,7 +86,7 @@ def serve(path: Path) -> Iterator[str]:
 
 def _send(path: Path, *, execute: Callable | None, exe: str | None, stop) -> dict:
     """One chunk through one browser run → the script's RESULT (or an error dict)."""
-    from lecturehub.booking import aside_cli
+    from lecturehub.core import aside_cli
 
     with serve(path) as url:
         script = build(path.name, url)
@@ -123,7 +123,7 @@ def run(job: Job, deps: Deps, *, execute: Callable | None = None, stop=None,
 
     Safe to run again: chunks with a result (imported or in the inbox) are skipped. ``execute`` stands in for the
     browser in tests (script → stdout or error dict)."""
-    from lecturehub.booking import aside_cli
+    from lecturehub.core import aside_cli
 
     say = say or (lambda text: None)
     consent = job.state.get("consent") or {}

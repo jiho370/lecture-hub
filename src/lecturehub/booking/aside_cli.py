@@ -8,12 +8,11 @@ Aside에 가져온 Chrome 프로필을 쓴다. 로그인이 풀려 있으면 nss
 from __future__ import annotations
 
 import json
-import os
-import re
-import shutil
-import subprocess
-import time
+import subprocess  # noqa: F401 - existing adapter/test integration path
 from pathlib import Path
+
+from lecturehub.core import aside_cli as transport
+from lecturehub.core.aside_cli import find_aside
 
 from . import claude_cli
 
@@ -21,20 +20,6 @@ TIMEOUT_S = 150  # aside repl 자체 제한이 120초
 ENTRY = claude_cli.ENTRY
 FLOOR_LIST = "https://k-rsv.snu.ac.kr/NEW_SNU_BOOKING/pc/booking/floorList"
 SSO_LOGIN = claude_cli.SSO_LOGIN
-ANSI = re.compile(r"\x1b\[[0-9;]*m")
-
-
-def find_aside() -> str | None:
-    override = os.environ.get("LECTUREHUB_ASIDE_EXE")
-    if override:
-        return override
-    if os.environ.get("PYTEST_CURRENT_TEST"):  # tests never drive the real browser/booking site
-        return None
-    found = shutil.which("aside")
-    if found:
-        return found
-    local = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "Aside" / "CLI" / "current" / "aside.exe"
-    return str(local) if local.is_file() else None
 
 
 def build_script(action: dict, core: Path = claude_cli.CORE_JS) -> str:
@@ -102,48 +87,15 @@ def build_script(action: dict, core: Path = claude_cli.CORE_JS) -> str:
     return js + "\nexit\n"
 
 
+def execute(args: list[str], script: str, *, timeout: int, stop=None):
+    return transport.execute(args, script, timeout=timeout, stop=stop, stop_process=claude_cli._stopped)
+
+
 def parse_output(stdout: str) -> dict:
-    """``aside repl`` 출력(색 코드·안내 줄 포함)에서 마지막 RESULT 줄을 꺼낸다. 종료 코드는 오류여도 0이라 보지 않는다."""
-    text = ANSI.sub("", stdout or "")
-    at = text.rfind("RESULT:")
-    brace = text.find("{", at) if at >= 0 else -1
-    if brace < 0:
-        errors = [ln.strip() for ln in text.splitlines() if "Error" in ln or "[error" in ln]
-        detail = (errors[0] if errors else text.strip()[-200:]) or "출력 없음"
-        return {"ok": False, "error": "Aside가 결과를 돌려주지 않았습니다: " + detail[:200]}
-    try:
-        result, _ = json.JSONDecoder().raw_decode(text[brace:])
-    except ValueError:
-        return {"ok": False, "error": "결과 JSON이 깨졌습니다: " + text[brace:brace + 200]}
-    if not isinstance(result, dict):
-        return {"ok": False, "error": "결과 형식이 다릅니다"}
+    result = transport.parse_output(stdout)
     if isinstance(result.get("bookings"), list):
         result["bookings"] = claude_cli.expand_bookings(result["bookings"])
     return result
-
-
-def execute(args: list[str], script: str, *, timeout: int, stop=None):
-    """aside를 창 없이 낮은 우선순위로 실행하고 스크립트를 stdin으로 준다. ``(stdout, stderr, returncode)`` 또는 오류 dict."""
-    flags = claude_cli.CREATE_NO_WINDOW | claude_cli.BELOW_NORMAL_PRIORITY if os.name == "nt" else 0
-    try:
-        proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                encoding="utf-8", errors="replace", creationflags=flags)
-    except OSError as exc:
-        return {"ok": False, "error": f"Aside를 실행하지 못했습니다: {exc}"}
-    deadline = time.monotonic() + timeout
-    pending = script  # communicate() takes input only on the first call; retries keep the output
-    while True:
-        try:
-            stdout, stderr = proc.communicate(input=pending, timeout=0.5)
-            return stdout, stderr, proc.returncode
-        except subprocess.TimeoutExpired:
-            pending = None
-            if stop is not None and stop.is_set():
-                claude_cli._stopped(proc)
-                return {"ok": False, "stopped": True, "error": "사용자가 중지했습니다"}
-            if time.monotonic() > deadline:
-                claude_cli._stopped(proc)
-                return {"ok": False, "error": f"Aside가 {max(timeout, 0) // 60 or 1}분 안에 끝내지 못했습니다"}
 
 
 def run(action: dict, *, timeout: int = TIMEOUT_S, stop=None) -> dict:
