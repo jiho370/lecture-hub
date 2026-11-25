@@ -579,6 +579,9 @@ def test_MCP_MORE_052_rescan_reject_automatic_caps_and_undo_while_waiting(librar
     assert changes.undo(library, payload["change_id"])["ok"] and queued(library) == []
     with pytest.raises(changes.WriteRefused):
         changes.undo(library, payload["change_id"])
+    again, is_error, _ = call("request_notice_rescan", {"lecture_id": "a1"})  # once per lecture per day (review H2)
+    assert is_error and again == {"error": more_writes.RESCAN_LECTURE_TODAY} and queued(library) == []
+    monkeypatch.setattr(more_writes, "_rescans_today", lambda root: [])  # as if on another day
     payload, _, _ = call("request_notice_rescan", {"lecture_id": "a1"})
     from lecturehub.mcp import rescan_queue
 
@@ -602,6 +605,8 @@ def test_MCP_MORE_053_rescan_consent_withdrawn_while_the_dialog_was_open(library
            during=lambda: ConsentStore(library / "_lecturehub" / "consent.json").revoke("codex_notices", ALLOWED, 6))
     payload, is_error, _ = call("request_notice_rescan", {"lecture_id": "a1"})
     assert is_error and queued(library) == []
+    assert "ChatGPT Edu (Codex)(으)로 보내는 것이 허용되어 있지 않아" in payload["error"], payload
+    assert ALLOWED in payload["error"] and "수업 중 공지 찾기" in payload["error"]
 
 
 def test_MCP_MORE_054_the_app_reads_requests_with_its_own_engine_and_removes_them(library, monkeypatch):
@@ -628,9 +633,10 @@ def test_MCP_MORE_054_the_app_reads_requests_with_its_own_engine_and_removes_the
 
     fake = SimpleNamespace(root=library, notices_scan=scan)
     result = Library.notices_requested(fake, date(2026, 11, 25), busy=lambda: False, stop=threading.Event())
-    assert calls == [(True, ["a1"]), (True, ["a2"])]  # each through the app's ordinary reading, forced, one lecture
+    assert calls == [(True, ["a1"]), (True, ["a2"])]  # each through the app's reading, one lecture, switches checked
     assert result["read"] == 1 and result["added"][0]["summary"] == "합성 휴강"
     assert queued(library) == ["a2"]  # another reading was running: stays for the next minute
+    assert rescan_queue.read_today(library) == ["a1"]  # counted toward the per-day limits (review H2)
     calls.clear()
     Library.notices_requested(fake, date(2026, 11, 25), busy=lambda: True, stop=threading.Event())
     assert calls == [] and queued(library) == ["a2"]  # nothing is read while recording
@@ -647,6 +653,63 @@ def test_MCP_MORE_054_the_app_reads_requests_with_its_own_engine_and_removes_the
     assert rescan_queue.pending(library) == []
     rescan_queue.drop_stale(library)
     assert list(rescan_queue.folder(library).glob("*.json")) == []
+
+
+@pytest.mark.parametrize("off", ["notices", "link", "write", "course"])
+def test_MCP_MORE_055_review_H2_a_request_is_dropped_when_a_switch_is_off_at_reading_time(library, monkeypatch, off):
+    import threading
+    from datetime import date
+    from types import SimpleNamespace
+
+    from lecturehub.index import class_notices
+    from lecturehub.mcp import rescan_queue
+    from lecturehub.transcription.consent import ConsentStore
+    from lecturehub.ui.library import Library
+
+    rescan_queue.add(library, "a1", "c1", ALLOWED)
+    if off == "notices":
+        class_notices.set_enabled(False)
+    elif off == "link":
+        settings.set_ai_link(False)
+    elif off == "write":
+        settings.set_ai_link_write(False)
+    else:
+        ConsentStore(library / "_lecturehub" / "consent.json").revoke(access.PROVIDER, ALLOWED, 9)
+    fake = SimpleNamespace(root=library, notices_scan=lambda *a, **k: pytest.fail("read after the switch went off"))
+    result = Library.notices_requested(fake, date(2026, 11, 25), busy=lambda: False, stop=threading.Event())
+    assert result["dropped"] == ["a1"] and queued(library) == [] and rescan_queue.read_today(library) == []
+
+
+def test_MCP_MORE_056_review_H2_one_per_lecture_and_ten_per_day(library, monkeypatch):
+    import threading
+    from datetime import date
+    from types import SimpleNamespace
+
+    from lecturehub.mcp import rescan_queue
+    from lecturehub.ui.library import Library
+
+    allow_codex(library)
+    settings.set_ai_link_auto("request_notice_rescan", True)
+    # request time: ten lectures asked today already
+    monkeypatch.setattr(more_writes, "_rescans_today", lambda root: [f"other{n}" for n in range(rescan_queue.PER_DAY)])
+    payload, is_error, _ = call("request_notice_rescan", {"lecture_id": "a1"})
+    assert is_error and payload == {"error": more_writes.RESCAN_DAY_FULL.format(n=10)} and queued(library) == []
+    monkeypatch.setattr(more_writes, "_rescans_today", lambda root: [])
+    for n in range(rescan_queue.PER_DAY):
+        rescan_queue.mark_read(library, f"other{n}")
+    payload, is_error, _ = call("request_notice_rescan", {"lecture_id": "a1"})  # queued, then ...
+    assert not is_error
+    read = []
+    fake = SimpleNamespace(root=library, notices_scan=lambda *a, **k: read.append(1) or {"ok": True})
+    result = Library.notices_requested(fake, date(2026, 11, 25), busy=lambda: False, stop=threading.Event())
+    assert read == [] and result["dropped"] == ["a1"]  # ... the app enforces the day's limit again
+    (rescan_queue.folder(library) / rescan_queue.DONE).unlink()
+    rescan_queue.mark_read(library, "a1")
+    payload, is_error, _ = call("request_notice_rescan", {"lecture_id": "a1"})
+    assert is_error and payload == {"error": more_writes.RESCAN_LECTURE_TODAY}
+    rescan_queue.add(library, "a1", "c9", ALLOWED)
+    result = Library.notices_requested(fake, date(2026, 11, 25), busy=lambda: False, stop=threading.Event())
+    assert read == [] and result["dropped"] == ["a1"]  # read once today already
 
 
 # ------------------------------------------------------------------ review of 2026-11-25 (timetable)

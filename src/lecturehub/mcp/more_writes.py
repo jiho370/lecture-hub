@@ -715,13 +715,29 @@ RESCAN_OFF = ("Lecture Hub 앱의 '수업 중 공지 찾기'가 꺼져 있어 �
               "켜면 요청할 수 있습니다.")
 RESCAN_FULL = "다시 찾기 요청이 이미 {n}개 기다리고 있습니다. Lecture Hub 앱이 그것들을 읽은 뒤 다시 요청하세요."
 RESCAN_EMPTY = "이 회차에는 아직 전사가 없어 다시 찾을 것이 없습니다."
+RESCAN_LECTURE_TODAY = "이 회차는 오늘 이미 다시 찾기를 요청했습니다. 한 회차는 하루에 한 번까지입니다. 내일 다시 요청하세요."
+RESCAN_DAY_FULL = ("오늘은 다시 찾기를 이미 {n}번 요청해 더 요청하지 않았습니다(하루 {n}번까지, 사용자의 ChatGPT·Google "
+                   "사용량을 지키기 위해). 내일 다시 요청하세요.")
+
+
+def _rescans_today(root: Path) -> list[str]:
+    """Lecture ids of the rescan requests that landed today (the change log; voided ones did not land)."""
+    from .writes import _midnight_ms
+
+    every = changes.records(root)
+    void = {r.get("void_of") for r in every if r.get("void_of")}
+    since = _midnight_ms()
+    return [str((r.get("undo") or {}).get("lecture_id")) for r in every
+            if r.get("tool") == "request_notice_rescan" and r.get("id") not in void
+            and isinstance(r.get("at_ms"), int) and r["at_ms"] >= since]
 
 DEFINITIONS.append(
     _tool("request_notice_rescan", "수업 중 공지 다시 찾기",
           "허용한 과목의 한 회차 전사에서 수업 중 공지(휴강·보강·시험·과제 마감 등)를 Lecture Hub 앱이 다시 찾게 요청합니다. "
           "이 도구는 요청만 남기고, 실행 중인 앱이 몇 분 안에 앱의 '수업 중 공지 찾기' 엔진과 그 과목에 이미 있는 전송 허용으로 "
           "읽습니다. 찾은 일정은 앱 달력에 '확인 전 후보'로 들어갑니다(이 도구의 답에는 결과가 없습니다). 녹음 중이면 녹음이 끝난 뒤 "
-          "읽습니다. " + _UNDO + " " + _UNTRUSTED,
+          "읽습니다. 한 회차는 하루에 한 번, 모두 합쳐 하루 10번까지만 요청할 수 있고, 앱이 읽을 때 수업 중 공지 찾기·AI 앱 연결이 "
+          "꺼졌거나 과목 허용이 거두어졌으면 읽지 않고 버립니다. " + _UNDO + " " + _UNTRUSTED,
           {"type": "object", "additionalProperties": False, "required": ["lecture_id"],
            "properties": {"lecture_id": {"type": "string", "minLength": 1, "maxLength": 100,
                                          "description": "회차 id(list_lectures의 lecture_id)"}}},
@@ -745,8 +761,14 @@ def _rescan_plan(connection: sqlite3.Connection, gate: Gate, arguments: dict) ->
     if not any(t["segments"] for t in lectures._transcripts(connection, lecture[0])):
         raise Refusal(RESCAN_EMPTY)
     already = rescan_queue.is_pending(gate.root, lecture[0])
-    if not already and rescan_queue.count(gate.root) >= rescan_queue.MAX_PENDING:
-        raise Refusal(RESCAN_FULL.format(n=rescan_queue.MAX_PENDING))
+    if not already:
+        if rescan_queue.count(gate.root) >= rescan_queue.MAX_PENDING:
+            raise Refusal(RESCAN_FULL.format(n=rescan_queue.MAX_PENDING))
+        asked = _rescans_today(gate.root)  # review H2: one per lecture and PER_DAY in all, per day
+        if lecture[0] in asked or lecture[0] in rescan_queue.read_today(gate.root):
+            raise Refusal(RESCAN_LECTURE_TODAY)
+        if len(asked) >= rescan_queue.PER_DAY:
+            raise Refusal(RESCAN_DAY_FULL.format(n=rescan_queue.PER_DAY))
     return {"lecture_id": lecture[0], "course": course, "date": lecture[2], "label": item.get("label") or "",
             "engine": name, "already": already}
 

@@ -15,6 +15,43 @@ from pathlib import Path
 
 MAX_PENDING = 5              # requests waiting at once; one more is refused until the app has read some
 STALE_MS = 2 * 86_400_000    # a request the app did not get to in two days is dropped (the app was not opened)
+PER_DAY = 10                 # D-083 review H2: lectures read again on request per day, in all
+DONE = "done.jsonl"          # the app's own record of what it read on request (not *.json: never taken for a request)
+
+
+def today() -> str:
+    from datetime import datetime
+
+    return datetime.now().astimezone().date().isoformat()
+
+
+def read_today(root: Path) -> list[str]:
+    """Lecture ids the app read again on request today (one line per reading in ``done.jsonl``)."""
+    day, found = today(), []
+    try:
+        lines = (folder(root) / DONE).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    for line in lines:
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(item, dict) and item.get("day") == day and isinstance(item.get("lecture_id"), str):
+            found.append(item["lecture_id"])
+    return found
+
+
+def mark_read(root: Path, lecture_id: str) -> None:
+    """Put one reading on record (today's lines only are kept)."""
+    day = today()
+    keep = [json.dumps({"lecture_id": x, "day": day}, ensure_ascii=False) for x in read_today(root)]
+    keep.append(json.dumps({"lecture_id": lecture_id, "day": day}, ensure_ascii=False))
+    path = folder(root) / DONE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(DONE + ".tmp")
+    temp.write_text("\n".join(keep) + "\n", encoding="utf-8")
+    os.replace(temp, path)
 
 
 def folder(root: Path) -> Path:
