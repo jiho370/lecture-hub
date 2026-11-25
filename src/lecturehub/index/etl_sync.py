@@ -8,6 +8,10 @@ never in the course folder or the repository, and is never logged.
 Courses are matched by the timetable (시간표.csv 과목 → 폴더): eTL names look like
 "2026-2 도시계획론 (001)". The file this writes is what ``calendar_events.import_etl`` already reads
 (add / update due date; nothing is deleted). A run at most every ``MIN_INTERVAL_S`` unless forced.
+
+Since 2026-11-25 (D-077) each item also carries my own submission state (``etl_submissions.clean``: state, times,
+missing/late/excused, names and sizes of the handed-in files) and the assignment's allowed file extensions. Scores
+and grades are not kept: the owner chose not to read them.
 """
 from __future__ import annotations
 
@@ -25,6 +29,8 @@ from pathlib import Path
 
 from lecturehub.core import etl_site
 from lecturehub.core.textio import read_text_any
+
+from . import etl_submissions
 
 BASE = etl_site.DEFAULT  # SNU's eTL; the site in use is etl_site.base() (another school's Canvas, 2026-11-20)
 KEYRING_SERVICE, KEYRING_NAME = "lecturehub", "etl-canvas"
@@ -150,12 +156,23 @@ def fetch_assignments(root: Path, token: str, fetch: Fetch = _http) -> dict:
             unmatched.append(subject)
             continue
         courses += 1
-        for item in _all(fetch, f"{site}/api/v1/courses/{course['id']}/assignments?per_page=100&order_by=due_at", token):
+        # include[]=submission (D-077): my own submission state comes with each assignment; etl_submissions.clean
+        # keeps the state, the times, missing/late/excused and the handed-in files' names and sizes — no score or grade
+        url = f"{site}/api/v1/courses/{course['id']}/assignments?per_page=100&order_by=due_at&include[]=submission"
+        for item in _all(fetch, url, token):
             if not item.get("published", True) or not item.get("due_at"):
                 continue
             due = datetime.fromisoformat(str(item["due_at"])).astimezone(KST)
-            items.append({"id": f"etl:{item['id']}", "course": folder, "title": str(item.get("name") or "").strip(),
-                          "due": due.strftime("%Y-%m-%dT%H:%M"), "url": item.get("html_url")})
+            row = {"id": f"etl:{item['id']}", "course": folder, "title": str(item.get("name") or "").strip(),
+                   "due": due.strftime("%Y-%m-%dT%H:%M"), "url": item.get("html_url")}
+            submission = etl_submissions.clean(item.get("submission"))
+            if submission is not None:
+                row["submission"] = submission
+            allowed = [str(x).strip().lower().lstrip(".")[:20] for x in item.get("allowed_extensions") or []
+                       if isinstance(x, str) and x.strip()]
+            if allowed:
+                row["allowed_extensions"] = allowed[:30]
+            items.append(row)
     return {"items": items, "courses": courses, "unmatched": unmatched}
 
 
