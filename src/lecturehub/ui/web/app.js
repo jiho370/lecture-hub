@@ -876,7 +876,8 @@
   }
   /* eTL submission state on a calendar row (D-077): handed-in rows never reach the grid (the backend lists them under
      "submitted"); a missing one is drawn red as 누락 */
-  const evMissing = (e) => !!(e.submission && e.submission.state === "missing");
+  // a missing one is red only on the day its due passed; from the next day it is an ordinary past item (lapsed)
+  const evMissing = (e) => !!(e.submission && e.submission.state === "missing" && !e.submission.lapsed);
   const evClass = (e) => `ev k-${e.kind}${e.source === "etl" ? " etl" : ""}${evMissing(e) ? " missing" : ""}`;
   const evLabel = (e) => evMissing(e) ? "누락" : e.kind_label;
   // "N시간 전에 받은 정보": how old the stored eTL lists are, where assignments are shown (works offline)

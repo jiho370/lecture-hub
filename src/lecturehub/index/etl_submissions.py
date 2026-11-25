@@ -17,7 +17,7 @@ this module in its lean process.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 KST = timezone(timedelta(hours=9))
@@ -157,13 +157,31 @@ def states(root: Path) -> dict[str, dict]:
     return out
 
 
-def annotate(view: dict, root: Path) -> dict:
+def _due_day(due) -> date | None:
+    """The day (Korean time) an eTL due falls on, or None when it cannot be read."""
+    try:
+        stamp = datetime.fromisoformat(str(due or "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return (stamp.replace(tzinfo=KST) if stamp.tzinfo is None else stamp.astimezone(KST)).date()
+
+
+def lapsed(due, today: date) -> bool:
+    """A missing assignment is told only on the day its due passed (user 2026-11-25): from the next day on it is
+    not "to do" any more (and may well be a team task a teammate handed in), so it no longer shows as 누락."""
+    day = _due_day(due)
+    return day is not None and day < today
+
+
+def annotate(view: dict, root: Path, today: date | None = None) -> dict:
     """The calendar view (``calendar_events.month_view``) with eTL submission states applied, in place.
 
     Rows of submitted/graded/excused assignments leave ``events`` and ``upcoming`` and are listed once each in
-    ``submitted``; every other eTL assignment row gets ``submission`` (missing ones are drawn red as 누락). Also
-    ``missing`` (every missing assignment of the stored list, newest due first, for the 누락 list wherever its date
-    is) and ``etl_at`` (when eTL was last read, for "N시간 전에 받은 정보")."""
+    ``submitted``; every other eTL assignment row gets ``submission`` (missing ones are drawn red as 누락 on the day
+    the due passed; from the next day on ``submission["lapsed"]`` is set and they are drawn as ordinary past items).
+    Also ``missing`` (missing assignments whose due was today, for the 누락 list) and ``etl_at`` (when eTL was last
+    read, for "N시간 전에 받은 정보")."""
+    today = today or datetime.now(KST).date()
     known = states(root)
     done: dict[str, dict] = {}
     for key in ("events", "upcoming"):
@@ -172,6 +190,8 @@ def annotate(view: dict, root: Path) -> dict:
             found = known.get(str(row.get("source_ref") or "")) if row.get("source") == "etl" \
                 and row.get("kind") == "assignment" else None
             if found:
+                if found["state"] == "missing" and lapsed(row.get("date"), today):
+                    found = {**found, "lapsed": True}
                 row["submission"] = found
                 if found["done"]:
                     done.setdefault(row["id"], row)
@@ -182,7 +202,7 @@ def annotate(view: dict, root: Path) -> dict:
     missing = []
     for item in items(root):
         found = summary(item)
-        if found and found["state"] == "missing":
+        if found and found["state"] == "missing" and not lapsed(item.get("due"), today):
             missing.append({"id": item["id"], "course": item.get("course"), "title": item.get("title"),
                             "due": item.get("due"), "url": item.get("url")})
     view["missing"] = sorted(missing, key=lambda m: str(m.get("due") or ""), reverse=True)

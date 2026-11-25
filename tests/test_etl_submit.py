@@ -132,8 +132,12 @@ def test_ETL_SUB_002_handed_in_leaves_the_calendar_missing_is_listed_and_late_is
     late = next(r for r in view["submitted"] if r["title"] == "채점된 과제")
     assert late["submission"]["late"] is True and late["submission"]["label"] == "제출함"
     missing_row = next(r for r in view["events"] if r["title"] == "안 낸 과제")
-    assert missing_row["submission"]["state"] == "missing"
-    assert [m["title"] for m in view["missing"]] == ["안 낸 과제"]
+    # due 11/18, today 11/20: told on its day only, now an ordinary past item (user 2026-11-25)
+    assert missing_row["submission"]["state"] == "missing" and missing_row["submission"]["lapsed"] is True
+    assert view["missing"] == []
+    on_the_day = Library(root).calendar(2026, 11, date(2026, 11, 18))
+    assert [m["title"] for m in on_the_day["missing"]] == ["안 낸 과제"]
+    assert "lapsed" not in next(r for r in on_the_day["events"] if r["title"] == "안 낸 과제")["submission"]
     assert isinstance(view["etl_at"], float)
     assert "submission" not in next(r for r in view["events"] if r["title"] == "제출 안 받는 과제")
 
@@ -449,7 +453,9 @@ def test_ETL_SUB_003_missing_wins_and_graded_without_a_hand_in_stays_on_the_cale
     view = Library(root).calendar(2026, 11, TODAY)
     upcoming = {r["title"]: r for r in view["upcoming"]}
     assert upcoming["채점만 된 과제"]["submission"]["label"] == "채점됨 · 제출 기록 없음"
-    assert [m["title"] for m in view["missing"]] == ["누락 채점 과제"] and view["submitted"] == []
+    assert view["missing"] == [] and view["submitted"] == []  # due passed before today: no longer told (user 11/25)
+    on_the_day = Library(root).calendar(2026, 11, date(2026, 11, 19))  # 2026-11-18T14:59:59Z is 11/19 in Korea
+    assert [m["title"] for m in on_the_day["missing"]] == ["누락 채점 과제"] and on_the_day["submitted"] == []
 
 
 def test_ETL_NEWS_005_no_baseline_before_a_good_fetch_and_a_new_course_starts_silent(root):

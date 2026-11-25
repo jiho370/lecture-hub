@@ -747,7 +747,7 @@ class Library:
         from lecturehub.index import etl_submissions
 
         # D-077: handed-in eTL assignments leave the grid and lists (kept under "제출함"), missing ones say 누락
-        return etl_submissions.annotate(view, self.root)
+        return etl_submissions.annotate(view, self.root, today if isinstance(today, date) else None)
 
     @_safe
     def calendar_add(self, values: dict) -> dict:
