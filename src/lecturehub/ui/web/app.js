@@ -892,25 +892,94 @@
     `${e.submission && e.submission.late ? ` · <b class="late">늦게 냄</b>` : ""}${e.submission && e.submission.submitted_at ? ` · ${esc(e.submission.submitted_at.slice(5).replace("-", "/").replace("T", " "))} 냄` : ""}</small></span></div>`;
   const missingRow = (m) => `<div class="td miss" data-cands="1"><span class="dd missing">누락</span>` +
     `<span class="what">${m.course ? esc(m.course) + " · " : ""}${esc(m.title)}<small>${m.due ? esc(mdText(m.due.slice(0, 10))) + " " + esc(m.due.slice(11, 16)) + " 마감 · " : ""}eTL에서 아직 안 냄</small></span></div>`;
+  const TODAY_VIEW_KEY = "lh.todayView";
+  const todayView = () => ui.todayView || (ui.todayView = store.get(TODAY_VIEW_KEY, "week") === "today" ? "today" : "week");
+  function todayHeader(r) {
+    const week = todayView() === "week";
+    return `<div class="today-head"><h3>${week ? "이번 주" : "오늘"} <small>${esc(week && r?.start ? `${r.start.slice(5).replace("-", "/")} – ${r.end.slice(5).replace("-", "/")}` : r?.date || "")}</small></h3>` +
+      `<div class="today-tools">${week ? `<button data-week-step="-1" title="이전 주" aria-label="이전 주">${ic("left")}</button><button data-week-step="0" title="이번 주로 돌아가기">이번 주</button><button data-week-step="1" title="다음 주" aria-label="다음 주">${ic("right")}</button>` : ""}` +
+      `<div class="seg" aria-label="일정 보기"><button data-today-view="week" aria-pressed="${week}" class="${week ? "on" : ""}">이번 주</button><button data-today-view="today" aria-pressed="${!week}" class="${week ? "" : "on"}">오늘</button></div></div></div>`;
+  }
+  // A course keeps its colour across days, weeks, redraws and restarts. Ink stays
+  // on the app's theme tokens; the fixed palette supplies a translucent tint.
+  function weekColour(course) {
+    let h = 0;
+    for (const c of String(course || "")) h = (Math.imul(h, 31) + c.codePointAt(0)) >>> 0;
+    return ["76,135,92", "66,132,170", "173,113,56", "153,101,149", "61,142,140", "174,98,104"][h % 6];
+  }
+  function weekGrid(r) {
+    if (!r || !r.ok) return `<p class="hint">이번 주 일정을 불러오지 못했습니다.</p>`;
+    const span = r.end_ms - r.start_ms, pct = (ms) => (ms - r.start_ms) / span * 100;
+    const clock = (ms) => ms === 86400000 ? "24:00" : hhmm(ms);
+    const ticks = [];
+    for (let t = r.start_ms; t <= r.end_ms; t += 3600000) ticks.push(t);
+    const days = r.days || [], heads = days.map((d) => {
+      const when = new Date(`${d.date}T12:00:00`), label = `${"일월화수목금토"[when.getDay()]} ${Number(d.date.slice(8))}`;
+      const chips = (d.items || []).map((e) => {
+        const time = e.timed ? e.at.slice(11, 16) : "시각 미정", kind = ({ exam: "시험", quiz: "퀴즈", assignment: "마감", report: "마감", presentation: "마감" })[e.kind] || "일정";
+        const full = `${e.course ? e.course + " · " : ""}${e.title} · ${kind} ${time}`;
+        return `<button class="week-chip ${["exam", "quiz"].includes(e.kind) ? "exam" : "due"}" data-day="${esc(d.date)}" title="${esc(full)}"><span>${esc(e.title)}</span><small>${esc(kind)} ${esc(time)}</small></button>`;
+      }).join("");
+      return `<div class="week-day-head${d.date === r.date ? " is-today" : ""}"><b>${esc(label)}${d.date === r.date ? " · 오늘" : ""}</b>${chips}</div>`;
+    }).join("");
+    const columns = days.map((d) => {
+      // Put simultaneous classes beside one another, sharing a lane count only
+      // within their overlapping group; ordinary classes keep the full width.
+      const classes = [...(d.classes || [])].filter((c) => c.end_ms > c.start_ms).sort((a, b) => a.start_ms - b.start_ms);
+      const placed = []; let group = [], ends = [], until = -1;
+      const flush = () => { group.forEach((p) => placed.push({ ...p, lanes: ends.length })); group = []; ends = []; };
+      classes.forEach((c) => {
+        if (c.start_ms >= until) flush();
+        let lane = ends.findIndex((end) => end <= c.start_ms); if (lane < 0) lane = ends.length;
+        ends[lane] = c.end_ms; group.push({ c, lane }); until = Math.max(c.end_ms, group.length === 1 ? c.end_ms : until);
+      }); flush();
+      const blocks = placed.map(({ c, lane, lanes }) => {
+        const changed = ["보강", "시간변경", "대체"].includes(c.kind), cancelled = c.kind === "휴강";
+        const time = `${clock(c.start_ms)}–${clock(c.end_ms)}`, title = `${c.course} · ${time}${c.room ? " · " + c.room : ""} · ${c.kind || "정규"}${c.note ? " · " + c.note : ""}`;
+        return `<button class="week-class${cancelled ? " cancelled" : ""}${changed ? " changed" : ""}" data-course="${esc(c.course)}" title="${esc(title)}" style="--course-rgb:${weekColour(c.course)};top:${pct(c.start_ms)}%;height:${(c.end_ms - c.start_ms) / span * 100}%;left:${lane / lanes * 100}%;width:${100 / lanes}%">` +
+          `<strong>${esc(c.course)}</strong>${cancelled || changed ? `<span class="week-kind">${esc(c.kind)}</span>` : ""}${c.room ? `<small>${esc(c.room)}</small>` : ""}<small>${esc(time)}</small></button>`;
+      }).join("");
+      const now = d.date === r.date && r.now_ms >= r.start_ms && r.now_ms < r.end_ms ? `<div class="week-now" style="top:${pct(r.now_ms)}%" title="현재 ${esc(clock(r.now_ms))}"></div>` : "";
+      return `<div class="week-day${d.date === r.date ? " is-today" : ""}" data-week-day="${esc(d.date)}">${ticks.map((t) => `<i class="week-rule" style="top:${pct(t)}%"></i>`).join("")}${blocks}${now}</div>`;
+    }).join("");
+    return `<div class="week-grid" style="--week-days:${days.length}"><div class="week-corner">시간</div>${heads}<div class="week-axis">${ticks.map((t) => `<span style="top:${pct(t)}%">${esc(clock(t))}</span>`).join("")}</div>${columns}</div>` +
+      (days.every((d) => !d.classes.length) ? `<p class="hint week-empty">이 주에는 등록된 수업이 없습니다.</p>` : "");
+  }
   function todayCard(r) {
-    if (!r || !r.ok) return `<h3>오늘</h3><p class="hint">오늘 일정을 불러오지 못했습니다.</p>`;
+    const header = todayHeader(r);
+    if (todayView() === "week") return header + weekGrid(r);
+    if (!r || !r.ok) return header + `<p class="hint">오늘 일정을 불러오지 못했습니다.</p>`;
     const classes = (r.classes || []).map((c) => `<li>${esc(hhmm(c.start_ms))} ${esc(c.course)}${c.kind !== "정규" ? ` · ${esc(c.kind)}` : ""}</li>`).join("");
     const event = (e) => `<li>${esc(e.at.slice(5, 10).replace("-", "/"))}${e.timed ? ` ${esc(e.at.slice(11, 16))}` : " · 시각 미정"} ${esc(e.course || "")} · ${esc(e.title)}</li>`;
-    return `<h3>오늘 <small>${esc(r.date)}</small></h3><div class="today-columns">` +
+    return header + `<div class="today-columns">` +
       `<section><b>수업 ${(r.classes || []).length}개</b><ul>${classes || "<li>오늘은 수업이 없습니다</li>"}</ul></section>` +
       `<section><b>24시간 안 마감</b><ul>${(r.dues || []).map(event).join("") || "<li>남은 마감이 없습니다</li>"}</ul></section>` +
       `<section><b>7일 안 시험·퀴즈</b><ul>${(r.exams || []).map(event).join("") || "<li>예정된 시험이 없습니다</li>"}</ul></section></div>`;
   }
   async function refreshTodayCard() {
-    if (ui.view !== "home" || !api.today_briefing) return;
-    let r;
-    try { r = await api.today_briefing(); } catch (_) { r = null; }
     if (ui.view !== "home") return;
-    $("todayCard").innerHTML = todayCard(r);
+    const mode = todayView(), request = ui.todayRequest = (ui.todayRequest || 0) + 1;
+    let r;
+    try { r = mode === "week" ? await api.week_view(ui.weekOffset || 0) : await api.today_briefing(); } catch (_) { r = null; }
+    if (ui.view !== "home" || request !== ui.todayRequest) return;
+    const el = $("todayCard");
+    el.classList.toggle("with-week", mode === "week");
+    el.innerHTML = todayCard(r);
     if (r && r.ok && r.date !== ui.info.today_iso) {
       ui.info.today_iso = r.date; ui.home = null;
       renderHome();
     }
+  }
+  async function todayCardClick(e) {
+    const t = e.target.closest("[data-today-view],[data-week-step],[data-course],[data-day]"); if (!t) return;
+    const d = t.dataset;
+    if (d.todayView) {
+      ui.todayView = d.todayView; ui.weekOffset = 0; store.set(TODAY_VIEW_KEY, d.todayView);
+      return refreshTodayCard();
+    }
+    if (d.weekStep !== undefined) { ui.weekOffset = +d.weekStep === 0 ? 0 : (ui.weekOffset || 0) + Number(d.weekStep); return refreshTodayCard(); }
+    if (d.course) return openToday(d.course);
+    if (d.day) { const [y, m] = d.day.split("-").map(Number); return openCalendar(y, m, { day: d.day }); }
   }
   async function renderHome() {
     const now = homeToday(), H = ui.home || (ui.home = { week: true, year: now.getFullYear(), month: now.getMonth() + 1 });
@@ -3020,6 +3089,7 @@
     $("homeNext").onclick = () => homeMonth(1);
     $("homeWeek").onclick = () => { ui.home = null; renderHome(); };
     $("homeAdd").onclick = () => openCalendar(ui.home.year, ui.home.month, { day: ui.info.today_iso });
+    $("todayCard").addEventListener("click", todayCardClick);
     $("homeGrid").addEventListener("click", (e) => {
       const ev = e.target.closest("[data-ev]"), day = e.target.closest("[data-day]");
       const [y, m] = day ? day.dataset.day.split("-").map(Number) : [ui.home.year, ui.home.month];  // the week view crosses months
