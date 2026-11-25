@@ -534,8 +534,142 @@ def undo_change(connection: sqlite3.Connection, root: Path, info: dict, reverts:
     return f"{info.get('date')} {info.get('change')}을(를) 뺐습니다(AI 앱이 넣기 전으로)."
 
 
+# ------------------------------------------------------------------ set_reminder_settings
+REMINDER_LABELS = {"deadlines": "과제 마감·시험 미리 알림", "briefing": "오늘 일정 아침 알림"}
+SETTINGS_UNREADABLE = ("Lecture Hub 설정 파일을 읽거나 쓰지 못해 바꾸지 않았습니다. Lecture Hub 앱의 설정 › 기본 › 알림에서 "
+                       "직접 바꿔 주세요.")
+_NAMES = {"type": "array", "maxItems": 30, "items": {"type": "string", "minLength": 1, "maxLength": 200}}
+
+DEFINITIONS.append(
+    _tool("set_reminder_settings", "알림 설정 바꾸기",
+          "Lecture Hub 앱의 Windows 알림 설정을 바꿉니다: deadlines(과제 마감·시험 미리 알림), briefing(오전 7시 이후 오늘 일정 한 번 "
+          "알리기)을 켜고 끄고, mute_courses의 과목은 알림을 끄고 unmute_courses의 과목은 다시 켭니다(허용한 과목만). 주지 않은 "
+          "것은 그대로 둡니다. 앱의 홈 화면에는 계속 보입니다. " + _UNDO + " " + _UNTRUSTED,
+          {"type": "object", "additionalProperties": False,
+           "properties": {"deadlines": {"type": "boolean", "description": "과제 마감·시험 미리 알림"},
+                          "briefing": {"type": "boolean", "description": "오늘 일정 아침 알림"},
+                          "mute_courses": {**_NAMES, "description": "알림을 끌 과목"},
+                          "unmute_courses": {**_NAMES, "description": "알림을 다시 켤 과목"}}},
+          destructive=False, idempotent=True))
+
+
+def _on_off(value: bool) -> str:
+    return "켬" if value else "끔"
+
+
+def _reminder_plan(gate: Gate, arguments: dict) -> dict:
+    from lecturehub.core import reminder_settings
+
+    mute, unmute = arguments.get("mute_courses", []), arguments.get("unmute_courses", [])
+    for key, names in (("mute_courses", mute), ("unmute_courses", unmute)):
+        if not isinstance(names, list) or len(names) > 30 or any(not isinstance(n, str) or not n.strip() for n in names):
+            raise InvalidArguments(f"{key}는 과목 이름 목록이어야 합니다")
+    if not any(k in arguments for k in ("deadlines", "briefing")) and not mute and not unmute:
+        raise InvalidArguments("바꿀 것(deadlines·briefing·mute_courses·unmute_courses)을 하나 이상 주세요")
+    folders: dict[str, bool] = {}
+    for names, value in ((mute, True), (unmute, False)):
+        for name in names:
+            course_id = gate.course_id(name)
+            if course_id is None:
+                raise NotFound
+            folder = gate.name(course_id)
+            if folders.get(folder, value) != value:
+                raise InvalidArguments(f"'{folder}'을(를) 끄면서 켜라고 했습니다. 하나만 주세요")
+            folders[folder] = value
+    current = reminder_settings.preferences_strict()
+    if current is None:
+        raise Refusal(SETTINGS_UNREADABLE)
+    before, after = {}, {}
+    for key in ("deadlines", "briefing"):
+        if key in arguments and arguments[key] != current[key]:
+            before[key], after[key] = current[key], arguments[key]
+    muted = set(current["muted_courses"])
+    for folder, value in folders.items():
+        if (folder in muted) != value:
+            before.setdefault("muted", {})[folder] = folder in muted
+            after.setdefault("muted", {})[folder] = value
+    prefs = {**current, **{k: v for k, v in after.items() if k != "muted"}}
+    prefs["muted_courses"] = sorted((muted | {f for f, v in after.get("muted", {}).items() if v})
+                                    - {f for f, v in after.get("muted", {}).items() if not v})
+    return {"current": current, "before": before, "after": after, "prefs": prefs}
+
+
+def _reminder_fields(plan: dict) -> list:
+    fields = [(f"{REMINDER_LABELS[k]} (지금 → 바꾼 뒤)", f"{_on_off(plan['before'][k])} → {_on_off(plan['after'][k])}")
+              for k in ("deadlines", "briefing") if k in plan["after"]]
+    for folder, value in plan["after"].get("muted", {}).items():
+        fields.append(("과목 알림 (지금 → 바꾼 뒤)", f"{folder}: {'끔' if not value else '켬'} → {'끔' if value else '켬'}"))
+    return fields
+
+
+def fingerprint_reminders(connection: sqlite3.Connection, gate: Gate, arguments: dict) -> str:
+    from lecturehub.core import reminder_settings
+
+    return _hash(["set_reminder_settings", reminder_settings.preferences_strict(), sorted(gate.courses.values())])
+
+
+def prepare_reminders(connection: sqlite3.Connection, gate: Gate, arguments: dict, context: Context) -> None:
+    plan = _reminder_plan(gate, arguments)
+    if not plan["after"]:
+        context.prepared = {"nothing": True}
+        return
+    context.prepared = {"fields": _reminder_fields(plan), "fingerprint": fingerprint_reminders(connection, gate, arguments)}
+
+
+def _reminder_reply(prefs: dict, gate: Gate) -> dict:
+    allowed = set(gate.courses.values())
+    return {"deadlines": prefs["deadlines"], "briefing": prefs["briefing"],
+            "muted_courses": [c for c in prefs["muted_courses"] if c in allowed]}  # never a course that is not allowed
+
+
+def set_reminder_settings(connection: sqlite3.Connection, gate: Gate, arguments: dict, context: Context) -> dict:
+    from lecturehub.core import settings
+
+    plan = _reminder_plan(gate, arguments)
+    if not plan["after"]:
+        return {"ok": True, **_reminder_reply(plan["current"], gate), "message": "이미 그 설정이라 바꾸지 않았습니다."}
+    if not settings.save_from_ai_strict("reminders", plan["prefs"]):
+        raise Refusal(SETTINGS_UNREADABLE)
+    previous = plan["current"]
+    context.on_fail.append(lambda: settings.save_from_ai_strict("reminders", previous))
+    parts = [f"{REMINDER_LABELS[k]} {_on_off(plan['after'][k])}" for k in ("deadlines", "briefing") if k in plan["after"]]
+    parts += [f"{f} 알림 {'끔' if v else '켬'}" for f, v in plan["after"].get("muted", {}).items()]
+    record = changes.entry("set_reminder_settings", None, "알림 설정: " + ", ".join(parts),
+                           {"kind": "settings", "before": plan["before"], "after": plan["after"]})
+    context.log.append(record)
+    return {"ok": True, "change_id": record["id"], **_reminder_reply(plan["prefs"], gate),
+            "message": "알림 설정을 바꿨습니다. 앱의 'AI가 바꾼 것'에서 되돌릴 수 있습니다."}
+
+
+def undo_reminders(connection: sqlite3.Connection, root: Path, info: dict, reverts: list) -> str:
+    """Put back each value the AI app changed that is still as it left it (the app's own settings write)."""
+    from lecturehub.core import reminder_settings
+
+    current = reminder_settings.preferences()
+    before, after = info.get("before") or {}, info.get("after") or {}
+    patch: dict = {}
+    for key in ("deadlines", "briefing"):
+        if key in after and current[key] == after[key]:
+            patch[key] = before.get(key)
+    muted = set(current["muted_courses"])
+    back = {f: was for f, was in (before.get("muted") or {}).items()
+            if (f in muted) == (after.get("muted") or {}).get(f)}
+    if back:
+        patch["muted_courses"] = sorted((muted | {f for f, was in back.items() if was}) - {f for f, was in back.items() if not was})
+    if not patch:
+        raise changes.WriteRefused(changes.CHANGED_SINCE)
+    reverts.append(lambda: reminder_settings.set_preferences(current))
+    reminder_settings.set_preferences(patch)
+    left = len([k for k in ("deadlines", "briefing") if k in after]) + len(after.get("muted") or {}) - \
+        len([k for k in patch if k != "muted_courses"]) - len(back)
+    return "알림 설정을 AI 앱이 바꾸기 전으로 되돌렸습니다." + (f" {left}개는 그 뒤에 바뀌어 그대로 두었습니다." if left else "")
+
+
 # ------------------------------------------------------------------ registry (writes.py merges these)
-HANDLERS = {"set_timetable": set_timetable, "add_schedule_change": add_schedule_change}
-PREPARE = {"set_timetable": prepare_timetable, "add_schedule_change": prepare_change}
-FINGERPRINTS = {"set_timetable": fingerprint_timetable, "add_schedule_change": fingerprint_change}
-UNDO = {"timetable": undo_timetable, "schedule_change": undo_change}
+HANDLERS = {"set_timetable": set_timetable, "add_schedule_change": add_schedule_change,
+            "set_reminder_settings": set_reminder_settings}
+PREPARE = {"set_timetable": prepare_timetable, "add_schedule_change": prepare_change,
+           "set_reminder_settings": prepare_reminders}
+FINGERPRINTS = {"set_timetable": fingerprint_timetable, "add_schedule_change": fingerprint_change,
+                "set_reminder_settings": fingerprint_reminders}
+UNDO = {"timetable": undo_timetable, "schedule_change": undo_change, "settings": undo_reminders}

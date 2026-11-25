@@ -417,3 +417,94 @@ def test_MCP_MORE_032_schedule_change_gate_arguments_reject_and_target_changed(l
     payload, is_error, _ = call("add_schedule_change", CHANGE)
     assert is_error and payload == {"error": approve.CHANGED}
     assert [e[2] for e in exceptions(library)] == ["대체"]
+
+
+# ------------------------------------------------------------------ set_reminder_settings
+def prefs() -> dict:
+    from lecturehub.core import reminder_settings
+
+    return reminder_settings.preferences()
+
+
+def test_MCP_MORE_040_reminders_dialog_shows_before_and_after_and_only_allowed_courses(library, monkeypatch):
+    from lecturehub.core import reminder_settings
+
+    reminder_settings.set_preferences({"muted_courses": [HIDDEN]})  # the user muted a course the AI app cannot see
+    fake = answer(monkeypatch, approve.ONCE)
+    payload, is_error, _ = call("set_reminder_settings", {"briefing": False, "deadlines": True, "mute_courses": [ALLOWED]})
+    assert not is_error, payload
+    assert fake.shown[0]["instruction"] == "알림 설정 바꾸기 — 허용할까요?"
+    body = fake.shown[0]["body"].splitlines()
+    assert "오늘 일정 아침 알림 (지금 → 바꾼 뒤): 켬 → 끔" in body, body
+    assert f"과목 알림 (지금 → 바꾼 뒤): {ALLOWED}: 켬 → 끔" in body
+    assert not any("마감" in line for line in body)  # deadlines was already on: not shown as a change
+    assert HIDDEN not in fake.shown[0]["body"] and HIDDEN not in json.dumps(payload, ensure_ascii=False)
+    assert prefs() == {"deadlines": True, "briefing": False, "muted_courses": sorted([ALLOWED, HIDDEN])}
+    assert payload["muted_courses"] == [ALLOWED]
+    # the same again: nothing to do, no dialog
+    monkeypatch.setattr(approve, "dialog", lambda *a: pytest.fail("asked about nothing"))
+    again, is_error, _ = call("set_reminder_settings", {"briefing": False, "mute_courses": [ALLOWED]})
+    assert not is_error and "이미" in again["message"] and len(changes.recent(library)) == 1
+
+
+@pytest.mark.parametrize("given,message", [(approve.REJECT, approve.REJECTED), (approve.TIMEOUT, approve.NO_ANSWER)],
+                         ids=["reject", "timeout"])
+def test_MCP_MORE_041_reminders_reject_or_timeout_changes_nothing(library, monkeypatch, given, message):
+    answer(monkeypatch, given)
+    payload, is_error, _ = call("set_reminder_settings", {"deadlines": False})
+    assert is_error and payload == {"error": message}
+    assert prefs()["deadlines"] is True and changes.recent(library) == []
+
+
+def test_MCP_MORE_042_reminders_gate_arguments_and_the_setting_changed_during_the_dialog(library, monkeypatch):
+    from lecturehub.core import reminder_settings
+
+    for course in (HIDDEN, "없는 과목"):
+        for key in ("mute_courses", "unmute_courses"):
+            payload, is_error, _ = call("set_reminder_settings", {key: [course]})
+            assert is_error and payload == {"error": access.NOT_FOUND}
+    bad, is_error, _ = call("set_reminder_settings", {})
+    assert is_error and "하나 이상" in bad["error"]
+    bad, is_error, _ = call("set_reminder_settings", {"mute_courses": [ALLOWED], "unmute_courses": [ALLOWED]})
+    assert is_error and "하나만" in bad["error"]
+    answer(monkeypatch, approve.ONCE, during=lambda: reminder_settings.set_preferences({"deadlines": False}))
+    payload, is_error, _ = call("set_reminder_settings", {"briefing": False})
+    assert is_error and payload == {"error": approve.CHANGED}
+    assert prefs() == {"deadlines": False, "briefing": True, "muted_courses": []}
+
+
+def test_MCP_MORE_043_reminders_automatic_caps_switch_and_undo(library, monkeypatch):
+    from lecturehub.core import reminder_settings
+
+    settings.set_ai_link_auto("set_reminder_settings", True)
+    monkeypatch.setattr(approve, "dialog", lambda *a: pytest.fail("asked about an automatic kind"))
+    payload, is_error, _ = call("set_reminder_settings", {"deadlines": False, "mute_courses": [ALLOWED]})
+    assert not is_error, payload
+    assert prefs() == {"deadlines": False, "briefing": True, "muted_courses": [ALLOWED]}
+    record = changes.records(library)[-1]
+    assert record["tool"] == "set_reminder_settings" and record["undo"]["kind"] == "settings"
+    result = changes.undo(library, payload["change_id"])
+    assert result["ok"] and prefs() == {"deadlines": True, "briefing": True, "muted_courses": []}
+    # a value the user changed afterwards is left alone; the others go back
+    payload, _, _ = call("set_reminder_settings", {"deadlines": False, "briefing": False})
+    reminder_settings.set_preferences({"briefing": True})
+    result = changes.undo(library, payload["change_id"])
+    assert "1개는" in result["message"] and prefs()["deadlines"] is True and prefs()["briefing"] is True
+    payload, _, _ = call("set_reminder_settings", {"deadlines": False})
+    reminder_settings.set_preferences({"deadlines": True})
+    with pytest.raises(changes.WriteRefused, match="그 뒤에 바뀐"):
+        changes.undo(library, payload["change_id"])
+    monkeypatch.setattr(writes, "DAILY", 0)
+    payload, is_error, _ = call("set_reminder_settings", {"deadlines": False})
+    assert is_error and payload == {"error": writes.TOO_MANY_TODAY}
+    monkeypatch.setattr(writes, "DAILY", 200)
+    settings.set_ai_link_write(False)
+    payload, is_error, _ = call("set_reminder_settings", {"deadlines": False})
+    assert is_error and payload == {"error": access.WRITE_OFF} and prefs()["deadlines"] is True
+
+
+def test_MCP_MORE_044_reminders_never_write_over_a_broken_settings_file(library, monkeypatch):
+    settings.set_ai_link_auto("set_reminder_settings", True)
+    monkeypatch.setattr(settings, "save_from_ai_strict", lambda key, value: False)
+    payload, is_error, _ = call("set_reminder_settings", {"deadlines": False})
+    assert is_error and payload == {"error": more_writes.SETTINGS_UNREADABLE} and changes.recent(library) == []
