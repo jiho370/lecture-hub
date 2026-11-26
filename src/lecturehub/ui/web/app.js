@@ -1199,10 +1199,11 @@
     const when = (n) => n.date ? `${dayText(n.date)}${n.date_precision === "approx" ? " 쯤" : ""}` : "날짜 미정";
     const who = { professor: "교수", ta: "조교", student: "학생" };
     const rows = list.slice(0, 4).map((n) => `<div class="nb-item" data-key="${esc(n.key)}">
-      <div class="nb-head"><b>${esc(n.course)} · ${esc(when(n))} · ${esc(n.kind_label)}</b><span class="nb-cert c-${esc(n.certainty)}">확신도 ${esc(n.certainty_label)}</span></div>
+      <div class="nb-head"><b>${esc(n.course)} ${esc(n.title || n.kind_label)} · ${esc(when(n))}</b><span class="nb-cert c-${esc(n.certainty)}">확신도 ${esc(n.certainty_label)}</span></div>
       <div class="nb-sum">${esc(n.summary)}</div>
       <div class="nb-quote">“${esc(n.quote)}”<small>${n.source === "etl" ? `eTL 공지 '${esc(n.ann_title || "")}' · ${esc(mdText((n.posted || n.lecture_date || "").slice(0, 10)))} 올림 · ChatGPT(Codex)가 읽음`
         : `${esc(mdText(n.lecture_date))} 수업 ${Math.floor((n.at_ms || 0) / 60000)}분경 · ${esc(n.engines.join("·"))}${who[n.speaker] ? " · " + who[n.speaker] : ""}`}</small></div>
+      ${n.already ? `<div class="nb-why nb-already">이미 달력에 반영돼 있음 — ${n.already.status === "confirmed" ? "확정" : "후보"} '${esc(n.already.title)}'</div>` : ""}
       ${n.date_reasoning ? `<div class="nb-why">날짜 근거: ${esc(n.date_reasoning)}</div>` : ""}
       ${n.stt_note ? `<div class="nb-why">잘못 들렸을 수 있음(추정): ${esc(n.stt_note)}</div>` : ""}
       <div class="nb-acts">${n.event_id && n.date ? `<button class="mini" data-nb-cal="${esc(n.key)}">달력에서 확정·무시</button>` : ""}<button class="mini" data-nb-seen="${esc(n.key)}">확인함</button></div></div>`).join("");
