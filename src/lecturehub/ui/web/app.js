@@ -1029,10 +1029,21 @@
     el.innerHTML = todayCard(r);
     setHomeMode(ui.homeMode);
     renderLive();
-    if (r && r.ok && r.date !== ui.info.today_iso) {
-      ui.info.today_iso = r.date; ui.home = null;
-      renderHome();
-    }
+    if (r && r.ok && r.date !== ui.info.today_iso) await dayRollover();
+  }
+  /* The start info (header date "11/25(수)", today's classes, today_iso) was read once at launch, so a window left open
+     past midnight kept showing yesterday (user 2026-11-26: "오늘 목요일인데 왜 수요일로"). Re-read it when the day changes. */
+  function localIso() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+  async function dayRollover() {
+    if (!ui.info || !ui.info.today_iso || localIso() === ui.info.today_iso) return;
+    const fresh = await api.init();
+    ui.info.date = fresh.date; ui.info.today = fresh.today; ui.info.today_iso = fresh.today_iso;
+    ui.home = null;
+    renderAll();
+    if (ui.view === "home") renderHome();
   }
   // Home, left side: one view at a time — the week (default on every start) or the month (user 2026-11-26).
   function setHomeMode(mode) {
@@ -4596,6 +4607,7 @@
     setInterval(single(loadNotices), 120000);  // the inbox file; app.py also pushes a new notice right away
     setInterval(single(loadEngines), 60000);  // use by running jobs, Pacific-midnight refill, Groq's rolling hour/day
     setInterval(single(refreshTodayCard), 60000);  // D-079: keep today's card current across midnight and due times
+    setInterval(single(dayRollover), 60000);  // the header date and today's classes too, on every screen (user 2026-11-26)
     setInterval(single(async () => { if (ui.view === "lecture") await renderLectureEngines(); }), 20000);  // job progress on the open lecture
     setInterval(single(async () => { await refreshCourse(); }), 60000);  // the class moves on
     await syncSelection();
