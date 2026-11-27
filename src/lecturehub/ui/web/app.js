@@ -967,9 +967,11 @@
       }); flush();
       const blocks = placed.map(({ c, lane, lanes }) => {
         const changed = ["보강", "시간변경", "대체"].includes(c.kind), cancelled = c.kind === "휴강";
-        const time = `${clock(c.start_ms)}–${clock(c.end_ms)}`, title = `${c.course} · ${time}${c.room ? " · " + c.room : ""} · ${c.kind || "정규"}${c.note ? " · " + c.note : ""}`;
-        return `<button class="week-class${cancelled ? " cancelled" : ""}${changed ? " changed" : ""}" data-course="${esc(c.course)}" title="${esc(title)}" style="--course-rgb:${weekColour(c.course)};top:${pct(c.start_ms)}%;height:${(c.end_ms - c.start_ms) / span * 100}%;left:${lane / lanes * 100}%;width:${100 / lanes}%">` +
-          `<strong>${esc(c.course)}</strong>${cancelled || changed ? `<span class="week-kind">${esc(c.kind)}${c.room ? ` · ${esc(c.room)}` : ""}</span>` : ""}<small class="week-time">${esc(time)}</small>${c.room && !(cancelled || changed) ? `<small class="week-room">${esc(c.room)}</small>` : ""}</button>`;
+        // a 휴강 found in class or in an eTL notice and not yet confirmed (user 2026-11-27)
+        const maybe = !cancelled && c.maybe_closed;
+        const time = `${clock(c.start_ms)}–${clock(c.end_ms)}`, title = `${c.course} · ${time}${c.room ? " · " + c.room : ""} · ${c.kind || "정규"}${c.note ? " · " + c.note : ""}${maybe ? " · 휴강일 수 있음(확정 전 후보: " + c.maybe_closed.title + ")" : ""}`;
+        return `<button class="week-class${cancelled ? " cancelled" : ""}${changed ? " changed" : ""}${maybe ? " maybe-closed" : ""}" data-course="${esc(c.course)}" title="${esc(title)}" style="--course-rgb:${weekColour(c.course)};top:${pct(c.start_ms)}%;height:${(c.end_ms - c.start_ms) / span * 100}%;left:${lane / lanes * 100}%;width:${100 / lanes}%">` +
+          `<strong>${esc(c.course)}</strong>${cancelled || changed ? `<span class="week-kind">${esc(c.kind)}${c.room ? ` · ${esc(c.room)}` : ""}</span>` : maybe ? `<span class="week-kind">휴강일 수 있음</span>` : ""}<small class="week-time">${esc(time)}</small>${c.room && !(cancelled || changed) ? `<small class="week-room">${esc(c.room)}</small>` : ""}</button>`;
       }).join("");
       const now = d.date === r.date && r.now_ms >= r.start_ms && r.now_ms < r.end_ms ? `<div class="week-now" style="top:${pct(r.now_ms)}%" title="현재 ${esc(clock(r.now_ms))}"></div>` : "";
       return `<div class="week-day${d.date === r.date ? " is-today" : ""}" data-week-day="${esc(d.date)}">${ticks.map((t) => `<i class="week-rule" style="top:${pct(t)}%"></i>`).join("")}${blocks}${now}</div>`;
@@ -1071,12 +1073,12 @@
     $("homeWeek").hidden = H.year === now.getFullYear() && H.month === now.getMonth() + 1;
     $("homeTitle").textContent = `${H.year}년 ${H.month}월`;
     if (!r.ok) { $("homeGrid").innerHTML = `<div class="hint">달력을 열 수 없습니다: ${esc(r.error)}</div>`; $("homeCandidates").hidden = true; renderTodo(null); return; }
-    const first = new Date(H.year, H.month - 1, 1), lead = (first.getDay() + 6) % 7;
+    const first = new Date(H.year, H.month - 1, 1), lead = first.getDay();  // Sunday first (user 2026-11-27)
     const days = [...Array(new Date(H.year, H.month, 0).getDate())].map((_, i) => new Date(H.year, H.month - 1, i + 1));
     $("home").style.setProperty("--month-min", `${Math.ceil((lead + days.length) / 7) * 32 + 144}px`);
     const byDay = {}; r.events.forEach((e) => { (byDay[e.date] = byDay[e.date] || []).push(e); });
     const exc = {}; r.exceptions.forEach((e) => { (exc[e.date] = exc[e.date] || []).push(e); });
-    let html = "월화수목금토일".split("").map((d) => `<div class="dow">${d}</div>`).join("") + "<div></div>".repeat(lead);
+    let html = "일월화수목금토".split("").map((d) => `<div class="dow">${d}</div>`).join("") + "<div></div>".repeat(lead);
     days.forEach((day, i) => {
       const iso = isoOf(day), d = day.getDate(), list = byDay[iso] || [];
       const label = `${d}`;
@@ -1100,9 +1102,11 @@
     // closures today: confirmed on the calendar (whole day) or a registered 휴강 exception
     const closed = (folder) => r && (r.events.some((e) => e.kind === "closure" && e.date === todayIso && e.date_precision === "day" && (!e.course || e.course === folder)) ||
       r.exceptions.some((e) => e.date === todayIso && e.kind === "휴강" && (!e.course_id || e.course === folder)));
+    // a 휴강 candidate for today, not confirmed yet (user 2026-11-27): said, not shown as a closure
+    const maybeClosed = (folder) => r && (r.candidates || []).some((e) => e.kind === "closure" && e.date === todayIso && (!e.course || e.course === folder));
     const classes = ui.info.today.map((s) => {
       const L = lectures[s.folder], [h, m] = s.start.split(":").map(Number), started = mins >= h * 60 + m;
-      const st = L ? (L.reviewable ? "복습 가능" : "녹음됨") : closed(s.folder) ? "휴강" : started ? "지금·지난 수업" : "예정";
+      const st = L ? (L.reviewable ? "복습 가능" : "녹음됨") : closed(s.folder) ? "휴강" : maybeClosed(s.folder) ? "휴강일 수 있음" : started ? "지금·지난 수업" : "예정";
       return `<div class="td" ${L ? `data-lecture="${L.id}"` : `data-course="${esc(s.folder)}"`}><span class="when num">${esc(s.start)}</span><span class="what">${esc(s.folder)}</span><span class="st">${st}</span></div>`;
     }).join("");
     const soon = r ? r.upcoming.filter((e) => e.d_day >= 0 && e.d_day <= 21) : [];
@@ -2571,12 +2575,12 @@
         return;
       }
       const first = new Date(state.year, state.month - 1, 1), days = new Date(state.year, state.month, 0).getDate();
-      const lead = (first.getDay() + 6) % 7;  // Monday first
+      const lead = first.getDay();  // Sunday first (user 2026-11-27: "일월화수목금토 순으로")
       const byDay = {};
       r.events.forEach((e) => { (byDay[e.date] = byDay[e.date] || []).push(e); });
       const exc = {};
       r.exceptions.forEach((e) => { (exc[e.date] = exc[e.date] || []).push(e); });
-      let html = "월화수목금토일".split("").map((d) => `<div class="dow">${d}</div>`).join("") + "<div></div>".repeat(lead);
+      let html = "일월화수목금토".split("").map((d) => `<div class="dow">${d}</div>`).join("") + "<div></div>".repeat(lead);
       for (let d = 1; d <= days; d++) {
         const iso = `${state.year}-${String(state.month).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
         const items = (byDay[iso] || []).slice(0, 3).map((e) => `<div class="${evClass(e)}" data-edit="${e.id}" title="${esc(e.title + (evMissing(e) ? " — 누락(eTL에서 아직 안 냄)" : "") + (e.date_precision === "approx" ? " — 날짜는 대략" : "") + (e.note ? " — " + e.note : ""))}">${e.start_ms !== null ? hhmm(e.start_ms) + " " : ""}${e.course ? esc(e.course) + " " : ""}${esc(evLabel(e))}</div>`).join("");

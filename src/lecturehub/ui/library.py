@@ -82,6 +82,15 @@ class Library:
                     room = re.search(r"(?:강의실|장소)\s*[:：]\s*([^;\n·]+)", c["note"])
                     if room:
                         c["room"] = room[1].strip()
+                # A 휴강 still waiting for [확정] marks the class "휴강일 수 있음" (user 2026-11-27: a closure found in
+                # class on 11/10 stayed a candidate, so the week showed the class as usual on the day)
+                maybe = connection.execute(
+                    "SELECT id, course_id, title FROM CalendarEvent WHERE status='candidate' AND kind='closure' "
+                    "AND date=? ORDER BY created_at", (day.isoformat(),)).fetchall()
+                for c in classes:
+                    hit = next((m for m in maybe if m[1] in (None, "", c["course_id"])), None)
+                    if hit and c["kind"] != "휴강":
+                        c["maybe_closed"] = {"event_id": hit[0], "title": hit[2]}
                 listed = [{**r, "at": r["at"].isoformat()} for r in rows if r["at"].date() == day]
                 if n < 5 or classes or listed:
                     days.append({"date": day.isoformat(), "classes": classes, "items": listed})
