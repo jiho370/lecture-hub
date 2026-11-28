@@ -197,6 +197,12 @@ class Api:
     def live_engine_set(self, engine):
         return self._backend.live_engine_set(str(engine or ""))
 
+    def correct_backend_get(self):
+        return self._backend.correct_backend_get()
+
+    def correct_backend_set(self, backend):
+        return self._backend.correct_backend_set(str(backend or ""))
+
     def lab_set(self, name, on):
         return self._backend.lab_set(str(name), bool(on))
 

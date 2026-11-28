@@ -355,6 +355,7 @@ class Backend:
         self.timetable_path = timetable or self.root / "시간표.csv"
         self.courses = load_courses(self.timetable_path, self.root)
         self._lock = threading.RLock()
+        self._correcting: set[str] = set()  # transcript ids being corrected now
         self._state: dict = {"phase": "idle", "probe": None, "status": None, "summary": None,
                              "bookmarks": [], "error": None, "attached": False, "transcription": None,
                              "link": None, "mai": None, "library_version": 0}
@@ -2557,6 +2558,53 @@ class Backend:
             return
         if any(r.get("state") == "registered" and not r.get("already") for r in results):
             self._bump_library()
+        for r in results:
+            if r.get("state") == "registered" and not r.get("already") and r.get("engine") == "gemini_transcribe":
+                self._maybe_correct(r.get("transcript_id"))
+
+    def _maybe_correct(self, transcript_id: str | None) -> None:
+        """A new Google transcript → a Sonnet-corrected copy beside it (user 2026-11-28), when 설정 has it on and
+        the course's consent is stored. Text only and remote, so it may run during class (below normal)."""
+        from lecturehub.core import settings
+
+        backend = settings.correct_backend()
+        if not transcript_id or backend == "off":
+            return
+        with self._lock:
+            busy = self._correcting
+            if transcript_id in busy:
+                return
+            busy.add(transcript_id)
+
+        def work():
+            try:
+                process = spawn([self.python, "-m", "lecturehub", "lecture", "correct", "--transcript", transcript_id,
+                                 "--backend", backend, "--auto", "--root", str(self.root)],
+                                stdout=subprocess.DEVNULL, below_normal=True)
+                process.wait()
+                if process.returncode == 0:
+                    self._bump_library()
+            except OSError:
+                applog.swallowed("전사 교정 시작")
+            finally:
+                with self._lock:
+                    busy.discard(transcript_id)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    # 전사 교정 방식 (user 2026-11-28): Claude Code(cli) or the Anthropic API, or off
+    def correct_backend_get(self) -> dict:
+        from lecturehub.core import settings
+
+        return {"ok": True, "backend": settings.correct_backend(), "choices": settings.CORRECT_BACKENDS}
+
+    def correct_backend_set(self, backend: str) -> dict:
+        from lecturehub.core import settings
+
+        try:
+            return {"ok": True, "backend": settings.set_correct_backend(str(backend))}
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
 
     def resume_jobs(self) -> list[str]:
         """At app start: register finished jobs, resume jobs whose quota wait is over or that stopped midway."""

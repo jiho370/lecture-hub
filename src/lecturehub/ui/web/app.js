@@ -3820,6 +3820,7 @@
       s.layout = await api.folder_layout_get();
       s.cleanup = await api.audio_cleanup_get();
       s.live = await api.live_engine_get();
+      s.correct = api.correct_backend_get ? await api.correct_backend_get() : null;
       s.about = await api.about();
       s.consents = await api.consent_list();
       s.ailink = await api.ai_link_status();
@@ -3871,7 +3872,7 @@
         permission: () => `<h5>과목별 녹음 허락</h5><p>녹음 허락과 외부 AI 전송 동의는 따로 확인합니다. 허락 상태는 이 학기 폴더에 저장합니다.</p>` +
           (permissionRows.length ? `<div class="pick-head"><b>과목 ${permissionRows.length}개</b>${pickAll("permission", s)}</div>${foldList("permission", permissionRows, "하나씩 고르기")}` : "<small>시간표에 과목을 먼저 추가하세요.</small>"),
         cleanup: () => `<h5>녹음 자동 정리</h5>${cleanupRow(s.cleanup)}`,
-        live: () => s.live ? `<h5>실시간 전사 엔진</h5><p>녹음 전사는 Groq(Whisper)와 Google(Gemini)의 무료 사용 한도 안에서 씁니다. 상단 전사 상태를 누르면 이 앱이 계산한 남은 양을 봅니다.</p><label class="permission-row">실시간 전사<select data-live-engine>${Object.entries(s.live.choices).map(([k, v]) => `<option value="${k}"${s.live.engine === k ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label><small>다음에 실시간 전사를 켤 때부터 적용됩니다. Chirp 3은 Google Cloud CLI 로그인과 프로젝트가 필요합니다.</small>` : "",
+        live: () => (s.live ? `<h5>실시간 전사 엔진</h5><p>녹음 전사는 Groq(Whisper)와 Google(Gemini)의 무료 사용 한도 안에서 씁니다. 상단 전사 상태를 누르면 이 앱이 계산한 남은 양을 봅니다.</p><label class="permission-row">실시간 전사<select data-live-engine>${Object.entries(s.live.choices).map(([k, v]) => `<option value="${k}"${s.live.engine === k ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label><small>다음에 실시간 전사를 켤 때부터 적용됩니다. Chirp 3은 Google Cloud CLI 로그인과 프로젝트가 필요합니다.</small>` : "") + (s.correct ? `<label class="permission-row">전사 교정<select data-correct-backend>${Object.entries(s.correct.choices).map(([k, v]) => `<option value="${k}"${s.correct.backend === k ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label><small>Google 전사가 끝나면 강의자료를 보고 Claude Sonnet으로 고친 사본 '(교정)'을 만들어 사용본으로 씁니다. 원본 전사는 그대로 둡니다. 애매한 곳은 파일 맨 아래 주석에 남깁니다. 과목마다 Claude 전송 동의가 있어야 자동으로 돌아갑니다.</small>` : ""),
         ai_engine: () => `<h5>AI 엔진</h5><p>Codex는 내 ChatGPT(Edu) 계정 한도 안에서 정리본과 수업 중 공지를 찾고 AI 앱을 연결합니다. 앱에서 별도 결제를 설정하지 않습니다. 녹음 전사는 Google/Groq 연결을 씁니다.</p>
           ${[["default", "기본"], ["notes", "정리본·HTML 도우미"]/* owner-room:start */, ["gsr_chat", "그스룸 지시 해석"]/* owner-room:end */]/* owner-room:start */.filter(([key]) => key !== "gsr_chat" || ed("gsr"))/* owner-room:end */.map(([key,label]) => `<label class="permission-row">${label}<select data-ai-feature="${key}">${(key === "default" ? [] : [["inherit", "기본값 따름"]]).concat(Object.entries(s.ai.choices)).map(([k,v]) => `<option value="${k}"${(s.ai.settings[key] || (key === "default" ? "codex" : "inherit")) === k ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`).join("")}
           ${s.ai.env_override ? `<small>환경 변수로 엔진이 고정되어 있습니다.</small>` : ""}`,
@@ -4028,6 +4029,7 @@
         }
         await load(); return;
       }
+      if (e.target.matches("[data-correct-backend]")) { const r = await api.correct_backend_set(e.target.value); toast(r.ok ? "전사 교정 방식을 바꿨습니다 · 다음 전사부터" : r.error); return; }
       if (e.target.matches("[data-live-engine]")) { const r = await api.live_engine_set(e.target.value); toast(r.ok ? "실시간 전사 엔진을 바꿨습니다 · 다음에 켤 때부터" : r.error); return; }
       const engine = e.target.closest("[data-ai-feature]");
       if (engine) { const r = await api.ai_select(engine.value, engine.dataset.aiFeature); if (!r.ok) toast(r.error); await load(); return; }

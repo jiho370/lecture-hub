@@ -680,7 +680,7 @@ function miniPage() {  // mini.html: its inline script against a stub page and a
       dayAttrs: (iso, today, count) => ` role="button" aria-label="${iso}, 일정 ${count}개"` };
     const names = Object.keys(env);
     const made = new Function(...names, helpers + cut(src, "  async function renderHome() {", "  function renderTodo(r) {") + '\nreturn {renderHome};')(...names.map((n) => env[n]));
-    for (const [year,month] of [[2026,11],[2027,2],[2026,4]]) {
+    for (const [year,month] of [[2026,11],[2026,2],[2026,8]]) {
       ui.home={year,month}; await made.renderHome();
       out[`${year}-${month}`]={html:elements.homeGrid.innerHTML,title:elements.homeTitle.textContent,min:elements.home.style['--month-min']};
     }
@@ -1439,12 +1439,12 @@ def test_UI_WEEK_004_five_columns_and_saturday_item(tmp_path):
 
 @needs_node
 def test_UI_WEEK_005_full_month_weeks_items_candidates_and_stale_response(tmp_path):
-    """D-081 / UI-WEEK-005: four, five and six complete weeks, compact items and existing day targets."""
+    """D-081 / UI-WEEK-005: four, five and six complete weeks (Sunday first: 2026-2, 2026-11, 2026-8), compact items and existing day targets."""
     view = {"ok": True, "today": "2026-11-25", "exceptions": [], "candidates": [{"id": "candidate"}],
             "events": [{"id": f"synthetic-{n}", "course": "합성과목 가", "date": "2026-11-25", "kind": "quiz",
                         "title": f"합성 일정 {n}", "kind_label": "퀴즈"} for n in range(5)]}
     seen = _node(tmp_path, "homemonth", view)
-    for key, days, minimum in (("2026-11", 30, "336px"), ("2027-2", 28, "272px"), ("2026-4", 30, "304px")):
+    for key, days, minimum in (("2026-11", 30, "304px"), ("2026-2", 28, "272px"), ("2026-8", 31, "336px")):
         assert seen[key]["html"].count('class="day') == days
         assert seen[key]["min"] == minimum
     html = seen["2026-11"]["html"]
@@ -1455,7 +1455,7 @@ def test_UI_WEEK_005_full_month_weeks_items_candidates_and_stale_response(tmp_pa
     assert html.count("<div") == html.count("</div>")  # entries are joined as elements, never cut mid-tag
     assert seen["candidates"] == "확인할 일정 후보 1건"
     assert seen["final_title"] == "2027년 2월" and seen["candidates_hidden"] and "합성 오류" in seen["error"]
-    assert seen["calls"] == [[2026,11],[2027,2],[2026,4]]
+    assert seen["calls"] == [[2026,11],[2026,2],[2026,8]]
 
 
 @needs_node
