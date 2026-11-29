@@ -9,7 +9,7 @@
 |---|---|
 | 버전 | 1.1.3 (`src/lecturehub/__init__.py`의 `__version__`이 유일한 위치) |
 | 공개 저장소 | `jiho370/lecturehub`, 태그 `v1.1.3`(커밋 `4a5d8cb`), GitHub 릴리스 있음(2026-11-29) |
-| Microsoft Store | 1.1.2 게시됨 (제품 ID `9NSZ9V0H0FBR`). 1.1.3은 올리지 않음(MSIX는 태그 빌드의 `LectureHub-store` 산출물) |
+| Microsoft Store | 1.1.2 게시됨 (제품 ID `9NSZ9V0H0FBR`). 1.1.3은 2026-11-29에 사용자가 Partner Center에 직접 올리고 수정도 반영했다고 함. 제출·인증 상태는 확인하지 않음 |
 | 개인 저장소 | `jiho370/lecture-hub`, `main` |
 | 사용자가 쓰는 앱(stable) | `C:\dev\lecture-hub-stable`, `5d81003`(1.1.3 이전). 갱신은 사용자가 말할 때. 기록은 `docs/runbooks/stable_release.md`의 마지막 줄 |
 | DB 스키마 | 9 |
@@ -21,7 +21,9 @@
 | 공개 저장소 CI | 동작함(무료) |
 | 공모전 | 마감 **2026-11-30** |
 
-1.1.3에서 공개판에 들어간 것: 전사 교정(과목별 동의, D-090), 홈 주간 시간표 개편(강의실·교수 표시, D-089), "휴강일 수 있음" 표시, 일요일 시작 월간 달력. Store에는 아직 1.1.2가 있다.
+1.1.3에서 공개판에 들어간 것: 전사 교정(과목별 동의, D-090), 홈 주간 시간표 개편(강의실·교수 표시, D-089), "휴강일 수 있음" 표시, 일요일 시작 월간 달력. Store에서 게시가 확인된 것은 1.1.2다.
+
+주간 시간표 글씨 크기는 칸 높이를 따른다. 창이 낮으면(예: 1440×720) 75분 수업 칸은 글씨가 줄고 3시간 수업 칸만 크게 남는다(1920×1080에서는 모두 크다). 사용자는 모두 큰 화면을 훨씬 좋게 봤다. 앱 코드는 고치지 않았다.
 
 ## 2. 남은 일
 
@@ -263,7 +265,8 @@ $env:PYTHONPATH='C:\dev\lh-main-tmp\src'; $p=Start-Process C:\dev\lecture-hub-st
 
 ## 10. 공모전
 
-- 소개 영상: `C:\dev\contest\소개영상_1129_113_2차.mp4`(1.1.3 기준, 자막만, 3분 42초). 사용자 지시로 '전사 교정'(Claude) 장면을 뺀 판. 이전 판(`소개영상_1129_113.mp4` 등)은 그대로 둠. 다시 만들 때: `ask_mcp.py`(필요할 때만) → `record.py 3`(고정 시계 `LH_VIDEO_NOW=2026-11-26T05:08:00+09:00`) → `compose.py` → `sheet.py` → `verify.py`
+- 소개 영상: `C:\dev\contest\소개영상_1129_113_3차.mp4`(1.1.3 기준, 자막만, 3분 42초). '전사 교정'(Claude) 장면을 빼고, 3시간 수업 칸 글씨를 다른 칸에 맞춘 판(다시 녹화하지 않고 `patch_week_font.py`로 화면만 바꿈). 이전 판은 그대로 둠.
+- Store용 트레일러: `C:\dev\contest\release_1.1.3\store_trailer_1.1.3.mp4`(59.9초, 1920×1080), 같은 폴더에 섬네일·16:9 대표 그림·"새로운 기능" 글. 만드는 법은 영상 키트의 `store_trailer.py`. 다시 만들 때: `ask_mcp.py`(필요할 때만) → `record.py 3`(고정 시계 `LH_VIDEO_NOW=2026-11-26T05:08:00+09:00`) → `compose.py` → `sheet.py` → `verify.py`
 - 서울대 ChatGPT Edu 활용 공모전(3차 접수 11/1~11/30, 비교과시스템 extra.snu.ac.kr). 권장 5쪽, 개인정보를 쓰지 않음. 세 문항: 문제 / ChatGPT Edu를 어떻게 활용 / 효과. 첨부는 선택. 같은 달 여러 건 제출 가능.
 - 파일: `C:\dev\contest\신청서_문체수정_1126.md`(원고) → `신청서_1126.hwpx`·`신청서_1126.pdf`(4쪽).
 - 한글 파일 다시 만들기: `python handoff_tools\hwpx_fill.py "%USERPROFILE%\Downloads\붙임 공모전 참가신청서 (1).hwpx" <원고.md> <출력.hwpx>` (`python-hwpx` 필요. PDF 변환은 한글 프로그램 필요)
