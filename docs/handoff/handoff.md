@@ -9,7 +9,7 @@
 |---|---|
 | 버전 | 1.1.3 (`src/lecturehub/__init__.py`의 `__version__`이 유일한 위치) |
 | 공개 저장소 | `jiho370/lecturehub`, 태그 `v1.1.3`(커밋 `4a5d8cb`), GitHub 릴리스 있음(2026-11-29) |
-| Microsoft Store | 1.1.2 게시됨 (제품 ID `9NSZ9V0H0FBR`). 1.1.3은 2026-11-29에 사용자가 Partner Center에 직접 올리고 수정도 반영했다고 함. 제출·인증 상태는 확인하지 않음 |
+| Microsoft Store | 1.1.2 게시됨 (제품 ID `9NSZ9V0H0FBR`). 1.1.3은 제출 5 **초안**(2026-11-29): MSIX는 사용자가 올렸고, "새로운 기능"(한·영)과 트레일러·16:9 대표 그림(한국어 목록만)을 넣어 저장함. "인증을 위해 제출"은 누르지 않음 |
 | 개인 저장소 | `jiho370/lecture-hub`, `main` |
 | 사용자가 쓰는 앱(stable) | `C:\dev\lecture-hub-stable`, `5d81003`(1.1.3 이전). 갱신은 사용자가 말할 때. 기록은 `docs/runbooks/stable_release.md`의 마지막 줄 |
 | DB 스키마 | 9 |
