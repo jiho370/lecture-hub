@@ -30,7 +30,7 @@
 - [ ] 신청서의 버전 문장을 GitHub 1.1.3 · Store 1.1.2 기준으로 고치기. 사용자가 한글 파일을 직접 고쳤는지 먼저 물어볼 것(다시 만들면 직접 고친 내용이 빠짐)
 - [ ] 개발 동기에 넣을 문단 초안(화면만 보면 알 수 있게 미리 갖춘다 → 수업 정보 재정리 → MCP로 쓰던 ChatGPT가 같은 기록을 읽음)을 보냈고 답을 기다리는 중. 사용자 동의 전에는 신청서를 고치지 않는다
 - [ ] Codex 데스크톱 앱에서 MCP 질문이 되는지 확인(§6.11). 사용자가 앱에서 직접 한 번 물어보면 됨
-- 영상의 '전사 교정' 장면은 Claude를 보여 준다. 공모전용에서 뺄지 사용자에게 알렸고 답은 없음
+- [ ] Codex 데스크톱 앱 시연 녹화(사용자 몫, 순서는 `C:\dev\contest\codex_녹화순서.txt`). 예시 폴더 `C:\dev\lecturehub-example`을 Codex 앱에서 열고 신뢰하면 예시 학기에만 연결된다(자료는 `C:\dev\lecturehub-example-data`, CLI로만 확인함). 녹화를 받으면 화면에 개인정보가 없는지 확인하고, 대기 시간을 잘라 영상의 Codex 장면과 바꾼다
 
 ### 다음 공개 버전을 내기 전에
 - [ ] `CHANGELOG.md`에 다음 버전 항목 쓰기
@@ -263,7 +263,7 @@ $env:PYTHONPATH='C:\dev\lh-main-tmp\src'; $p=Start-Process C:\dev\lecture-hub-st
 
 ## 10. 공모전
 
-- 소개 영상: `C:\dev\contest\소개영상_1129_113.mp4`(1.1.3 기준, 자막만, 약 4분). 이전 판(`소개영상_1129_3차.mp4` 등)은 그대로 둠. 다시 만들 때: `ask_mcp.py`(필요할 때만) → `record.py 3`(고정 시계 `LH_VIDEO_NOW=2026-11-26T05:08:00+09:00`) → `compose.py` → `sheet.py` → `verify.py`
+- 소개 영상: `C:\dev\contest\소개영상_1129_113_2차.mp4`(1.1.3 기준, 자막만, 3분 42초). 사용자 지시로 '전사 교정'(Claude) 장면을 뺀 판. 이전 판(`소개영상_1129_113.mp4` 등)은 그대로 둠. 다시 만들 때: `ask_mcp.py`(필요할 때만) → `record.py 3`(고정 시계 `LH_VIDEO_NOW=2026-11-26T05:08:00+09:00`) → `compose.py` → `sheet.py` → `verify.py`
 - 서울대 ChatGPT Edu 활용 공모전(3차 접수 11/1~11/30, 비교과시스템 extra.snu.ac.kr). 권장 5쪽, 개인정보를 쓰지 않음. 세 문항: 문제 / ChatGPT Edu를 어떻게 활용 / 효과. 첨부는 선택. 같은 달 여러 건 제출 가능.
 - 파일: `C:\dev\contest\신청서_문체수정_1126.md`(원고) → `신청서_1126.hwpx`·`신청서_1126.pdf`(4쪽).
 - 한글 파일 다시 만들기: `python handoff_tools\hwpx_fill.py "%USERPROFILE%\Downloads\붙임 공모전 참가신청서 (1).hwpx" <원고.md> <출력.hwpx>` (`python-hwpx` 필요. PDF 변환은 한글 프로그램 필요)
