@@ -26,6 +26,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from lecturehub.core.claude_code import find_claude, parse_envelope
 from lecturehub.parsers._blocks import NOTES_MARKER
 
 NOTES_SPLIT = "<<<주석>>>"
@@ -242,17 +243,9 @@ def check(original: str, corrected: str) -> str | None:
 
 
 # ------------------------------------------------------------------ backends
-def _find_claude() -> str | None:
-    from lecturehub.booking.claude_cli import find_claude
-
-    return find_claude()
-
-
 def ask_cli(prompt: str, model: str = CLI_MODEL, timeout: int = TIMEOUT_S) -> str:
     """Claude Code without tools, MCP or a saved session; the prompt goes in on stdin (too long for a command line)."""
-    from lecturehub.booking.claude_cli import parse_envelope
-
-    exe = _find_claude()
+    exe = find_claude()
     if not exe:
         raise CorrectionError("Claude Code(claude.exe)를 찾지 못했습니다. LECTUREHUB_CLAUDE_EXE로 경로를 지정하세요")
     args = [exe, "-p", "--model", model, "--output-format", "json", "--tools", "", "--no-session-persistence",

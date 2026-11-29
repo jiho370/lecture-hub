@@ -7,10 +7,11 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import subprocess
 import time
 from pathlib import Path
+
+from lecturehub.core.claude_code import find_claude, parse_envelope
 
 CORE_JS = Path(__file__).resolve().parent / "assets" / "gsr_core.js"
 TIMEOUT_S = 300
@@ -21,19 +22,6 @@ CHROME_TOOLS = ",".join(f"mcp__claude-in-chrome__{t}" for t in (
     "tabs_context_mcp", "tabs_create_mcp", "navigate", "computer", "javascript_tool", "tabs_close_mcp"))
 ENTRY = "https://k-rsv.snu.ac.kr/NEW_SNU_BOOKING/LibLogin2.jsp"
 SSO_LOGIN = "https://nsso.snu.ac.kr/sso/usr/snu/mfa/login/view"
-
-
-def find_claude() -> str | None:
-    override = os.environ.get("LECTUREHUB_CLAUDE_EXE")
-    if override:
-        return override
-    if os.environ.get("PYTEST_CURRENT_TEST"):  # tests never drive the real Chrome/booking site
-        return None
-    found = shutil.which("claude")
-    if found:
-        return found
-    local = Path.home() / ".local" / "bin" / "claude.exe"
-    return str(local) if local.is_file() else None
 
 
 def build_prompt(action: dict, core: Path = CORE_JS) -> str:
@@ -49,24 +37,6 @@ def build_prompt(action: dict, core: Path = CORE_JS) -> str:
 7. 마지막 줄에 정확히 `RESULT: ` 뒤에 5단계가 돌려준 JSON 문자열을 그대로 붙여 출력한다. 5단계에 이르지 못했으면 `RESULT: {{"ok":false,"error":"<어느 단계에서 왜>","login_required":<true 또는 false>}}`
 
 금지: 페이지 함수(seatBooking, cancleBooking, returnBooking) 호출 금지 — 확인 창이 떠서 브라우저가 멈춘다. /json/setCancelBooking 직접 호출 금지 — 예약취소와 같은 API다. 5단계는 한 번만 실행하고 실패해도 다시 실행하지 않는다. 비밀번호를 입력하지 않는다."""
-
-
-def parse_envelope(stdout: str) -> dict:
-    """``claude -p --output-format json`` 출력의 바깥 JSON: ``{ok, text, cost_usd}`` 또는 ``{ok: False, error}``."""
-    data = None
-    for line in reversed([ln for ln in (stdout or "").splitlines() if ln.strip()]):
-        try:
-            data = json.loads(line)
-            break
-        except ValueError:
-            continue
-    if not isinstance(data, dict):
-        return {"ok": False, "error": "Claude 출력을 읽지 못했습니다: " + (stdout or "").strip()[-200:]}
-    cost = data.get("total_cost_usd")
-    text = str(data.get("result") or "")
-    if data.get("is_error"):
-        return {"ok": False, "error": "Claude 실행 오류: " + text[-200:], "cost_usd": cost}
-    return {"ok": True, "text": text, "cost_usd": cost}
 
 
 def parse_output(stdout: str) -> dict:

@@ -69,6 +69,8 @@ def run(connection, root: Path, transcript_id: str, *, backend: str = "cli", mod
         ask = (lambda p: ask_cli(p, model)) if backend == "cli" else (lambda p: ask_api(p, model))
     slides, used = material_text(pack, text, ask=ask)
     result = correct_text(text, pack["course"], pack["date"], slides, ask, log)
+    if result.chunks and len(result.kept_raw) == result.chunks:  # a copy equal to the raw one would replace it in use
+        raise CorrectionError("교정하지 못했습니다. " + result.kept_raw[0].rsplit("|", 1)[-1].strip())
     out_dir = app_dir(root) / "out"
     output, n = out_dir / f"{Path(source_file).stem} (교정).txt", 2
     while output.exists():

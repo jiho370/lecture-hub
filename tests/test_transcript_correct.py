@@ -99,6 +99,9 @@ def test_CORR7_corrected_copy_is_registered_beside_the_raw_one_and_used(tmp_path
         raw_path = connection.execute("SELECT source_file FROM Transcript WHERE id=?",
                                       (google["transcript_id"],)).fetchone()[0]
         before = Path(raw_path).read_bytes()
+        with pytest.raises(correct.CorrectionError):  # nothing could be corrected: no "(교정)" copy is made
+            correct_job.run(connection, root, google["transcript_id"], ask=lambda _p: "")
+        assert not list(root.rglob("*(교정)*"))
         out = correct_job.run(connection, root, google["transcript_id"], ask=_fixed)
         connection.commit()
         assert out["state"] == "done" and out["registered"]["engine"] == "corrected"

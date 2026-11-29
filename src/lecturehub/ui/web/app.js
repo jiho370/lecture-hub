@@ -3578,7 +3578,7 @@
      opening come back to the same place. */
   const SETTINGS_GROUPS = [
     { id: "basic", label: "기본", icon: "sliders", sections: ["appearance", "timetable", "layout", "alerts"] },
-    { id: "record", label: "녹음·전사", icon: "mic", sections: ["permission", "cleanup", "live"] },
+    { id: "record", label: "녹음·전사", icon: "mic", sections: ["permission", "cleanup", "live", "correct"] },
     { id: "ai", label: "AI", icon: "spark", sections: ["ai_engine", "notices", "ailink"] },
     { id: "connect", label: "연결", icon: "link", sections: ["keys", "tools", "features"] },
     { id: "consent", label: "동의", icon: "shield", sections: ["consents"] },
@@ -3628,6 +3628,8 @@
       allow: (names, token) => api.notices_allow_all(names, token) },
     etlnotices: { kind: "check", provider: "codex_etl_notices", rows: (s) => (s.notices && s.notices.etl_courses) || [],
       allow: (names, token) => api.etl_notices_allow_all(names, token) },
+    correct: { kind: "check", provider: "claude_correct", rows: (s) => (s.correct && s.correct.courses) || [],
+      allow: (names, token) => api.correct_allow_all(names, token) },
     permission: { kind: "state", rows: (s) => (s.permissions && s.permissions.courses) || [], states: (s) => (s.permissions && s.permissions.states) || {},
       confirm: ["allowed", "syllabus"] },  // the user says every lecturer allowed it: asked once in a native dialog
   };
@@ -3709,6 +3711,21 @@
     }
     return `<h5>수업 중 공지 찾기</h5><label class="dlg-check"><input type="checkbox" data-notices${N.on ? " checked" : ""}> 전사 글에서 휴강·시험·과제 공지를 찾아 알려 주기</label>
           <p><small>${text}</small></p>${pick}${more}`;
+  }
+
+  /* transcript correction (D-090): the way of sending, what goes out, and the courses allowed one by one (each
+     stored only through the native consent dialog). The words follow transcription/correct.py. */
+  function correctSection(C) {
+    const items = (C.courses || []).map((c) => `<label class="dlg-check"><input type="checkbox" data-correct-course="${esc(c.course)}"${c.allowed ? " checked" : ""}> ${esc(c.course)}</label>`);
+    const courses = items.length ? foldList("correct-courses", items, "하나씩 고르기", { wrap: "ailink-courses" }) : "<small>시간표에 과목을 먼저 추가하세요.</small>";
+    const pickPart = C.standing
+      ? "<small>모든 과목을 허용해 둔 상태입니다. 거두려면 '동의' 칸에서 철회하세요.</small>"
+      : `<div class="pick-head"><b>교정할 과목</b>${items.length ? pickAll("correct", { correct: C }) : ""}</div>${courses}<small>체크할 때 무엇이 가는지 확인 창이 뜹니다. 체크를 풀면 다음 전사부터 보내지 않습니다.</small>`;
+    const state = C.backend !== "off" && C.problem ? `<p class="err">${esc(C.problem)}</p>` : "";
+    return `<h5>전사 교정</h5><p><small>Google 전사가 끝나면, 허용한 과목의 전사 글을 강의자료 글과 함께 Claude Sonnet(Anthropic)으로 보내 잘못 들린 말을 고칩니다. 고친 사본 '(교정)'을 사용본으로 쓰고, 원본 전사는 그대로 둡니다. 애매한 곳은 파일 맨 아래에 적습니다. 소리는 보내지 않습니다.</small></p>
+      <label class="permission-row">보내는 방식<select data-correct-backend>${Object.entries(C.choices || {}).map(([k, v]) => `<option value="${k}"${C.backend === k ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
+      <small>Claude Code는 내 Claude 구독으로, Anthropic API는 '연결'에 넣은 키로 보냅니다(사용량에 따라 요금이 나옵니다).</small>${state}
+      ${pickPart}`;
   }
 
   /* settings › 기본 › 알림: one switch per kind of eTL change (D-077), all on until turned off */
@@ -3880,7 +3897,8 @@
         permission: () => `<h5>과목별 녹음 허락</h5><p>녹음 허락과 외부 AI 전송 동의는 따로 확인합니다. 허락 상태는 이 학기 폴더에 저장합니다.</p>` +
           (permissionRows.length ? `<div class="pick-head"><b>과목 ${permissionRows.length}개</b>${pickAll("permission", s)}</div>${foldList("permission", permissionRows, "하나씩 고르기")}` : "<small>시간표에 과목을 먼저 추가하세요.</small>"),
         cleanup: () => `<h5>녹음 자동 정리</h5>${cleanupRow(s.cleanup)}`,
-        live: () => (s.live ? `<h5>실시간 전사 엔진</h5><p>녹음 전사는 Groq(Whisper)와 Google(Gemini)의 무료 사용 한도 안에서 씁니다. 상단 전사 상태를 누르면 이 앱이 계산한 남은 양을 봅니다.</p><label class="permission-row">실시간 전사<select data-live-engine>${Object.entries(s.live.choices).map(([k, v]) => `<option value="${k}"${s.live.engine === k ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label><small>다음에 실시간 전사를 켤 때부터 적용됩니다. Chirp 3은 Google Cloud CLI 로그인과 프로젝트가 필요합니다.</small>` : "") + (s.correct ? `<label class="permission-row">전사 교정<select data-correct-backend>${Object.entries(s.correct.choices).map(([k, v]) => `<option value="${k}"${s.correct.backend === k ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label><small>Google 전사가 끝나면 강의자료를 보고 Claude Sonnet으로 고친 사본 '(교정)'을 만들어 사용본으로 씁니다. 원본 전사는 그대로 둡니다. 애매한 곳은 파일 맨 아래 주석에 남깁니다. 과목마다 Claude 전송 동의가 있어야 자동으로 돌아갑니다.</small>` : ""),
+        live: () => s.live ? `<h5>실시간 전사 엔진</h5><p>녹음 전사는 Groq(Whisper)와 Google(Gemini)의 무료 사용 한도 안에서 씁니다. 상단 전사 상태를 누르면 이 앱이 계산한 남은 양을 봅니다.</p><label class="permission-row">실시간 전사<select data-live-engine>${Object.entries(s.live.choices).map(([k, v]) => `<option value="${k}"${s.live.engine === k ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label><small>다음에 실시간 전사를 켤 때부터 적용됩니다. Chirp 3은 Google Cloud CLI 로그인과 프로젝트가 필요합니다.</small>` : "",
+        correct: () => s.correct && s.correct.ok ? correctSection(s.correct) : "",
         ai_engine: () => `<h5>AI 엔진</h5><p>Codex는 내 ChatGPT(Edu) 계정 한도 안에서 정리본과 수업 중 공지를 찾고 AI 앱을 연결합니다. 앱에서 별도 결제를 설정하지 않습니다. 녹음 전사는 Google/Groq 연결을 씁니다.</p>
           ${[["default", "기본"], ["notes", "정리본·HTML 도우미"]/* owner-room:start */, ["gsr_chat", "그스룸 지시 해석"]/* owner-room:end */]/* owner-room:start */.filter(([key]) => key !== "gsr_chat" || ed("gsr"))/* owner-room:end */.map(([key,label]) => `<label class="permission-row">${label}<select data-ai-feature="${key}">${(key === "default" ? [] : [["inherit", "기본값 따름"]]).concat(Object.entries(s.ai.choices)).map(([k,v]) => `<option value="${k}"${(s.ai.settings[key] || (key === "default" ? "codex" : "inherit")) === k ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`).join("")}
           ${s.ai.env_override ? `<small>환경 변수로 엔진이 고정되어 있습니다.</small>` : ""}`,
@@ -4037,7 +4055,23 @@
         }
         await load(); return;
       }
-      if (e.target.matches("[data-correct-backend]")) { const r = await api.correct_backend_set(e.target.value); toast(r.ok ? "전사 교정 방식을 바꿨습니다 · 다음 전사부터" : r.error); return; }
+      if (e.target.matches("[data-correct-backend]")) { const r = await api.correct_backend_set(e.target.value); toast(r.ok ? "전사 교정 방식을 바꿨습니다 · 다음 전사부터" : r.error); await load(); return; }
+      const correctCourse = e.target.closest("[data-correct-course]");
+      if (correctCourse) {
+        const course = correctCourse.dataset.correctCourse;
+        let r;
+        if (correctCourse.checked) {  // stored only with the native dialog's one-time token (like every other consent)
+          const q = await api.consent_confirm("claude_correct", course);
+          if (!q.ok) { toast(q.error); await load(); return; }
+          if (!q.yes) { await load(); return; }
+          r = await api.correct_allow(course, q.token);
+          toast(r.ok ? `${course}: 다음 Google 전사부터 교정합니다` : r.error);
+        } else {
+          r = await api.consent_revoke("claude_correct", course);
+          toast(r.ok ? `${course}: 전사 교정에 더는 보내지 않습니다` : r.error);
+        }
+        await load(); return;
+      }
       if (e.target.matches("[data-live-engine]")) { const r = await api.live_engine_set(e.target.value); toast(r.ok ? "실시간 전사 엔진을 바꿨습니다 · 다음에 켤 때부터" : r.error); return; }
       const engine = e.target.closest("[data-ai-feature]");
       if (engine) { const r = await api.ai_select(engine.value, engine.dataset.aiFeature); if (!r.ok) toast(r.error); await load(); return; }

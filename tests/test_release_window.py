@@ -484,6 +484,8 @@ function miniPage() {  // mini.html: its inline script against a stub page and a
       ai_select: async () => ({ ok: true }),
       folder_layout_get: async () => ({ ok: false, error: "합성" }), audio_cleanup_get: async () => ({ ok: true, enabled: false, days: 7 }),
       live_engine_get: async () => ({ ok: true, engine: "quick", choices: { quick: "Gemini Live" } }),
+      correct_backend_get: async () => ({ ok: true, backend: "cli", choices: { cli: "Claude Code", off: "끔" }, problem: "",
+        courses: courses.map((c) => ({ course: c, allowed: false })) }),
       about: async () => ({ ok: true, version: "0", folders: {}, notices: [] }),
       consent_list: async () => ({ rows: courses.map((c) => ({ provider: "ai_app_link", course: c, label: "AI 앱 연결" })) }),
       update_status: async () => ({ possible: true, on: true }),
@@ -1147,7 +1149,7 @@ def test_start_notices_stay_in_a_dialog_that_nothing_waits_for(tmp_path):
 
 # ---------------------------------------------------------------- the settings menu (user 2026-11-25)
 SECTION_TITLES = ["화면", "시간표 · 학기", "폴더 구성", "알림 · 업데이트", "과목별 녹음 허락", "녹음 자동 정리", "실시간 전사 엔진",
-                  "AI 엔진", "수업 중 공지 찾기", "AI 앱 연결", "계정 연결", "프로그램", "기능 상태", "외부 전송 동의",
+                  "전사 교정", "AI 엔진", "수업 중 공지 찾기", "AI 앱 연결", "계정 연결", "프로그램", "기능 상태", "외부 전송 동의",
                   "실험실 (선택 기능)", "앱 정보 · 문제 보고"]
 if (WEB.parents[1] / "booking").is_dir():
     SECTION_TITLES.append("그스룸")
