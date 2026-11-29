@@ -3501,8 +3501,9 @@
   const ed = (k) => !(ui.info && ui.info.edition && ui.info.edition[k] === false);  // public edition: no mai / qa
 
   function applyLabs() {
-    // the public edition has no 질의응답 and no 자막 buttons (user 2026-11-14); the owner's app keeps both
-    [/* owner-room:start */["roomBtn", "gsr"], /* owner-room:end */["qaBtn", "qa"], ["capBtn", "captions"], ["maiHint", "mai"]].forEach(([id, k]) => { const el = $(id); if (el && !ed(k)) { el.hidden = true; el.style.display = "none"; } });
+    // the public edition has no 질의응답 and no 자막 buttons (user 2026-11-14); the owner's app keeps both.
+    // index.html starts them hidden: this is what shows them, so it runs only after ui.info has arrived.
+    [/* owner-room:start */["roomBtn", "gsr"], /* owner-room:end */["qaBtn", "qa"], ["capBtn", "captions"], ["maiHint", "mai"]].forEach(([id, k]) => { const el = $(id); if (el) el.hidden = !ed(k); });
     const labs = (ui.info && ui.info.labs) || {}, feats = (ui.info && ui.info.features) || {};
     const rules = [/* owner-room:start */["roomBtn", "gsr", "gsr"]/* owner-room:end */];  // the 암기장 button is gone (user 2026-11-25)
     rules.forEach(([id, lab, feat]) => {
