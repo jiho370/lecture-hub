@@ -7,38 +7,35 @@
 
 | 항목 | 상태 |
 |---|---|
-| 버전 | 1.1.2 (`src/lecturehub/__init__.py`의 `__version__`이 유일한 위치) |
-| 공개 저장소 | `jiho370/lecturehub`, 태그 `v1.1.2`, GitHub 릴리스 있음 |
-| Microsoft Store | 1.1.2 게시됨 (제품 ID `9NSZ9V0H0FBR`) |
+| 버전 | 1.1.3 (`src/lecturehub/__init__.py`의 `__version__`이 유일한 위치) |
+| 공개 저장소 | `jiho370/lecturehub`, 태그 `v1.1.3`(커밋 `4a5d8cb`), GitHub 릴리스 있음(2026-11-29) |
+| Microsoft Store | 1.1.2 게시됨 (제품 ID `9NSZ9V0H0FBR`). 1.1.3은 올리지 않음(MSIX는 태그 빌드의 `LectureHub-store` 산출물) |
 | 개인 저장소 | `jiho370/lecture-hub`, `main` |
-| 사용자가 쓰는 앱(stable) | `C:\dev\lecture-hub-stable`, main과 같은 코드. 갱신 기록은 `docs/runbooks/stable_release.md`의 마지막 줄 |
+| 사용자가 쓰는 앱(stable) | `C:\dev\lecture-hub-stable`, `5d81003`(1.1.3 이전). 갱신은 사용자가 말할 때. 기록은 `docs/runbooks/stable_release.md`의 마지막 줄 |
 | DB 스키마 | 9 |
-| 전체 테스트 | 2026-11-29: 1,912 통과, 1 실패, 6 건너뜀(17분). 실패한 `test_release_csp.py`의 미디어 로드 테스트는 그 파일만 3번 다시 돌려 통과(창 없는 Edge의 시간 문제로 보임). 전사 교정 기능을 포함한 결과 |
-| 공개판 내보내기·개인정보 검사 | 2026-11-29 통과(373개 파일, scan clean). 내보낸 트리의 테스트는 이날 돌리지 않음 |
+| 전체 테스트 | 2026-11-29(1.1.3): 1,922 통과, 5 건너뜀. 내보낸 공개 트리: 1,743 통과, 29 건너뜀. 공개 저장소 CI의 test·build 통과 |
+| 공개판 내보내기·개인정보 검사 | 2026-11-29 통과(scan clean) |
+| 웹 둘러보기 | `jiho370/lecture-hub-demo`를 1.1.3 화면으로 갱신(`871ca36`) |
+| 소개 영상 | 1.1.3 기준으로 다시 만듦(§10) |
 | 개인 저장소 CI | **멈춤**(GitHub Actions 결제 문제. 결제는 사용자만 다룸) |
 | 공개 저장소 CI | 동작함(무료) |
 | 공모전 | 마감 **2026-11-30** |
 
-아직 공개판·Store에 없는 변경이 두 가지 있다(소유자 앱에만 있음).
-
-1. 확정 전 휴강 후보를 주간 시간표와 오늘 목록에 "휴강일 수 있음"으로 표시, 월간 달력 일요일 시작(`fdb16ac`)
-2. Google 전사를 강의자료와 대조해 Claude Sonnet으로 교정한 사본 만들기(2026-11-29, 다른 세션 작업, main `96f74c7`)
+1.1.3에서 공개판에 들어간 것: 전사 교정(과목별 동의, D-090), 홈 주간 시간표 개편(강의실·교수 표시, D-089), "휴강일 수 있음" 표시, 일요일 시작 월간 달력. Store에는 아직 1.1.2가 있다.
 
 ## 2. 남은 일
 
 ### 마감 전(11/30)
 - [ ] 신청서: 이름·소속·개발 과정 작성, 요약문 선택(현재 1안), 제출 — **사용자 몫**
-- [ ] 신청서의 "현재 GitHub 버전은 1.1.2이고 Microsoft Store에는 1.1.0이 게시되어 있습니다."를 Store 1.1.2 기준으로 고치기. 사용자가 한글 파일을 직접 고쳤는지 먼저 물어볼 것(다시 만들면 직접 고친 내용이 빠짐)
-- 새 버전 배포는 마감 전에 하지 않는 것을 권했음(신청서가 1.1.2 기준, Store 인증에 시간이 걸림)
+- [ ] 신청서의 버전 문장을 GitHub 1.1.3 · Store 1.1.2 기준으로 고치기. 사용자가 한글 파일을 직접 고쳤는지 먼저 물어볼 것(다시 만들면 직접 고친 내용이 빠짐)
+- [ ] 개발 동기에 넣을 문단 초안(화면만 보면 알 수 있게 미리 갖춘다 → 수업 정보 재정리 → MCP로 쓰던 ChatGPT가 같은 기록을 읽음)을 보냈고 답을 기다리는 중. 사용자 동의 전에는 신청서를 고치지 않는다
+- [ ] Codex 데스크톱 앱에서 MCP 질문이 되는지 확인(§6.11). 사용자가 앱에서 직접 한 번 물어보면 됨
+- 영상의 '전사 교정' 장면은 Claude를 보여 준다. 공모전용에서 뺄지 사용자에게 알렸고 답은 없음
 
-### 다음 공개 버전을 내기 전에 반드시
-- [ ] **전사 교정 기능의 공개판 처리를 정할 것.** 현재 문제:
-  - `core/edition.py`의 `PUBLIC_OFF`에 없어서 공개판에도 들어감
-  - 과목 동의(`claude_correct`)를 주는 화면이 없음. `lecturehub lecture correct`(CLI)에서만 동의를 묻는다. 설정 화면에는 방식 선택(cli/api/끄기, 기본 cli)만 있음
-  - `PRIVACY.md`, `README.md`, `CHANGELOG.md`, `docs/DECISIONS.md`에 기록이 없음
-  - 공개판의 기본 AI는 ChatGPT(Codex)이고 공모전 주제도 ChatGPT Edu임. 공개판에서는 빼거나 Codex로 바꾸는 것을 사용자에게 물어볼 것
+### 다음 공개 버전을 내기 전에
 - [ ] `CHANGELOG.md`에 다음 버전 항목 쓰기
 - [ ] 개인 저장소 CI가 멈춰 있으므로, 로컬에서 전체 테스트와 공개 트리 테스트를 돌릴 것
+- [ ] 설치판 수동 설치 확인(1.1.3은 CI 자체 점검만 통과, 손으로 설치해 보지는 않음)
 
 ### 급하지 않은 것
 - Mac 버전(11/30 이후, 마이크 녹음 먼저. 실제 Mac이 있어야 시험 가능)
@@ -90,7 +87,8 @@
 - "나간다"고 하면 노트북을 끄는 것이다. 걸리는 시간을 먼저 말하고, 중간 상태를 커밋해 둔다.
 - 미정인 것은 미정으로 둔다. 임의로 확정하지 않는다.
 - 문구·로고·신청서 초안은 GPT가 맡는다는 것이 사용자의 뜻이다.
-- 하지 않기로 한 것: 로고 교체, 시연 영상 추가 작업(요청 전까지), 실제 창 확인·앱 재시작 요청, GitHub Actions 결제.
+- 하지 않기로 한 것: 로고 교체, 실제 창 확인·앱 재시작 요청, GitHub Actions 결제.
+- 영상은 가볍게(1600x900, 20MB 아래). 해상도를 올리지 않는다.
 
 ## 5. 저장소와 폴더
 
@@ -109,7 +107,8 @@
 - 바탕화면·시작 메뉴의 "수업 녹음 (새 앱)"이 stable의 `pythonw.exe -m lecturehub.ui.app`을 실행한다.
 - API 키와 eTL 토큰은 Windows 자격 증명 관리자에 있다. 읽거나 옮기지 않는다.
 - 공개 저장소의 로컬 클론은 임시 폴더에만 있었다. 다음 배포 때는 새로 clone 한다.
-- 웹 둘러보기: `jiho370/lecture-hub-demo`(GitHub Pages). 1.1.0 화면 기준. 만드는 스크립트는 `handoff_tools\demo_page_build.ps1`(임시 경로가 들어 있어 고쳐 써야 함).
+- 웹 둘러보기: `jiho370/lecture-hub-demo`(GitHub Pages). 1.1.3 화면 기준. 만드는 순서는 `tools/web_trial`의 prepare.py → record.py → record2.py → build.py → qa.py(공개 내보내기의 화면 폴더를 인자로).
+- 영상 키트: `C:\dev\demo-video-kit\v113`, 영상용 브랜치 `video-113`(`C:\dev\lh-video`, push 안 함).
 
 `_lecturehub` 주요 내용: `lecturehub.sqlite`(DB), `recordings\`, `jobs\`·`jobs_whisper\`·`jobs_mai\`·`jobs_correct\`(전사 작업), `etl\`(받아 둔 eTL 목록), `notices\inbox.json`(공지 알림), `consent.json`(전송 동의), `recording_permissions.json`(과목별 녹음 허락), `quota.json`, `reminders_sent.json`, `backups\`, `ai_link\changes.jsonl`(AI 앱이 바꾼 기록), `gsr\`(예약), `logs\`.
 
@@ -128,7 +127,8 @@ Windows 10·11용 데스크톱 앱(Python + pywebview, 화면은 `src/lecturehub
 ### 6.3 홈
 - 왼쪽: [주간 | 월간]. 주간 시간표가 기본(월~금, 일정이 있는 주말만 추가), 과목 색, 휴강 취소선, 보강·변경, 현재 시각 선, 마감·시험 칩. 월간 달력은 일요일 시작.
 - 오른쪽: 오늘 할 일(수업, 24시간 안 미제출 마감, 7일 안 시험·퀴즈 D-day). 녹음 중에는 실시간 전사가 이 칸을 쓴다.
-- 확인 전 일정은 "확인할 일정 후보 N건"으로 모은다. 휴강 후보는 해당 수업에 "휴강일 수 있음"을 붙인다(소유자판에만 아직).
+- 확인 전 일정은 "확인할 일정 후보 N건"으로 모은다. 휴강 후보는 해당 수업에 "휴강일 수 있음"을 붙인다.
+- 수업 칸은 과목 이름, 강의실·교수, 시각을 가운데에 보여 준다(D-089). 강의실·교수는 비워 둘 수 있고, AI 앱 연결에는 교수 이름을 보내지 않는다.
 
 ### 6.4 녹음
 - 마이크와 PC 소리를 함께 녹음. 앱이 꺼져도 녹음은 계속되고 복구한다. 장치가 끊기면 다시 열어 이어 쓰고 구간을 기록한다. 끝나면 확인한 MP3가 본체(FLAC 무손실 사본은 선택).
@@ -138,7 +138,7 @@ Windows 10·11용 데스크톱 앱(Python + pywebview, 화면은 `src/lecturehub
 ### 6.5 전사
 - 수업이 끝나면 Google(Gemini)로 자동 전사. Whisper(Groq)는 Google로 보낼 수 없거나 실패했을 때만 자동(D-088). 동의한 과목은 녹음 중에도 20분 조각을 보낼 수 있다(D-059).
 - 여러 엔진 전사를 나란히 두고 어긋난 곳을 표시. 회차마다 "사용본" 하나(우선순위: 사용자 > 통합본 > 교정본 > MAI > …, `index/lectures.py`의 `ENGINE_RANK`).
-- 전사 교정(새 기능): Google 전사가 등록되면 설정이 켜져 있고 과목 동의가 있을 때 Claude Sonnet(Claude Code CLI 또는 Anthropic API)이 슬라이드와 대조해 `(교정)` 사본을 만든다. 원본은 그대로. 애매한 곳은 파일 끝 "교정 주석"에 남긴다. `transcription/correct.py`, `index/correct_job.py`, 명령 `lecturehub lecture correct --transcript <id>`.
+- 전사 교정(1.1.3, 공개판 포함, D-090): Google 전사가 등록되면 설정 → 녹음·전사 → 전사 교정에서 그 과목을 허용했을 때(`claude_correct`) Claude Sonnet(Claude Code CLI 또는 Anthropic API)이 슬라이드와 대조해 `(교정)` 사본을 만든다. 원본은 그대로. 애매한 곳은 파일 끝 "교정 주석"에 남긴다. `transcription/correct.py`, `index/correct_job.py`, 명령 `lecturehub lecture correct --transcript <id>`.
 - 실시간 자막: Gemini Live 기본, Chirp는 선택(키·SDK 필요).
 
 ### 6.6 회차·자료·검색
@@ -163,6 +163,22 @@ Windows 10·11용 데스크톱 앱(Python + pywebview, 화면은 `src/lecturehub
 - 내 토큰으로 읽기만: 공지, 과제(제출·누락·늦음 상태, 점수는 저장 안 함), 자료. 새 과제·마감 변경·새 자료 알림. 자료 받기는 새 파일 추가만. 다른 학교 Canvas도 주소로 연결.
 
 ### 6.11 AI 앱 연결 (로컬 MCP)
+
+**쓰는 방식.** 사용자는 Codex(또는 Claude) 앱에서 묻고, 답도 그 앱에서 받는다. AI 앱이 MCP로 Lecture Hub의 기록을 읽어 온다. Lecture Hub는 답을 만들지 않고, 앱 안에 대화 창도 없다. Lecture Hub 창을 열어 두지 않아도 된다. 사용자가 원하는 방식도 이것이다(2026-11-29).
+
+처음 한 번:
+1. Lecture Hub 설정 → AI → AI 앱 연결 켜기
+2. "보여 줄 과목"에서 과목 고르기
+3. "AI 앱에 연결"의 [Codex에 연결](확인 창에 보이는 Lecture Hub 항목만 `.codex\config.toml`에 넣음)
+4. Codex 앱 다시 켜기
+
+그다음 예: "수문학 지난 수업에서 과제 안내한 거 있어?" Codex는 `list_courses`, `list_lectures`, `get_transcript`, `list_assignments` 등을 차례로 부르고 날짜·시각을 달아 답한다. 읽은 글은 답을 만들기 위해 OpenAI로 간다. 처음 설정 마법사의 [Codex에 연결]은 연결과 쓰기 스위치를 켜지만 과목 읽기 허용은 켜지 않는다.
+
+**확인한 범위.** Codex CLI 0.162.1과 Claude Code에서 확인했다. Codex 데스크톱 앱 화면에서는 확인하지 않았다(이 PC에는 Codex 앱이 설치되어 있고 설정 파일에 Lecture Hub 항목이 있다).
+
+**영상.** 'Codex · 묻기'와 'Codex · 바꾸기' 장면의 창은 실제 Codex CLI 실행에서 받은 도구 호출과 답을 그려 넣은 것이다(`C:\dev\demo-video-kit\v113\ask_mcp.py`, 예시 학기 사본 사용). Codex 앱 화면을 녹화한 것이 아니다.
+
+**구조.**
 - AI 앱이 `-m lecturehub.mcp`를 직접 실행해 표준 입출력으로 대화. 인터넷 서버 없음. 기본 꺼짐, 과목별 허용(`ai_app_link`). 도우미는 네트워크·토큰·키를 쓰지 않는다. 범위 판정은 `mcp/access.py` 한 곳.
 - 읽기 도구 13개: `list_courses`, `list_lectures`, `search`, `get_transcript`, `get_note`, `get_material`, `list_calendar`, `list_announcements`, `list_assignments`, `get_app_status`, `get_timetable`, `get_lecture_status`, `list_ai_changes`.
 - 쓰기 도구 9개(두 번째 스위치, 종류마다 처음엔 확인 창, D-080): `add_calendar_event`, `update_calendar_event`, `delete_calendar_event`, `resolve_candidate`, `save_note`, `set_timetable`, `add_schedule_change`, `set_reminder_settings`, `request_notice_rescan`. 변경은 기록하고 되돌릴 수 있다.
@@ -247,6 +263,7 @@ $env:PYTHONPATH='C:\dev\lh-main-tmp\src'; $p=Start-Process C:\dev\lecture-hub-st
 
 ## 10. 공모전
 
+- 소개 영상: `C:\dev\contest\소개영상_1129_113.mp4`(1.1.3 기준, 자막만, 약 4분). 이전 판(`소개영상_1129_3차.mp4` 등)은 그대로 둠. 다시 만들 때: `ask_mcp.py`(필요할 때만) → `record.py 3`(고정 시계 `LH_VIDEO_NOW=2026-11-26T05:08:00+09:00`) → `compose.py` → `sheet.py` → `verify.py`
 - 서울대 ChatGPT Edu 활용 공모전(3차 접수 11/1~11/30, 비교과시스템 extra.snu.ac.kr). 권장 5쪽, 개인정보를 쓰지 않음. 세 문항: 문제 / ChatGPT Edu를 어떻게 활용 / 효과. 첨부는 선택. 같은 달 여러 건 제출 가능.
 - 파일: `C:\dev\contest\신청서_문체수정_1126.md`(원고) → `신청서_1126.hwpx`·`신청서_1126.pdf`(4쪽).
 - 한글 파일 다시 만들기: `python handoff_tools\hwpx_fill.py "%USERPROFILE%\Downloads\붙임 공모전 참가신청서 (1).hwpx" <원고.md> <출력.hwpx>` (`python-hwpx` 필요. PDF 변환은 한글 프로그램 필요)
