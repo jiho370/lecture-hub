@@ -969,14 +969,14 @@
         const changed = ["보강", "시간변경", "대체"].includes(c.kind), cancelled = c.kind === "휴강";
         // a 휴강 found in class or in an eTL notice and not yet confirmed (user 2026-11-27)
         const maybe = !cancelled && c.maybe_closed;
-        const time = `${clock(c.start_ms)}–${clock(c.end_ms)}`, title = `${c.course} · ${time}${c.room ? " · " + c.room : ""} · ${c.kind || "정규"}${c.note ? " · " + c.note : ""}${maybe ? " · 휴강일 수 있음(확정 전 후보: " + c.maybe_closed.title + ")" : ""}`;
+        const time = `${clock(c.start_ms)}–${clock(c.end_ms)}`, where = [c.room, c.professor].filter(Boolean).join(" · "), title = `${c.course} · ${time}${where ? " · " + where : ""} · ${c.kind || "정규"}${c.note ? " · " + c.note : ""}${maybe ? " · 휴강일 수 있음(확정 전 후보: " + c.maybe_closed.title + ")" : ""}`;
         return `<button class="week-class${cancelled ? " cancelled" : ""}${changed ? " changed" : ""}${maybe ? " maybe-closed" : ""}" data-course="${esc(c.course)}" title="${esc(title)}" style="--course-rgb:${weekColour(c.course)};top:${pct(c.start_ms)}%;height:${(c.end_ms - c.start_ms) / span * 100}%;left:${lane / lanes * 100}%;width:${100 / lanes}%">` +
-          `<strong>${esc(c.course)}</strong>${cancelled || changed ? `<span class="week-kind">${esc(c.kind)}${c.room ? ` · ${esc(c.room)}` : ""}</span>` : maybe ? `<span class="week-kind">휴강일 수 있음</span>` : ""}<small class="week-time">${esc(time)}</small>${c.room && !(cancelled || changed) ? `<small class="week-room">${esc(c.room)}</small>` : ""}</button>`;
+          `<strong>${esc(c.course)}</strong>${cancelled || changed ? `<span class="week-kind">${esc(c.kind)}</span>` : maybe ? `<span class="week-kind">휴강일 수 있음</span>` : ""}<small class="week-time">${esc(time)}</small>${where ? `<small class="week-room">${esc(where)}</small>` : ""}</button>`;
       }).join("");
       const now = d.date === r.date && r.now_ms >= r.start_ms && r.now_ms < r.end_ms ? `<div class="week-now" style="top:${pct(r.now_ms)}%" title="현재 ${esc(clock(r.now_ms))}"></div>` : "";
       return `<div class="week-day${d.date === r.date ? " is-today" : ""}" data-week-day="${esc(d.date)}">${ticks.map((t) => `<i class="week-rule" style="top:${pct(t)}%"></i>`).join("")}${blocks}${now}</div>`;
     }).join("");
-    return `<div class="week-scroll"><div class="week-grid" data-hours="${span / 3600000}" style="--week-days:${days.length};--week-height:${Math.max(200, span / 3600000 * WEEK_HOUR_PX)}px"><div class="week-corner">시간</div>${heads}<div class="week-axis">${ticks.map((t) => `<span style="top:${pct(t)}%">${esc(clock(t))}</span>`).join("")}</div>${columns}</div>` +
+    return `<div class="week-scroll"><div class="week-grid" data-hours="${span / 3600000}" style="--week-days:${days.length};--week-height:${Math.max(200, span / 3600000 * WEEK_HOUR_PX)}px"><div class="week-corner">시간</div>${heads}<div class="week-axis">${ticks.map((t) => `<span style="top:${pct(t)}%">${esc(String(Number(clock(t).slice(0, 2))))}</span>`).join("")}</div>${columns}</div>` +
       (days.every((d) => !d.classes.length) ? `<p class="hint week-empty">이 주에는 등록된 수업이 없습니다.</p>` : "") + `</div>`;
   }
   function todayCard(r) {
@@ -1014,7 +1014,7 @@
     const hours = Number(grid.dataset.hours) || 0, head = grid.querySelector(".week-day-head");
     if (!hours) return;
     const room = scroll.clientHeight - (head ? head.offsetHeight : 0) - 20;
-    const px = Math.max(30, Math.min(96, room / hours));
+    const px = Math.max(30, Math.min(112, room / hours));
     grid.style.setProperty("--week-height", `${Math.max(180, Math.round(hours * px))}px`);
   }
   if (typeof window !== "undefined" && window.addEventListener) window.addEventListener("resize", () => { try { fitWeek(); } catch (err) { /* layout only */ } });
@@ -4207,7 +4207,7 @@
     return `<div class="courses">${courses.map((c, i) => `<div class="crs" data-i="${i}">
       <input class="ask cname" placeholder="과목 이름" value="${esc(c.name)}" data-folder="${esc(c.folder || "")}">
       ${c.slots.map((s, j) => `<span class="slot" data-j="${j}"><select class="sday">${TT_DAYS.map((d) => `<option${d === s.day ? " selected" : ""}>${d}</option>`).join("")}</select>
-        <input class="ask short sstart" value="${esc(s.start)}" size="5"> ~ <input class="ask short send" value="${esc(s.end)}" size="5"><button class="ghost" data-tt="unslot" data-i="${i}" data-j="${j}" title="이 시간 빼기">×</button></span>`).join("")}
+        <input class="ask short sstart" value="${esc(s.start)}" size="5"> ~ <input class="ask short send" value="${esc(s.end)}" size="5"> <input class="ask short sroom" value="${esc(s.room || "")}" size="9" maxlength="40" placeholder="강의실"> <input class="ask short sprof" value="${esc(s.professor || "")}" size="7" maxlength="40" placeholder="교수"><button class="ghost" data-tt="unslot" data-i="${i}" data-j="${j}" title="이 시간 빼기">×</button></span>`).join("")}
       <button class="ghost" data-tt="slot" data-i="${i}">+ 다른 요일·시간</button><button class="ghost" data-tt="del" data-i="${i}">삭제</button></div>`).join("")}</div>
       <button class="ghost" data-tt="add">+ 과목 추가</button>`;
   }
@@ -4215,7 +4215,7 @@
     return [...box.querySelectorAll(".crs")].map((c) => {
       const name = c.querySelector(".cname");
       return { name: name.value.trim(), folder: name.dataset.folder || "",
-        slots: [...c.querySelectorAll(".slot")].map((s) => ({ day: s.querySelector(".sday").value, start: s.querySelector(".sstart").value.trim(), end: s.querySelector(".send").value.trim() })) };
+        slots: [...c.querySelectorAll(".slot")].map((s) => ({ day: s.querySelector(".sday").value, start: s.querySelector(".sstart").value.trim(), end: s.querySelector(".send").value.trim(), room: s.querySelector(".sroom").value.trim(), professor: s.querySelector(".sprof").value.trim() })) };
     });
   }
   function openTimetable() {
@@ -4339,7 +4339,7 @@
           <div class="courses">${st.courses.map((c, i) => `<div class="crs" data-i="${i}">
             <input class="ask cname" placeholder="과목 이름" value="${esc(c.name)}">
             ${c.slots.map((s, j) => `<span class="slot" data-j="${j}"><select class="sday">${days.map((d) => `<option${d === s.day ? " selected" : ""}>${d}</option>`).join("")}</select>
-              <input class="ask short sstart" value="${esc(s.start)}" size="5"> ~ <input class="ask short send" value="${esc(s.end)}" size="5"></span>`).join("")}
+              <input class="ask short sstart" value="${esc(s.start)}" size="5"> ~ <input class="ask short send" value="${esc(s.end)}" size="5"> <input class="ask short sroom" value="${esc(s.room || "")}" size="9" maxlength="40" placeholder="강의실"> <input class="ask short sprof" value="${esc(s.professor || "")}" size="7" maxlength="40" placeholder="교수"></span>`).join("")}
             <button class="ghost" data-act="slot" data-i="${i}">+ 다른 요일·시간</button><button class="ghost" data-act="del" data-i="${i}">삭제</button></div>`).join("")}</div>
           <button class="ghost" data-act="add">+ 과목 추가</button>`;
         if (st.step === 3) {
@@ -4418,7 +4418,7 @@
           st.termStart = scrim.querySelector("#su-start").value; st.termEnd = scrim.querySelector("#su-end").value;
           st.courses =[...scrim.querySelectorAll(".crs")].map((c) => ({
             name: c.querySelector(".cname").value.trim(),
-            slots: [...c.querySelectorAll(".slot")].map((s) => ({ day: s.querySelector(".sday").value, start: s.querySelector(".sstart").value.trim(), end: s.querySelector(".send").value.trim() })),
+            slots: [...c.querySelectorAll(".slot")].map((s) => ({ day: s.querySelector(".sday").value, start: s.querySelector(".sstart").value.trim(), end: s.querySelector(".send").value.trim(), room: s.querySelector(".sroom").value.trim(), professor: s.querySelector(".sprof").value.trim() })),
           }));
         }
       }
