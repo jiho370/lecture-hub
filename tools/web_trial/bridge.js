@@ -490,7 +490,7 @@
   document.addEventListener("DOMContentLoaded", () => {
     const bar = document.createElement("div");
     bar.className = "trial-bar";
-    bar.innerHTML = "<span>Lecture Hub 1.1.0 · 예시 학기 · 앱을 보여 주려고 만든 데이터 · 설치: Microsoft Store</span><button id=\"demoReset\">처음부터</button>";
+    bar.innerHTML = "<span>Lecture Hub · 예시 학기 ·앱을 보여 주려고 만든 데이터 · 설치: Microsoft Store</span><button id=\"demoReset\">처음부터</button>";
     if (new URLSearchParams(location.search).get("bare") !== "1") document.body.prepend(bar);
     bar.querySelector("#demoReset").onclick = () => { try { sessionStorage.clear(); localStorage.clear(); } catch (e) { /* */ } location.reload(); };
     const css = document.createElement("style");
