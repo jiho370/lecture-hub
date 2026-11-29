@@ -1262,7 +1262,7 @@ body.home-view .todo{display:none}
 .day-chip{display:inline-block;font-size:11px!important;color:var(--ink)!important;background:rgba(var(--course-rgb),.13);border-radius:4px;padding:2px 5px;flex:none}
 .day-row.cancelled{opacity:.55}.day-row.cancelled strong,.day-row.cancelled .day-time{text-decoration:line-through}
 .day-view .hint,.day-empty{font-size:13px;color:var(--sub);margin:8px 4px}
-@media(min-width:901px){body.home-view .body.noside{grid-template-columns:minmax(0,1fr) minmax(280px,25%)}}
+@media(min-width:901px){body.home-view .body.noside{grid-template-columns:minmax(0,1fr) minmax(320px,31%)}}
 @media(max-width:900px){
   body.home-view .app{height:auto;min-height:100vh;grid-template-columns:56px minmax(0,1fr)}
   body.home-view .rail{position:sticky;top:0;height:100vh;overflow-y:auto}
@@ -1281,6 +1281,12 @@ body.home-view .todo{display:none}
   .home-month .home-grid{padding:4px 5px 8px;gap:2px}
   .home-month .day{padding:2px}
 }
+
+/* A tall week (user 2026-11-29): larger labels, and a block with room shows its text at a readable size. */
+.week-axis span{font-size:11px}
+.week-day-head>b{font-size:13px}
+.week-chip span,.week-chip small{font-size:12px}
+@container (min-height:76px) and (min-width:96px){.week-class strong{font-size:15px;line-height:1.35}.week-class .week-kind,.week-class .week-time,.week-class .week-room{font-size:13px;line-height:1.35}}
 
 /* Home, left side: the week or the month, one at a time (user 2026-11-26: both together left the month too little
    room). The switch sits in both headers; the week is the default on every start. */

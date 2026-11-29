@@ -1005,19 +1005,25 @@
       `<section><h4${dues.length ? ` class="urgent"` : ""}>D-DAY 마감</h4>${dues.map((e) => event(e, false)).join("") || `<p class="hint">남은 마감이 없습니다</p>`}</section>` +
       `<section><h4>7일 내 시험·퀴즈</h4>${exams.map((e) => event(e, true)).join("") || `<p class="hint">예정된 시험이 없습니다</p>`}</section>`;
   }
-  /* The whole week's hour range is shown without scrolling when the card has room for it: between 30px (a 75-minute
-     class still holds its name and time) and 44px an hour; only a longer day scrolls inside the card. */
+  /* The week uses the card's height (user 2026-11-29: at 44px the hours sat squeezed above a blank half). Between 30px (a 75-minute
+     class still holds its name and time) and 96px an hour; only a longer day scrolls inside the card. */
   function fitWeek() {
     const card = $("todayCard"), scroll = card && card.querySelector ? card.querySelector(".week-scroll") : null;
     const grid = scroll && scroll.querySelector(".week-grid");
     if (!grid || !scroll.clientHeight) return;
     const hours = Number(grid.dataset.hours) || 0, head = grid.querySelector(".week-day-head");
     if (!hours) return;
-    const room = scroll.clientHeight - (head ? head.offsetHeight : 0) - 16;
-    const px = Math.max(30, Math.min(44, room / hours));
+    const room = scroll.clientHeight - (head ? head.offsetHeight : 0) - 20;
+    const px = Math.max(30, Math.min(96, room / hours));
     grid.style.setProperty("--week-height", `${Math.max(180, Math.round(hours * px))}px`);
   }
   if (typeof window !== "undefined" && window.addEventListener) window.addEventListener("resize", () => { try { fitWeek(); } catch (err) { /* layout only */ } });
+  // the card also shrinks without a window resize, e.g. when the "확인할 일정 후보" line appears under it after the week
+  function watchWeekSize() {
+    const card = $("todayCard");
+    if (typeof ResizeObserver === "undefined" || !card) return;
+    new ResizeObserver(() => { try { fitWeek(); } catch (err) { /* layout only */ } }).observe(card);
+  }
   async function refreshTodayCard() {
     if (ui.view !== "home") return;
     const request = ui.todayRequest = (ui.todayRequest || 0) + 1;
@@ -3186,6 +3192,7 @@
     $("homeCandidates").onclick = () => openCalendar(ui.home.year, ui.home.month);
     $("homeAdd").onclick = () => openCalendar(ui.home.year, ui.home.month, { day: ui.info.today_iso });
     $("todayCard").addEventListener("click", todayCardClick);
+    watchWeekSize();
     document.querySelectorAll(".home-month [data-home-mode]").forEach((b) => { b.onclick = () => setHomeMode(b.dataset.homeMode); });
     $("liveBody").addEventListener("click", (e) => { if ($("c-live").classList.contains("day-view")) todayCardClick(e); });
     $("homeGrid").addEventListener("click", (e) => {
